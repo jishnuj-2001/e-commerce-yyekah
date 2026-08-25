@@ -138,6 +138,7 @@ export class OrdersService {
       discountPaise: order.discountPaise,
       totalPaise: order.totalPaise,
       currency: order.currency,
+      couponCode: order.couponCode,
       paymentMethod: order.paymentMethod,
       paymentLabel: formatPaymentMethod(order.paymentMethod, order.status),
       shipping: {

@@ -358,7 +358,7 @@ export class PromotionsService {
   async createSale(data: {
     name: string;
     label?: string;
-    scope: 'ALL' | 'COLLECTION' | 'CATEGORY';
+    scope: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
     target?: string;
     percentOff: number;
     startsAt?: string;
@@ -370,7 +370,9 @@ export class PromotionsService {
       throw new BadRequestException('Percent off must be 1–90');
     }
     if (
-      (data.scope === 'COLLECTION' || data.scope === 'CATEGORY') &&
+      (data.scope === 'COLLECTION' ||
+        data.scope === 'CATEGORY' ||
+        data.scope === 'OCCASION') &&
       !data.target?.trim()
     ) {
       throw new BadRequestException('Target required for scoped sales');
@@ -394,7 +396,7 @@ export class PromotionsService {
     data: Partial<{
       name: string;
       label: string | null;
-      scope: 'ALL' | 'COLLECTION' | 'CATEGORY';
+      scope: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
       target: string | null;
       percentOff: number;
       startsAt: string | null;

@@ -196,8 +196,8 @@ class CreateSaleDto {
   @IsString()
   label?: string;
 
-  @IsIn(['ALL', 'COLLECTION', 'CATEGORY'])
-  scope!: 'ALL' | 'COLLECTION' | 'CATEGORY';
+  @IsIn(['ALL', 'COLLECTION', 'CATEGORY', 'OCCASION'])
+  scope!: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
 
   @IsOptional()
   @IsString()
@@ -231,8 +231,8 @@ class UpdateSaleDto {
   label?: string | null;
 
   @IsOptional()
-  @IsIn(['ALL', 'COLLECTION', 'CATEGORY'])
-  scope?: 'ALL' | 'COLLECTION' | 'CATEGORY';
+  @IsIn(['ALL', 'COLLECTION', 'CATEGORY', 'OCCASION'])
+  scope?: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
 
   @IsOptional()
   @IsString()

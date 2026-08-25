@@ -99,6 +99,12 @@ export type ApiOrder = {
   } | null;
   notes: string | null;
   paidAt: string | null;
+  deliveredAt?: string | null;
+  invoiceUrl?: string | null;
+  refundStatus?: string | null;
+  refundAmountPaise?: number | null;
+  refundedAt?: string | null;
+  couponCode?: string | null;
   createdAt: string;
   items: {
     id: string;

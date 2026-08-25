@@ -663,13 +663,15 @@ export class AdminCatalogService {
     );
 
     if (data.id) {
+      // Catalog must not overwrite inventory-owned onHand (StockLevel is source of truth).
       return this.prisma.productVariant.update({
         where: { id: data.id },
         data: {
           sku,
           size: data.size,
-          onHand: data.onHand,
-          lowStockAt: data.lowStockAt,
+          ...(data.lowStockAt !== undefined
+            ? { lowStockAt: data.lowStockAt }
+            : {}),
         },
       });
     }
@@ -678,7 +680,7 @@ export class AdminCatalogService {
         productId,
         sku,
         size: data.size,
-        onHand: data.onHand ?? 0,
+        onHand: 0,
         lowStockAt: data.lowStockAt ?? 2,
       },
     });
