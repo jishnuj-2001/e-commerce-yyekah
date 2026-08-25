@@ -1,11 +1,16 @@
 # YYEKAH · Deploy · Dev
-# Manual-only deploy into the GitHub Environment `dev` (AWS CDK env=dev).
-# Staging/prod environments are intentionally not wired yet.
+# Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
+# Source of truth for this environment: branch Release_Dev
+# (Release_Staging → staging, Release_Prod → production — wired later)
 name: YYEKAH · Deploy · Dev
 
 on:
   workflow_dispatch:
     inputs:
+      git_ref:
+        description: "Git branch/ref to deploy (must be Release_Dev for env=dev)"
+        type: string
+        default: "Release_Dev"
       run_cdk:
         description: "Also run CDK (infra stacks)"
         type: boolean
@@ -49,8 +54,19 @@ jobs:
       RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
 
     steps:
-      - name: Checkout
+      - name: Require Release_Dev
+        run: |
+          REF="${{ inputs.git_ref }}"
+          REF="${REF#refs/heads/}"
+          if [ "$REF" != "Release_Dev" ]; then
+            echo "::error::Deploy · Dev only deploys from branch Release_Dev (got: ${{ inputs.git_ref }}). Use Release_Staging / Release_Prod workflows for other environments."
+            exit 1
+          fi
+
+      - name: Checkout Release_Dev
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.git_ref }}
 
       - name: Validate Environment secrets
         run: |
@@ -119,7 +135,7 @@ jobs:
               echo "| Console | ${CONSOLE_URL} |"
               echo "| API | ${API_PUBLIC} |"
               echo ""
-              echo "Environment: \`dev\` · Region: \`${AWS_REGION}\` · Run CDK: \`${RUN_CDK}\`"
+              echo "Branch: \`Release_Dev\` · Environment: \`dev\` · Region: \`${AWS_REGION}\` · Run CDK: \`${RUN_CDK}\`"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "storefront_url=" >> "$GITHUB_OUTPUT"

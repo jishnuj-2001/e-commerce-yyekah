@@ -1,12 +1,23 @@
 # YYEKAH · CI
 # Lint/build checks for pull requests and pushes. Does not deploy.
+# Environment release branches: Release_Dev / Release_Staging / Release_Prod
 name: YYEKAH · CI
 
 on:
   pull_request:
-    branches: [main, master, develop]
+    branches:
+      - main
+      - master
+      - Release_Dev
+      - Release_Staging
+      - Release_Prod
   push:
-    branches: [main, master, develop]
+    branches:
+      - main
+      - master
+      - Release_Dev
+      - Release_Staging
+      - Release_Prod
   workflow_dispatch:
 
 concurrency:

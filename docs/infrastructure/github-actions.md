@@ -1,13 +1,25 @@
-# GitHub Actions — YYEKAH (dev)
-
-Manual deploy pipeline for the **`dev`** AWS / CDK environment. Staging and production GitHub Environments are **not** configured yet.
+# GitHub Actions — YYEKAH
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| **YYEKAH · CI** | PR / push / manual | Build backend, storefront, console (no AWS) |
-| **YYEKAH · Deploy · Dev** | **Manual only** (`workflow_dispatch`) | Deploy API + UIs to AWS `env=dev` |
+| **YYEKAH · CI** | PR / push to `main` + release branches / manual | Build backend, storefront, console (no AWS) |
+| **YYEKAH · Deploy · Dev** | **Manual** (`workflow_dispatch`) | Deploy API + UIs to AWS `env=dev` from **`Release_Dev`** |
 
 Deploy script: [scripts/deploy-dev.sh](../../scripts/deploy-dev.sh) (Linux/CI). Local Windows: [scripts/deploy-dev.ps1](../../scripts/deploy-dev.ps1).
+
+---
+
+## Environment ↔ branch map
+
+Use **one release branch per environment** (merge feature work via PRs into the target release branch):
+
+| Git branch | GitHub Environment | AWS / CDK | Deploy workflow |
+|------------|--------------------|-----------|-----------------|
+| `Release_Dev` | `dev` | `-c env=dev` | **YYEKAH · Deploy · Dev** (default `git_ref=Release_Dev`) |
+| `Release_Staging` | `staging` | `-c env=staging` | Later |
+| `Release_Prod` | `production` | `-c env=prod` | Later |
+
+`main` is for integration / PRs; **do not** treat it as a live environment branch.
 
 ---
 
@@ -87,15 +99,16 @@ Trust policy sketch:
 
 ---
 
-## How to deploy
+## How to deploy (dev)
 
-1. Push code to GitHub (default branch).
+1. Merge the work you want live into **`Release_Dev`** (PR from a feature branch).
 2. **Actions → YYEKAH · Deploy · Dev → Run workflow**
-3. Choose options:
+3. Keep **git_ref** = `Release_Dev` (default). The job fails if another branch is entered.
+4. Options:
    - **Deploy API** / **Deploy web** — usual day-to-day (default on)
    - **Also run CDK** — only when infra/CDK changed (default off)
-4. Approve the Environment gate if you enabled reviewers.
-5. Open the job summary for Storefront / Console / API URLs.
+5. Approve the Environment gate if you enabled reviewers.
+6. Open the job summary for Storefront / Console / API URLs.
 
 Local Windows remains supported:
 
@@ -110,6 +123,7 @@ Local Windows remains supported:
 | Item | Convention |
 |------|------------|
 | Workflow titles | `YYEKAH · CI`, `YYEKAH · Deploy · Dev` |
+| Release branches | `Release_Dev`, `Release_Staging`, `Release_Prod` |
 | GitHub Environment | `dev` (later: `staging`, `production`) |
 | AWS / CDK context | `-c env=dev` → stacks `Yyekah*-dev` |
 | Secrets Manager | `yyekah/dev/...` |
@@ -119,6 +133,7 @@ Local Windows remains supported:
 
 ## Later (not now)
 
-- GitHub Environments `staging` / `production` with separate AWS accounts + Neon
-- Auto-deploy on merge to `main` (keep manual until the team wants it)
+- Deploy workflows for `Release_Staging` / `Release_Prod` with Environments `staging` / `production`
+- Separate AWS accounts + Neon per environment
+- Auto-deploy on push to a release branch (optional; keep manual until the team wants it)
 - OIDC-only (drop access keys)
