@@ -48,20 +48,20 @@ export default function ShopPromoStrip() {
           });
           if (next.length >= 4) break;
         }
-        for (const o of (offers as PublicOffer[] | null) || []) {
+        for (const [i, o] of ((offers as PublicOffer[] | null) || []).entries()) {
           if (next.length >= 4) break;
           const code = o.code?.trim();
           const label = o.label?.trim();
           if (o.autoApply) {
             next.push({
-              id: `auto-${o.id}`,
+              id: `auto-${code || label || i}`,
               kind: "auto",
               text: label || "Auto offer on qualifying bags",
               href: "/offers",
             });
           } else if (code) {
             next.push({
-              id: `coupon-${o.id}`,
+              id: `coupon-${code}`,
               kind: "coupon",
               text: label ? `${code} · ${label}` : `Use code ${code}`,
               href: "/offers",

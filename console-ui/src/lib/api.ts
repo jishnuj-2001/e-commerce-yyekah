@@ -947,6 +947,7 @@ export const consoleApi = {
       grievanceOfficerDesignation: string | null;
       grievanceOfficerEmail: string | null;
       grievanceOfficerPhone: string | null;
+      paymentMethods?: string | null;
     }>("/admin/settings"),
   updateSettings: (body: Record<string, unknown>) =>
     api("/admin/settings", { method: "PATCH", json: body }),
