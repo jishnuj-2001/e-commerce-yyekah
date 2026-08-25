@@ -37,9 +37,11 @@ export default function WishlistPage() {
             Wishlist
           </h1>
           <p className="mt-2 text-sm text-muted">
-            {ids.length
-              ? `${ids.length} piece${ids.length === 1 ? "" : "s"} saved for later`
-              : "Pieces you love will land here."}
+            {!hydrated
+              ? "Loading your saved pieces…"
+              : ids.length
+                ? `${ids.length} piece${ids.length === 1 ? "" : "s"} saved for later`
+                : "Pieces you love will land here."}
           </p>
         </header>
 

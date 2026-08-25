@@ -49,6 +49,7 @@ type Props = {
   editBagHref?: string;
   footer?: React.ReactNode;
   showTrustStrip?: boolean;
+  paymentMethods?: string[];
   /** bag = offers + full editor; checkout = compact recap + totals only */
   mode?: "bag" | "checkout";
 };
@@ -270,6 +271,7 @@ export default function BagOrderSummary({
   editBagHref,
   footer,
   showTrustStrip = true,
+  paymentMethods,
   mode = "bag",
 }: Props) {
   const isCheckout = mode === "checkout";
@@ -426,7 +428,10 @@ export default function BagOrderSummary({
 
       {showTrustStrip ? (
         <div className="border-t border-cream-dark px-5 py-4">
-          <CheckoutTrustStrip returnWindowDays={returnWindowDays} />
+          <CheckoutTrustStrip
+            returnWindowDays={returnWindowDays}
+            paymentMethods={paymentMethods}
+          />
         </div>
       ) : null}
     </aside>

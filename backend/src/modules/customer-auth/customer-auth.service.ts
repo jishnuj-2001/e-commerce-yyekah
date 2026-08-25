@@ -228,6 +228,7 @@ export class CustomerAuthService {
         ? await this.prisma.user.findUnique({ where: { email: destination } })
         : await this.prisma.user.findUnique({ where: { phone: destination } });
 
+    const isNewUser = !existing;
     const user =
       existing ??
       (await this.prisma.user.create({
@@ -250,8 +251,7 @@ export class CustomerAuthService {
       });
     }
 
-    const tokens = this.issueTokenPair(user);
-    return tokens;
+    return { ...this.issueTokenPair(user), isNewUser };
   }
 
   async refreshSession(refreshToken: string) {

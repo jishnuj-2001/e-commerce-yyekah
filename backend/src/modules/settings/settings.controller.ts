@@ -83,6 +83,10 @@ class UpdateSettingsDto {
   @IsOptional()
   @IsString()
   grievanceOfficerPhone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  paymentMethods?: string | null;
 }
 
 @Controller()
@@ -116,6 +120,12 @@ export class SettingsController {
       grievanceOfficerDesignation: s.grievanceOfficerDesignation,
       grievanceOfficerEmail: s.grievanceOfficerEmail,
       grievanceOfficerPhone: s.grievanceOfficerPhone,
+      paymentMethods: (s as { paymentMethods?: string }).paymentMethods
+        ? String((s as { paymentMethods?: string }).paymentMethods)
+            .split(",")
+            .map((m) => m.trim())
+            .filter(Boolean)
+        : ["UPI", "Cards", "Netbanking", "Wallets"],
       categories: categoryOpts.map((o) => o.label),
       collections: collectionOpts.map((o) => o.label),
     };

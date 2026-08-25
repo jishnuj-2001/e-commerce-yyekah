@@ -11,8 +11,8 @@ import { useUiStore } from "@/store/ui";
 import { useWishlistStore } from "@/store/wishlist";
 import { useCatalogProducts } from "@/lib/use-catalog";
 import { BusyContent } from "@/components/loader";
-import { RelatedSectionSkeleton } from "@/components/skeletons";
 import BagOrderSummary from "@/components/bag-order-summary";
+import { BagLinesSkeleton, RelatedSectionSkeleton } from "@/components/skeletons";
 import { useAction } from "@/lib/use-action";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { toast } from "@/components/toast-host";
@@ -162,7 +162,9 @@ export default function CartPage() {
   return (
     <main className="container-site py-6 md:py-8">
       <div className="stagger-children mx-auto max-w-6xl">
-        {items.length === 0 ? (
+        {!_hasHydrated ? (
+          <BagLinesSkeleton />
+        ) : items.length === 0 ? (
           <div className="border border-cream-dark bg-white/70 px-6 py-16 text-center md:py-20">
             <p className="text-[11px] uppercase tracking-[0.2em] text-muted">
               Shopping bag
@@ -306,10 +308,11 @@ export default function CartPage() {
                             type="button"
                             className="text-[11px] uppercase tracking-widest text-muted transition hover:text-terracotta"
                             onClick={() => {
-                              if (!requireAuth()) return;
-                              wish.toggle(item.product);
-                              removeItem(item.productId, item.size);
-                              toast("Moved to wishlist");
+                              requireAuth(() => {
+                                wish.toggle(item.product);
+                                removeItem(item.productId, item.size);
+                                toast("Moved to wishlist");
+                              });
                             }}
                           >
                             Save for later
@@ -365,8 +368,9 @@ export default function CartPage() {
                     disabled={checkoutAction.pending}
                     onClick={() =>
                       checkoutAction.run(async () => {
-                        if (!requireAuth()) return;
-                        router.push("/checkout");
+                        requireAuth(() => {
+                          router.push("/checkout");
+                        });
                       })
                     }
                   >
@@ -397,8 +401,9 @@ export default function CartPage() {
                 disabled={checkoutAction.pending}
                 onClick={() =>
                   checkoutAction.run(async () => {
-                    if (!requireAuth()) return;
-                    router.push("/checkout");
+                    requireAuth(() => {
+                      router.push("/checkout");
+                    });
                   })
                 }
               >

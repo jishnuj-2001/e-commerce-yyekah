@@ -51,10 +51,21 @@ export class SettingsService implements OnModuleInit {
     grievanceOfficerDesignation?: string | null;
     grievanceOfficerEmail?: string | null;
     grievanceOfficerPhone?: string | null;
+    paymentMethods?: string | null;
   }) {
+    const { paymentMethods, ...rest } = data;
     const updated = await this.prisma.storeSettings.update({
       where: { id: 'default' },
-      data,
+      data: {
+        ...rest,
+        ...(paymentMethods !== undefined
+          ? {
+              paymentMethods:
+                paymentMethods?.trim() ||
+                'UPI,Cards,Netbanking,Wallets',
+            }
+          : {}),
+      },
     });
     void this.audit
       .record({

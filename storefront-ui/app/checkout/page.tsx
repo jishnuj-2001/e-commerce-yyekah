@@ -135,6 +135,7 @@ export default function CheckoutPage() {
   const [couponError, setCouponError] = useState<string | null>(null);
   const [handoffOrder, setHandoffOrder] = useState<string | null>(null);
   const [returnWindowDays, setReturnWindowDays] = useState(7);
+  const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
   const [highlightMissing, setHighlightMissing] = useState<
     null | "email" | "address"
   >(null);
@@ -182,6 +183,9 @@ export default function CheckoutPage() {
       setFreeShipMin(b.freeShippingMinPaise / 100);
       setFlatShip(b.flatShippingPaise / 100);
       if (b.returnWindowDays) setReturnWindowDays(b.returnWindowDays);
+      if (Array.isArray(b.paymentMethods) && b.paymentMethods.length) {
+        setPaymentMethods(b.paymentMethods);
+      }
     });
   }, [ready, user, isLoggedIn, openLogin]);
 
@@ -616,6 +620,7 @@ export default function CheckoutPage() {
           flatShipFee={flatShip}
           deliveryPincode={address?.pincode}
           returnWindowDays={returnWindowDays}
+          paymentMethods={paymentMethods}
           editBagHref="/cart"
           showTrustStrip
           footer={

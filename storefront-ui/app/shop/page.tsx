@@ -24,6 +24,7 @@ import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
 import { useCatalogPage, useCatalogProducts } from "@/lib/use-catalog";
 import { Product } from "@/types";
 import { ProductGridSkeleton, Skeleton } from "@/components/skeletons";
+import ShopPromoStrip from "@/components/shop-promo-strip";
 
 const PAGE_SIZE = 24;
 const DEFAULT_MIN_PRICE = 0;
@@ -367,6 +368,7 @@ function ShopInner() {
       collection: "All",
       occasion: "All",
       clearPrice: true,
+      q: "",
     });
   const removeAttrValue = (key: string, value: string) => {
     if (key === "_size") writeFilters({ size: null });
@@ -374,11 +376,19 @@ function ShopInner() {
     else if (key === "_collection") writeFilters({ collection: "All" });
     else if (key === "_occasion") writeFilters({ occasion: "All" });
     else if (key === "_price") writeFilters({ clearPrice: true });
+    else if (key === "_q") writeFilters({ q: "" });
     else toggleAttr(key, value, true);
   };
 
   const selectedChips = useMemo(() => {
     const chips: { key: string; value: string; label: string }[] = [];
+    if (q.trim()) {
+      chips.push({
+        key: "_q",
+        value: q,
+        label: `Search: “${q.trim()}”`,
+      });
+    }
     if (category !== "All") {
       chips.push({
         key: "_category",
@@ -423,6 +433,7 @@ function ShopInner() {
     }
     return chips;
   }, [
+    q,
     attrs,
     liveAttrFacets,
     size,
@@ -697,9 +708,20 @@ function ShopInner() {
               : "Shop"
         }
         subtitle={
-          q
-            ? "Matching pieces from the atelier."
-            : "Pieces made slowly"
+          q ? (
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>Matching pieces from the atelier.</span>
+              <button
+                type="button"
+                onClick={() => writeFilters({ q: "" })}
+                className="text-[11px] uppercase tracking-[0.14em] text-terracotta transition hover:text-ink"
+              >
+                Clear search
+              </button>
+            </span>
+          ) : (
+            "Pieces made slowly"
+          )
         }
         breadcrumbs={[
           { label: "Home", href: "/" },
@@ -724,6 +746,7 @@ function ShopInner() {
         sort={sortControl}
       >
         <div className="-mx-4 mb-6 px-4 sm:mx-0 sm:px-0">
+          <ShopPromoStrip />
           <CategoryScrollRow
             options={categories}
             value={category}

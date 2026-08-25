@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -119,8 +119,11 @@ function CountBadge({ count }: { count: number }) {
 export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const itemCount = useCartStore((s) => s.getItemCount());
+  const cartHydrated = useCartStore((s) => s._hasHydrated);
   const wishCount = useWishlistStore((s) => s.ids.length);
+  const wishHydrated = useWishlistStore((s) => s._hasHydrated);
   const { mobileNav, setMobileNav, openLogin } = useUiStore();
   const { user, isLoggedIn, logout } = useAuthStore();
   const {
@@ -147,6 +150,12 @@ export default function Header() {
     bootAnnouncement,
   );
   const searchAction = useAction(300);
+
+  useEffect(() => {
+    if (pathname === "/shop") {
+      setQ(searchParams.get("q") || "");
+    }
+  }, [pathname, searchParams]);
 
   useEffect(() => {
     if (taxonomyLoading) return;
@@ -302,8 +311,18 @@ export default function Header() {
         <BrandLogo variant="nav" />
       </div>
 
-      {/* Trust strip — v2b density */}
+      {/* Trust strip — wait for bootstrap so shipping label matches other chrome */}
       <div className="hidden border-b border-line bg-cream-muted/60 md:block">
+        {taxonomyLoading ? (
+          <ul className="mx-auto grid max-w-[1400px] grid-cols-4 divide-x divide-line" aria-hidden>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <li key={i} className="flex items-center justify-center gap-2 px-3 py-2">
+                <Skeleton tone="surface" className="h-3.5 w-3.5 rounded-none" />
+                <Skeleton tone="surface" className="h-3 w-28 rounded-none" />
+              </li>
+            ))}
+          </ul>
+        ) : (
         <ul className="mx-auto grid max-w-[1400px] grid-cols-4 divide-x divide-line">
           {TRUST_BASE.map((item) => {
             const Icon = item.icon;
@@ -315,11 +334,7 @@ export default function Header() {
             >
               <Icon className="text-terracotta" />
               {"key" in item && item.key === "shipping" ? (
-                taxonomyLoading ? (
-                  <Skeleton tone="surface" className="h-3 w-36 rounded-none" />
-                ) : (
-                  <span>{freeShipLabel}</span>
-                )
+                <span>{freeShipLabel}</span>
               ) : (
                 <span>{"label" in item ? item.label : ""}</span>
               )}
@@ -327,6 +342,7 @@ export default function Header() {
             );
           })}
         </ul>
+        )}
       </div>
 
       <div className="border-b border-line bg-cream">
@@ -464,7 +480,7 @@ export default function Header() {
                 role="combobox"
                 aria-expanded={focused && needle.length >= 2}
                 aria-controls="header-search-results"
-                className="h-10 w-[11rem] border border-line/80 bg-white pl-9 pr-3 text-sm text-ink shadow-sm outline-none transition placeholder:text-ink/35 focus:border-terracotta focus:shadow-md focus:ring-1 focus:ring-terracotta/15 lg:w-[15rem] xl:w-[17rem]"
+                className="h-10 w-[11rem] border border-line/80 bg-white pl-9 pr-9 text-sm text-ink shadow-sm outline-none transition placeholder:text-ink/35 focus:border-terracotta focus:shadow-md focus:ring-1 focus:ring-terracotta/15 lg:w-[15rem] xl:w-[17rem]"
               />
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40">
                 <BusyContent
@@ -475,6 +491,24 @@ export default function Header() {
                   <IconSearch className="!h-4 !w-4" />
                 </BusyContent>
               </span>
+              {q ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 px-1 text-[11px] uppercase tracking-wider text-muted transition hover:text-ink"
+                  onClick={() => {
+                    setQ("");
+                    if (pathname === "/shop") {
+                      const next = new URLSearchParams(searchParams.toString());
+                      next.delete("q");
+                      const qs = next.toString();
+                      router.push(qs ? `/shop?${qs}` : "/shop");
+                    }
+                  }}
+                >
+                  Clear
+                </button>
+              ) : null}
               {focused && needle.length >= 2 && (
                 <div id="header-search-results">{searchPanel}</div>
               )}
@@ -497,7 +531,7 @@ export default function Header() {
             >
               <span className="relative">
                 <IconHeart />
-                <CountBadge count={wishCount} />
+                <CountBadge count={wishHydrated ? wishCount : 0} />
               </span>
             </Link>
 
@@ -510,7 +544,7 @@ export default function Header() {
             >
               <span className="relative">
                 <IconBag />
-                <CountBadge count={itemCount} />
+                <CountBadge count={cartHydrated ? itemCount : 0} />
               </span>
             </Link>
 
@@ -649,7 +683,7 @@ export default function Header() {
                 onFocus={() => setFocused(true)}
                 placeholder="Search products, fabrics…"
                 autoComplete="off"
-                className="w-full border border-line/80 bg-white py-2.5 pl-10 pr-3 text-sm text-ink shadow-sm outline-none placeholder:text-ink/35 focus:border-terracotta focus:ring-1 focus:ring-terracotta/15"
+                className="w-full border border-line/80 bg-white py-2.5 pl-10 pr-16 text-sm text-ink shadow-sm outline-none placeholder:text-ink/35 focus:border-terracotta focus:ring-1 focus:ring-terracotta/15"
               />
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40">
                 <BusyContent
@@ -660,6 +694,24 @@ export default function Header() {
                   <IconSearch className="!h-4 !w-4" />
                 </BusyContent>
               </span>
+              {q ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] uppercase tracking-wider text-muted transition hover:text-ink"
+                  onClick={() => {
+                    setQ("");
+                    if (pathname === "/shop") {
+                      const next = new URLSearchParams(searchParams.toString());
+                      next.delete("q");
+                      const qs = next.toString();
+                      router.push(qs ? `/shop?${qs}` : "/shop");
+                    }
+                  }}
+                >
+                  Clear
+                </button>
+              ) : null}
               {focused && needle.length >= 2 && (
                 <div className="absolute left-0 right-0 top-12 z-30">{searchPanel}</div>
               )}
@@ -777,7 +829,7 @@ export default function Header() {
               >
                 <span className="relative">
                   <IconHeart />
-                  <CountBadge count={wishCount} />
+                  <CountBadge count={wishHydrated ? wishCount : 0} />
                 </span>
                 Wishlist
               </Link>
@@ -788,7 +840,7 @@ export default function Header() {
               >
                 <span className="relative">
                   <IconBag />
-                  <CountBadge count={itemCount} />
+                  <CountBadge count={cartHydrated ? itemCount : 0} />
                 </span>
                 Bag
               </Link>

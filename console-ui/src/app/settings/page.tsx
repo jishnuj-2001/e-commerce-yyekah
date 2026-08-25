@@ -49,6 +49,7 @@ export default function SettingsPage() {
     grievanceOfficerDesignation: "",
     grievanceOfficerEmail: "",
     grievanceOfficerPhone: "",
+    paymentMethods: "UPI,Cards,Netbanking,Wallets",
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -78,6 +79,8 @@ export default function SettingsPage() {
           grievanceOfficerDesignation: s.grievanceOfficerDesignation || "",
           grievanceOfficerEmail: s.grievanceOfficerEmail || "",
           grievanceOfficerPhone: s.grievanceOfficerPhone || "",
+          paymentMethods:
+            s.paymentMethods || "UPI,Cards,Netbanking,Wallets",
         });
         setStaff(staffRows);
       })
@@ -106,6 +109,7 @@ export default function SettingsPage() {
         grievanceOfficerDesignation: form.grievanceOfficerDesignation || null,
         grievanceOfficerEmail: form.grievanceOfficerEmail || null,
         grievanceOfficerPhone: form.grievanceOfficerPhone || null,
+        paymentMethods: form.paymentMethods.trim() || "UPI,Cards,Netbanking,Wallets",
       });
       toast.success("Settings saved");
     } catch (e) {
@@ -207,6 +211,24 @@ export default function SettingsPage() {
                 />
               </label>
             </div>
+          </Panel>
+
+          <Panel>
+            <PanelHeader
+              title="Payment methods (storefront)"
+              description="Shown on product pages and checkout. Comma-separated labels — must match what Razorpay actually accepts for your account."
+            />
+            <label className="block">
+              <FieldLabel info="Example: UPI,Cards,Netbanking,Wallets. Leave blank to use the default set.">
+                Supported methods
+              </FieldLabel>
+              <input
+                value={form.paymentMethods}
+                onChange={(e) => set("paymentMethods", e.target.value)}
+                className="field"
+                placeholder="UPI,Cards,Netbanking,Wallets"
+              />
+            </label>
           </Panel>
 
           <Panel>

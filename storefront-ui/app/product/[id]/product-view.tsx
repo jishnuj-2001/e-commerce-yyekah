@@ -28,12 +28,15 @@ import { getRelatedProducts } from "@/lib/catalog";
 import { digitsOnly, isValidIndianPincode } from "@/lib/validation";
 import type { Product } from "@/types";
 import {
+  IconOriginals,
   IconPin,
   IconReturns,
+  IconSelects,
   IconShield,
   IconTruck,
 } from "@/components/icons";
 import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
+import { isLineBadge, promoBadgeClass, overflowBadgeClass, splitPromoBadges } from "@/lib/product-badges";
 
 type DetailTab = "description" | "measurements" | "care";
 
@@ -74,6 +77,7 @@ export default function ProductView() {
   const [trustLine, setTrustLine] = useState(FALLBACK_PDP_TRUST);
   const [policyReady, setPolicyReady] = useState(false);
   const [returnWindowDays, setReturnWindowDays] = useState(7);
+  const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
   const addAction = useAction(600);
   const pinAction = useAction(500);
   const requireAuth = useRequireAuth();
@@ -94,6 +98,9 @@ export default function ProductView() {
         }
         if (boot?.returnWindowDays) {
           setReturnWindowDays(boot.returnWindowDays);
+        }
+        if (Array.isArray(boot?.paymentMethods) && boot.paymentMethods.length) {
+          setPaymentMethods(boot.paymentMethods);
         }
       })
       .catch(() => undefined)
@@ -230,22 +237,23 @@ export default function ProductView() {
   }
 
   function addToBag() {
-    if (!requireAuth()) return;
-    if (!product || !size) return;
-    const selected = product;
-    const selectedSize = size;
-    addAction.run(async () => {
-      const result = addItem(selected, selectedSize, 1);
-      if (!result.ok) {
-        toast(
-          result.reason === "out_of_stock"
-            ? "This size is out of stock"
-            : "Bag already has the maximum for this size",
-          "error",
-        );
-        return;
-      }
-      toast("Added to bag", "success");
+    requireAuth(() => {
+      if (!product || !size) return;
+      const selected = product;
+      const selectedSize = size;
+      addAction.run(async () => {
+        const result = addItem(selected, selectedSize, 1);
+        if (!result.ok) {
+          toast(
+            result.reason === "out_of_stock"
+              ? "This size is out of stock"
+              : "Bag already has the maximum for this size",
+            "error",
+          );
+          return;
+        }
+        toast("Added to bag", "success");
+      });
     });
   }
 
@@ -352,41 +360,55 @@ export default function ProductView() {
 
           {/* Buy details — fixed content width so controls don’t stretch */}
           <div className="min-w-0 max-w-lg flex-1">
-            <div className="flex flex-wrap gap-1.5">
-              {product.isOriginal != null ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {product.isOriginal === true ? (
                 <span
-                  className={`inline-block px-2.5 py-1 text-[10px] uppercase tracking-widest ${
-                    product.isOriginal
-                      ? "bg-ink text-cream"
-                      : "bg-gold/90 text-ink"
-                  }`}
+                  className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-ink"
+                  title="Originals"
                 >
-                  {product.isOriginal ? "Originals" : "Selects"}
+                  <IconOriginals className="!h-4 !w-4 text-terracotta" />
+                  Originals
                 </span>
               ) : null}
-              {(product.badges?.length
-                ? product.badges
-                : product.badge
-                  ? [product.badge]
-                  : []
-              )
-                .filter((b) => {
-                  const u = b.toUpperCase();
-                  return (
-                    u !== "ORIGINAL" &&
-                    u !== "ORIGINALS" &&
-                    u !== "SELECT" &&
-                    u !== "SELECTS"
-                  );
-                })
-                .map((b) => (
-                  <span
-                    key={b}
-                    className="inline-block bg-terracotta/90 px-2.5 py-1 text-[10px] uppercase tracking-widest text-cream"
-                  >
-                    {b.replace(/_/g, " ")}
-                  </span>
-                ))}
+              {product.isOriginal === false ? (
+                <span
+                  className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-ink"
+                  title="Selects"
+                >
+                  <IconSelects className="!h-4 !w-4 text-gold" />
+                  Selects
+                </span>
+              ) : null}
+              {(() => {
+                const all = (
+                  product.badges?.length
+                    ? product.badges
+                    : product.badge
+                      ? [product.badge]
+                      : []
+                )
+                  .map((b) => b.replace(/_/g, " ").trim())
+                  .filter(Boolean)
+                  .filter((b) => !isLineBadge(b));
+                const { visible, overflow } = splitPromoBadges(all);
+                return (
+                  <>
+                    {visible.map((b, i) => (
+                      <span key={b} className={promoBadgeClass(b, i, "pdp")}>
+                        {b}
+                      </span>
+                    ))}
+                    {overflow > 0 ? (
+                      <span
+                        className={overflowBadgeClass("pdp")}
+                        title={all.slice(visible.length).join(", ")}
+                      >
+                        +{overflow}
+                      </span>
+                    ) : null}
+                  </>
+                );
+              })()}
             </div>
             <h1 className="mt-2 font-serif text-2xl leading-snug md:text-3xl">
               {product.name}
@@ -514,12 +536,13 @@ export default function ProductView() {
               <button
                 type="button"
                 onClick={() => {
-                  if (!requireAuth()) return;
-                  const wasSaved = wish.has(product.id);
-                  wish.toggle(product);
-                  toast(
-                    wasSaved ? "Removed from wishlist" : "Saved to wishlist",
-                  );
+                  requireAuth(() => {
+                    const wasSaved = wish.has(product.id);
+                    wish.toggle(product);
+                    toast(
+                      wasSaved ? "Removed from wishlist" : "Saved to wishlist",
+                    );
+                  });
                 }}
                 className="inline-flex h-11 shrink-0 items-center border border-ink/20 px-4 text-xs uppercase tracking-widest text-ink transition hover:border-terracotta hover:text-terracotta"
               >
@@ -547,6 +570,22 @@ export default function ProductView() {
                         <p className="mt-0.5 text-[12px] leading-snug text-ink/80">
                           {trustLine}
                         </p>
+                        {paymentMethods.length > 0 ? (
+                          <p
+                            className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] uppercase tracking-[0.12em] text-ink/45"
+                            aria-label="Supported payment methods"
+                          >
+                            {paymentMethods.map((m, i) => (
+                              <span
+                                key={`${m}-${i}`}
+                                className="inline-flex items-center gap-2"
+                              >
+                                {i > 0 ? <span aria-hidden>·</span> : null}
+                                <span>{m}</span>
+                              </span>
+                            ))}
+                          </p>
+                        ) : null}
                       </div>
                     </li>
                     <li className="flex items-start gap-3 px-4 py-3">

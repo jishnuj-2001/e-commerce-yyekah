@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Cormorant_Garamond, Outfit } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/header";
@@ -62,7 +63,9 @@ export default function RootLayout({
           <ToastHost />
           <AuthUnauthorizedRedirect />
           <div className="flex min-h-screen flex-col bg-cream">
-            <Header />
+            <Suspense fallback={null}>
+              <Header />
+            </Suspense>
             <div className="flex-1">
               <PageTransition>{children}</PageTransition>
             </div>

@@ -22,7 +22,7 @@ interface AuthStore {
     email?: string;
     phone?: string;
     code: string;
-  }) => Promise<void>;
+  }) => Promise<{ isNewUser: boolean }>;
   refresh: () => Promise<void>;
   logout: () => void;
   isLoggedIn: () => boolean;
@@ -52,7 +52,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   },
 
   loginWithOtp: async (input) => {
-    const { accessToken, user } = await verifyOtp(input);
+    const { accessToken, user, isNewUser } = await verifyOtp(input);
     const profile = await fetchMe().catch(
       () =>
         ({
@@ -67,6 +67,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     );
     set({ token: accessToken, user: profile, ready: true });
     await loadSavedItemsForUser().catch(() => {});
+    return { isNewUser: Boolean(isNewUser) };
   },
 
   refresh: async () => {

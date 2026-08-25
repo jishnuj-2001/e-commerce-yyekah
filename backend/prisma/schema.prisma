@@ -849,6 +849,8 @@ model StoreSettings {
   grievanceOfficerDesignation String?
   grievanceOfficerEmail String?
   grievanceOfficerPhone String?
+  /// Comma-separated payment method labels shown on storefront (checkout + PDP)
+  paymentMethods        String   @default("UPI,Cards,Netbanking,Wallets")
   updatedAt             DateTime @updatedAt
 }
 

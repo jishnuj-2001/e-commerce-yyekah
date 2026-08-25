@@ -46,7 +46,8 @@ interface CartStore {
 
 export const useCartStore = create<CartStore>()((set, get) => ({
   items: [],
-  _hasHydrated: true,
+  /** False until guest clear or server cart load finishes — avoids empty-flash. */
+  _hasHydrated: false,
   setHasHydrated: (v) => set({ _hasHydrated: v }),
 
   replaceFromServer: (items) => set({ items, _hasHydrated: true }),
@@ -188,7 +189,7 @@ export const useCartStore = create<CartStore>()((set, get) => ({
     set({ items: [] });
     scheduleCartSync();
   },
-  clearLocal: () => set({ items: [] }),
+  clearLocal: () => set({ items: [], _hasHydrated: true }),
 
   getTotal: () => {
     return get().items.reduce(

@@ -21,7 +21,8 @@ interface WishlistStore {
 export const useWishlistStore = create<WishlistStore>()((set, get) => ({
   ids: [],
   products: [],
-  _hasHydrated: true,
+  /** False until guest clear or server wishlist load finishes — avoids empty-flash. */
+  _hasHydrated: false,
   setHasHydrated: (v) => set({ _hasHydrated: v }),
 
   replaceFromServer: (products) =>

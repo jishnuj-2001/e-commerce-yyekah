@@ -43,8 +43,14 @@ export function scheduleWishlistSync() {
 }
 
 export async function loadSavedItemsForUser() {
-  if (!getStoredToken()) return;
+  if (!getStoredToken()) {
+    useCartStore.getState().setHasHydrated(true);
+    useWishlistStore.getState().setHasHydrated(true);
+    return;
+  }
   skipSync = true;
+  useCartStore.getState().setHasHydrated(false);
+  useWishlistStore.getState().setHasHydrated(false);
   try {
     const [cart, wishlist] = await Promise.all([
       fetchMyCart(),
@@ -52,6 +58,9 @@ export async function loadSavedItemsForUser() {
     ]);
     useCartStore.getState().replaceFromServer(cart.items);
     useWishlistStore.getState().replaceFromServer(wishlist.products);
+  } catch {
+    useCartStore.getState().setHasHydrated(true);
+    useWishlistStore.getState().setHasHydrated(true);
   } finally {
     skipSync = false;
   }

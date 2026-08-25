@@ -26,7 +26,7 @@ import PhoneField, {
 const OTP_LEN = 6;
 
 export default function LoginModal() {
-  const { loginOpen, closeLogin } = useUiStore();
+  const { loginOpen, closeLogin, completeLogin } = useUiStore();
   const loginWithOtp = useAuthStore((s) => s.loginWithOtp);
   const [tab, setTab] = useState<"phone" | "email">("phone");
   const [step, setStep] = useState<"identify" | "otp">("identify");
@@ -74,14 +74,17 @@ export default function LoginModal() {
       setPending(true);
       setError(null);
       try {
-        await loginWithOtp({
+        const { isNewUser } = await loginWithOtp({
           ...(tab === "phone"
             ? { phone: composePhoneE164(phoneDial, phone) }
             : { email: email.trim() }),
           code,
         });
-        closeLogin();
-        toast("Welcome back", "success");
+        completeLogin();
+        toast(
+          isNewUser ? "Welcome to YYEKAH" : "Welcome back",
+          "success",
+        );
       } catch (e) {
         setError((e as Error).message);
         setDigits(Array(OTP_LEN).fill(""));
@@ -91,7 +94,7 @@ export default function LoginModal() {
         verifyingRef.current = false;
       }
     },
-    [tab, phone, phoneDial, email, loginWithOtp, closeLogin],
+    [tab, phone, phoneDial, email, loginWithOtp, completeLogin],
   );
 
   function applyDigits(next: string[]) {

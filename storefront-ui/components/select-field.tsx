@@ -76,11 +76,13 @@ export function SelectField({
       return;
     }
     updatePos();
-    const onScroll = () => updatePos();
-    window.addEventListener("resize", onScroll);
+    const onResize = () => updatePos();
+    /** Close on scroll so the portal does not float over the sticky header. */
+    const onScroll = () => setOpen(false);
+    window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
     return () => {
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -117,7 +119,7 @@ export function SelectField({
         position: "fixed",
         left: menuPos.left,
         width: menuPos.width,
-        zIndex: 200,
+        zIndex: 40,
         ...(menuPos.openUp
           ? { bottom: window.innerHeight - menuPos.top, top: "auto" }
           : { top: menuPos.top }),

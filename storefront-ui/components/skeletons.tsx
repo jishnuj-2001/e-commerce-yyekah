@@ -52,6 +52,43 @@ export function ProductGridSkeleton({
   );
 }
 
+/** Bag page placeholder while cart hydrates from the API. */
+export function BagLinesSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <div
+      className="mx-auto max-w-6xl animate-panel-in"
+      aria-busy="true"
+      aria-label="Loading bag"
+    >
+      <div className="border-b border-cream-dark pb-4">
+        <Skeleton className="h-9 w-40 rounded-none" />
+        <Skeleton className="mt-2 h-4 w-24 rounded-none" />
+      </div>
+      <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <ul className="divide-y divide-cream-dark border-y border-cream-dark">
+          {Array.from({ length: rows }).map((_, i) => (
+            <li key={i} className="flex gap-4 py-5">
+              <Skeleton className="h-28 w-20 shrink-0 rounded-none sm:h-32 sm:w-24" />
+              <div className="min-w-0 flex-1 space-y-2 py-1">
+                <Skeleton className="h-4 w-[70%] rounded-none" />
+                <Skeleton className="h-3 w-24 rounded-none" />
+                <Skeleton className="h-8 w-28 rounded-none" />
+              </div>
+              <Skeleton className="mt-1 h-4 w-14 shrink-0 rounded-none" />
+            </li>
+          ))}
+        </ul>
+        <div className="space-y-3 border border-cream-dark bg-white/70 p-5">
+          <Skeleton className="h-5 w-32 rounded-none" />
+          <Skeleton className="h-3 w-full rounded-none" />
+          <Skeleton className="h-3 w-[80%] rounded-none" />
+          <Skeleton className="mt-4 h-11 w-full rounded-none" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function HeroTextSkeleton() {
   return (
     <div className="max-w-xl space-y-4" aria-busy="true">

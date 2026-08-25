@@ -219,6 +219,7 @@ export async function verifyOtp(input: {
   const data = (await res.json()) as {
     accessToken: string;
     refreshToken?: string;
+    isNewUser?: boolean;
     user: {
       id: string;
       email: string | null;
@@ -574,6 +575,7 @@ export async function fetchBootstrap() {
     grievanceOfficerDesignation?: string | null;
     grievanceOfficerEmail?: string | null;
     grievanceOfficerPhone?: string | null;
+    paymentMethods?: string[];
     categories?: string[];
     collections?: string[];
   }>(`${API_URL}/storefront/bootstrap`, { cache: "no-store" });
