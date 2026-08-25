@@ -1,0 +1,1438 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  CatalogOptionType,
+  ProductStatus,
+  Prisma,
+} from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { AuditService } from '../alerts/alerts.service';
+
+const productInclude = {
+  images: { orderBy: { sortOrder: 'asc' as const } },
+  variants: { orderBy: { size: 'asc' as const } },
+  attributes: {
+    include: { definition: true },
+    orderBy: { definition: { sortOrder: 'asc' as const } },
+  },
+} satisfies Prisma.ProductInclude;
+
+type AttrInput = { key: string; values: string[] };
+
+/** Line badges are never stored — Originals/Selects come from isOriginal. */
+const LINE_BADGE_TOKENS = new Set([
+  'ORIGINAL',
+  'ORIGINALS',
+  'SELECT',
+  'SELECTS',
+]);
+
+/** Manual promo chips removed — ribbons are computed on read (NEW / BESTSELLER / SALE). */
+export const PROMO_BADGE_VALUES = ['NEW', 'BESTSELLER', 'SALE'] as const;
+
+export function normalizePromoBadges(
+  _badges?: string[] | null,
+  _legacyBadge?: string | null,
+): string[] {
+  // Do not persist manual promo ribbons; storefront/admin compute them.
+  return [];
+}
+
+function uniqLabels(values?: string[] | null, fallback?: string | null): string[] {
+  const out: string[] = [];
+  for (const raw of [
+    ...(Array.isArray(values) ? values : []),
+    ...(fallback?.trim() ? [fallback.trim()] : []),
+  ]) {
+    const v = String(raw || "").trim();
+    if (!v) continue;
+    if (!out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
+  }
+  return out;
+}
+
+function taxonomyBundle(input: {
+  category?: string | null;
+  categories?: string[] | null;
+  collection?: string | null;
+  collections?: string[] | null;
+  occasion?: string | null;
+  occasions?: string[] | null;
+  color?: string | null;
+  colors?: string[] | null;
+  fabric?: string | null;
+}) {
+  const categories = uniqLabels(input.categories, input.category);
+  const collections = uniqLabels(input.collections, input.collection);
+  const occasions = uniqLabels(input.occasions, input.occasion);
+  const colors = uniqLabels(input.colors, input.color);
+  const fabric = input.fabric?.trim() || null;
+  return {
+    categories,
+    collections,
+    occasions,
+    colors,
+    category: categories[0] || "",
+    collection: collections[0] || null,
+    occasion: occasions[0] || null,
+    color: colors[0] || null,
+    fabric,
+  };
+}
+
+@Injectable()
+export class AdminCatalogService {
+  private masterSeeded = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private mapProduct<T extends { attributes?: { definition: { key: string; label: string; multi: boolean }; valuesJson: unknown }[] }>(
+    product: T,
+  ) {
+    const attributes =
+      product.attributes?.map((a) => ({
+        key: a.definition.key,
+        label: a.definition.label,
+        multi: a.definition.multi,
+        values: Array.isArray(a.valuesJson)
+          ? (a.valuesJson as string[])
+          : [],
+      })) ?? [];
+    return { ...product, attributes };
+  }
+
+  async list(params?: {
+    status?: ProductStatus;
+    q?: string;
+    category?: string;
+    collection?: string;
+    isOriginal?: boolean;
+    page?: number;
+    pageSize?: number;
+    sort?: 'updated' | 'name' | 'price_asc' | 'price_desc';
+  }) {
+    const page = Math.max(1, params?.page ?? 1);
+    const pageSize = Math.min(100, Math.max(1, params?.pageSize ?? 20));
+    const where: Prisma.ProductWhereInput = {};
+    if (params?.status) where.status = params.status;
+    if (params?.category?.trim()) {
+      const c = params.category.trim();
+      where.OR = [
+        ...(Array.isArray(where.OR) ? where.OR : []),
+        { category: c },
+        { categories: { has: c } },
+      ];
+    }
+    if (params?.collection?.trim()) {
+      const c = params.collection.trim();
+      where.AND = [
+        ...((where.AND as Prisma.ProductWhereInput[]) || []),
+        {
+          OR: [{ collection: c }, { collections: { has: c } }],
+        },
+      ];
+    }
+    if (typeof params?.isOriginal === 'boolean') {
+      where.isOriginal = params.isOriginal;
+    }
+    if (params?.q?.trim()) {
+      const q = params.q.trim();
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { slug: { contains: q, mode: 'insensitive' } },
+        { category: { contains: q, mode: 'insensitive' } },
+        { collection: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    const orderBy: Prisma.ProductOrderByWithRelationInput =
+      params?.sort === 'name'
+        ? { name: 'asc' }
+        : params?.sort === 'price_asc'
+          ? { pricePaise: 'asc' }
+          : params?.sort === 'price_desc'
+            ? { pricePaise: 'desc' }
+            : { updatedAt: 'desc' };
+
+    const [total, items] = await this.prisma.$transaction([
+      this.prisma.product.count({ where }),
+      this.prisma.product.findMany({
+        where,
+        include: productInclude,
+        orderBy,
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+
+    return {
+      items: items.map((p) => this.mapProduct(p)),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
+  }
+
+  async get(id: string) {
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+      include: productInclude,
+    });
+    if (!product) throw new NotFoundException('Product not found');
+    return this.mapProduct(product);
+  }
+
+  private productSkuCode(productId: string) {
+    const alnum = productId.replace(/[^a-zA-Z0-9]/g, '');
+    return (alnum.slice(-8) || alnum || 'ITEM').toUpperCase();
+  }
+
+  private sizeSkuPart(size: string) {
+    return (
+      size
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '')
+        .slice(0, 12) || 'OS'
+    );
+  }
+
+  async uniqueSku(base: string, excludeVariantId?: string) {
+    let candidate = base.slice(0, 48);
+    let n = 2;
+    for (;;) {
+      const existing = await this.prisma.productVariant.findUnique({
+        where: { sku: candidate },
+      });
+      if (!existing || existing.id === excludeVariantId) return candidate;
+      candidate = `${base.slice(0, 44)}-${n}`;
+      n += 1;
+      if (n > 99) {
+        candidate = `${base.slice(0, 36)}-${Date.now().toString(36).toUpperCase()}`;
+        return candidate;
+      }
+    }
+  }
+
+  /** SKU = YYK-{productCode}-{SIZE} — unique product token + size. */
+  async resolveSku(
+    productId: string,
+    size: string,
+    sku?: string,
+    excludeVariantId?: string,
+  ) {
+    const trimmed = sku?.trim();
+    if (trimmed) {
+      return this.uniqueSku(trimmed.toUpperCase(), excludeVariantId);
+    }
+    const base = `YYK-${this.productSkuCode(productId)}-${this.sizeSkuPart(size)}`;
+    return this.uniqueSku(base, excludeVariantId);
+  }
+
+  private async syncAttributes(productId: string, attrs?: AttrInput[]) {
+    if (attrs === undefined) return;
+
+    await this.prisma.productAttributeValue.deleteMany({
+      where: { productId },
+    });
+    await this.prisma.productAttribute.deleteMany({ where: { productId } });
+
+    for (const row of attrs) {
+      const key = row.key.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      if (!key || !row.values?.length) continue;
+      const values = [
+        ...new Set(row.values.map((v) => v.trim()).filter(Boolean)),
+      ];
+      if (!values.length) continue;
+
+      let def = await this.prisma.attributeDefinition.findUnique({
+        where: { key },
+      });
+      if (!def) {
+        def = await this.prisma.attributeDefinition.create({
+          data: {
+            key,
+            label: row.key.trim().replace(/_/g, ' '),
+            multi: true,
+            uiType: 'MULTI_SELECT',
+          },
+        });
+      }
+
+      if (def.uiType !== 'TEXT' && def.uiType !== 'BOOLEAN') {
+        const options = await this.prisma.attributeOption.findMany({
+          where: { definitionId: def.id, active: true },
+        });
+        if (options.length) {
+          const allowed = new Set([
+            ...options.map((o) => o.value),
+            ...options.map((o) => o.label),
+          ]);
+          const invalid = values.filter((v) => !allowed.has(v));
+          if (invalid.length) {
+            throw new BadRequestException(
+              `Invalid ${def.label} value(s): ${invalid.join(', ')}`,
+            );
+          }
+        }
+        // Prefer option.value over label when matching
+        const byLabel = new Map(
+          (
+            await this.prisma.attributeOption.findMany({
+              where: { definitionId: def.id },
+            })
+          ).map((o) => [o.label, o.value]),
+        );
+        for (let i = 0; i < values.length; i++) {
+          if (byLabel.has(values[i])) values[i] = byLabel.get(values[i])!;
+        }
+      }
+
+      if (!def.multi && values.length > 1) {
+        values.splice(1);
+      }
+
+      const attr = await this.prisma.productAttribute.create({
+        data: {
+          productId,
+          definitionId: def.id,
+          valuesJson: values,
+        },
+      });
+
+      await this.prisma.productAttributeValue.createMany({
+        data: values.map((value) => ({
+          productId,
+          attributeId: attr.id,
+          definitionId: def!.id,
+          value,
+        })),
+      });
+    }
+
+    await this.applyAttributeMirrors(productId, attrs);
+  }
+
+  /** Keep Product.fabric/color/occasion in sync with attribute values (labels). */
+  private async applyAttributeMirrors(
+    productId: string,
+    attrs?: AttrInput[],
+  ) {
+    if (attrs === undefined) return;
+    const mirrorKeys = ['fabric', 'color', 'occasion'] as const;
+    const present = new Set(
+      attrs.map((a) => a.key.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')),
+    );
+    const data: Partial<
+      Record<(typeof mirrorKeys)[number], string | null>
+    > = {};
+
+    for (const key of mirrorKeys) {
+      if (!present.has(key)) continue;
+      const row = attrs.find(
+        (a) =>
+          a.key.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_') === key,
+      );
+      const raw = row?.values?.[0]?.trim();
+      if (!raw) {
+        data[key] = null;
+        continue;
+      }
+      const def = await this.prisma.attributeDefinition.findUnique({
+        where: { key },
+        include: { options: true },
+      });
+      const opt = def?.options.find(
+        (o) => o.value === raw || o.label === raw,
+      );
+      data[key] = opt?.label ?? raw;
+    }
+
+    if (Object.keys(data).length) {
+      await this.prisma.product.update({ where: { id: productId }, data });
+    }
+  }
+
+  private slugValue(label: string) {
+    return label
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+  }
+
+  /** Merge legacy fabric/color/occasion fields into attribute rows when syncing. */
+  private mergeFieldMirrors(
+    attrs: AttrInput[] | undefined,
+    fields: {
+      fabric?: string | null;
+      color?: string | null;
+      occasion?: string | null;
+    },
+  ): AttrInput[] | undefined {
+    const hasFields =
+      !!fields.fabric?.trim() ||
+      !!fields.color?.trim() ||
+      !!fields.occasion?.trim();
+    if (attrs === undefined && !hasFields) return undefined;
+
+    const out: AttrInput[] = [...(attrs || [])];
+    const hasKey = (key: string) =>
+      out.some(
+        (a) =>
+          a.key.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_') === key,
+      );
+    const push = (key: string, raw?: string | null) => {
+      if (!raw?.trim() || hasKey(key)) return;
+      out.push({ key, values: [raw.trim()] });
+    };
+    push('fabric', fields.fabric);
+    push('color', fields.color);
+    push('occasion', fields.occasion);
+    return out;
+  }
+
+  async create(data: {
+    slug: string;
+    name: string;
+    description: string;
+    category?: string;
+    categories?: string[];
+    collection?: string;
+    collections?: string[];
+    occasion?: string;
+    occasions?: string[];
+    fabric?: string;
+    color?: string;
+    colors?: string[];
+    badge?: string;
+    badges?: string[];
+    care?: string;
+    measurementsJson?: unknown;
+    isOriginal?: boolean;
+    status?: ProductStatus;
+    pricePaise: number;
+    compareAtPaise?: number;
+    hsnCode?: string;
+    gstRateBps?: number;
+    shadesJson?: unknown;
+    images?: { url: string; alt?: string; sortOrder?: number }[];
+    variants?: {
+      sku?: string;
+      size: string;
+      onHand?: number;
+      lowStockAt?: number;
+    }[];
+    attributes?: AttrInput[];
+  }) {
+    if (!data.name?.trim()) throw new BadRequestException('Name is required');
+    const tax = taxonomyBundle(data);
+    if (!tax.category) {
+      throw new BadRequestException('Category is required');
+    }
+    if (!Number.isFinite(data.pricePaise) || data.pricePaise < 0) {
+      throw new BadRequestException('Price is required');
+    }
+    if (data.status === ProductStatus.PUBLISHED && !data.images?.length) {
+      throw new BadRequestException('At least one image required to publish');
+    }
+    if (!data.variants?.length) {
+      throw new BadRequestException('At least one size/variant is required');
+    }
+
+    const slug = data.slug.trim();
+
+    const product = await this.prisma.product.create({
+      data: {
+        slug,
+        name: data.name.trim(),
+        description: data.description ?? '',
+        category: tax.category,
+        collection: tax.collection,
+        occasion: tax.occasion,
+        fabric: tax.fabric,
+        color: tax.color,
+        categories: tax.categories,
+        collections: tax.collections,
+        occasions: tax.occasions,
+        colors: tax.colors,
+        badge: null,
+        badges: [],
+        care: data.care?.trim() || null,
+        measurementsJson: data.measurementsJson as
+          | Prisma.InputJsonValue
+          | undefined,
+        isOriginal: data.isOriginal ?? false,
+        status: data.status ?? ProductStatus.DRAFT,
+        pricePaise: data.pricePaise,
+        compareAtPaise: data.compareAtPaise,
+        hsnCode: data.hsnCode?.trim() || null,
+        gstRateBps:
+          typeof data.gstRateBps === 'number' ? data.gstRateBps : 500,
+        shadesJson: data.shadesJson as Prisma.InputJsonValue | undefined,
+        images: data.images?.length
+          ? {
+              create: data.images.map((img, i) => ({
+                url: img.url,
+                alt: img.alt,
+                sortOrder: img.sortOrder ?? i,
+              })),
+            }
+          : undefined,
+      },
+    });
+
+    for (const v of data.variants) {
+      await this.prisma.productVariant.create({
+        data: {
+          productId: product.id,
+          sku: await this.resolveSku(product.id, v.size, v.sku),
+          size: v.size,
+          onHand: 0,
+          lowStockAt: v.lowStockAt ?? 2,
+        },
+      });
+    }
+
+    // Taxonomy lives on product fields — do not mirror color/fabric/occasion into attrs
+    await this.syncAttributes(product.id, data.attributes ?? []);
+    return this.get(product.id);
+  }
+
+  async update(
+    id: string,
+    data: Partial<{
+      slug: string;
+      name: string;
+      description: string;
+      category: string;
+      categories: string[];
+      collection: string | null;
+      collections: string[];
+      occasion: string | null;
+      occasions: string[];
+      fabric: string | null;
+      color: string | null;
+      colors: string[];
+      badge: string | null;
+      badges: string[];
+      care: string | null;
+      measurementsJson: unknown;
+      isOriginal: boolean;
+      status: ProductStatus;
+      pricePaise: number;
+      compareAtPaise: number | null;
+      hsnCode?: string | null;
+      gstRateBps?: number;
+      shadesJson: unknown;
+      attributes: AttrInput[];
+    }>,
+  ) {
+    const existing = await this.prisma.product.findUnique({
+      where: { id },
+      include: { images: true },
+    });
+    if (!existing) throw new NotFoundException('Product not found');
+
+    if (
+      data.status === ProductStatus.PUBLISHED &&
+      existing.images.length === 0
+    ) {
+      throw new BadRequestException('At least one image required to publish');
+    }
+
+    const {
+      measurementsJson,
+      shadesJson,
+      attributes,
+      badge: _badge,
+      badges: _badges,
+      categories,
+      collections,
+      occasions,
+      colors,
+      category,
+      collection,
+      occasion,
+      color,
+      fabric,
+      ...rest
+    } = data;
+
+    const taxTouched =
+      categories !== undefined ||
+      collections !== undefined ||
+      occasions !== undefined ||
+      colors !== undefined ||
+      category !== undefined ||
+      collection !== undefined ||
+      occasion !== undefined ||
+      color !== undefined ||
+      fabric !== undefined;
+
+    const tax = taxTouched
+      ? taxonomyBundle({
+          category: category ?? existing.category,
+          categories: categories ?? existing.categories,
+          collection:
+            collection === undefined ? existing.collection : collection,
+          collections: collections ?? existing.collections,
+          occasion: occasion === undefined ? existing.occasion : occasion,
+          occasions: occasions ?? existing.occasions,
+          color: color === undefined ? existing.color : color,
+          colors: colors ?? existing.colors,
+          fabric: fabric === undefined ? existing.fabric : fabric,
+        })
+      : null;
+
+    if (tax && !tax.category) {
+      throw new BadRequestException('Category is required');
+    }
+
+    await this.prisma.product.update({
+      where: { id },
+      data: {
+        ...rest,
+        ...(tax
+          ? {
+              category: tax.category,
+              collection: tax.collection,
+              occasion: tax.occasion,
+              fabric: tax.fabric,
+              color: tax.color,
+              categories: tax.categories,
+              collections: tax.collections,
+              occasions: tax.occasions,
+              colors: tax.colors,
+            }
+          : {}),
+        badge: null,
+        badges: [],
+        shadesJson:
+          shadesJson === undefined
+            ? undefined
+            : (shadesJson as Prisma.InputJsonValue),
+        measurementsJson:
+          measurementsJson === undefined
+            ? undefined
+            : (measurementsJson as Prisma.InputJsonValue),
+      },
+    });
+    if (
+      data.status === ProductStatus.PUBLISHED &&
+      existing.status !== ProductStatus.PUBLISHED
+    ) {
+      void this.audit
+        .record({
+          action: 'catalog.publish',
+          entity: 'Product',
+          entityId: id,
+          meta: { name: existing.name },
+        })
+        .catch(() => {});
+    }
+    await this.syncAttributes(id, attributes);
+    return this.get(id);
+  }
+
+  async upsertVariant(
+    productId: string,
+    data: {
+      id?: string;
+      sku?: string;
+      size: string;
+      onHand?: number;
+      lowStockAt?: number;
+    },
+  ) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+    });
+    if (!product) throw new NotFoundException('Product not found');
+
+    const sku = await this.resolveSku(
+      productId,
+      data.size,
+      data.sku,
+      data.id,
+    );
+
+    if (data.id) {
+      return this.prisma.productVariant.update({
+        where: { id: data.id },
+        data: {
+          sku,
+          size: data.size,
+          onHand: data.onHand,
+          lowStockAt: data.lowStockAt,
+        },
+      });
+    }
+    return this.prisma.productVariant.create({
+      data: {
+        productId,
+        sku,
+        size: data.size,
+        onHand: data.onHand ?? 0,
+        lowStockAt: data.lowStockAt ?? 2,
+      },
+    });
+  }
+
+  async setImages(
+    productId: string,
+    images: { url: string; alt?: string; sortOrder?: number }[],
+  ) {
+    await this.get(productId);
+    if (!images.length) {
+      throw new BadRequestException('At least one image required when setting');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productImage.deleteMany({ where: { productId } });
+      await tx.productImage.createMany({
+        data: images.map((img, i) => ({
+          productId,
+          url: img.url,
+          alt: img.alt,
+          sortOrder: img.sortOrder ?? i,
+        })),
+      });
+    });
+    return this.get(productId);
+  }
+
+  async archive(id: string) {
+    const existing = await this.prisma.product.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Product not found');
+    await this.prisma.product.update({
+      where: { id },
+      data: { status: ProductStatus.ARCHIVED },
+    });
+    return { ok: true as const, id };
+  }
+
+  async bulkSetStatus(ids: string[], status: ProductStatus) {
+    if (!ids.length) throw new BadRequestException('No product ids');
+    if (status === ProductStatus.PUBLISHED) {
+      const withoutImages = await this.prisma.product.findMany({
+        where: { id: { in: ids }, images: { none: {} } },
+        select: { id: true, name: true },
+      });
+      if (withoutImages.length) {
+        throw new BadRequestException(
+          `Cannot publish without images: ${withoutImages.map((p) => p.name).join(', ')}`,
+        );
+      }
+    }
+    const result = await this.prisma.product.updateMany({
+      where: { id: { in: ids } },
+      data: { status },
+    });
+    if (status === ProductStatus.PUBLISHED) {
+      void this.audit
+        .record({
+          action: 'catalog.bulk_publish',
+          entity: 'Product',
+          meta: { ids, count: result.count },
+        })
+        .catch(() => {});
+    }
+    return { updated: result.count };
+  }
+
+  private async ensureMasterSeeded() {
+    if (this.masterSeeded) return;
+    await this.ensureDefaultOptions();
+    await this.ensureDefaultAttributeDefs();
+    await this.ensureDefaultMeasurementFields();
+    await this.ensureDefaultSizeCharts();
+    this.masterSeeded = true;
+  }
+
+  async ensureDefaultOptions() {
+    const defaults: {
+      type: CatalogOptionType;
+      label: string;
+      hex?: string;
+      sortOrder: number;
+    }[] = [
+      { type: CatalogOptionType.CATEGORY, label: 'Kurta Sets', sortOrder: 0 },
+      { type: CatalogOptionType.CATEGORY, label: 'Sarees', sortOrder: 1 },
+      { type: CatalogOptionType.CATEGORY, label: 'Dresses', sortOrder: 2 },
+      { type: CatalogOptionType.CATEGORY, label: 'Tops', sortOrder: 3 },
+      { type: CatalogOptionType.CATEGORY, label: 'Bottoms', sortOrder: 4 },
+      { type: CatalogOptionType.CATEGORY, label: 'Accessories', sortOrder: 5 },
+      { type: CatalogOptionType.COLLECTION, label: 'Originals', sortOrder: 0 },
+      { type: CatalogOptionType.COLLECTION, label: 'Indigo', sortOrder: 1 },
+      { type: CatalogOptionType.COLLECTION, label: 'Festive', sortOrder: 2 },
+      { type: CatalogOptionType.COLLECTION, label: 'Everyday', sortOrder: 3 },
+      { type: CatalogOptionType.COLLECTION, label: 'Handpicked', sortOrder: 4 },
+      { type: CatalogOptionType.OCCASION, label: 'Everyday', sortOrder: 0 },
+      { type: CatalogOptionType.OCCASION, label: 'Work', sortOrder: 1 },
+      { type: CatalogOptionType.OCCASION, label: 'Festive', sortOrder: 2 },
+      { type: CatalogOptionType.OCCASION, label: 'Wedding', sortOrder: 3 },
+      { type: CatalogOptionType.OCCASION, label: 'Travel', sortOrder: 4 },
+      { type: CatalogOptionType.FABRIC, label: 'Handloom Linen', sortOrder: 0 },
+      { type: CatalogOptionType.FABRIC, label: 'Khadi Cotton', sortOrder: 1 },
+      { type: CatalogOptionType.FABRIC, label: 'Silk', sortOrder: 2 },
+      {
+        type: CatalogOptionType.COLOR,
+        label: 'Warm Sand',
+        hex: '#C4A484',
+        sortOrder: 0,
+      },
+      {
+        type: CatalogOptionType.COLOR,
+        label: 'Ivory',
+        hex: '#F7F2EB',
+        sortOrder: 1,
+      },
+      {
+        type: CatalogOptionType.COLOR,
+        label: 'Indigo',
+        hex: '#3D4F7C',
+        sortOrder: 2,
+      },
+      {
+        type: CatalogOptionType.COLOR,
+        label: 'Olive',
+        hex: '#6B7048',
+        sortOrder: 3,
+      },
+      {
+        type: CatalogOptionType.COLOR,
+        label: 'Terracotta',
+        hex: '#B05A3C',
+        sortOrder: 4,
+      },
+      { type: CatalogOptionType.SIZE, label: 'Free Size', sortOrder: 0 },
+      { type: CatalogOptionType.SIZE, label: 'One Size', sortOrder: 1 },
+      { type: CatalogOptionType.SIZE, label: 'XXS', sortOrder: 2 },
+      { type: CatalogOptionType.SIZE, label: 'XS', sortOrder: 3 },
+      { type: CatalogOptionType.SIZE, label: 'S', sortOrder: 4 },
+      { type: CatalogOptionType.SIZE, label: 'M', sortOrder: 5 },
+      { type: CatalogOptionType.SIZE, label: 'L', sortOrder: 6 },
+      { type: CatalogOptionType.SIZE, label: 'XL', sortOrder: 7 },
+      { type: CatalogOptionType.SIZE, label: 'XXL', sortOrder: 8 },
+      { type: CatalogOptionType.SIZE, label: 'XXXL', sortOrder: 9 },
+    ];
+    for (const d of defaults) {
+      await this.prisma.catalogOption.upsert({
+        where: { type_label: { type: d.type, label: d.label } },
+        create: d,
+        update: {},
+      });
+    }
+  }
+
+  async ensureDefaultAttributeDefs() {
+    const defs: {
+      key: string;
+      label: string;
+      sortOrder: number;
+      multi: boolean;
+      uiType: 'TEXT' | 'SELECT' | 'MULTI_SELECT' | 'SWATCH' | 'BOOLEAN';
+      group: string;
+      primaryFacet?: boolean;
+      showOnCard?: boolean;
+      filterable?: boolean;
+    }[] = [
+      {
+        key: 'color',
+        label: 'Color',
+        sortOrder: 0,
+        multi: true,
+        uiType: 'SWATCH',
+        group: 'Look',
+        primaryFacet: true,
+        showOnCard: false,
+      },
+      {
+        key: 'fabric',
+        label: 'Fabric',
+        sortOrder: 1,
+        multi: true,
+        uiType: 'MULTI_SELECT',
+        group: 'Craft',
+        primaryFacet: true,
+        showOnCard: true,
+      },
+      {
+        key: 'occasion',
+        label: 'Occasion',
+        sortOrder: 2,
+        multi: true,
+        uiType: 'MULTI_SELECT',
+        group: 'Look',
+        primaryFacet: false,
+      },
+      {
+        key: 'neck',
+        label: 'Neck',
+        sortOrder: 3,
+        multi: true,
+        uiType: 'MULTI_SELECT',
+        group: 'Fit',
+      },
+      {
+        key: 'collar',
+        label: 'Collar',
+        sortOrder: 4,
+        multi: true,
+        uiType: 'MULTI_SELECT',
+        group: 'Fit',
+      },
+      {
+        key: 'fit',
+        label: 'Fit',
+        sortOrder: 5,
+        multi: false,
+        uiType: 'SELECT',
+        group: 'Fit',
+      },
+      {
+        key: 'sleeve',
+        label: 'Sleeve',
+        sortOrder: 6,
+        multi: true,
+        uiType: 'MULTI_SELECT',
+        group: 'Fit',
+      },
+    ];
+    for (const d of defs) {
+      await this.prisma.attributeDefinition.upsert({
+        where: { key: d.key },
+        create: {
+          key: d.key,
+          label: d.label,
+          multi: d.multi,
+          sortOrder: d.sortOrder,
+          uiType: d.uiType,
+          group: d.group,
+          primaryFacet: d.primaryFacet ?? false,
+          showOnCard: d.showOnCard ?? false,
+          filterable: d.filterable ?? true,
+          facetable: true,
+          showOnPdp: true,
+        },
+        update: {
+          uiType: d.uiType,
+          group: d.group,
+          multi: d.multi,
+          ...(d.primaryFacet ? { primaryFacet: true } : {}),
+          ...(d.showOnCard ? { showOnCard: true } : {}),
+        },
+      });
+    }
+
+    // Seed options from CatalogOption fabric/color/occasion labels
+    const mapType: Record<string, CatalogOptionType> = {
+      fabric: CatalogOptionType.FABRIC,
+      color: CatalogOptionType.COLOR,
+      occasion: CatalogOptionType.OCCASION,
+    };
+    for (const [key, type] of Object.entries(mapType)) {
+      const def = await this.prisma.attributeDefinition.findUnique({
+        where: { key },
+      });
+      if (!def) continue;
+      const opts = await this.prisma.catalogOption.findMany({
+        where: { type, active: true },
+      });
+      for (const o of opts) {
+        const value = this.slugValue(o.label);
+        await this.prisma.attributeOption.upsert({
+          where: {
+            definitionId_value: { definitionId: def.id, value },
+          },
+          create: {
+            definitionId: def.id,
+            label: o.label,
+            value,
+            hex: o.hex,
+            sortOrder: o.sortOrder,
+          },
+          update: { label: o.label, hex: o.hex ?? undefined },
+        });
+      }
+    }
+
+    // Fit defaults
+    const fit = await this.prisma.attributeDefinition.findUnique({
+      where: { key: 'fit' },
+    });
+    if (fit) {
+      for (const [i, label] of ['Regular', 'Relaxed', 'Slim', 'Oversized'].entries()) {
+        const value = this.slugValue(label);
+        await this.prisma.attributeOption.upsert({
+          where: { definitionId_value: { definitionId: fit.id, value } },
+          create: {
+            definitionId: fit.id,
+            label,
+            value,
+            sortOrder: i,
+          },
+          update: {},
+        });
+      }
+    }
+  }
+
+  /** Backfill ProductAttribute from Product.fabric/color/occasion mirrors */
+  async backfillAttributesFromProductFields() {
+    await this.ensureDefaultOptions();
+    await this.ensureDefaultAttributeDefs();
+    const products = await this.prisma.product.findMany({
+      select: {
+        id: true,
+        fabric: true,
+        color: true,
+        occasion: true,
+        attributes: { include: { definition: true } },
+      },
+    });
+
+    let updated = 0;
+    for (const p of products) {
+      const existing = new Set(p.attributes.map((a) => a.definition.key));
+      const toSync: AttrInput[] = p.attributes.map((a) => ({
+        key: a.definition.key,
+        values: Array.isArray(a.valuesJson)
+          ? (a.valuesJson as string[])
+          : [],
+      }));
+
+      const pushMirror = (key: string, raw: string | null) => {
+        if (!raw?.trim() || existing.has(key)) return;
+        toSync.push({ key, values: [raw.trim()] });
+        existing.add(key);
+      };
+      pushMirror('fabric', p.fabric);
+      pushMirror('color', p.color);
+      pushMirror('occasion', p.occasion);
+
+      if (toSync.length > p.attributes.length) {
+        await this.syncAttributes(p.id, toSync);
+        updated++;
+      } else {
+        // Ensure ProductAttributeValue rows exist
+        for (const a of p.attributes) {
+          const values = Array.isArray(a.valuesJson)
+            ? (a.valuesJson as string[])
+            : [];
+          const count = await this.prisma.productAttributeValue.count({
+            where: { attributeId: a.id },
+          });
+          if (count === 0 && values.length) {
+            await this.prisma.productAttributeValue.createMany({
+              data: values.map((value) => ({
+                productId: p.id,
+                attributeId: a.id,
+                definitionId: a.definitionId,
+                value,
+              })),
+            });
+            updated++;
+          }
+        }
+      }
+    }
+    return { updated };
+  }
+
+  async listAttributeDefs(includeInactive = false) {
+    await this.ensureMasterSeeded();
+    return this.prisma.attributeDefinition.findMany({
+      where: includeInactive ? undefined : { active: true },
+      include: {
+        options: {
+          where: includeInactive ? undefined : { active: true },
+          orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+        },
+      },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+    });
+  }
+
+  async createAttributeDef(data: {
+    key?: string;
+    label: string;
+    multi?: boolean;
+    uiType?: 'TEXT' | 'SELECT' | 'MULTI_SELECT' | 'SWATCH' | 'BOOLEAN';
+    group?: string;
+    filterable?: boolean;
+    facetable?: boolean;
+    showOnPdp?: boolean;
+    showOnCard?: boolean;
+    primaryFacet?: boolean;
+  }) {
+    const label = data.label.trim();
+    if (!label) throw new BadRequestException('Label required');
+    const key =
+      data.key?.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_') ||
+      label.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const uiType = data.uiType ?? 'MULTI_SELECT';
+    const multi =
+      data.multi ??
+      (uiType === 'MULTI_SELECT' || uiType === 'SWATCH' || uiType === 'TEXT');
+    return this.prisma.attributeDefinition.upsert({
+      where: { key },
+      create: {
+        key,
+        label,
+        multi,
+        uiType,
+        group: data.group?.trim() || null,
+        filterable: data.filterable ?? true,
+        facetable: data.facetable ?? true,
+        showOnPdp: data.showOnPdp ?? true,
+        showOnCard: data.showOnCard ?? false,
+        primaryFacet: data.primaryFacet ?? false,
+      },
+      update: {
+        active: true,
+        label,
+        ...(data.multi !== undefined ? { multi: data.multi } : {}),
+        ...(data.uiType ? { uiType: data.uiType } : {}),
+        ...(data.group !== undefined
+          ? { group: data.group?.trim() || null }
+          : {}),
+      },
+      include: { options: true },
+    });
+  }
+
+  async updateAttributeDef(
+    id: string,
+    data: Partial<{
+      label: string;
+      multi: boolean;
+      active: boolean;
+      sortOrder: number;
+      uiType: 'TEXT' | 'SELECT' | 'MULTI_SELECT' | 'SWATCH' | 'BOOLEAN';
+      group: string | null;
+      filterable: boolean;
+      facetable: boolean;
+      showOnPdp: boolean;
+      showOnCard: boolean;
+      primaryFacet: boolean;
+    }>,
+  ) {
+    return this.prisma.attributeDefinition.update({
+      where: { id },
+      data: {
+        label: data.label,
+        multi: data.multi,
+        active: data.active,
+        sortOrder: data.sortOrder,
+        uiType: data.uiType,
+        group: data.group === undefined ? undefined : data.group,
+        filterable: data.filterable,
+        facetable: data.facetable,
+        showOnPdp: data.showOnPdp,
+        showOnCard: data.showOnCard,
+        primaryFacet: data.primaryFacet,
+      },
+      include: {
+        options: { orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }] },
+      },
+    });
+  }
+
+  async listAttributeOptions(definitionId: string, includeInactive = false) {
+    return this.prisma.attributeOption.findMany({
+      where: {
+        definitionId,
+        ...(includeInactive ? {} : { active: true }),
+      },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+    });
+  }
+
+  async createAttributeOption(data: {
+    definitionId: string;
+    label: string;
+    value?: string;
+    hex?: string;
+    sortOrder?: number;
+  }) {
+    const label = data.label.trim();
+    if (!label) throw new BadRequestException('Label required');
+    const value = data.value?.trim() || this.slugValue(label);
+    if (data.hex) {
+      const hex = data.hex.trim();
+      if (!/^#([0-9A-Fa-f]{6})$/.test(hex)) {
+        throw new BadRequestException('Color hex must be #RRGGBB');
+      }
+    }
+    return this.prisma.attributeOption.upsert({
+      where: {
+        definitionId_value: {
+          definitionId: data.definitionId,
+          value,
+        },
+      },
+      create: {
+        definitionId: data.definitionId,
+        label,
+        value,
+        hex: data.hex?.trim() || null,
+        sortOrder: data.sortOrder ?? 0,
+        active: true,
+      },
+      update: {
+        active: true,
+        label,
+        hex: data.hex?.trim() || undefined,
+      },
+    });
+  }
+
+  async updateAttributeOption(
+    id: string,
+    data: Partial<{
+      label: string;
+      hex: string | null;
+      active: boolean;
+      sortOrder: number;
+    }>,
+  ) {
+    return this.prisma.attributeOption.update({ where: { id }, data });
+  }
+
+  async listOptions(type?: CatalogOptionType, includeInactive = false) {
+    await this.ensureMasterSeeded();
+    return this.prisma.catalogOption.findMany({
+      where: {
+        ...(includeInactive ? {} : { active: true }),
+        ...(type ? { type } : {}),
+      },
+      orderBy: [{ type: 'asc' }, { sortOrder: 'asc' }, { label: 'asc' }],
+    });
+  }
+
+  async createOption(data: {
+    type: CatalogOptionType;
+    label: string;
+    hex?: string;
+  }) {
+    const label = data.label.trim();
+    if (!label) throw new BadRequestException('Label required');
+    if (data.type === CatalogOptionType.COLOR && data.hex) {
+      const hex = data.hex.trim();
+      if (!/^#([0-9A-Fa-f]{6})$/.test(hex)) {
+        throw new BadRequestException('Color hex must be #RRGGBB');
+      }
+    }
+    return this.prisma.catalogOption.upsert({
+      where: { type_label: { type: data.type, label } },
+      create: {
+        type: data.type,
+        label,
+        hex: data.hex?.trim() || null,
+        active: true,
+      },
+      update: {
+        active: true,
+        hex: data.hex?.trim() || undefined,
+      },
+    });
+  }
+
+  async updateOption(
+    id: string,
+    data: Partial<{
+      label: string;
+      hex: string | null;
+      active: boolean;
+      sortOrder: number;
+    }>,
+  ) {
+    return this.prisma.catalogOption.update({ where: { id }, data });
+  }
+
+  async ensureDefaultMeasurementFields() {
+    const fields = [
+      { key: 'bust', label: 'Bust', sortOrder: 0 },
+      { key: 'waist', label: 'Waist', sortOrder: 1 },
+      { key: 'hip', label: 'Hip', sortOrder: 2 },
+      { key: 'length', label: 'Length', sortOrder: 3 },
+      { key: 'shoulder', label: 'Shoulder', sortOrder: 4 },
+      { key: 'sleeve', label: 'Sleeve', sortOrder: 5 },
+    ];
+    for (const f of fields) {
+      await this.prisma.measurementFieldDef.upsert({
+        where: { key: f.key },
+        create: f,
+        update: {},
+      });
+    }
+  }
+
+  async listMeasurementFields(includeInactive = false) {
+    await this.ensureMasterSeeded();
+    return this.prisma.measurementFieldDef.findMany({
+      where: includeInactive ? undefined : { active: true },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+    });
+  }
+
+  async createMeasurementField(data: { key?: string; label: string }) {
+    const label = data.label.trim();
+    if (!label) throw new BadRequestException('Label required');
+    const key =
+      data.key?.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_') ||
+      label.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    return this.prisma.measurementFieldDef.upsert({
+      where: { key },
+      create: { key, label },
+      update: { active: true, label },
+    });
+  }
+
+  async updateMeasurementField(
+    id: string,
+    data: Partial<{ label: string; active: boolean; sortOrder: number }>,
+  ) {
+    return this.prisma.measurementFieldDef.update({ where: { id }, data });
+  }
+
+  async ensureDefaultSizeCharts() {
+    const count = await this.prisma.sizeChartPreset.count();
+    if (count > 0) return;
+    await this.prisma.sizeChartPreset.create({
+      data: {
+        name: 'Default size chart',
+        unit: 'cm',
+        valuesJson: {},
+      },
+    });
+  }
+
+  async listSizeCharts(includeInactive = false) {
+    await this.ensureMasterSeeded();
+    return this.prisma.sizeChartPreset.findMany({
+      where: includeInactive ? undefined : { active: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createSizeChart(data: {
+    name: string;
+    unit: string;
+    valuesJson: unknown;
+  }) {
+    const name = data.name.trim();
+    if (!name) throw new BadRequestException('Name required');
+    const unit = data.unit === 'in' ? 'in' : 'cm';
+    return this.prisma.sizeChartPreset.create({
+      data: {
+        name,
+        unit,
+        valuesJson: data.valuesJson as Prisma.InputJsonValue,
+      },
+    });
+  }
+
+  async updateSizeChart(
+    id: string,
+    data: Partial<{
+      name: string;
+      unit: string;
+      valuesJson: unknown;
+      active: boolean;
+    }>,
+  ) {
+    return this.prisma.sizeChartPreset.update({
+      where: { id },
+      data: {
+        name: data.name,
+        unit: data.unit === undefined ? undefined : data.unit === 'in' ? 'in' : 'cm',
+        active: data.active,
+        valuesJson:
+          data.valuesJson === undefined
+            ? undefined
+            : (data.valuesJson as Prisma.InputJsonValue),
+      },
+    });
+  }
+
+  async listReviews(params?: {
+    q?: string;
+    hidden?: boolean;
+    page?: number;
+    pageSize?: number;
+  }) {
+    const page = Math.max(1, params?.page ?? 1);
+    const pageSize = Math.min(100, Math.max(1, params?.pageSize ?? 30));
+    const where: Prisma.ProductReviewWhereInput = {};
+    if (typeof params?.hidden === 'boolean') where.hidden = params.hidden;
+    if (params?.q?.trim()) {
+      const q = params.q.trim();
+      where.OR = [
+        { authorName: { contains: q, mode: 'insensitive' } },
+        { body: { contains: q, mode: 'insensitive' } },
+        { title: { contains: q, mode: 'insensitive' } },
+        { product: { name: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+    const [total, items] = await this.prisma.$transaction([
+      this.prisma.productReview.count({ where }),
+      this.prisma.productReview.findMany({
+        where,
+        include: {
+          product: { select: { id: true, name: true, slug: true } },
+          images: { orderBy: { sortOrder: 'asc' }, take: 3 },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      items,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
+  }
+
+  async setReviewHidden(id: string, hidden: boolean) {
+    const review = await this.prisma.productReview.findUnique({
+      where: { id },
+    });
+    if (!review) throw new NotFoundException('Review not found');
+    await this.prisma.productReview.update({
+      where: { id },
+      data: { hidden },
+    });
+    await this.recomputeProductRating(review.productId);
+    return this.prisma.productReview.findUnique({
+      where: { id },
+      include: {
+        product: { select: { id: true, name: true, slug: true } },
+      },
+    });
+  }
+
+  private async recomputeProductRating(productId: string) {
+    const agg = await this.prisma.productReview.aggregate({
+      where: { productId, hidden: false },
+      _avg: { rating: true },
+      _count: { _all: true },
+    });
+    await this.prisma.product.update({
+      where: { id: productId },
+      data: {
+        rating: agg._avg.rating ?? 0,
+        reviewCount: agg._count._all,
+      },
+    });
+  }
+}

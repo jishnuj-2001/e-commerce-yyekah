@@ -1,0 +1,76 @@
+import type { Metadata } from "next";
+import { Cormorant_Garamond, Outfit } from "next/font/google";
+import "./globals.css";
+import Header from "@/components/header";
+import Footer from "@/components/footer";
+import LoginModal from "@/components/login-modal";
+import AuthProvider from "@/components/auth-provider";
+import RouteProgress from "@/components/route-progress";
+import PageTransition from "@/components/page-transition";
+import ToastHost from "@/components/toast-host";
+import AuthUnauthorizedRedirect from "@/components/auth-unauthorized-redirect";
+
+const display = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  style: ["normal", "italic"],
+  variable: "--font-display",
+});
+
+const sans = Outfit({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600"],
+  variable: "--font-sans",
+});
+
+export const metadata: Metadata = {
+  title: {
+    default: "YYEKAH · Clothing that feels like home",
+    template: "%s · YYEKAH",
+  },
+  description:
+    "Indian slow fashion. Originals we design, Selects we curate. Buy less. Choose better. Wear longer.",
+  applicationName: "YYEKAH",
+  icons: {
+    icon: [
+      { url: "/brand/favicon-32.png?v=5", sizes: "32x32", type: "image/png" },
+      { url: "/brand/favicon.png?v=5", sizes: "180x180", type: "image/png" },
+    ],
+    apple: [{ url: "/brand/apple-touch-icon.png?v=5", sizes: "180x180" }],
+    shortcut: ["/brand/favicon-32.png?v=5"],
+  },
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="en">
+      <head>
+        <link
+          rel="preconnect"
+          href="https://d2efygl3g5pghj.cloudfront.net"
+          crossOrigin="anonymous"
+        />
+        <link rel="dns-prefetch" href="https://d2efygl3g5pghj.cloudfront.net" />
+      </head>
+      <body className={`${display.variable} ${sans.variable} antialiased`}>
+        <AuthProvider>
+          <RouteProgress />
+          <ToastHost />
+          <AuthUnauthorizedRedirect />
+          <div className="flex min-h-screen flex-col bg-cream">
+            <Header />
+            <div className="flex-1">
+              <PageTransition>{children}</PageTransition>
+            </div>
+            <Footer />
+          </div>
+          <LoginModal />
+        </AuthProvider>
+      </body>
+    </html>
+  );
+}

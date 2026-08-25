@@ -1,0 +1,112 @@
+import { Controller, Get, Param, Query, Req } from '@nestjs/common';
+import { CatalogOptionType } from '@prisma/client';
+import type { Request } from 'express';
+import { Public } from '../../common/auth/public.decorator';
+import { CatalogService } from './catalog.service';
+
+function parseBool(v?: string): boolean | undefined {
+  if (v == null || v === '') return undefined;
+  const s = v.trim().toLowerCase();
+  if (s === 'true' || s === '1' || s === 'yes') return true;
+  if (s === 'false' || s === '0' || s === 'no') return false;
+  return undefined;
+}
+
+/** Parse attr.<key>=value (repeatable) from the query string. */
+function parseAttrQuery(
+  query: Request['query'],
+): Record<string, string[]> | undefined {
+  const attrs: Record<string, string[]> = {};
+  for (const [rawKey, rawVal] of Object.entries(query)) {
+    if (!rawKey.startsWith('attr.')) continue;
+    const key = rawKey.slice(5).trim();
+    if (!key) continue;
+    const parts = Array.isArray(rawVal) ? rawVal : [rawVal];
+    for (const part of parts) {
+      if (typeof part !== 'string' || !part.trim()) continue;
+      if (!attrs[key]) attrs[key] = [];
+      attrs[key].push(part.trim());
+    }
+  }
+  return Object.keys(attrs).length ? attrs : undefined;
+}
+
+@Controller('catalog')
+export class CatalogController {
+  constructor(private readonly catalog: CatalogService) {}
+
+  @Public()
+  @Get('facet-schema')
+  facetSchema() {
+    return this.catalog.facetSchema();
+  }
+
+  @Public()
+  @Get('products')
+  list(
+    @Req() req: Request,
+    @Query('category') category?: string,
+    @Query('collection') collection?: string,
+    @Query('occasion') occasion?: string,
+    @Query('badge') badge?: string,
+    @Query('q') q?: string,
+    @Query('size') size?: string,
+    @Query('color') color?: string,
+    @Query('fabric') fabric?: string,
+    @Query('priceMin') priceMin?: string,
+    @Query('priceMax') priceMax?: string,
+    @Query('isOriginal') isOriginal?: string,
+    @Query('sort')
+    sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'featured',
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.catalog.listPublished({
+      category,
+      collection,
+      occasion,
+      badge,
+      q,
+      size,
+      color,
+      fabric,
+      attrs: parseAttrQuery(req.query),
+      priceMin: priceMin != null && priceMin !== '' ? Number(priceMin) : undefined,
+      priceMax: priceMax != null && priceMax !== '' ? Number(priceMax) : undefined,
+      isOriginal: parseBool(isOriginal),
+      sort,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
+  }
+
+  @Public()
+  @Get('options')
+  options(@Query('type') type?: CatalogOptionType) {
+    return this.catalog.listOptions(type);
+  }
+
+  @Public()
+  @Get('products/:idOrSlug/reviews')
+  reviews(@Param('idOrSlug') idOrSlug: string) {
+    return this.catalog.listReviews(idOrSlug);
+  }
+
+  @Public()
+  @Get('products/:idOrSlug/related')
+  related(
+    @Param('idOrSlug') idOrSlug: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.catalog.related(
+      idOrSlug,
+      limit ? Number(limit) : 4,
+    );
+  }
+
+  @Public()
+  @Get('products/:idOrSlug')
+  one(@Param('idOrSlug') idOrSlug: string) {
+    return this.catalog.getByIdOrSlug(idOrSlug);
+  }
+}

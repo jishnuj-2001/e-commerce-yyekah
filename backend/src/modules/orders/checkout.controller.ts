@@ -1,0 +1,30 @@
+import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { Public } from '../../common/auth/public.decorator';
+import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
+import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
+import type { CustomerUser } from '../../common/auth/current-customer.decorator';
+import { CreateCheckoutSessionDto } from './dto/checkout.dto';
+import { OrdersService } from './orders.service';
+
+@Controller('checkout')
+export class CheckoutController {
+  constructor(private readonly orders: OrdersService) {}
+
+  /** Storefront checkout — requires customer OTP session (Bearer customer JWT). */
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('session')
+  createSession(
+    @CurrentCustomer() customer: CustomerUser,
+    @Body() body: CreateCheckoutSessionDto,
+  ) {
+    return this.orders.createCheckoutSession({
+      ...body,
+      userId: customer.userId,
+      email: body.email || customer.email || '',
+      phone: body.phone || customer.phone,
+    });
+  }
+}

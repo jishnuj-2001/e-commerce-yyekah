@@ -1,0 +1,171 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { StaffRole } from '@prisma/client';
+import {
+  IsBoolean,
+  IsOptional,
+  IsString,
+  MinLength,
+} from 'class-validator';
+import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
+import { Roles } from '../../common/auth/roles.decorator';
+import { RolesGuard } from '../../common/auth/roles.guard';
+import { RequirePermission } from '../../common/auth/require-permission.decorator';
+import { WarehousesService } from './warehouses.service';
+
+class CreateWarehouseDto {
+  @IsString()
+  @MinLength(1)
+  code!: string;
+
+  @IsString()
+  @MinLength(1)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  email?: string | null;
+
+  @IsString()
+  @MinLength(1)
+  line1!: string;
+
+  @IsOptional()
+  @IsString()
+  line2?: string | null;
+
+  @IsString()
+  @MinLength(1)
+  city!: string;
+
+  @IsString()
+  @MinLength(1)
+  state!: string;
+
+  @IsString()
+  @MinLength(1)
+  pincode!: string;
+
+  @IsOptional()
+  @IsString()
+  country?: string;
+
+  @IsOptional()
+  @IsString()
+  shiprocketPickupName?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+class UpdateWarehouseDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  email?: string | null;
+
+  @IsOptional()
+  @IsString()
+  line1?: string;
+
+  @IsOptional()
+  @IsString()
+  line2?: string | null;
+
+  @IsOptional()
+  @IsString()
+  city?: string;
+
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @IsOptional()
+  @IsString()
+  pincode?: string;
+
+  @IsOptional()
+  @IsString()
+  country?: string;
+
+  @IsOptional()
+  @IsString()
+  shiprocketPickupName?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+@Controller('admin/warehouses')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+@RequirePermission('warehouses')
+export class AdminWarehousesController {
+  constructor(private readonly warehouses: WarehousesService) {}
+
+  @Get()
+  @Roles(
+    StaffRole.OWNER,
+    StaffRole.ADMIN,
+    StaffRole.OPS,
+    StaffRole.VIEWER,
+  )
+  list(@Query('activeOnly') activeOnly?: string) {
+    return this.warehouses.list({
+      activeOnly: activeOnly === '1' || activeOnly === 'true',
+    });
+  }
+
+  @Get(':id')
+  @Roles(
+    StaffRole.OWNER,
+    StaffRole.ADMIN,
+    StaffRole.OPS,
+    StaffRole.VIEWER,
+  )
+  get(@Param('id') id: string) {
+    return this.warehouses.get(id);
+  }
+
+  @Post()
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  create(@Body() body: CreateWarehouseDto) {
+    return this.warehouses.create(body);
+  }
+
+  @Patch(':id')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  update(@Param('id') id: string, @Body() body: UpdateWarehouseDto) {
+    return this.warehouses.update(id, body);
+  }
+}

@@ -1,0 +1,687 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import CheckoutStepper from "@/components/checkout-stepper";
+import { formatINR } from "@/lib/format";
+import {
+  cancelRazorpayPayment,
+  createCheckoutSession,
+  loadRazorpayScript,
+} from "@/lib/checkout-api";
+import { fetchBootstrap, quotePromotion } from "@/lib/customer-api";
+import { saveConfirmedOrder, savePendingPayment } from "@/lib/last-order";
+import { useCartStore } from "@/store/cart";
+import { useUiStore } from "@/store/ui";
+import { useAuthStore } from "@/store/auth";
+import { toast } from "@/components/toast-host";
+import PaymentHandoff from "@/components/payment-handoff";
+import { BusyContent } from "@/components/loader";
+import { useCatalogProducts } from "@/lib/use-catalog";
+import InlineAddressForm from "@/components/inline-address-form";
+import BagOrderSummary from "@/components/bag-order-summary";
+import { isValidEmail } from "@/lib/validation";
+import Link from "next/link";
+
+const HANDOFF_MS = 280;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function pendingSnapshot(
+  orderNumber: string,
+  email: string,
+  totalPaise: number,
+  bag: {
+    productId: string;
+    size: string;
+    quantity: number;
+    product: { name: string; price: number; images: string[] };
+  }[],
+  address: {
+    fullName: string;
+    addressLine1: string;
+    addressLine2?: string | null;
+    city: string;
+    state: string;
+    pincode: string;
+  },
+) {
+  return {
+    orderNumber,
+    email,
+    totalPaise,
+    items: bag.map((item) => ({
+      productId: item.productId,
+      productName: item.product.name,
+      imageUrl: item.product.images[0] || null,
+      size: item.size,
+      quantity: item.quantity,
+      unitPaise: Math.round(item.product.price * 100),
+    })),
+    shipping: {
+      name: address.fullName,
+      line1: address.addressLine1,
+      line2: address.addressLine2 || null,
+      city: address.city,
+      state: address.state,
+      pincode: address.pincode,
+    },
+  };
+}
+
+function stockMessageFromApi(err: unknown): string | null {
+  if (err && typeof err === "object" && "code" in err) {
+    const e = err as {
+      code?: string;
+      available?: number;
+      need?: number;
+      message?: string;
+    };
+    if (e.code === "INSUFFICIENT_STOCK") {
+      const available = Number(e.available ?? 0);
+      const need = Number(e.need ?? 0);
+      if (available <= 0) {
+        return "One size in your bag just sold out. Remove it or pick another size.";
+      }
+      if (need > 0) {
+        return `Only ${available} left — your bag has ${need}. Update the quantity, then try again.`;
+      }
+      return "Not enough stock for an item in your bag. Lower the quantity and try again.";
+    }
+  }
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const m = raw.match(
+    /Insufficient stock for SKU\s+(\S+)\s+(?:at warehouse\s+)?\(need\s+(\d+),\s*available\s+(\d+)\)/i,
+  );
+  if (!m) {
+    if (/insufficient stock/i.test(raw)) {
+      return "Not enough stock for an item in your bag. Lower the quantity and try again.";
+    }
+    return null;
+  }
+  const available = Number(m[3]);
+  const need = Number(m[2]);
+  if (available <= 0) {
+    return "One size in your bag just sold out. Remove it or pick another size.";
+  }
+  return `Only ${available} left — your bag has ${need}. Update the quantity, then try again.`;
+}
+
+export default function CheckoutPage() {
+  const router = useRouter();
+  const items = useCartStore((s) => s.items);
+  const getTotal = useCartStore((s) => s.getTotal);
+  const clearCart = useCartStore((s) => s.clearCart);
+  const syncStockFromProducts = useCartStore((s) => s.syncStockFromProducts);
+  const cartReady = useCartStore((s) => s._hasHydrated);
+  const { products: catalog, loading: catalogLoading } = useCatalogProducts();
+  const { coupon, openLogin } = useUiStore();
+  const { ready, user, isLoggedIn } = useAuthStore();
+  const [addressId, setAddressId] = useState<string | null>(null);
+  const [showAddressForm, setShowAddressForm] = useState(false);
+  const [email, setEmail] = useState("");
+  const [freeShipMin, setFreeShipMin] = useState(1000);
+  const [flatShip, setFlatShip] = useState(99);
+  const [loading, setLoading] = useState(false);
+  const paymentInFlightRef = useRef(false);
+  const stockSynced = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [discountPaise, setDiscountPaise] = useState(0);
+  const [discountLabel, setDiscountLabel] = useState<string | null>(null);
+  const [appliedCode, setAppliedCode] = useState<string | null>(null);
+  const [autoApplied, setAutoApplied] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [handoffOrder, setHandoffOrder] = useState<string | null>(null);
+  const [returnWindowDays, setReturnWindowDays] = useState(7);
+  const [highlightMissing, setHighlightMissing] = useState<
+    null | "email" | "address"
+  >(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const deliveryAddressRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!cartReady || catalogLoading || stockSynced.current) return;
+    if (!catalog.length && items.length) return;
+    const result = syncStockFromProducts(catalog);
+    stockSynced.current = true;
+    if (result.removed) {
+      toast("Some items sold out and were removed from your bag", "error");
+    } else if (result.clamped) {
+      toast("Quantities updated to match available stock", "error");
+    } else if (result.priceChanged) {
+      toast("Bag prices were updated to match the catalog", "success");
+    }
+  }, [
+    cartReady,
+    catalog,
+    catalogLoading,
+    items.length,
+    syncStockFromProducts,
+  ]);
+
+  useEffect(() => {
+    if (!cartReady || paymentInFlightRef.current) return;
+    if (items.length === 0) router.replace("/cart");
+  }, [cartReady, items.length, router]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!isLoggedIn()) {
+      openLogin();
+      return;
+    }
+    setEmail(user?.email || "");
+    const def =
+      user?.addresses?.find((a) => a.isDefault) || user?.addresses?.[0];
+    if (def) setAddressId(def.id);
+    if (!user?.addresses?.length) setShowAddressForm(true);
+    void fetchBootstrap().then((b) => {
+      if (!b) return;
+      setFreeShipMin(b.freeShippingMinPaise / 100);
+      setFlatShip(b.flatShippingPaise / 100);
+      if (b.returnWindowDays) setReturnWindowDays(b.returnWindowDays);
+    });
+  }, [ready, user, isLoggedIn, openLogin]);
+
+  const subtotal = getTotal();
+  const subtotalPaise = Math.round(subtotal * 100);
+  const discount = discountPaise / 100;
+  const afterDiscount = Math.max(0, subtotal - discount);
+  const shippingEstimate = afterDiscount >= freeShipMin ? 0 : flatShip;
+  const total = afterDiscount + shippingEstimate;
+
+  // One coupon max: explicit code from store, otherwise best auto-apply from API
+  useEffect(() => {
+    let cancelled = false;
+    if (subtotalPaise <= 0) {
+      setDiscountPaise(0);
+      setDiscountLabel(null);
+      setAppliedCode(null);
+      setAutoApplied(false);
+      return;
+    }
+    void (async () => {
+      try {
+        const q = await quotePromotion(subtotalPaise, coupon);
+        if (cancelled) return;
+        setDiscountPaise(q.discountPaise);
+        setDiscountLabel(q.label || q.code);
+        setAppliedCode(q.discountPaise > 0 ? q.code : null);
+        setAutoApplied(Boolean(q.autoApplied && q.discountPaise > 0));
+        setCouponError(null);
+      } catch (e) {
+        if (cancelled) return;
+        setDiscountPaise(0);
+        setDiscountLabel(null);
+        setAppliedCode(null);
+        setAutoApplied(false);
+        if (coupon) setCouponError((e as Error).message);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [subtotalPaise, coupon]);
+
+    if (handoffOrder) {
+    return (
+      <main>
+        <PaymentHandoff orderNumber={handoffOrder} />
+      </main>
+    );
+  }
+
+  if (!cartReady) {
+    return (
+      <main className="container-site py-24 text-center text-sm text-muted">
+        Loading bag…
+      </main>
+    );
+  }
+
+  if (items.length === 0) {
+    // After payment we clear the bag before navigating — keep the handoff,
+    // never flash "Returning to bag…" mid-checkout.
+    if (paymentInFlightRef.current) {
+      return (
+        <main>
+          <PaymentHandoff />
+        </main>
+      );
+    }
+    return (
+      <main className="container-site py-24 text-center text-sm text-muted">
+        Returning to bag…
+      </main>
+    );
+  }
+
+  if (!ready || !user) {
+    return (
+      <main className="container-site py-24 text-center">
+        <h1 className="font-serif text-3xl">Sign in to checkout</h1>
+        <p className="mt-2 text-sm text-muted">
+          Your bag is saved — sign in to continue.
+        </p>
+        <button type="button" className="btn-primary mt-6" onClick={openLogin}>
+          Sign in
+        </button>
+      </main>
+    );
+  }
+
+  const addresses = user.addresses || [];
+  const address = addresses.find((a) => a.id === addressId) || addresses[0];
+  const orderEmail = email.trim();
+  const emailReady = isValidEmail(orderEmail);
+  const itemCount = items.reduce((n, i) => n + i.quantity, 0);
+
+  async function placeOrder() {
+    if (!address) {
+      setHighlightMissing("address");
+      setError("Add a delivery address below to continue");
+      setShowAddressForm(true);
+      window.setTimeout(() => {
+        deliveryAddressRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 0);
+      return;
+    }
+    if (!emailReady) {
+      setHighlightMissing("email");
+      setError("Enter a valid email for order updates");
+      window.setTimeout(() => {
+        emailInputRef.current?.focus();
+        emailInputRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 0);
+      return;
+    }
+    setHighlightMissing(null);
+    setLoading(true);
+    paymentInFlightRef.current = true;
+    setError(null);
+    try {
+      const session = await createCheckoutSession({
+        items: items.map((item) => ({
+          productId: item.productId,
+          size: item.size,
+          quantity: item.quantity,
+        })),
+        email: orderEmail,
+        phone: address.phone,
+        couponCode: coupon || undefined,
+        shipping: {
+          name: address.fullName,
+          line1: address.addressLine1,
+          line2: address.addressLine2 || undefined,
+          city: address.city,
+          state: address.state,
+          pincode: address.pincode,
+        },
+      });
+
+      if (session.mockPaid) {
+        const bag = [...items];
+        savePendingPayment({
+          orderNumber: session.order.orderNumber,
+          email: orderEmail,
+          totalPaise: session.order.totalPaise,
+          items: session.order.items.map((line, idx) => ({
+            ...line,
+            productId: line.productId || bag[idx]?.productId || null,
+            imageUrl: line.imageUrl || bag[idx]?.product.images[0] || null,
+          })),
+          shipping: session.order.shipping,
+        });
+        saveConfirmedOrder({
+          ...session.order,
+          status: "PAID",
+          items: session.order.items.map((line, idx) => ({
+            ...line,
+            productId: line.productId || bag[idx]?.productId || null,
+            imageUrl: line.imageUrl || bag[idx]?.product.images[0] || null,
+          })),
+        });
+        setHandoffOrder(session.order.orderNumber);
+        clearCart();
+        await sleep(HANDOFF_MS);
+        router.replace(
+          `/payment/processing?order_id=${encodeURIComponent(session.order.orderNumber)}`,
+        );
+        return;
+      }
+
+      const readyRz = await loadRazorpayScript();
+      if (!readyRz || !window.Razorpay || !session.razorpay.keyId) {
+        await cancelRazorpayPayment({
+          orderNumber: session.order.orderNumber,
+          razorpayOrderId: session.razorpay?.orderId,
+        }).catch(() => undefined);
+        throw new Error("Unable to load Razorpay Checkout");
+      }
+
+      const rz = session.razorpay;
+      const orderNumber = session.order.orderNumber;
+      const bag = [...items];
+      const pendingBase = pendingSnapshot(
+        orderNumber,
+        orderEmail,
+        session.order.totalPaise,
+        bag,
+        address,
+      );
+      savePendingPayment(pendingBase);
+      router.prefetch(
+        `/payment/processing?order_id=${encodeURIComponent(orderNumber)}`,
+      );
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const releaseHold = async (reason: string) => {
+          try {
+            await cancelRazorpayPayment({
+              razorpayOrderId: rz.orderId,
+              orderNumber,
+            });
+          } catch {
+            /* already released or paid */
+          }
+          toast(reason);
+        };
+
+        const rzp = new window.Razorpay!({
+          key: rz.keyId,
+          amount: rz.amount,
+          currency: rz.currency,
+          name: "YYEKAH",
+          description: `Order ${orderNumber}`,
+          order_id: rz.orderId,
+          prefill: { email: orderEmail, contact: address.phone },
+          // No theme override — keep Razorpay’s default Checkout UI
+          handler: async (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            try {
+              savePendingPayment({
+                ...pendingBase,
+                razorpay: {
+                  orderId: response.razorpay_order_id,
+                  paymentId: response.razorpay_payment_id,
+                  signature: response.razorpay_signature,
+                },
+              });
+              settled = true;
+              setHandoffOrder(orderNumber);
+              clearCart();
+              await sleep(HANDOFF_MS);
+              router.replace(
+                `/payment/processing?order_id=${encodeURIComponent(orderNumber)}`,
+              );
+              resolve();
+            } catch (e) {
+              settled = true;
+              reject(e);
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              if (settled) return;
+              void releaseHold("Payment cancelled — your bag is unchanged").then(
+                () => {
+                  settled = true;
+                  reject(new Error("Payment cancelled"));
+                },
+              );
+            },
+          },
+        });
+        rzp.on("payment.failed", (response: unknown) => {
+          if (settled) return;
+          const failed = response as {
+            error?: { description?: string; reason?: string };
+          };
+          const detail =
+            failed?.error?.description ||
+            failed?.error?.reason ||
+            "Payment failed";
+          void releaseHold(
+            `${detail}. If you use an ad blocker, allow Razorpay / checkout.razorpay.com and try again.`,
+          ).then(() => {
+            settled = true;
+            reject(new Error(detail));
+          });
+        });
+        rzp.open();
+      });
+    } catch (e) {
+      paymentInFlightRef.current = false;
+      const raw = (e as Error).message || "Checkout failed";
+      if (raw === "Payment cancelled") return;
+
+      const stockMsg = stockMessageFromApi(e);
+      if (stockMsg) {
+        toast(stockMsg, "error");
+        setError("stock");
+        return;
+      }
+      const blockedHint =
+        /blocked|network|failed to fetch|load razorpay/i.test(raw)
+          ? " Disable ad blockers for checkout.razorpay.com, then retry."
+          : "";
+      toast(`${raw}${blockedHint}`, "error");
+      setError(raw);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <main className="container-site py-8 md:py-12">
+      <div className="stagger-children">
+      <CheckoutStepper current={2} />
+      <h1 className="mb-8 font-serif text-3xl md:text-4xl">Place order</h1>
+      <div className="grid gap-8 lg:grid-cols-3 lg:gap-10">
+        <div className="space-y-8 lg:col-span-2">
+          <section
+            className={`border border-line bg-white p-5 md:p-6 ${
+              highlightMissing === "email" ? "ring-2 ring-terracotta/30" : ""
+            }`}
+          >
+            <h2 className="font-serif text-2xl">Contact</h2>
+            <p className="mt-1 text-xs text-muted">
+              Receipt and order updates go to this email — not necessarily your
+              sign-in email. Change it if you are ordering for someone else.
+            </p>
+            <label className="mt-4 block">
+              <span className="field-label">Email for this order</span>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError(null);
+                  setHighlightMissing(null);
+                }}
+                className="input-field"
+                placeholder="you@example.com"
+                autoComplete="email"
+                ref={emailInputRef}
+              />
+            </label>
+          </section>
+
+          <section
+            ref={deliveryAddressRef}
+            className={`border border-line bg-white p-5 md:p-6 ${
+              highlightMissing === "address" ? "ring-2 ring-terracotta/30" : ""
+            }`}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-2xl">Delivery address</h2>
+                <p className="mt-1 text-xs text-muted">Where we ship this order.</p>
+              </div>
+              {addresses.length > 0 && !showAddressForm ? (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-terracotta hover:underline"
+                  onClick={() => setShowAddressForm(true)}
+                >
+                  Add new
+                </button>
+              ) : null}
+            </div>
+            {addresses.length > 0 && !showAddressForm ? (
+              <div className="space-y-3">
+                {addresses.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setAddressId(a.id)}
+                    className={`w-full border p-4 text-left transition md:p-5 ${
+                      addressId === a.id
+                        ? "border-terracotta bg-terracotta/[0.03]"
+                        : "border-line hover:border-ink/25"
+                    }`}
+                  >
+                    <p className="font-medium">{a.fullName}</p>
+                    <p className="mt-1 text-sm text-muted">
+                      {a.addressLine1}
+                      {a.addressLine2 ? `, ${a.addressLine2}` : ""}, {a.city}{" "}
+                      {a.pincode}
+                    </p>
+                    <p className="mt-1 text-sm text-muted">{a.phone}</p>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {showAddressForm ? (
+              <InlineAddressForm
+                accountPhone={user.phone}
+                makeDefault={addresses.length === 0}
+                onSaved={(saved) => {
+                  setAddressId(saved.id);
+                  setShowAddressForm(false);
+                  setHighlightMissing(null);
+                }}
+                onCancel={
+                  addresses.length > 0
+                    ? () => {
+                        setShowAddressForm(false);
+                        setHighlightMissing(null);
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
+            {addresses.length > 0 ? (
+              <p className="mt-4 text-[11px] text-muted">
+                Manage all saved addresses in{" "}
+                <Link
+                  href="/account?tab=addresses"
+                  className="text-terracotta underline-offset-2 hover:underline"
+                >
+                  your account
+                </Link>
+                .
+              </p>
+            ) : null}
+          </section>
+        </div>
+
+        <BagOrderSummary
+          mode="checkout"
+          title="Your order"
+          itemCount={itemCount}
+          items={items}
+          showLineItems
+          subtotal={subtotal}
+          discount={discount}
+          discountLabel={discountLabel}
+          appliedCode={appliedCode}
+          autoApplied={autoApplied}
+          discountPaise={discountPaise}
+          shipping={shippingEstimate}
+          total={total}
+          flatShipFee={flatShip}
+          deliveryPincode={address?.pincode}
+          returnWindowDays={returnWindowDays}
+          editBagHref="/cart"
+          showTrustStrip
+          footer={
+            <>
+              {error === "stock" ? (
+                <div className="mb-4 border border-terracotta/30 bg-terracotta/5 px-4 py-3">
+                  <p className="text-sm text-ink">
+                    Stock changed while you were checking out.
+                  </p>
+                  <button
+                    type="button"
+                    className="mt-2 text-[11px] uppercase tracking-[0.16em] text-terracotta underline-offset-2 hover:underline"
+                    onClick={() => router.push("/cart")}
+                  >
+                    Update bag
+                  </button>
+                </div>
+              ) : error ? (
+                <p className="mb-4 border border-terracotta/40 bg-terracotta/5 p-3 text-xs text-terracotta">
+                  {error}
+                </p>
+              ) : null}
+              <button
+                type="button"
+                disabled={loading}
+                className="btn-primary w-full disabled:opacity-70"
+                onClick={() => void placeOrder()}
+              >
+                <BusyContent busy={loading} tone="light">
+                  {`Pay ${formatINR(total)} securely`}
+                </BusyContent>
+              </button>
+              <p className="mt-3 text-center text-[11px] text-muted">
+                Opens secure Razorpay checkout
+              </p>
+            </>
+          }
+        />
+      </div>
+      </div>
+
+      {/* Sticky mobile pay */}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-cream/95 px-4 py-3 backdrop-blur-sm lg:hidden">
+        <div className="mx-auto flex max-w-lg items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] uppercase tracking-widest text-muted">
+              Payable
+            </p>
+            <p className="font-serif text-lg text-terracotta">
+              {formatINR(total)}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={loading}
+            className="btn-primary !px-5 !py-3 disabled:opacity-70"
+            onClick={() => void placeOrder()}
+          >
+            <BusyContent busy={loading} tone="light">
+              Pay securely
+            </BusyContent>
+          </button>
+        </div>
+      </div>
+      <div className="h-20 lg:hidden" aria-hidden />
+    </main>
+    </>
+  );
+}

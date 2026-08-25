@@ -1,0 +1,160 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ReturnReason,
+  SupportTicketCategory,
+  SupportTicketType,
+} from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { TicketMessageAuthor } from '@prisma/client';
+import { Public } from '../../common/auth/public.decorator';
+import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
+import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
+import type { CustomerUser } from '../../common/auth/current-customer.decorator';
+import { SupportService } from './support.service';
+
+class AttachmentDto {
+  @IsString()
+  @MaxLength(120)
+  name!: string;
+
+  @IsString()
+  @MaxLength(80)
+  contentType!: string;
+
+  @IsString()
+  @MaxLength(500000)
+  dataUrl!: string;
+}
+
+class ReturnItemDto {
+  @IsString()
+  orderItemId!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+}
+
+class CreateTicketDto {
+  @IsEnum(SupportTicketType)
+  type!: SupportTicketType;
+
+  @IsOptional()
+  @IsEnum(SupportTicketCategory)
+  category?: SupportTicketCategory;
+
+  @IsOptional()
+  @IsEnum(ReturnReason)
+  returnReason?: ReturnReason;
+
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  message!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ReturnItemDto)
+  items?: ReturnItemDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AttachmentDto)
+  attachments?: AttachmentDto[];
+}
+
+class ReplyDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4000)
+  body!: string;
+}
+
+@Controller()
+export class MeSupportController {
+  constructor(private readonly support: SupportService) {}
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('me/support/tickets')
+  listMine(@CurrentCustomer() customer: CustomerUser) {
+    return this.support.listForCustomer(customer.userId);
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('me/orders/:orderNumber/eligibility')
+  eligibility(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('orderNumber') orderNumber: string,
+  ) {
+    return this.support.returnEligibility(customer.userId, orderNumber);
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('me/orders/:orderNumber/support')
+  listForOrder(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('orderNumber') orderNumber: string,
+  ) {
+    return this.support.listForCustomer(customer.userId, orderNumber);
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Post('me/orders/:orderNumber/support')
+  create(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('orderNumber') orderNumber: string,
+    @Body() body: CreateTicketDto,
+  ) {
+    return this.support.createCustomerTicket({
+      userId: customer.userId,
+      orderNumber,
+      type: body.type,
+      category: body.category,
+      returnReason: body.returnReason,
+      message: body.message,
+      items: body.items,
+      attachments: body.attachments,
+    });
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Post('me/support/tickets/:id/reply')
+  reply(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('id') id: string,
+    @Body() body: ReplyDto,
+  ) {
+    return this.support.addMessage({
+      ticketId: id,
+      body: body.body,
+      authorKind: TicketMessageAuthor.CUSTOMER,
+      authorUserId: customer.userId,
+    });
+  }
+}
