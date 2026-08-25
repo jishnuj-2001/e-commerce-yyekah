@@ -863,6 +863,8 @@ export const consoleApi = {
         ctaHref: string | null;
         sortOrder: number;
         active: boolean;
+        linkKind: "SALE" | "COUPON" | null;
+        linkId: string | null;
       }[]
     >(`/admin/promotions/banners${all ? "?all=1" : ""}`),
   createBanner: (body: Record<string, unknown>) =>

@@ -107,7 +107,7 @@ export default function OrderView() {
           <SoftBadge>Coupon {order.couponCode}</SoftBadge>
         ) : null}
         {order.refundStatus && order.refundStatus !== "NONE" ? (
-          <SoftBadge tone="warning">
+          <SoftBadge tone="terracotta">
             Refund {order.refundStatus}
             {order.refundAmountPaise
               ? ` · ${formatINR(order.refundAmountPaise / 100)}`

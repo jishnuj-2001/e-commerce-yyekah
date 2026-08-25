@@ -181,22 +181,24 @@ export class PromotionsService {
     });
     return rows
       .filter((c) => this.isCurrentlyValid(c, now))
-      .map((c) => ({
-        code: c.autoApply ? null : c.code,
-        label:
-          c.label ||
+      .map((c) => {
+        const fallback =
           (c.type === CouponType.PERCENT
             ? `${c.value}% off`
             : `₹${(c.value / 100).toFixed(0)} off`) +
-            (c.minSubtotalPaise > 0
-              ? ` on orders above ₹${(c.minSubtotalPaise / 100).toFixed(0)}`
-              : ''),
-        type: c.type,
-        value: c.value,
-        minSubtotalPaise: c.minSubtotalPaise,
-        autoApply: c.autoApply,
-        endsAt: c.endsAt,
-      }));
+          (c.minSubtotalPaise > 0
+            ? ` on orders above ₹${(c.minSubtotalPaise / 100).toFixed(0)}`
+            : '');
+        return {
+          code: c.autoApply ? null : c.code,
+          label: c.label?.trim() || fallback,
+          type: c.type,
+          value: c.value,
+          minSubtotalPaise: c.minSubtotalPaise,
+          autoApply: c.autoApply,
+          endsAt: c.endsAt,
+        };
+      });
   }
 
   async quotePublic(subtotalPaise: number, code?: string) {
@@ -226,16 +228,61 @@ export class PromotionsService {
     });
   }
 
+  private isSaleCurrentlyValid(
+    s: { active: boolean; startsAt: Date | null; endsAt: Date | null },
+    now = new Date(),
+  ) {
+    if (!s.active) return false;
+    if (s.startsAt && s.startsAt > now) return false;
+    if (s.endsAt && s.endsAt < now) return false;
+    return true;
+  }
+
+  /** Resolve optional sale/coupon link; throws if invalid. */
+  private async assertBannerLink(
+    linkKind?: 'SALE' | 'COUPON' | null,
+    linkId?: string | null,
+  ) {
+    if (!linkKind) {
+      return { linkKind: null as null, linkId: null as null };
+    }
+    if (!linkId?.trim()) {
+      throw new BadRequestException('Select the linked sale or coupon');
+    }
+    const id = linkId.trim();
+    if (linkKind === 'SALE') {
+      const sale = await this.prisma.saleWindow.findUnique({ where: { id } });
+      if (!sale) throw new BadRequestException('Linked sale not found');
+    } else {
+      const coupon = await this.prisma.coupon.findUnique({ where: { id } });
+      if (!coupon) throw new BadRequestException('Linked coupon not found');
+    }
+    return { linkKind, linkId: id };
+  }
+
   async listLiveBanners() {
     const now = new Date();
-    const rows = await this.prisma.banner.findMany({
-      where: { active: true },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-    });
+    const [rows, sales, coupons] = await Promise.all([
+      this.prisma.banner.findMany({
+        where: { active: true },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+      }),
+      this.prisma.saleWindow.findMany(),
+      this.prisma.coupon.findMany(),
+    ]);
+    const saleById = new Map(sales.map((s) => [s.id, s]));
+    const couponById = new Map(coupons.map((c) => [c.id, c]));
+
     return rows.filter((b) => {
       if (b.startsAt && b.startsAt > now) return false;
       if (b.endsAt && b.endsAt < now) return false;
-      return true;
+      if (!b.linkKind || !b.linkId) return true;
+      if (b.linkKind === 'SALE') {
+        const sale = saleById.get(b.linkId);
+        return sale ? this.isSaleCurrentlyValid(sale, now) : false;
+      }
+      const coupon = couponById.get(b.linkId);
+      return coupon ? this.isCurrentlyValid(coupon, now) : false;
     });
   }
 
@@ -249,9 +296,12 @@ export class PromotionsService {
     active?: boolean;
     startsAt?: string;
     endsAt?: string;
+    linkKind?: 'SALE' | 'COUPON' | null;
+    linkId?: string | null;
   }) {
     if (!data.title?.trim()) throw new BadRequestException('Title required');
     if (!data.imageUrl?.trim()) throw new BadRequestException('Image required');
+    const link = await this.assertBannerLink(data.linkKind, data.linkId);
     return this.prisma.banner.create({
       data: {
         title: data.title.trim(),
@@ -263,6 +313,8 @@ export class PromotionsService {
         active: data.active ?? true,
         startsAt: data.startsAt ? new Date(data.startsAt) : null,
         endsAt: data.endsAt ? new Date(data.endsAt) : null,
+        linkKind: link.linkKind,
+        linkId: link.linkId,
       },
     });
   }
@@ -279,10 +331,21 @@ export class PromotionsService {
       active: boolean;
       startsAt: string | null;
       endsAt: string | null;
+      linkKind: 'SALE' | 'COUPON' | null;
+      linkId: string | null;
     }>,
   ) {
     const existing = await this.prisma.banner.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Banner not found');
+
+    const linkPatch =
+      data.linkKind !== undefined || data.linkId !== undefined
+        ? await this.assertBannerLink(
+            data.linkKind === undefined ? existing.linkKind : data.linkKind,
+            data.linkId === undefined ? existing.linkId : data.linkId,
+          )
+        : undefined;
+
     return this.prisma.banner.update({
       where: { id },
       data: {
@@ -314,6 +377,9 @@ export class PromotionsService {
             : data.endsAt
               ? new Date(data.endsAt)
               : null,
+        ...(linkPatch
+          ? { linkKind: linkPatch.linkKind, linkId: linkPatch.linkId }
+          : {}),
       },
     });
   }

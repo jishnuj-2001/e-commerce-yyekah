@@ -430,20 +430,27 @@ export async function replySupportTicket(
   return res.json();
 }
 
-export async function fetchSales() {
-  const res = await fetch(`${API_URL}/promotions/sales`);
-  if (!res.ok) throw new Error("Could not load sales");
-  return res.json() as Promise<
-    {
-      id: string;
-      name: string;
-      label: string;
-      scope: string;
-      target: string | null;
-      percentOff: number;
-      endsAt: string | null;
-    }[]
-  >;
+export type PublicSale = {
+  id: string;
+  name: string;
+  label: string;
+  scope: string;
+  target: string | null;
+  percentOff: number;
+  endsAt: string | null;
+};
+
+export async function fetchSales(): Promise<PublicSale[]> {
+  try {
+    const res = await fetch(`${API_URL}/promotions/sales`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as PublicSale[];
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchMyAddresses(): Promise<CustomerAddress[]> {

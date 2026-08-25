@@ -640,18 +640,26 @@ model Coupon {
 }
 
 model Banner {
-  id        String    @id @default(cuid())
+  id        String         @id @default(cuid())
   title     String
   subtitle  String?
   imageUrl  String
   ctaLabel  String?
   ctaHref   String?
-  sortOrder Int       @default(0)
-  active    Boolean   @default(true)
+  sortOrder Int            @default(0)
+  active    Boolean        @default(true)
   startsAt  DateTime?
   endsAt    DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  /// When set, storefront only shows this banner while the linked sale/coupon is live
+  linkKind  BannerLinkKind?
+  linkId    String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+enum BannerLinkKind {
+  SALE
+  COUPON
 }
 
 /// Time-boxed % off for all products, a collection, category, or occasion

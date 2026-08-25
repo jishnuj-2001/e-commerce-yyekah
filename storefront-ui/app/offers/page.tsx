@@ -1,38 +1,78 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { fetchOffers, fetchSales, type PublicOffer } from "@/lib/customer-api";
+import {
+  fetchBanners,
+  fetchOffers,
+  fetchSales,
+  type PublicOffer,
+  type PublicSale,
+  type StorefrontBanner,
+} from "@/lib/customer-api";
 import { formatINR } from "@/lib/format";
 import { OffersPageSkeleton } from "@/components/skeletons";
 
-type SaleOffer = {
-  id: string;
-  name: string;
-  label: string;
-  scope: string;
-  target: string | null;
-  percentOff: number;
-};
+function saleHref(s: PublicSale): string {
+  if (!s.target) return "/shop";
+  const q = encodeURIComponent(s.target);
+  if (s.scope === "COLLECTION") return `/shop?collection=${q}`;
+  if (s.scope === "OCCASION") return `/shop?occasion=${q}`;
+  if (s.scope === "CATEGORY") return `/shop?category=${q}`;
+  return "/shop";
+}
+
+function saleScopeLabel(s: PublicSale): string {
+  if (s.scope === "ALL") return "All products";
+  if (s.scope === "COLLECTION") return `Collection: ${s.target}`;
+  if (s.scope === "OCCASION") return `Occasion: ${s.target}`;
+  if (s.scope === "CATEGORY") return `Category: ${s.target}`;
+  return s.target || "Selected products";
+}
+
+function offerSavings(o: PublicOffer): string {
+  if (o.type === "PERCENT") return `${o.value}% off`;
+  return `${formatINR(o.value / 100)} off`;
+}
+
+function formatEndsAt(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 export default function OffersPage() {
   const [offers, setOffers] = useState<PublicOffer[] | null>(null);
-  const [sales, setSales] = useState<SaleOffer[] | null>(null);
+  const [sales, setSales] = useState<PublicSale[] | null>(null);
+  const [banners, setBanners] = useState<StorefrontBanner[] | null>(null);
 
   useEffect(() => {
-    void Promise.all([fetchOffers(), fetchSales()])
-      .then(([o, s]) => {
-        setOffers(o);
-        setSales(s);
-      })
-      .catch(() => {
-        setOffers([]);
-        setSales([]);
-      });
+    let cancelled = false;
+    void Promise.all([fetchOffers(), fetchSales(), fetchBanners()]).then(
+      ([o, s, b]) => {
+        if (cancelled) return;
+        setOffers(Array.isArray(o) ? o : []);
+        setSales(Array.isArray(s) ? s : []);
+        setBanners(Array.isArray(b) ? b : []);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const loading = offers === null || sales === null;
-  const empty = !loading && offers.length === 0 && sales.length === 0;
+  const loading = offers === null || sales === null || banners === null;
+  const empty =
+    !loading &&
+    offers.length === 0 &&
+    sales.length === 0 &&
+    banners.length === 0;
 
   if (loading) return <OffersPageSkeleton />;
 
@@ -44,8 +84,8 @@ export default function OffersPage() {
           <h1 className="section-title mt-3">Current offers</h1>
           <div className="divider-gold mt-5 ml-0" />
           <p className="mt-4 max-w-lg text-sm leading-relaxed text-muted">
-            Sale prices, coupons, and automatic discounts — applied when your
-            cart qualifies.
+            Live sales, coupons, automatic discounts, and featured edits —
+            applied when your bag qualifies.
           </p>
         </div>
       </section>
@@ -54,12 +94,15 @@ export default function OffersPage() {
         {empty ? (
           <p className="border border-dashed border-cream-dark py-20 text-center text-sm text-muted">
             No active offers right now.{" "}
-            <Link href="/shop" className="text-terracotta underline-offset-2 hover:underline">
+            <Link
+              href="/shop"
+              className="text-terracotta underline-offset-2 hover:underline"
+            >
               Browse the shop
             </Link>
           </p>
         ) : (
-          <div className="space-y-12">
+          <div className="space-y-14">
             {sales.length > 0 ? (
               <div>
                 <h2 className="font-serif text-2xl text-ink">Live sales</h2>
@@ -67,29 +110,35 @@ export default function OffersPage() {
                   Prices already reduced on qualifying pieces — no code needed.
                 </p>
                 <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                  {sales.map((s) => (
-                    <li
-                      key={s.id}
-                      className="border border-cream-dark/80 bg-white/80 p-6"
-                    >
-                      <p className="text-[10px] uppercase tracking-[0.18em] text-terracotta">
-                        Sale · {s.percentOff}% off
-                      </p>
-                      <h3 className="mt-3 font-serif text-2xl text-ink">
-                        {s.label || s.name}
-                      </h3>
-                      <p className="mt-2 text-xs text-muted">
-                        {s.scope === "ALL"
-                          ? "All products"
-                          : s.scope === "COLLECTION"
-                            ? `Collection: ${s.target}`
-                            : `Category: ${s.target}`}
-                      </p>
-                      <Link href="/shop" className="btn-ink mt-6 inline-flex text-[10px]">
-                        Shop sale
-                      </Link>
-                    </li>
-                  ))}
+                  {sales.map((s) => {
+                    const ends = formatEndsAt(s.endsAt);
+                    const href = saleHref(s);
+                    return (
+                      <li
+                        key={s.id}
+                        className="border border-cream-dark/80 bg-white/80 p-6"
+                      >
+                        <p className="text-[10px] uppercase tracking-[0.18em] text-terracotta">
+                          Sale · {s.percentOff}% off
+                        </p>
+                        <h3 className="mt-3 font-serif text-2xl text-ink">
+                          {s.label || s.name}
+                        </h3>
+                        <p className="mt-2 text-xs text-muted">
+                          {saleScopeLabel(s)}
+                        </p>
+                        {ends ? (
+                          <p className="mt-1 text-xs text-muted">Until {ends}</p>
+                        ) : null}
+                        <Link
+                          href={href}
+                          className="btn-ink mt-6 inline-flex text-[10px]"
+                        >
+                          Shop sale
+                        </Link>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ) : null}
@@ -97,33 +146,97 @@ export default function OffersPage() {
             {offers.length > 0 ? (
               <div>
                 <h2 className="font-serif text-2xl text-ink">Coupons</h2>
+                <p className="mt-2 text-sm text-muted">
+                  Enter a code at checkout, or use auto offers when your bag
+                  qualifies.
+                </p>
                 <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                  {offers.map((o, i) => (
-                    <li
-                      key={`${o.code || "auto"}-${i}`}
-                      className="group relative overflow-hidden border border-cream-dark/80 bg-white/80 p-6 transition duration-300 hover:border-terracotta/40 hover:bg-white"
-                    >
-                      <p className="text-[10px] uppercase tracking-[0.18em] text-gold">
-                        {o.autoApply ? "Auto applied" : "Coupon"}
-                      </p>
-                      <h3 className="mt-3 font-serif text-2xl text-ink md:text-[1.65rem]">
-                        {o.label}
-                      </h3>
-                      {!o.autoApply && o.code && (
-                        <p className="mt-4 inline-block border border-dashed border-terracotta/40 bg-terracotta/5 px-3 py-1.5 font-mono text-sm uppercase tracking-wider text-terracotta">
-                          {o.code}
+                  {offers.map((o, i) => {
+                    const ends = formatEndsAt(o.endsAt);
+                    return (
+                      <li
+                        key={`${o.code || "auto"}-${o.label}-${i}`}
+                        className="group relative overflow-hidden border border-cream-dark/80 bg-white/80 p-6 transition duration-300 hover:border-terracotta/40 hover:bg-white"
+                      >
+                        <p className="text-[10px] uppercase tracking-[0.18em] text-gold">
+                          {o.autoApply ? "Auto applied" : "Coupon"} ·{" "}
+                          {offerSavings(o)}
                         </p>
-                      )}
-                      {o.minSubtotalPaise > 0 && (
-                        <p className="mt-3 text-xs text-muted">
-                          Min order {formatINR(o.minSubtotalPaise / 100)}
-                        </p>
-                      )}
-                      <Link href="/shop" className="btn-ink mt-7 inline-flex text-[10px]">
-                        Shop now
-                      </Link>
-                    </li>
-                  ))}
+                        <h3 className="mt-3 font-serif text-2xl text-ink md:text-[1.65rem]">
+                          {o.label}
+                        </h3>
+                        {!o.autoApply && o.code ? (
+                          <p className="mt-4 inline-block border border-dashed border-terracotta/40 bg-terracotta/5 px-3 py-1.5 font-mono text-sm uppercase tracking-wider text-terracotta">
+                            {o.code}
+                          </p>
+                        ) : null}
+                        {o.minSubtotalPaise > 0 ? (
+                          <p className="mt-3 text-xs text-muted">
+                            Min order {formatINR(o.minSubtotalPaise / 100)}
+                          </p>
+                        ) : (
+                          <p className="mt-3 text-xs text-muted">
+                            No minimum order
+                          </p>
+                        )}
+                        {ends ? (
+                          <p className="mt-1 text-xs text-muted">Until {ends}</p>
+                        ) : null}
+                        <Link
+                          href="/shop"
+                          className="btn-ink mt-7 inline-flex text-[10px]"
+                        >
+                          Shop now
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+
+            {banners.length > 0 ? (
+              <div>
+                <h2 className="font-serif text-2xl text-ink">Featured edits</h2>
+                <p className="mt-2 text-sm text-muted">
+                  Current homepage carousel — same campaigns, collected here.
+                </p>
+                <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {banners.map((b) => {
+                    const href = b.ctaHref?.trim() || "/shop";
+                    return (
+                      <li
+                        key={b.id}
+                        className="overflow-hidden border border-cream-dark/80 bg-white/80"
+                      >
+                        <div className="relative aspect-[16/10] bg-cream-muted">
+                          <Image
+                            src={b.imageUrl}
+                            alt=""
+                            fill
+                            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                            className="object-cover"
+                          />
+                        </div>
+                        <div className="p-5">
+                          <h3 className="font-serif text-xl text-ink">
+                            {b.title}
+                          </h3>
+                          {b.subtitle ? (
+                            <p className="mt-2 text-xs leading-relaxed text-muted">
+                              {b.subtitle}
+                            </p>
+                          ) : null}
+                          <Link
+                            href={href}
+                            className="btn-ink mt-5 inline-flex text-[10px]"
+                          >
+                            {b.ctaLabel?.trim() || "Explore"}
+                          </Link>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ) : null}
