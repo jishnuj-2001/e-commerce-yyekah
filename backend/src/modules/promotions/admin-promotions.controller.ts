@@ -19,6 +19,7 @@ import {
   IsOptional,
   IsString,
   Min,
+  ValidateIf,
 } from 'class-validator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -147,6 +148,16 @@ class CreateBannerDto {
   @IsOptional()
   @IsString()
   endsAt?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsIn(['SALE', 'COUPON'])
+  linkKind?: 'SALE' | 'COUPON' | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  linkId?: string | null;
 }
 
 class UpdateBannerDto {
@@ -186,6 +197,16 @@ class UpdateBannerDto {
   @IsOptional()
   @IsString()
   endsAt?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsIn(['SALE', 'COUPON'])
+  linkKind?: 'SALE' | 'COUPON' | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  linkId?: string | null;
 }
 
 class CreateSaleDto {
@@ -196,8 +217,8 @@ class CreateSaleDto {
   @IsString()
   label?: string;
 
-  @IsIn(['ALL', 'COLLECTION', 'CATEGORY'])
-  scope!: 'ALL' | 'COLLECTION' | 'CATEGORY';
+  @IsIn(['ALL', 'COLLECTION', 'CATEGORY', 'OCCASION'])
+  scope!: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
 
   @IsOptional()
   @IsString()
@@ -231,8 +252,8 @@ class UpdateSaleDto {
   label?: string | null;
 
   @IsOptional()
-  @IsIn(['ALL', 'COLLECTION', 'CATEGORY'])
-  scope?: 'ALL' | 'COLLECTION' | 'CATEGORY';
+  @IsIn(['ALL', 'COLLECTION', 'CATEGORY', 'OCCASION'])
+  scope?: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
 
   @IsOptional()
   @IsString()

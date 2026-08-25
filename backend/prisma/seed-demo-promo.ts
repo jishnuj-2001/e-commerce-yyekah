@@ -27,36 +27,6 @@ async function main() {
     data: { sortOrder: { increment: 1 } },
   });
 
-  const saleBanner = await prisma.banner.upsert({
-    where: { id: 'demo-sale-banner' },
-    update: {
-      title: 'Festive edit · 15% off Kurtas',
-      subtitle:
-        'Limited atelier sale on Kurtas — natural dye and handloom, for a short while.',
-      imageUrl,
-      ctaLabel: 'Shop Kurtas on sale',
-      ctaHref: '/shop?category=Kurtas',
-      sortOrder: 0,
-      active: true,
-      startsAt: null,
-      endsAt: null,
-    },
-    create: {
-      id: 'demo-sale-banner',
-      title: 'Festive edit · 15% off Kurtas',
-      subtitle:
-        'Limited atelier sale on Kurtas — natural dye and handloom, for a short while.',
-      imageUrl,
-      ctaLabel: 'Shop Kurtas on sale',
-      ctaHref: '/shop?category=Kurtas',
-      sortOrder: 0,
-      active: true,
-    },
-  });
-
-  // Prisma Banner id is cuid by default — upsert by fixed id works if we set id on create.
-  // If schema rejects custom id format, fall back to find-by-title.
-
   const coupon = await prisma.coupon.upsert({
     where: { code: 'YYEKAH15' },
     update: {
@@ -106,6 +76,37 @@ async function main() {
         },
       });
 
+  const saleBanner = await prisma.banner.upsert({
+    where: { id: 'demo-sale-banner' },
+    update: {
+      title: 'Festive edit · 15% off Kurtas',
+      subtitle:
+        'Limited atelier sale on Kurtas — natural dye and handloom, for a short while.',
+      imageUrl,
+      ctaLabel: 'Shop Kurtas on sale',
+      ctaHref: '/shop?category=Kurtas',
+      sortOrder: 0,
+      active: true,
+      startsAt: null,
+      endsAt: null,
+      linkKind: 'SALE',
+      linkId: sale.id,
+    },
+    create: {
+      id: 'demo-sale-banner',
+      title: 'Festive edit · 15% off Kurtas',
+      subtitle:
+        'Limited atelier sale on Kurtas — natural dye and handloom, for a short while.',
+      imageUrl,
+      ctaLabel: 'Shop Kurtas on sale',
+      ctaHref: '/shop?category=Kurtas',
+      sortOrder: 0,
+      active: true,
+      linkKind: 'SALE',
+      linkId: sale.id,
+    },
+  });
+
   console.log(
     JSON.stringify(
       {
@@ -113,10 +114,13 @@ async function main() {
           id: saleBanner.id,
           title: saleBanner.title,
           sortOrder: saleBanner.sortOrder,
-          note: 'Lowest sortOrder shows first in the home carousel',
+          linkKind: saleBanner.linkKind,
+          linkId: saleBanner.linkId,
+          note: 'Lowest sortOrder shows first; hides when linked sale is off',
         },
         coupon: { code: coupon.code, label: coupon.label },
         sale: {
+          id: sale.id,
           name: sale.name,
           scope: sale.scope,
           target: sale.target,

@@ -103,6 +103,17 @@ export default function OrderView() {
           label={STATUS_LABEL[status] || order.status}
         />
         <SoftBadge>{order.paymentLabel || "Prepaid"}</SoftBadge>
+        {order.couponCode ? (
+          <SoftBadge>Coupon {order.couponCode}</SoftBadge>
+        ) : null}
+        {order.refundStatus && order.refundStatus !== "NONE" ? (
+          <SoftBadge tone="terracotta">
+            Refund {order.refundStatus}
+            {order.refundAmountPaise
+              ? ` · ${formatINR(order.refundAmountPaise / 100)}`
+              : ""}
+          </SoftBadge>
+        ) : null}
         {order.fulfillmentWarehouse ? (
           <SoftBadge>
             WH {order.fulfillmentWarehouse.code}
@@ -110,6 +121,16 @@ export default function OrderView() {
         ) : (
           <SoftBadge tone="terracotta">No warehouse</SoftBadge>
         )}
+        {order.invoiceUrl ? (
+          <a
+            href={order.invoiceUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs font-medium text-terracotta underline-offset-2 hover:underline"
+          >
+            Tax invoice
+          </a>
+        ) : null}
       </div>
 
       {order.timeline?.length > 0 && (

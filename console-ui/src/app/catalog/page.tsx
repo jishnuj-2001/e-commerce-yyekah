@@ -1219,18 +1219,15 @@ export default function CatalogPage() {
                     />
                   </Field>
                   {editingId ? (
-                    <Field label="On hand">
+                    <Field
+                      label="On hand"
+                      hint="Read-only — change stock in Inventory"
+                    >
                       <input
                         className="field"
                         value={v.onHand}
-                        onChange={(e) => {
-                          const onHand = e.target.value;
-                          setForm((f) => {
-                            const variants = [...f.variants];
-                            variants[idx] = { ...variants[idx], onHand };
-                            return { ...f, variants };
-                          });
-                        }}
+                        readOnly
+                        disabled
                       />
                     </Field>
                   ) : (

@@ -99,6 +99,12 @@ export type ApiOrder = {
   } | null;
   notes: string | null;
   paidAt: string | null;
+  deliveredAt?: string | null;
+  invoiceUrl?: string | null;
+  refundStatus?: string | null;
+  refundAmountPaise?: number | null;
+  refundedAt?: string | null;
+  couponCode?: string | null;
   createdAt: string;
   items: {
     id: string;
@@ -857,6 +863,8 @@ export const consoleApi = {
         ctaHref: string | null;
         sortOrder: number;
         active: boolean;
+        linkKind: "SALE" | "COUPON" | null;
+        linkId: string | null;
       }[]
     >(`/admin/promotions/banners${all ? "?all=1" : ""}`),
   createBanner: (body: Record<string, unknown>) =>

@@ -105,7 +105,7 @@ export class SettingsController {
       this.catalog.listOptions(CatalogOptionType.CATEGORY),
       this.catalog.listOptions(CatalogOptionType.COLLECTION),
     ]);
-    return {
+    const payload = {
       announcement: s.announcement,
       freeShippingMinPaise: s.freeShippingMinPaise,
       flatShippingPaise: s.flatShippingPaise,
@@ -120,6 +120,7 @@ export class SettingsController {
       grievanceOfficerDesignation: s.grievanceOfficerDesignation,
       grievanceOfficerEmail: s.grievanceOfficerEmail,
       grievanceOfficerPhone: s.grievanceOfficerPhone,
+      pan: s.pan,
       paymentMethods: (s as { paymentMethods?: string }).paymentMethods
         ? String((s as { paymentMethods?: string }).paymentMethods)
             .split(",")
@@ -129,6 +130,7 @@ export class SettingsController {
       categories: categoryOpts.map((o) => o.label),
       collections: collectionOpts.map((o) => o.label),
     };
+    return payload;
   }
 
   @Public()

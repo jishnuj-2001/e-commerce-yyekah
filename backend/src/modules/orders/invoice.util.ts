@@ -153,7 +153,37 @@ function invoiceNumber(orderNumber: string) {
   return `Y/${yy}${mmdd}/${tail}`.slice(0, 16);
 }
 
+function sellerStateFromStore(store: StoreBits) {
+  const gstin = store.gstin?.trim() || '';
+  const codeFromGstin = /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : '';
+  if (codeFromGstin) {
+    const entry = Object.entries(STATE_CODES).find(
+      ([, code]) => code === codeFromGstin,
+    );
+    if (entry) {
+      const name = entry[0]
+        .split(' ')
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+      return { state: name, stateCode: codeFromGstin };
+    }
+    return { state: TEST_SELLER.state, stateCode: codeFromGstin };
+  }
+  const address = store.registeredAddress?.trim() || '';
+  for (const [name, code] of Object.entries(STATE_CODES)) {
+    if (address.toLowerCase().includes(name)) {
+      const label = name
+        .split(' ')
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+      return { state: label, stateCode: code };
+    }
+  }
+  return { state: TEST_SELLER.state, stateCode: TEST_SELLER.stateCode };
+}
+
 function sellerBlock(store: StoreBits) {
+  const derived = sellerStateFromStore(store);
   return {
     name: store.legalEntityName?.trim() || TEST_SELLER.name,
     address: store.registeredAddress?.trim() || TEST_SELLER.address,
@@ -161,8 +191,8 @@ function sellerBlock(store: StoreBits) {
     pan: store.pan?.trim() || TEST_SELLER.pan,
     email: store.supportEmail?.trim() || TEST_SELLER.email,
     phone: store.supportPhone?.trim() || '',
-    state: TEST_SELLER.state,
-    stateCode: TEST_SELLER.stateCode,
+    state: derived.state,
+    stateCode: derived.stateCode,
   };
 }
 

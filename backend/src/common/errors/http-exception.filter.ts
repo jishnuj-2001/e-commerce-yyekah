@@ -39,7 +39,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const message =
       exception instanceof Error ? exception.message : 'Unexpected error';
-    this.logger.error(message, exception instanceof Error ? exception.stack : undefined);
+    this.logger.error(
+      message,
+      exception instanceof Error ? exception.stack : undefined,
+    );
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       message: 'Something went wrong',
