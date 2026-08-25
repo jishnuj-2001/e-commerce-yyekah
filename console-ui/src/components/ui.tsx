@@ -1,0 +1,48 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { OrderStatus } from "@/lib/mock-data";
+
+const MAP: Record<OrderStatus, string> = {
+  PENDING_PAYMENT: "badge-tone-amber",
+  FAILED_PAYMENT: "badge-tone-danger",
+  PAID: "badge-tone-olive",
+  CONFIRMED: "badge-tone-sky",
+  PACKED: "badge-tone-slate",
+  SHIPPED: "badge-tone-blue",
+  DELIVERED: "badge-tone-olive",
+  CANCELLED: "badge-tone-muted",
+};
+
+export function StatusBadge({
+  status,
+  label,
+}: {
+  status: OrderStatus | string;
+  label?: string;
+}) {
+  const cls = MAP[status as OrderStatus] ?? "badge-tone-slate";
+  return (
+    <span className={`status-badge ${cls}`}>
+      {label ?? String(status).split("_").join(" ")}
+    </span>
+  );
+}
+
+export function SoftBadge({
+  children,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "gold" | "olive" | "terracotta";
+}) {
+  const tones = {
+    neutral: "badge-tone-slate",
+    gold: "badge-tone-amber",
+    olive: "badge-tone-olive",
+    terracotta: "badge-tone-terracotta",
+  };
+  return (
+    <span className={`status-badge ${tones[tone]}`}>{children}</span>
+  );
+}
