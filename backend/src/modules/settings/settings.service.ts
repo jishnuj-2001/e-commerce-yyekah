@@ -18,14 +18,35 @@ export class SettingsService implements OnModuleInit {
         supportEmail: 'hello@yyekah.com',
         returnWindowDays: 7,
         returnShipBackDays: 7,
-        legalEntityName: 'YYEKAH',
-        registeredAddress: 'Bengaluru, Karnataka, India',
+        legalEntityName: 'YYEKAH (Test)',
+        registeredAddress:
+          'Plot 12, 100 Feet Road, Indiranagar, Bengaluru, Karnataka 560038',
+        gstin: '29AAAAA0000A1Z5',
+        pan: 'AAAAA0000A',
         grievanceOfficerName: 'Customer Care',
         grievanceOfficerDesignation: 'Grievance Officer',
         grievanceOfficerEmail: 'grievance@yyekah.com',
       },
       update: {},
     });
+
+    // One-time demo backfill when legal fields were never set
+    const current = await this.prisma.storeSettings.findUnique({
+      where: { id: 'default' },
+    });
+    if (current && !current.gstin) {
+      await this.prisma.storeSettings.update({
+        where: { id: 'default' },
+        data: {
+          legalEntityName: current.legalEntityName || 'YYEKAH (Test)',
+          registeredAddress:
+            current.registeredAddress ||
+            'Plot 12, 100 Feet Road, Indiranagar, Bengaluru, Karnataka 560038',
+          gstin: '29AAAAA0000A1Z5',
+          pan: current.pan || 'AAAAA0000A',
+        },
+      });
+    }
   }
 
   get() {

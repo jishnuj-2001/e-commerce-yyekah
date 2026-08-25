@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import ProductCard from "@/components/product-card";
 import { useWishlistStore } from "@/store/wishlist";
 import { useCatalogProducts } from "@/lib/use-catalog";
-import { ProductGridSkeleton } from "@/components/skeletons";
+import { ProductGridSkeleton, Skeleton } from "@/components/skeletons";
 import { IconHeart } from "@/components/icons";
 
 export default function WishlistPage() {
@@ -36,13 +36,15 @@ export default function WishlistPage() {
           <h1 className="mt-1 font-serif text-4xl tracking-tight text-ink md:text-5xl">
             Wishlist
           </h1>
-          <p className="mt-2 text-sm text-muted">
-            {!hydrated
-              ? "Loading your saved pieces…"
-              : ids.length
+          {showLoader ? (
+            <Skeleton className="mt-3 h-4 w-48 rounded-none" aria-hidden />
+          ) : (
+            <p className="mt-2 text-sm text-muted">
+              {ids.length
                 ? `${ids.length} piece${ids.length === 1 ? "" : "s"} saved for later`
                 : "Pieces you love will land here."}
-          </p>
+            </p>
+          )}
         </header>
 
         {showLoader ? (

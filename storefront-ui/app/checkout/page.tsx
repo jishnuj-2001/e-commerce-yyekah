@@ -20,6 +20,7 @@ import { BusyContent } from "@/components/loader";
 import { useCatalogProducts } from "@/lib/use-catalog";
 import InlineAddressForm from "@/components/inline-address-form";
 import BagOrderSummary from "@/components/bag-order-summary";
+import { BagLinesSkeleton } from "@/components/skeletons";
 import { isValidEmail } from "@/lib/validation";
 import Link from "next/link";
 
@@ -239,15 +240,15 @@ export default function CheckoutPage() {
 
   if (!cartReady) {
     return (
-      <main className="container-site py-24 text-center text-sm text-muted">
-        Loading bag…
+      <main className="container-site py-6 md:py-8">
+        <BagLinesSkeleton />
       </main>
     );
   }
 
   if (items.length === 0) {
     // After payment we clear the bag before navigating — keep the handoff,
-    // never flash "Returning to bag…" mid-checkout.
+    // never flash an empty bag mid-checkout.
     if (paymentInFlightRef.current) {
       return (
         <main>
@@ -256,8 +257,8 @@ export default function CheckoutPage() {
       );
     }
     return (
-      <main className="container-site py-24 text-center text-sm text-muted">
-        Returning to bag…
+      <main className="container-site py-6 md:py-8">
+        <BagLinesSkeleton rows={2} />
       </main>
     );
   }
