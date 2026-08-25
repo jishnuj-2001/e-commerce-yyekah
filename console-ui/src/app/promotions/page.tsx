@@ -16,7 +16,7 @@ import {
 } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
-import { consoleApi } from "@/lib/api";
+import { consoleApi, type CatalogOption } from "@/lib/api";
 
 type Coupon = {
   id: string;
@@ -83,7 +83,7 @@ const emptySaleForm = {
   name: "",
   label: "",
   scope: "CATEGORY" as "ALL" | "COLLECTION" | "CATEGORY" | "OCCASION",
-  target: "Kurtas",
+  target: "",
   percentOff: "15",
 };
 
@@ -107,18 +107,21 @@ export default function PromotionsPage() {
   const [form, setForm] = useState(emptyCouponForm);
   const [bannerForm, setBannerForm] = useState(emptyBannerForm);
   const [saleForm, setSaleForm] = useState(emptySaleForm);
+  const [catalogOptions, setCatalogOptions] = useState<CatalogOption[]>([]);
 
   async function load(silent = false) {
     if (!silent) setLoading(true);
     try {
-      const [c, b, s] = await Promise.all([
+      const [c, b, s, opts] = await Promise.all([
         consoleApi.listCoupons(),
         consoleApi.listBanners(true),
         consoleApi.listSales(),
+        consoleApi.listCatalogOptions(),
       ]);
       setCoupons(c);
       setBanners(b);
       setSales(s);
+      setCatalogOptions(opts.filter((o) => o.active));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -134,6 +137,29 @@ export default function PromotionsPage() {
   useEffect(() => {
     setPage(1);
   }, [q, status, sort]);
+
+  const saleTargetOptions = useMemo(() => {
+    if (saleForm.scope === "ALL") return [];
+    return catalogOptions
+      .filter((o) => o.type === saleForm.scope)
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label))
+      .map((o) => ({ value: o.label, label: o.label }));
+  }, [catalogOptions, saleForm.scope]);
+
+  useEffect(() => {
+    if (saleForm.scope === "ALL") {
+      if (saleForm.target) setSaleForm((f) => ({ ...f, target: "" }));
+      return;
+    }
+    const stillValid = saleTargetOptions.some((o) => o.value === saleForm.target);
+    if (!stillValid) {
+      setSaleForm((f) => ({
+        ...f,
+        target: saleTargetOptions[0]?.value || "",
+      }));
+    }
+  }, [saleForm.scope, saleForm.target, saleTargetOptions]);
 
   const filtered = useMemo(() => {
     let rows = [...coupons];
@@ -209,6 +235,16 @@ export default function PromotionsPage() {
   }
 
   async function createSale() {
+    if (!saleForm.name.trim()) {
+      toast.error("Sale name is required");
+      return;
+    }
+    if (saleForm.scope !== "ALL" && !saleForm.target.trim()) {
+      toast.error(
+        `Select a ${saleForm.scope.toLowerCase()} from Master data`,
+      );
+      return;
+    }
     setBusy("sale-new");
     try {
       await consoleApi.createSale({
@@ -512,6 +548,7 @@ export default function PromotionsPage() {
                 setSaleForm((f) => ({
                   ...f,
                   scope: v as SaleWindow["scope"],
+                  target: "",
                 }))
               }
               options={[
@@ -522,14 +559,21 @@ export default function PromotionsPage() {
               ]}
             />
             {saleForm.scope !== "ALL" ? (
-              <input
-                className="field"
-                placeholder="Target name"
-                value={saleForm.target}
-                onChange={(e) =>
-                  setSaleForm((f) => ({ ...f, target: e.target.value }))
-                }
-              />
+              saleTargetOptions.length > 0 ? (
+                <ListSelect
+                  className="w-full"
+                  value={saleForm.target}
+                  onChange={(v) =>
+                    setSaleForm((f) => ({ ...f, target: v }))
+                  }
+                  options={saleTargetOptions}
+                />
+              ) : (
+                <p className="self-center text-[11px] text-terracotta">
+                  No {saleForm.scope.toLowerCase()} options — add them in Master
+                  data.
+                </p>
+              )
             ) : null}
             <input
               className="field"
