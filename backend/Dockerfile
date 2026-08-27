@@ -24,4 +24,4 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/package.json ./
 EXPOSE 4000
-CMD ["node", "dist/src/main.js"]
+CMD ["node", "dist/main.js"]
