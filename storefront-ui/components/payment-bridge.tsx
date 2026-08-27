@@ -26,7 +26,7 @@ const COPY: Record<
   placed: {
     eyebrow: "Payment successful",
     title: "Order confirmed",
-    sub: "Thank you — we've received your order and will begin preparing it.",
+    sub: "Thank you — we've received your order and will begin preparing your delivery.",
   },
   failed: {
     eyebrow: "Payment incomplete",

@@ -28,6 +28,15 @@ class AdjustDto {
   @IsString()
   reason!: string;
 
+  /** Baseline from the UI when the draft was built — rejects stale screens. */
+  @Type(() => Number)
+  @IsInt()
+  expectedOnHand!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  expectedReserved!: number;
+
   @IsOptional()
   @IsString()
   note?: string;
@@ -87,11 +96,13 @@ export class AdminInventoryController {
   )
   adjustments(
     @Query('variantId') variantId?: string,
+    @Query('warehouseId') warehouseId?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     return this.inventory.listAdjustments({
       variantId,
+      warehouseId: warehouseId || undefined,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
     });

@@ -13,6 +13,37 @@ import {
   buildOrderTimeline,
   formatPaymentMethod,
 } from '../orders/order-timeline.util';
+import { formatRefundBreakupText } from '../orders/pack-refund.util';
+import type { PackRefundBreakup } from '../orders/pack-refund.util';
+import { NotificationsService } from '../notifications/notifications.service';
+
+function formatCustomerRefundDetail(
+  refundStatus: string | null | undefined,
+  refundAmountPaise: number | null | undefined,
+  breakups: unknown[],
+): string | null {
+  const amt =
+    refundAmountPaise != null
+      ? `₹${(refundAmountPaise / 100).toFixed(0)}`
+      : null;
+  const parsed = breakups
+    .map((b) => b as PackRefundBreakup)
+    .filter((b) => b && typeof b.totalPaise === 'number');
+  if (parsed.length === 1) {
+    const line = formatRefundBreakupText(parsed[0]);
+    if (refundStatus === 'COMPLETED') {
+      return `${line} refunded to your original payment method.`;
+    }
+    return `Refund pending Finance · ${line}. Paid to your original payment method once approved.`;
+  }
+  if (parsed.length > 1) {
+    const parts = parsed.map((b) => formatRefundBreakupText(b)).join('; ');
+    return amt
+      ? `Total ${amt}: ${parts}`
+      : parts;
+  }
+  return null;
+}
 
 function normalizePhone(raw: string): string {
   const trimmed = raw.trim();
@@ -69,6 +100,7 @@ export class CustomerAuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private hash(code: string) {
@@ -147,9 +179,9 @@ export class CustomerAuthService {
         ? normalizeEmail(input.email!)
         : normalizePhone(input.phone!);
 
-    const code =
-      this.config.get<string>('OTP_DEV_CODE') ||
-      String(Math.floor(100000 + Math.random() * 900000));
+    // Always generate a real 6-digit code (hashed + 10m expiry). OTP_DEV_CODE is
+    // verify-only bypass for smoke scripts — it is never what we email/SMS.
+    const code = String(Math.floor(100000 + Math.random() * 900000));
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await this.prisma.otpChallenge.deleteMany({
@@ -164,20 +196,50 @@ export class CustomerAuthService {
       },
     });
 
-    // Dev / staging-without-SMS: log OTP. Never send real SMS/email in local.
-    this.logger.log(
-      `[OTP:dev] ${channel}=${destination} code=${code} (valid 10m; use OTP_DEV_CODE to fix)`,
-    );
+    // Phone OTP stays mock until MSG91. Email OTP uses Resend when enabled.
+    if (this.config.get<string>('NODE_ENV') !== 'production') {
+      this.logger.log(
+        `[OTP] ${channel}=${destination} code=${code} (valid 10m)`,
+      );
+    } else {
+      this.logger.log(`[OTP] ${channel}=${destination} sent (valid 10m)`);
+    }
+
+    let emailed: boolean | undefined;
+    let delivery: 'resend' | 'mock' | 'skipped' | undefined;
+    if (channel === 'email') {
+      const result = await this.notifications.sendEmailOtp({
+        to: destination,
+        code,
+      });
+      if (!result.ok) {
+        throw new BadRequestException(
+          result.error?.includes('403') || result.error?.includes('domain')
+            ? 'Could not email OTP — Resend From domain is not verified. Set EMAIL_FROM to onboarding@resend.dev (account-owner inbox only) or a verified domain, then restart the API.'
+            : result.error ||
+                'Could not email OTP via Resend. Check RESEND_API_KEY and Console → Email.',
+        );
+      }
+      if (result.skipped) {
+        throw new BadRequestException(
+          'Email OTP is disabled in Console → Email (AUTH / EMAIL_OTP). Turn it on to verify profile email.',
+        );
+      }
+      emailed = true;
+      delivery = result.mock ? 'mock' : 'resend';
+    }
 
     return {
       ok: true,
       channel,
       destination,
       expiresInSec: 600,
-      /** Only returned when AUTH is in mock-friendly mode */
+      emailed,
+      delivery,
+      /** Dev convenience only — production never echoes the code */
       devHint:
         this.config.get<string>('NODE_ENV') !== 'production'
-          ? `Dev OTP: ${code} (or any code matching OTP_DEV_CODE)`
+          ? `OTP: ${code}`
           : undefined,
     };
   }
@@ -205,10 +267,13 @@ export class CustomerAuthService {
       throw new UnauthorizedException('Too many attempts — request a new OTP');
     }
 
-    const fixed = this.config.get<string>('OTP_DEV_CODE');
+    const fixed =
+      this.config.get<string>('NODE_ENV') !== 'production'
+        ? this.config.get<string>('OTP_DEV_CODE')?.trim()
+        : undefined;
     const ok =
       this.hash(input.code.trim()) === challenge.codeHash ||
-      (fixed && input.code.trim() === fixed);
+      Boolean(fixed && input.code.trim() === fixed);
 
     await this.prisma.otpChallenge.update({
       where: { id: challenge.id },
@@ -422,10 +487,13 @@ export class CustomerAuthService {
       throw new UnauthorizedException('Too many attempts — request a new OTP');
     }
 
-    const fixed = this.config.get<string>('OTP_DEV_CODE');
+    const fixed =
+      this.config.get<string>('NODE_ENV') !== 'production'
+        ? this.config.get<string>('OTP_DEV_CODE')?.trim()
+        : undefined;
     const ok =
       this.hash(input.code.trim()) === challenge.codeHash ||
-      (fixed && input.code.trim() === fixed);
+      Boolean(fixed && input.code.trim() === fixed);
 
     await this.prisma.otpChallenge.update({
       where: { id: challenge.id },
@@ -501,48 +569,140 @@ export class CustomerAuthService {
           },
         },
         statusEvents: { orderBy: { createdAt: 'asc' } },
+        fulfillmentPacks: {
+          include: {
+            warehouse: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                city: true,
+                pincode: true,
+              },
+            },
+            lines: { include: { orderItem: true } },
+            shipment: {
+              select: {
+                awbCode: true,
+                courierName: true,
+              },
+            },
+          },
+          orderBy: { sequence: 'asc' },
+        },
+        supportTickets: {
+          where: { type: 'REFUND_REQUEST' },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            ticketNumber: true,
+            status: true,
+            refundAmountPaise: true,
+            refundBreakupJson: true,
+            message: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    return orders.map((order) => ({
-      id: order.id,
-      orderNumber: order.orderNumber,
-      status: order.status,
-      email: order.email,
-      phone: order.phone,
-      totalPaise: order.totalPaise,
-      subtotalPaise: order.subtotalPaise,
-      shippingPaise: order.shippingPaise,
-      discountPaise: order.discountPaise,
-      paymentMethod: order.paymentMethod,
-      paymentLabel: formatPaymentMethod(order.paymentMethod, order.status),
-      refundStatus: order.refundStatus,
-      refundAmountPaise: order.refundAmountPaise,
-      refundedAt: order.refundedAt,
-      invoiceUrl: order.invoiceUrl,
-      shippingName: order.shippingName,
-      shippingLine1: order.shippingLine1,
-      shippingLine2: order.shippingLine2,
-      shippingCity: order.shippingCity,
-      shippingState: order.shippingState,
-      shippingPincode: order.shippingPincode,
-      trackingNumber: order.trackingNumber,
-      courier: order.courier,
-      createdAt: order.createdAt,
-      timeline: buildOrderTimeline(order),
-      items: order.items.map((i) => ({
-        id: i.id,
-        productId:
-          i.productId || i.variant?.productId || i.variant?.product?.id || null,
-        productName: i.productName,
-        imageUrl: i.imageUrl || i.variant?.product?.images?.[0]?.url || null,
-        size: i.size,
-        quantity: i.quantity,
-        unitPaise: i.unitPaise,
-        variantId: i.variantId,
-      })),
-    }));
+    return orders.map((order) => {
+      const refunds = order.supportTickets.map((t) => ({
+        id: t.id,
+        ticketNumber: t.ticketNumber,
+        status: t.status,
+        refundAmountPaise: t.refundAmountPaise,
+        breakup: t.refundBreakupJson ?? null,
+        message: t.message,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+      }));
+      const pendingBreakups = refunds
+        .filter((r) => r.status === 'OPEN' || r.status === 'IN_PROGRESS')
+        .map((r) => r.breakup)
+        .filter(Boolean);
+      const anyBreakup = refunds.map((r) => r.breakup).filter(Boolean);
+      const refundDetail = formatCustomerRefundDetail(
+        order.refundStatus,
+        order.refundAmountPaise,
+        (pendingBreakups.length ? pendingBreakups : anyBreakup) as Record<
+          string,
+          unknown
+        >[],
+      );
+
+      return {
+        id: order.id,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        email: order.email,
+        phone: order.phone,
+        totalPaise: order.totalPaise,
+        subtotalPaise: order.subtotalPaise,
+        shippingPaise: order.shippingPaise,
+        discountPaise: order.discountPaise,
+        couponCode: order.couponCode,
+        paymentMethod: order.paymentMethod,
+        paymentLabel: formatPaymentMethod(order.paymentMethod, order.status),
+        refundStatus: order.refundStatus,
+        refundAmountPaise: order.refundAmountPaise,
+        refundedAt: order.refundedAt,
+        refunds,
+        invoiceUrl: order.invoiceUrl,
+        shippingName: order.shippingName,
+        shippingLine1: order.shippingLine1,
+        shippingLine2: order.shippingLine2,
+        shippingCity: order.shippingCity,
+        shippingState: order.shippingState,
+        shippingPincode: order.shippingPincode,
+        trackingNumber: order.trackingNumber,
+        courier: order.courier,
+        createdAt: order.createdAt,
+        timeline: buildOrderTimeline({
+          ...order,
+          refundDetail,
+        }),
+        packs: order.fulfillmentPacks.map((p) => ({
+          id: p.id,
+          sequence: p.sequence,
+          label: `Pack ${String.fromCharCode(64 + p.sequence)}`,
+          status: p.status,
+          estimatedDays: p.estimatedDays,
+          shippingPaise: p.shippingPaise,
+          awbCode: p.awbCode,
+          exceptionNote: p.exceptionNote,
+          warehouse: p.warehouse,
+          shipment: p.shipment
+            ? {
+                awbCode: p.shipment.awbCode,
+                courierName: p.shipment.courierName,
+              }
+            : null,
+          items: p.lines.map((l) => ({
+            id: l.orderItem.id,
+            productId: l.orderItem.productId,
+            productName: l.orderItem.productName,
+            imageUrl: l.orderItem.imageUrl,
+            size: l.orderItem.size,
+            quantity: l.quantity,
+            unitPaise: l.orderItem.unitPaise,
+          })),
+        })),
+        items: order.items.map((i) => ({
+          id: i.id,
+          productId:
+            i.productId || i.variant?.productId || i.variant?.product?.id || null,
+          productName: i.productName,
+          imageUrl: i.imageUrl || i.variant?.product?.images?.[0]?.url || null,
+          size: i.size,
+          quantity: i.quantity,
+          unitPaise: i.unitPaise,
+          variantId: i.variantId,
+        })),
+      };
+    });
   }
 
   async getOrder(userId: string, orderNumber: string) {

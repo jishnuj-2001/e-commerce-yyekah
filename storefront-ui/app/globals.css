@@ -198,7 +198,8 @@ body {
 
   .select-menu-portal {
     position: fixed !important;
-    z-index: 40 !important;
+    /* Above modal-root (z-100 / z-110) so options stay clickable inside dialogs */
+    z-index: 120 !important;
     max-height: min(280px, 50dvh);
     overflow-y: auto;
     overscroll-behavior: contain;

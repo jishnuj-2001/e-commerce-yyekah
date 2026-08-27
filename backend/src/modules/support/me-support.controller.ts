@@ -14,6 +14,7 @@ import {
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  ArrayMaxSize,
   IsEnum,
   IsInt,
   IsOptional,
@@ -40,7 +41,7 @@ class AttachmentDto {
   contentType!: string;
 
   @IsString()
-  @MaxLength(500000)
+  @MaxLength(1_800_000)
   dataUrl!: string;
 }
 
@@ -79,6 +80,7 @@ class CreateTicketDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(3)
   @ValidateNested({ each: true })
   @Type(() => AttachmentDto)
   attachments?: AttachmentDto[];

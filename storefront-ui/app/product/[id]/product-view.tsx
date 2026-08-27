@@ -64,6 +64,7 @@ export default function ProductView() {
   const wish = useWishlistStore();
   const track = useRecentlyViewedStore((s) => s.track);
   const recent = useRecentlyViewedStore((s) => s.items);
+  const recentHydrated = useRecentlyViewedStore((s) => s._hasHydrated);
   const [image, setImage] = useState(0);
   const [size, setSize] = useState("");
   const [shade, setShade] = useState(0);
@@ -172,9 +173,9 @@ export default function ProductView() {
       product.sizes[0].value.trim(),
     );
 
-  const showRecent = recent
-    .filter((r) => r.id !== product.id)
-    .slice(0, 5);
+  const showRecent = recentHydrated
+    ? recent.filter((r) => r.id !== product.id).slice(0, 5)
+    : [];
 
   const measureUnit =
     product.measurements &&
@@ -231,8 +232,27 @@ export default function ProductView() {
         setPinMsg("Enter a valid 6-digit PIN code");
         return;
       }
-      setPinOk(true);
-      setPinMsg("Serviceable · Delivery ETA 4–6 working days from dispatch");
+      try {
+        const api =
+          process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+        const res = await fetch(
+          `${api}/shipping/serviceability?pin=${encodeURIComponent(pin)}`,
+        );
+        const data = (await res.json()) as {
+          serviceable?: boolean;
+          message?: string;
+        };
+        if (!res.ok || data.serviceable === false) {
+          setPinOk(false);
+          setPinMsg(data.message || "Not serviceable for this PIN");
+          return;
+        }
+        setPinOk(true);
+        setPinMsg(data.message || "Serviceable");
+      } catch {
+        setPinOk(true);
+        setPinMsg("Serviceable · Delivery ETA 4–6 working days from dispatch");
+      }
     });
   }
 

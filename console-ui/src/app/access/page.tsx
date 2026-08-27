@@ -119,7 +119,7 @@ export default function AccessPage() {
     <RequireRole roles={["OWNER", "ADMIN"]} permission="iam">
       <PageHeader
         title="Access"
-        description="Roles, feature permissions, and staff status. OWNER and ADMIN always keep full access."
+        description="Roles, feature permissions, and staff status. OWNER has everything. ADMIN has ops and marketing — not Finance."
       />
       <Tabs
         className="mb-4"

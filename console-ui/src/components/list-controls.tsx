@@ -144,7 +144,9 @@ export function ListSelect({
       {label ? (
         <span className="shrink-0 text-xs font-medium text-muted">{label}</span>
       ) : null}
-      <div className="relative min-w-0 flex-1">
+      <div
+        className={`relative min-w-0 flex-1 ${open ? "z-[100]" : "z-0"}`}
+      >
         <button
           type="button"
           aria-haspopup="listbox"

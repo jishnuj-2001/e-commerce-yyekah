@@ -21,7 +21,9 @@ type InvoiceOrder = {
   paidAt: Date | null;
   createdAt: Date;
   subtotalPaise: number;
+  shippingListPaise?: number;
   shippingPaise: number;
+  shippingDiscountPaise?: number;
   discountPaise: number;
   totalPaise: number;
   couponCode: string | null;
@@ -61,7 +63,7 @@ const TEST_SELLER = {
   email: 'hello@yyekah.com',
 };
 
-const DEFAULT_HSN = '6109';
+export const DEFAULT_HSN = '6109';
 
 const STATE_CODES: Record<string, string> = {
   'andaman and nicobar islands': '35',
@@ -135,13 +137,13 @@ function escapeHtml(s: string) {
     .replace(/"/g, '&quot;');
 }
 
-function stateCode(state: string | null | undefined) {
+export function stateCode(state: string | null | undefined) {
   if (!state?.trim()) return '';
   return STATE_CODES[state.trim().toLowerCase()] || '';
 }
 
 /** Short FY-safe invoice no. (≤16 chars) derived from order number. */
-function invoiceNumber(orderNumber: string) {
+export function invoiceNumber(orderNumber: string) {
   const cleaned = orderNumber.replace(/[^A-Za-z0-9-]/g, '');
   const parts = cleaned.split('-').filter(Boolean);
   const tail = parts[parts.length - 1] || 'X';
@@ -153,7 +155,7 @@ function invoiceNumber(orderNumber: string) {
   return `Y/${yy}${mmdd}/${tail}`.slice(0, 16);
 }
 
-function sellerStateFromStore(store: StoreBits) {
+export function sellerStateFromStore(store: StoreBits) {
   const gstin = store.gstin?.trim() || '';
   const codeFromGstin = /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : '';
   if (codeFromGstin) {
@@ -196,7 +198,7 @@ function sellerBlock(store: StoreBits) {
   };
 }
 
-function taxBreakup(
+export function taxBreakup(
   items: InvoiceLine[],
   discountPaise: number,
   shippingPaise: number,
@@ -374,7 +376,9 @@ export function renderInvoiceHtml(
   <div class="totals">
     <div class="row"><span>Subtotal</span><span>${inr(order.subtotalPaise)}</span></div>
     ${order.discountPaise ? `<div class="row"><span>Discount${order.couponCode ? ` (${escapeHtml(order.couponCode)})` : ''}</span><span>-${inr(order.discountPaise)}</span></div>` : ''}
-    <div class="row"><span>Shipping</span><span>${order.shippingPaise ? inr(order.shippingPaise) : 'Free'}</span></div>
+    ${(order.shippingListPaise ?? order.shippingPaise) > 0 ? `<div class="row"><span>Delivery charge</span><span>${inr(order.shippingListPaise ?? order.shippingPaise)}</span></div>` : ''}
+    ${(order.shippingDiscountPaise ?? 0) > 0 ? `<div class="row"><span>Free delivery</span><span>-${inr(order.shippingDiscountPaise!)}</span></div>` : ''}
+    <div class="row"><span>Shipping total</span><span>${order.shippingPaise ? inr(order.shippingPaise) : 'Free'}</span></div>
     <div class="row"><span>Taxable value</span><span>${inr(tax.taxable)}</span></div>
     ${taxRows}
     <div class="row grand"><span>Total paid</span><span>${inr(order.totalPaise)}</span></div>
@@ -644,7 +648,12 @@ export function renderInvoicePdf(
         `-${inr(order.discountPaise)}`,
       );
     }
-    row('Shipping', order.shippingPaise ? inr(order.shippingPaise) : 'Free');
+    const listShip = order.shippingListPaise ?? order.shippingPaise;
+    if (listShip > 0) row('Delivery charge', inr(listShip));
+    if ((order.shippingDiscountPaise ?? 0) > 0) {
+      row('Free delivery', `-${inr(order.shippingDiscountPaise!)}`);
+    }
+    row('Shipping total', order.shippingPaise ? inr(order.shippingPaise) : 'Free');
     row('Taxable value', inr(tax.taxable));
     if (interState) {
       row('IGST', inr(tax.igst));

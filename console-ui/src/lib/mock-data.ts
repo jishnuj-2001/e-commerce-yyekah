@@ -5,6 +5,7 @@ export type OrderStatus =
   | "PAID"
   | "CONFIRMED"
   | "PACKED"
+  | "PARTIALLY_SHIPPED"
   | "SHIPPED"
   | "DELIVERED"
   | "CANCELLED"
@@ -264,12 +265,14 @@ export function formatINR(n: number) {
 }
 
 export function formatDate(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
   return new Intl.DateTimeFormat("en-IN", {
     day: "2-digit",
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(new Date(iso));
+  }).format(d);
 }
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
@@ -277,6 +280,7 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   PAID: "Paid",
   CONFIRMED: "Confirmed",
   PACKED: "Packed",
+  PARTIALLY_SHIPPED: "Partially shipped",
   SHIPPED: "Shipped",
   DELIVERED: "Delivered",
   CANCELLED: "Cancelled",

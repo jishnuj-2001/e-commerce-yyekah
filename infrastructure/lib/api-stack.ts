@@ -60,6 +60,15 @@ export class ApiStack extends cdk.Stack {
       },
     });
 
+    const resendSecret = new secretsmanager.Secret(this, 'ResendConfig', {
+      secretName: `yyekah/${props.envName}/resend`,
+      description:
+        'JSON: RESEND_API_KEY (Free tier OK for Pilot). Leave replace-me to keep email mock.',
+      secretObjectValue: {
+        RESEND_API_KEY: cdk.SecretValue.unsafePlainText('replace-me'),
+      },
+    });
+
     this.repository = new ecr.Repository(this, 'ApiRepository', {
       repositoryName: `yyekah-api-${props.envName}`,
       imageScanOnPush: true,
@@ -94,6 +103,7 @@ export class ApiStack extends cdk.Stack {
     neonSecret.grantRead(taskRole);
     customerJwtSecret.grantRead(taskRole);
     razorpaySecret.grantRead(taskRole);
+    resendSecret.grantRead(taskRole);
 
     const executionRole = new iam.Role(this, 'ApiExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -106,6 +116,7 @@ export class ApiStack extends cdk.Stack {
     neonSecret.grantRead(executionRole);
     customerJwtSecret.grantRead(executionRole);
     razorpaySecret.grantRead(executionRole);
+    resendSecret.grantRead(executionRole);
 
     const logGroup = new logs.LogGroup(this, 'ApiLogs', {
       logGroupName: `/yyekah/${props.envName}/api`,
@@ -148,7 +159,7 @@ export class ApiStack extends cdk.Stack {
         MEDIA_CDN_DOMAIN: props.mediaDistributionDomain,
         CUSTOMER_JWT_ACCESS_TTL: '1h',
         CUSTOMER_JWT_REFRESH_TTL: '90d',
-        EMAIL_FROM: 'YYEKAH <orders@yyekah.com>',
+        EMAIL_FROM: 'YYEKAH <onboarding@resend.dev>',
         ...(props.envName === 'prod'
           ? {}
           : { OTP_DEV_CODE: '000000' }),
@@ -167,6 +178,10 @@ export class ApiStack extends cdk.Stack {
         RAZORPAY_WEBHOOK_SECRET: ecs.Secret.fromSecretsManager(
           razorpaySecret,
           'RAZORPAY_WEBHOOK_SECRET',
+        ),
+        RESEND_API_KEY: ecs.Secret.fromSecretsManager(
+          resendSecret,
+          'RESEND_API_KEY',
         ),
       },
       healthCheck: {

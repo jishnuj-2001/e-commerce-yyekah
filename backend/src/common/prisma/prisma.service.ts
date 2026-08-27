@@ -9,12 +9,24 @@ export class PrismaService
   private readonly logger = new Logger(PrismaService.name);
 
   async onModuleInit() {
-    try {
-      await this.$connect();
-    } catch (err) {
-      this.logger.warn(
-        `Database unavailable — start Docker/Neon then run migrations. ${String(err)}`,
-      );
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await this.$connect();
+        return;
+      } catch (err) {
+        const msg = String(err);
+        if (attempt === maxAttempts) {
+          this.logger.warn(
+            `Database unavailable after ${maxAttempts} attempts — wake Neon / check DATABASE_URL. ${msg}`,
+          );
+          return;
+        }
+        this.logger.warn(
+          `Database connect attempt ${attempt}/${maxAttempts} failed — retrying…`,
+        );
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
     }
   }
 

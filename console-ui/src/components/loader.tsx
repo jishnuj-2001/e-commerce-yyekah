@@ -321,6 +321,127 @@ export function SkeletonRows({
   return <TableSkeleton rows={rows} cols={cols} />;
 }
 
+/** Order detail body — header, badges, packs / lines, side panels */
+export function OrderDetailSkeleton() {
+  return (
+    <div
+      className="animate-fade-up space-y-4"
+      role="status"
+      aria-label="Loading order"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-2">
+          <div className="skeleton h-2.5 w-20" />
+          <div className="skeleton h-8 w-48" />
+          <div className="skeleton h-3 w-56" />
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="skeleton h-9 w-36 rounded-xl" />
+          <div className="skeleton h-8 w-24" />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="skeleton h-6 w-16 rounded-full" />
+        ))}
+      </div>
+
+      <div className="glass-panel glass-panel-float space-y-3 p-4">
+        <div className="skeleton h-3.5 w-24" />
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="flex gap-3">
+            <div className="skeleton mt-1.5 h-2 w-2 shrink-0 !rounded-full" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex justify-between gap-2">
+                <div className="skeleton h-3.5 w-28" />
+                <div className="skeleton h-3 w-24" />
+              </div>
+              <div className="skeleton h-3 w-[70%]" />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="console-split">
+        <div className="space-y-4">
+          <div className="glass-panel glass-panel-float space-y-3 p-4">
+            <div className="skeleton h-4 w-40" />
+            <div className="skeleton h-3 w-full max-w-md" />
+            {Array.from({ length: 2 }).map((_, i) => (
+              <div
+                key={i}
+                className="space-y-2 rounded-xl border border-line/70 p-3"
+              >
+                <div className="flex justify-between gap-2">
+                  <div className="skeleton h-3 w-20" />
+                  <div className="skeleton h-3 w-32" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="skeleton h-11 w-9 shrink-0 rounded-md" />
+                  <div className="skeleton h-3 w-[65%]" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="skeleton h-11 w-9 shrink-0 rounded-md" />
+                  <div className="skeleton h-3 w-[50%]" />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="glass-panel glass-panel-float space-y-3 p-4">
+            <div className="skeleton h-4 w-28" />
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <div className="skeleton h-14 w-11 shrink-0 rounded-md" />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="skeleton h-3.5 w-[70%]" />
+                  <div className="skeleton h-3 w-28" />
+                </div>
+                <div className="skeleton h-3.5 w-14" />
+              </div>
+            ))}
+            <div className="space-y-2 border-t border-line pt-3">
+              <div className="skeleton h-2.5 w-24" />
+              <div className="flex justify-between">
+                <div className="skeleton h-3 w-20" />
+                <div className="skeleton h-3 w-16" />
+              </div>
+              <div className="flex justify-between">
+                <div className="skeleton h-3 w-28" />
+                <div className="skeleton h-3 w-14" />
+              </div>
+              <div className="flex justify-between">
+                <div className="skeleton h-3 w-16" />
+                <div className="skeleton h-3 w-12" />
+              </div>
+              <div className="flex justify-between border-t border-line pt-2">
+                <div className="skeleton h-4 w-24" />
+                <div className="skeleton h-4 w-20" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="glass-panel glass-panel-float space-y-2 p-4">
+            <div className="skeleton h-4 w-28" />
+            <div className="skeleton h-3 w-[90%]" />
+            <div className="skeleton h-3 w-[75%]" />
+            <div className="skeleton h-3 w-32" />
+          </div>
+          <div className="glass-panel glass-panel-float space-y-2 p-4">
+            <div className="skeleton h-4 w-24" />
+            <div className="skeleton h-3 w-36" />
+            <div className="skeleton h-3 w-28" />
+            <div className="skeleton h-8 w-32 rounded-xl" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Thin indeterminate bar + dim overlay while filters refresh */
 export function ListRefreshOverlay({
   active,

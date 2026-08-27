@@ -3,10 +3,10 @@
 import {
   fetchMyCart,
   fetchMyWishlist,
-  getStoredToken,
   syncMyCart,
   syncMyWishlist,
 } from "@/lib/customer-api";
+import { useAuthStore } from "@/store/auth";
 import { useCartStore } from "@/store/cart";
 import { useWishlistStore } from "@/store/wishlist";
 import type { CartItem, Product } from "@/types";
@@ -18,8 +18,12 @@ let wishTimer: ReturnType<typeof setTimeout> | null = null;
 const LEGACY_CART_KEY = "yyekah-cart";
 const LEGACY_WISHLIST_KEY = "yyekah-wishlist";
 
+function loggedIn() {
+  return Boolean(useAuthStore.getState().user);
+}
+
 export function scheduleCartSync() {
-  if (skipSync || typeof window === "undefined" || !getStoredToken()) return;
+  if (skipSync || typeof window === "undefined" || !loggedIn()) return;
   if (cartTimer) clearTimeout(cartTimer);
   cartTimer = setTimeout(() => {
     const items = useCartStore.getState().items;
@@ -34,7 +38,7 @@ export function scheduleCartSync() {
 }
 
 export function scheduleWishlistSync() {
-  if (skipSync || typeof window === "undefined" || !getStoredToken()) return;
+  if (skipSync || typeof window === "undefined" || !loggedIn()) return;
   if (wishTimer) clearTimeout(wishTimer);
   wishTimer = setTimeout(() => {
     const ids = useWishlistStore.getState().ids;
@@ -43,7 +47,7 @@ export function scheduleWishlistSync() {
 }
 
 export async function loadSavedItemsForUser() {
-  if (!getStoredToken()) {
+  if (!loggedIn()) {
     useCartStore.getState().setHasHydrated(true);
     useWishlistStore.getState().setHasHydrated(true);
     return;

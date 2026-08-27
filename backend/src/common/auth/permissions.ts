@@ -15,6 +15,7 @@ export const CONSOLE_PERMISSIONS = [
   'announcements',
   'promotions',
   'finance',
+  'email',
   'settings.store',
   'iam',
   'audit',
@@ -33,16 +34,17 @@ export const PERMISSION_CATALOG: {
   { key: 'pick_pack', label: 'Pick & pack', group: 'Fulfilment' },
   { key: 'warehouses', label: 'Warehouses', group: 'Fulfilment' },
   { key: 'inventory', label: 'Inventory', group: 'Fulfilment' },
-  { key: 'customers', label: 'Customers', group: 'Fulfilment' },
-  { key: 'support', label: 'Support', group: 'Fulfilment' },
+  { key: 'customers', label: 'Customers', group: 'Support' },
+  { key: 'support', label: 'Support tickets', group: 'Support' },
   { key: 'catalog', label: 'Products', group: 'Catalog' },
   { key: 'media', label: 'Media', group: 'Catalog' },
   { key: 'master_data', label: 'Master data', group: 'Catalog' },
   { key: 'reviews', label: 'Reviews', group: 'Catalog' },
-  { key: 'content', label: 'Content', group: 'Storefront' },
-  { key: 'announcements', label: 'Announcements', group: 'Storefront' },
-  { key: 'promotions', label: 'Promotions', group: 'Storefront' },
-  { key: 'finance', label: 'Finance', group: 'Money' },
+  { key: 'content', label: 'Store content', group: 'Marketing' },
+  { key: 'announcements', label: 'Announcements', group: 'Marketing' },
+  { key: 'promotions', label: 'Promotions', group: 'Marketing' },
+  { key: 'finance', label: 'Finance (owner)', group: 'Finance' },
+  { key: 'email', label: 'Email', group: 'Admin' },
   { key: 'settings.store', label: 'Store settings', group: 'Admin' },
   { key: 'iam', label: 'Access (IAM)', group: 'Admin' },
   { key: 'audit', label: 'Audit log', group: 'Admin' },
@@ -58,6 +60,7 @@ export const OPS_PERMISSIONS: ConsolePermission[] = [
   'customers',
   'support',
   'reviews',
+  'email',
 ];
 
 export const VIEWER_PERMISSIONS: ConsolePermission[] = [
@@ -66,6 +69,7 @@ export const VIEWER_PERMISSIONS: ConsolePermission[] = [
   'customers',
   'support',
   'reviews',
+  'email',
 ];
 
 export function parsePermissionList(raw: unknown): string[] {

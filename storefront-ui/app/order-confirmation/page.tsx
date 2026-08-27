@@ -1,26 +1,17 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PostPaymentShell } from "@/components/checkout-stepper";
 import PaymentBridge from "@/components/payment-bridge";
-import {
-  OrderConfirmationDetails,
-  pendingToConfirmed,
-} from "@/components/order-confirmation-details";
-import { fetchOrder } from "@/lib/checkout-api";
+import { OrderConfirmationDetails } from "@/components/order-confirmation-details";
 import { fetchMyOrder, type CustomerOrder } from "@/lib/customer-api";
-import {
-  type ConfirmedOrder,
-  readConfirmedOrder,
-  readLastOrderEmail,
-  readPendingPayment,
-  saveConfirmedOrder,
-} from "@/lib/last-order";
-import { buildMockTimeline } from "@/lib/mock-tracking";
+import { clearPendingPayment, type ConfirmedOrder } from "@/lib/last-order";
 import DocumentTitle from "@/components/document-title";
 import { useAuthStore } from "@/store/auth";
+import { useUiStore } from "@/store/ui";
+import { OrderConfirmationPageSkeleton } from "@/components/skeletons";
 
 const POLL_MS = 1500;
 const TIMEOUT_MS = 45_000;
@@ -30,62 +21,16 @@ const PAID_STATUSES = new Set([
   "CONFIRMED",
   "PACKED",
   "SHIPPED",
+  "PARTIALLY_SHIPPED",
   "DELIVERED",
 ]);
 
 export default function OrderConfirmationPage() {
   return (
-    <Suspense
-      fallback={
-        <main className="container-site py-16 text-center text-sm text-muted">
-          Loading your order…
-        </main>
-      }
-    >
+    <Suspense fallback={<OrderConfirmationPageSkeleton />}>
       <Content />
     </Suspense>
   );
-}
-
-function toCustomerShape(order: ConfirmedOrder): CustomerOrder {
-  return {
-    id: order.orderNumber,
-    orderNumber: order.orderNumber,
-    status: order.status || "PAID",
-    email: order.email,
-    phone: null,
-    totalPaise: order.totalPaise,
-    subtotalPaise: order.subtotalPaise ?? order.totalPaise,
-    shippingPaise: order.shippingPaise ?? 0,
-    discountPaise: order.discountPaise ?? 0,
-    shippingName: order.shipping.name,
-    shippingLine1: order.shipping.line1,
-    shippingLine2: order.shipping.line2,
-    shippingCity: order.shipping.city,
-    shippingState: order.shipping.state,
-    shippingPincode: order.shipping.pincode,
-    trackingNumber: null,
-    courier: null,
-    createdAt: new Date().toISOString(),
-    items: order.items,
-  };
-}
-
-function toConfirmed(
-  remote: Awaited<ReturnType<typeof fetchOrder>>,
-): ConfirmedOrder {
-  return {
-    orderNumber: remote.orderNumber,
-    email: remote.email,
-    status: remote.status,
-    totalPaise: remote.totalPaise,
-    subtotalPaise: remote.subtotalPaise,
-    shippingPaise: remote.shippingPaise,
-    discountPaise: remote.discountPaise,
-    invoiceUrl: remote.invoiceUrl,
-    items: remote.items,
-    shipping: remote.shipping,
-  };
 }
 
 function fromMyOrder(remote: CustomerOrder): ConfirmedOrder {
@@ -96,8 +41,14 @@ function fromMyOrder(remote: CustomerOrder): ConfirmedOrder {
     totalPaise: remote.totalPaise,
     subtotalPaise: remote.subtotalPaise,
     shippingPaise: remote.shippingPaise,
+    shippingListPaise: remote.shippingListPaise,
+    shippingDiscountPaise: remote.shippingDiscountPaise,
     discountPaise: remote.discountPaise,
+    couponCode: remote.couponCode,
     invoiceUrl: remote.invoiceUrl,
+    estimatedDeliveryDays: remote.estimatedDeliveryDays ?? null,
+    packs: remote.packs,
+    timeline: remote.timeline,
     items: remote.items,
     shipping: {
       name: remote.shippingName,
@@ -110,26 +61,17 @@ function fromMyOrder(remote: CustomerOrder): ConfirmedOrder {
   };
 }
 
-function initialOrder(orderId: string): ConfirmedOrder | null {
-  const confirmed = readConfirmedOrder(orderId || undefined);
-  if (confirmed) return confirmed;
-  const pending = readPendingPayment(orderId || undefined);
-  return pending ? pendingToConfirmed(pending) : null;
-}
-
 function Content() {
   const router = useRouter();
   const orderId = useSearchParams().get("order_id") || "";
   const ready = useAuthStore((s) => s.ready);
   const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
-  const [order, setOrder] = useState<ConfirmedOrder | null>(() =>
-    initialOrder(orderId),
-  );
-  const [loading, setLoading] = useState(() => !initialOrder(orderId));
-  const [confirming, setConfirming] = useState(() => {
-    const cached = initialOrder(orderId);
-    return !(cached?.status && PAID_STATUSES.has(cached.status));
-  });
+  const openLogin = useUiStore((s) => s.openLogin);
+  const setPendingAfterLogin = useUiStore((s) => s.setPendingAfterLogin);
+
+  const [order, setOrder] = useState<ConfirmedOrder | null>(null);
+  const [hydratedFromApi, setHydratedFromApi] = useState(false);
+  const [confirming, setConfirming] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -140,52 +82,29 @@ function Content() {
       return;
     }
 
-    const cached = readConfirmedOrder(orderId);
-    const pending = readPendingPayment(orderId);
-    const seed = cached || (pending ? pendingToConfirmed(pending) : null);
-    const email = readLastOrderEmail() || seed?.email;
-    const signedIn = isLoggedIn();
-
-    if (!signedIn && !email) {
-      router.replace("/");
+    if (!isLoggedIn()) {
+      setPendingAfterLogin(() => {
+        router.replace(
+          `/order-confirmation?order_id=${encodeURIComponent(orderId)}`,
+        );
+      });
+      openLogin();
       return;
     }
 
-    if (seed) {
-      setOrder(seed);
-      setLoading(false);
-    }
-
-    if (!(seed?.status && PAID_STATUSES.has(seed.status))) {
-      setConfirming(true);
-    }
+    // Drop any legacy PII session dump from older builds
+    clearPendingPayment();
 
     let cancelled = false;
     const startedAt = Date.now();
 
-    const applyRemote = (next: ConfirmedOrder) => {
-      saveConfirmedOrder(next);
-      setOrder(next);
-      setError(null);
-      setLoading(false);
-      return next;
-    };
-
-    const loadRemote = async (): Promise<ConfirmedOrder> => {
-      if (signedIn) {
-        try {
-          return fromMyOrder(await fetchMyOrder(orderId));
-        } catch {
-          if (!email) throw new Error("Order not found");
-        }
-      }
-      return toConfirmed(await fetchOrder(orderId, email));
-    };
-
     const tick = async () => {
       if (cancelled) return;
       try {
-        const next = applyRemote(await loadRemote());
+        const next = fromMyOrder(await fetchMyOrder(orderId));
+        setOrder(next);
+        setHydratedFromApi(true);
+        setError(null);
         if (next.status && PAID_STATUSES.has(next.status)) {
           setConfirming(false);
           return;
@@ -195,22 +114,35 @@ function Content() {
           return;
         }
       } catch (e) {
-        if ((e as Error).message === "Unauthorized") {
-          router.replace("/");
+        const msg = (e as Error).message || "";
+        if (msg === "Unauthorized" || /unauthor/i.test(msg)) {
+          setPendingAfterLogin(() => {
+            router.replace(
+              `/order-confirmation?order_id=${encodeURIComponent(orderId)}`,
+            );
+          });
+          openLogin();
           return;
         }
-        if (!seed) {
-          router.replace("/");
+        if (/not found/i.test(msg)) {
+          setOrder(null);
+          setError("This order isn’t available on this account.");
+          setHydratedFromApi(true);
+          setConfirming(false);
+          return;
+        }
+        if (Date.now() - startedAt >= TIMEOUT_MS) {
+          setConfirming(false);
+          setError("Could not load this order");
+          setHydratedFromApi(true);
           return;
         }
       }
 
       if (Date.now() - startedAt >= TIMEOUT_MS) {
         setConfirming(false);
-        if (!seed) {
-          setError("Could not load this order");
-          setLoading(false);
-        }
+        if (!order) setError("Could not load this order");
+        setHydratedFromApi(true);
         return;
       }
 
@@ -221,22 +153,15 @@ function Content() {
     return () => {
       cancelled = true;
     };
-  }, [orderId, ready, isLoggedIn, router]);
-
-  const timeline = useMemo(() => {
-    if (!order) return [];
-    return buildMockTimeline(toCustomerShape(order)).slice(0, 5);
-  }, [order]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- poll once per orderId/auth
+  }, [orderId, ready, isLoggedIn, router, openLogin, setPendingAfterLogin]);
 
   const statusPaid = Boolean(order?.status && PAID_STATUSES.has(order.status));
   const waiting = confirming && !statusPaid;
+  const multiPack = (order?.packs?.length ?? 0) > 1;
 
-  if (!ready) {
-    return (
-      <main className="container-site py-16 text-center text-sm text-muted">
-        Loading your order…
-      </main>
-    );
+  if (!ready || !isLoggedIn()) {
+    return <OrderConfirmationPageSkeleton />;
   }
 
   if (error && !order) {
@@ -247,9 +172,9 @@ function Content() {
         <button
           type="button"
           className="btn-primary mt-8"
-          onClick={() => router.push("/shop")}
+          onClick={() => router.push("/account?tab=orders")}
         >
-          Continue shopping
+          Your orders
         </button>
       </main>
     );
@@ -264,22 +189,24 @@ function Content() {
             : "Order confirmed · YYEKAH"
         }
       />
-      <PostPaymentShell step={4}>
+      <PostPaymentShell step={3}>
         <PaymentBridge
           stage={waiting ? "pending" : "placed"}
           orderId={order?.orderNumber || orderId}
           subOverride={
             waiting
               ? "We're confirming your payment — this usually takes a moment."
-              : undefined
+              : multiPack
+                ? "Thank you — items may arrive in separate packs on different days."
+                : undefined
           }
         />
 
-        <OrderConfirmationDetails
-          order={order}
-          timeline={timeline}
-          loading={loading && !order}
-        />
+        {!hydratedFromApi || !order ? (
+          <OrderConfirmationDetails loading />
+        ) : (
+          <OrderConfirmationDetails order={order} />
+        )}
 
         <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
           <button

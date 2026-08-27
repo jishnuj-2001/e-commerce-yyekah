@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { RequireRole } from "@/components/require-role";
 import {
   ListPagination,
@@ -9,8 +10,10 @@ import {
 } from "@/components/list-controls";
 import {
   Button,
+  FormSkeleton,
   PageHeader,
   Panel,
+  PanelHeader,
   TableSkeleton,
 } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
@@ -29,6 +32,8 @@ type CustomerRow = {
   lastOrderAt: string;
 };
 
+type CustomerDetail = Awaited<ReturnType<typeof consoleApi.getCustomer>>;
+
 export default function CustomersPage() {
   const toast = useToast();
   const [rows, setRows] = useState<CustomerRow[]>([]);
@@ -39,9 +44,9 @@ export default function CustomersPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [selected, setSelected] = useState<string | null>(null);
-  const [detail, setDetail] = useState<Awaited<
-    ReturnType<typeof consoleApi.getCustomer>
-  > | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [detail, setDetail] = useState<CustomerDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [noteBusy, setNoteBusy] = useState(false);
@@ -83,15 +88,70 @@ export default function CustomersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDebounced, sort, page]);
 
-  async function open(email: string) {
-    setSelected(email);
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null);
+      setDetailLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
     setDetail(null);
+    consoleApi
+      .getCustomer(selected)
+      .then((d) => {
+        if (!cancelled) setDetail(d);
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
+  const checkedList = useMemo(() => [...checked], [checked]);
+  const allOnPageChecked =
+    rows.length > 0 && rows.every((r) => checked.has(r.email));
+
+  function toggleChecked(email: string) {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(email)) next.delete(email);
+      else next.add(email);
+      return next;
+    });
+  }
+
+  function togglePage() {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (allOnPageChecked) {
+        for (const r of rows) next.delete(r.email);
+      } else {
+        for (const r of rows) next.add(r.email);
+      }
+      return next;
+    });
+  }
+
+  async function copyEmails(emails: string[]) {
+    if (emails.length === 0) return;
     try {
-      setDetail(await consoleApi.getCustomer(email));
-    } catch (e) {
-      toast.error((e as Error).message);
+      await navigator.clipboard.writeText(emails.join(", "));
+      toast.success(
+        emails.length === 1 ? "Email copied" : `${emails.length} emails copied`,
+      );
+    } catch {
+      toast.error("Could not copy");
     }
   }
+
+  const actionEmails = checkedList.length > 0 ? checkedList : selected ? [selected] : [];
 
   async function saveNote() {
     if (!selected || !note.trim()) return;
@@ -111,9 +171,9 @@ export default function CustomersPage() {
   return (
     <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
       <PageHeader
-        eyebrow="CRM"
+        eyebrow="Support"
         title="Customers"
-        description="From orders — search by email or phone."
+        description="Select shoppers to copy emails, open tickets, or jump to orders. Notes stay on the profile."
       />
 
       <div className="console-toolbar">
@@ -134,6 +194,47 @@ export default function CustomersPage() {
             ]}
           />
         </div>
+        {actionEmails.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void copyEmails(actionEmails)}
+            >
+              Copy {actionEmails.length} email{actionEmails.length === 1 ? "" : "s"}
+            </Button>
+            <a
+              className="inline-flex"
+              href={`mailto:?bcc=${encodeURIComponent(actionEmails.join(","))}`}
+            >
+              <Button size="sm" variant="ghost">
+                Email
+              </Button>
+            </a>
+            {actionEmails.length === 1 ? (
+              <>
+                <Link href={`/support?q=${encodeURIComponent(actionEmails[0])}`}>
+                  <Button size="sm" variant="ghost">
+                    Tickets
+                  </Button>
+                </Link>
+                <Link href={`/orders?q=${encodeURIComponent(actionEmails[0])}`}>
+                  <Button size="sm" variant="ghost">
+                    Orders
+                  </Button>
+                </Link>
+              </>
+            ) : (
+              <Link
+                href={`/announcements?to=${encodeURIComponent(actionEmails.join(","))}`}
+              >
+                <Button size="sm" variant="ghost">
+                  Announce
+                </Button>
+              </Link>
+            )}
+          </div>
+        ) : null}
       </div>
 
       <div className="console-split">
@@ -144,6 +245,14 @@ export default function CustomersPage() {
             <table className="console-table">
               <thead>
                 <tr>
+                  <th className="w-8">
+                    <input
+                      type="checkbox"
+                      checked={allOnPageChecked}
+                      onChange={togglePage}
+                      aria-label="Select page"
+                    />
+                  </th>
                   <th>Customer</th>
                   <th>Orders</th>
                   <th>Spent</th>
@@ -156,8 +265,21 @@ export default function CustomersPage() {
                     className={`cursor-pointer ${
                       selected === r.email ? "bg-cream-muted/40" : ""
                     }`}
-                    onClick={() => open(r.email)}
+                    onClick={() => setSelected(r.email)}
                   >
+                    <td
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleChecked(r.email);
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked.has(r.email)}
+                        onChange={() => toggleChecked(r.email)}
+                        aria-label={`Select ${r.email}`}
+                      />
+                    </td>
                     <td>
                       <p className="font-medium">{r.name || r.email}</p>
                       <p className="text-[11px] text-muted">{r.email}</p>
@@ -168,7 +290,7 @@ export default function CustomersPage() {
                 ))}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="!py-8 text-center text-muted">
+                    <td colSpan={4} className="!py-8 text-center text-muted">
                       No customers yet.
                     </td>
                   </tr>
@@ -189,33 +311,111 @@ export default function CustomersPage() {
           {!selected && (
             <p className="text-sm text-muted">Select a customer.</p>
           )}
-          {selected && detail && (
+          {selected && detailLoading && <FormSkeleton rows={6} />}
+          {selected && !detailLoading && detail && (
             <>
-              <h2 className="text-sm font-semibold">{selected}</h2>
-              <p className="mt-1 text-[11px] text-muted">
-                {detail.orders.length} orders
+              <PanelHeader
+                title={detail.name || detail.email}
+                description={`Checkout email · ${detail.email}`}
+              />
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void copyEmails([detail.email])}
+                >
+                  Copy email
+                </Button>
+                <a href={`mailto:${encodeURIComponent(detail.verifiedEmail || detail.email)}`}>
+                  <Button size="sm" variant="ghost">
+                    Email
+                  </Button>
+                </a>
+                <Link href={`/support?q=${encodeURIComponent(detail.email)}`}>
+                  <Button size="sm" variant="ghost">
+                    Tickets
+                  </Button>
+                </Link>
+                <Link href={`/orders?q=${encodeURIComponent(detail.email)}`}>
+                  <Button size="sm" variant="ghost">
+                    Orders
+                  </Button>
+                </Link>
+              </div>
+              <dl className="mt-3 space-y-2 text-sm">
+                <div>
+                  <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                    Verified email
+                  </dt>
+                  <dd className="mt-0.5">
+                    {detail.verifiedEmail ? (
+                      <span>{detail.verifiedEmail}</span>
+                    ) : (
+                      <span className="text-muted">Not on profile</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                    Verified phone
+                  </dt>
+                  <dd className="mt-0.5">
+                    {detail.verifiedPhone ? (
+                      <span>{detail.verifiedPhone}</span>
+                    ) : (
+                      <span className="text-muted">Not on profile</span>
+                    )}
+                  </dd>
+                </div>
+                {detail.announceEmailOptIn != null ? (
+                  <div>
+                    <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                      Announcements
+                    </dt>
+                    <dd className="mt-0.5">
+                      {detail.verifiedEmail && detail.announceEmailOptIn
+                        ? "Opted in"
+                        : detail.announceEmailOptIn
+                          ? "Wants mail — needs verified email"
+                          : "Opted out"}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              <p className="mt-3 text-xs text-muted">
+                {detail.orderCount} orders · {formatINR(detail.spentPaise / 100)}{" "}
+                spent
               </p>
-              <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto text-xs">
-                {(
-                  detail.orders as {
-                    orderNumber: string;
-                    status: string;
-                    createdAt: string;
-                    totalPaise: number;
-                  }[]
-                ).map((o) => (
+              <h3 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">
+                Orders
+              </h3>
+              <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-xs">
+                {detail.orders.map((o) => (
                   <li
-                    key={o.orderNumber}
-                    className="flex justify-between gap-2"
+                    key={o.id}
+                    className="flex items-center justify-between gap-2 border border-line px-2 py-1.5"
                   >
                     <span>
-                      {o.orderNumber} · {o.status}
+                      {o.orderNumber} · {o.status.replace(/_/g, " ")}
                     </span>
-                    <span>{formatINR(o.totalPaise / 100)}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="text-muted">
+                        {formatINR(o.totalPaise / 100)}
+                      </span>
+                      <Link
+                        href={`/orders/${o.id}`}
+                        className="font-medium uppercase tracking-wide text-terracotta hover:underline"
+                      >
+                        Open →
+                      </Link>
+                    </span>
                   </li>
                 ))}
+                {detail.orders.length === 0 ? (
+                  <li className="text-muted">No orders.</li>
+                ) : null}
               </ul>
-              <h3 className="mt-4 text-xs font-medium text-muted">
+              <h3 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">
                 Staff notes
               </h3>
               <ul className="mt-2 space-y-2 text-xs">
@@ -231,6 +431,9 @@ export default function CustomersPage() {
                     </p>
                   </li>
                 ))}
+                {detail.notes.length === 0 ? (
+                  <li className="text-muted">No notes yet.</li>
+                ) : null}
               </ul>
               <textarea
                 value={note}
@@ -239,7 +442,12 @@ export default function CustomersPage() {
                 placeholder="Add note…"
                 className="field field-textarea mt-3"
               />
-              <Button size="sm" className="mt-2" loading={noteBusy} onClick={saveNote}>
+              <Button
+                size="sm"
+                className="mt-2"
+                loading={noteBusy}
+                onClick={() => void saveNote()}
+              >
                 Save note
               </Button>
             </>

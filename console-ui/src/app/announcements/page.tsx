@@ -27,6 +27,7 @@ type Detail = Awaited<
 
 export default function AnnouncementsPage() {
   const toast = useToast();
+  const [selectedTo, setSelectedTo] = useState<string[]>([]);
   const [type, setType] = useState<"COUPON" | "SALE" | "OTHER">("OTHER");
   const [couponId, setCouponId] = useState("");
   const [saleId, setSaleId] = useState("");
@@ -39,19 +40,42 @@ export default function AnnouncementsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [audience, setAudience] = useState<{
+    customers: number;
+    optedIn: number;
+    optedInWithEmail: number;
+    optedInNoEmail: number;
+    optedOut: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const to = new URLSearchParams(window.location.search).get("to") || "";
+    setSelectedTo(
+      to
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+  }, []);
 
   const loadList = useCallback(async () => {
     const rows = await consoleApi.listAnnouncementCampaigns();
     setList(rows);
   }, []);
 
+  const loadAudience = useCallback(async () => {
+    const a = await consoleApi.getAnnouncementAudience();
+    setAudience(a);
+  }, []);
+
   useEffect(() => {
     Promise.all([
       loadList(),
+      loadAudience().catch(() => null),
       consoleApi.listCoupons().catch(() => []),
       consoleApi.listSales().catch(() => []),
     ])
-      .then(([, c, s]) => {
+      .then(([, , c, s]) => {
         setCoupons(
           (c as { id: string; code: string }[]).map((x) => ({
             id: x.id,
@@ -132,6 +156,7 @@ export default function AnnouncementsPage() {
       })) as Detail;
       setSelectedId(created.id);
       await loadList();
+      await loadAudience().catch(() => null);
       toast.success("Campaign sending");
     } catch (e) {
       toast.error((e as Error).message);
@@ -148,10 +173,18 @@ export default function AnnouncementsPage() {
   return (
     <RequireRole roles={["OWNER", "ADMIN"]}>
       <PageHeader
-        eyebrow="Storefront"
+        eyebrow="Marketing"
         title="Announcements"
-        description="Email opted-in customers about coupons, sales, or custom news. Delivery uses mock email until Resend is configured."
+        description="Email customers who enabled announcement emails and have a verified profile email. Order receipts still use the checkout email."
       />
+      {selectedTo.length > 0 ? (
+        <p className="mb-4 rounded-lg border border-line bg-cream/50 px-3 py-2 text-sm text-ink">
+          Selected from Customers: {selectedTo.slice(0, 8).join(", ")}
+          {selectedTo.length > 8 ? ` +${selectedTo.length - 8} more` : ""}.
+          Store blasts still go to opted-in shoppers — copy these for a personal
+          mail.
+        </p>
+      ) : null}
 
       <div className="console-split">
         <div className="space-y-4">
@@ -224,9 +257,50 @@ export default function AnnouncementsPage() {
                 onChange={(e) => setBodyText(e.target.value)}
               />
             </label>
+            <div className="mb-3 rounded-lg border border-line bg-[rgba(148,163,184,0.08)] px-3 py-2.5 text-sm">
+              <p className="font-medium text-ink">
+                Announcement emails on:{" "}
+                <span className="tabular-nums text-terracotta">
+                  {audience?.optedIn ?? "…"}
+                </span>
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                Counts only when <span className="text-ink">opt-in</span> and a{" "}
+                <span className="text-ink">verified profile email</span> both
+                apply. Will send to the same{" "}
+                <span className="tabular-nums text-terracotta">
+                  {audience?.optedInWithEmail ?? "…"}
+                </span>{" "}
+                address
+                {(audience?.optedInWithEmail ?? 0) === 1 ? "" : "es"}.
+              </p>
+              {audience ? (
+                <p className="mt-1 text-xs text-muted">
+                  {audience.customers} shopper accounts
+                  {audience.optedInNoEmail
+                    ? ` · ${audience.optedInNoEmail} want mail but lack verified profile email`
+                    : ""}
+                  {audience.optedOut
+                    ? ` · ${audience.optedOut} not eligible / opted out`
+                    : ""}
+                </p>
+              ) : (
+                <p className="mt-1 text-xs text-muted">Loading audience…</p>
+              )}
+              {audience && audience.optedInWithEmail < 1 ? (
+                <p className="mt-2 text-xs text-terracotta">
+                  Nobody qualifies yet. Shoppers need Account → Profile email
+                  verified <em>and</em> announcement emails turned on.
+                </p>
+              ) : null}
+            </div>
             <Button
               loading={busy}
-              disabled={!subject.trim() || !bodyText.trim()}
+              disabled={
+                !subject.trim() ||
+                !bodyText.trim() ||
+                (audience != null && audience.optedInWithEmail < 1)
+              }
               onClick={() => void send()}
             >
               Send announcement
@@ -306,6 +380,18 @@ export default function AnnouncementsPage() {
                   <dd className="tabular-nums">{detail.total}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
+                  <dt className="text-muted">Eligible now</dt>
+                  <dd className="tabular-nums">
+                    {audience?.optedIn ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted">Will send</dt>
+                  <dd className="tabular-nums">
+                    {audience?.optedInWithEmail ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
                   <dt className="text-muted">Sent</dt>
                   <dd className="tabular-nums">{detail.sent}</dd>
                 </div>
@@ -319,26 +405,36 @@ export default function AnnouncementsPage() {
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-muted">Failed</dt>
-                  <dd className="tabular-nums text-terracotta">{detail.failed}</dd>
+                  <dd className="tabular-nums">{detail.failed}</dd>
                 </div>
               </dl>
+              {detail.total === 0 ? (
+                <p className="text-xs text-terracotta">
+                  This campaign had an empty audience when it was created
+                  (no verified profile emails). New sends require Account →
+                  Profile email verified + announcement emails on — check
+                  Compose counts, then send again.
+                </p>
+              ) : null}
               {detail.failures?.length ? (
                 <div>
                   <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">
                     Failure list
                   </p>
-                  <ul className="max-h-48 space-y-2 overflow-y-auto text-xs">
+                  <ul className="max-h-48 space-y-1 overflow-y-auto text-xs">
                     {detail.failures.map((f) => (
-                      <li key={f.id} className="border border-line px-2 py-1.5">
-                        <p className="font-medium">{f.email}</p>
-                        <p className="text-muted">{f.errorMessage || "Unknown"}</p>
+                      <li
+                        key={f.id}
+                        className="border border-line px-2 py-1.5 font-medium"
+                      >
+                        {f.email}
                       </li>
                     ))}
                   </ul>
                 </div>
-              ) : (
+              ) : detail.total > 0 ? (
                 <p className="text-xs text-muted">No failures recorded.</p>
-              )}
+              ) : null}
             </div>
           )}
         </Panel>

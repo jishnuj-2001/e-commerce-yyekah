@@ -7,6 +7,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { StaffRole } from '@prisma/client';
 import * as jwt from 'jsonwebtoken';
+import type { Request } from 'express';
+import { readCustomerAccessToken } from './session-cookies';
 import { CustomerUser } from './current-customer.decorator';
 
 @Injectable()
@@ -14,15 +16,16 @@ export class CustomerAuthGuard implements CanActivate {
   constructor(private readonly config: ConfigService) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const req = context.switchToHttp().getRequest<{
-      headers: { authorization?: string };
-      customer?: CustomerUser;
-    }>();
+    const req = context.switchToHttp().getRequest<
+      Request & { customer?: CustomerUser }
+    >();
     const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) {
+    const token =
+      (header?.startsWith('Bearer ') ? header.slice(7) : undefined) ||
+      readCustomerAccessToken(req);
+    if (!token) {
       throw new UnauthorizedException('Sign in required');
     }
-    const token = header.slice(7);
     const secret =
       this.config.get<string>('CUSTOMER_JWT_SECRET') ||
       'yyekah-dev-customer-secret-change-me';

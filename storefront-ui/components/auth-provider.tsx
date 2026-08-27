@@ -2,8 +2,9 @@
 
 import { useEffect } from "react";
 import { useAuthStore } from "@/store/auth";
+import { useRecentlyViewedStore } from "@/store/recently-viewed";
 
-/** Hydrate customer session once on the client. */
+/** Hydrate customer session + client-only persisted stores once. */
 export default function AuthProvider({
   children,
 }: {
@@ -13,6 +14,7 @@ export default function AuthProvider({
 
   useEffect(() => {
     void hydrate();
+    void useRecentlyViewedStore.persist.rehydrate();
   }, [hydrate]);
 
   return <>{children}</>;

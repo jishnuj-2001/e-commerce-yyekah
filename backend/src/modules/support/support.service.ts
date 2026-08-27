@@ -42,16 +42,46 @@ export class SupportService {
     return (raw ?? []).slice(0, 3).map((a) => ({
       name: a.name.slice(0, 120),
       contentType: a.contentType.slice(0, 80),
-      dataUrl: a.dataUrl.slice(0, 500_000),
+      dataUrl: a.dataUrl.slice(0, 1_800_000),
     }));
   }
 
-  private contactEmail(userEmail: string | null, orderEmail: string): string | null {
-    const u = userEmail?.trim().toLowerCase();
+  /** Support mail goes to verified profile email only (not checkout email). */
+  private profileEmail(
+    user: { email: string | null; emailVerifiedAt?: Date | null } | null,
+  ): string | null {
+    if (!user?.emailVerifiedAt) return null;
+    const u = user.email?.trim().toLowerCase();
     if (u && u.includes('@')) return u;
-    const o = orderEmail?.trim().toLowerCase();
-    if (o && o.includes('@')) return o;
     return null;
+  }
+
+  private async mailTicketStatus(
+    ticketId: string,
+    event: Parameters<NotificationsService['sendSupportStatus']>[0]['event'],
+    summary: string,
+    subject?: string,
+  ) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: ticketId },
+      include: {
+        user: { select: { email: true, emailVerifiedAt: true } },
+        order: { select: { email: true, orderNumber: true } },
+      },
+    });
+    if (!ticket) return;
+    const to = this.profileEmail(ticket.user);
+    if (!to) return;
+    await this.notifications
+      .sendSupportStatus({
+        to,
+        ticketNumber: ticket.ticketNumber,
+        orderNumber: ticket.order.orderNumber,
+        summary,
+        event,
+        subject,
+      })
+      .catch(() => {});
   }
 
   private ticketInclude = {
@@ -88,6 +118,7 @@ export class SupportService {
     inspectedAt: Date | null;
     disposition: InspectDisposition | null;
     refundAmountPaise: number | null;
+    refundBreakupJson?: Prisma.JsonValue | null;
     returnLabelAwb: string | null;
     relatedReturnId: string | null;
     createdAt: Date;
@@ -142,6 +173,7 @@ export class SupportService {
       inspectedAt: ticket.inspectedAt,
       disposition: ticket.disposition,
       refundAmountPaise: ticket.refundAmountPaise,
+      refundBreakup: ticket.refundBreakupJson ?? null,
       returnLabelAwb: ticket.returnLabelAwb ?? null,
       relatedReturnId: ticket.relatedReturnId,
       createdAt: ticket.createdAt,
@@ -189,10 +221,10 @@ export class SupportService {
     });
     if (!order) throw new NotFoundException('Order not found');
 
-    const contact = this.contactEmail(user.email, order.email);
+    const contact = this.profileEmail(user);
     if (!contact) {
       throw new BadRequestException(
-        'Add an email to your account before raising support or a return',
+        'Add and verify an email in Account → Profile before raising support or a return',
       );
     }
 
@@ -213,6 +245,22 @@ export class SupportService {
       this.validateReturnItems(order.items, params.items);
     }
 
+    if (params.type === SupportTicketType.SUPPORT) {
+      if (
+        !params.category ||
+        params.category === SupportTicketCategory.OTHER ||
+        params.category === SupportTicketCategory.RETURN_REFUND
+      ) {
+        throw new BadRequestException(
+          'Choose a topic (delivery, payment, damaged, or wrong item)',
+        );
+      }
+    }
+
+    if ((params.attachments?.length ?? 0) > 3) {
+      throw new BadRequestException('Maximum 3 photos per ticket');
+    }
+
     const attachments = this.normalizeAttachments(params.attachments);
 
     const ticketNumber = await this.nextTicketNumber(order.orderNumber);
@@ -222,7 +270,7 @@ export class SupportService {
         ? SupportTicketCategory.RETURN_REFUND
         : params.type === SupportTicketType.REFUND_REQUEST
           ? SupportTicketCategory.PAYMENT_ISSUE
-          : SupportTicketCategory.OTHER);
+          : SupportTicketCategory.DELIVERY_ISSUE);
 
     const ticket = await this.prisma.$transaction(async (tx) => {
       const created = await tx.supportTicket.create({
@@ -278,10 +326,16 @@ export class SupportService {
         .catch(() => {});
     }
 
-    return this.getTicket(ticket.id);
+    return this.getTicket(ticket.id).then(async (full) => {
+      void this.mailTicketStatus(
+        ticket.id,
+        'SUPPORT_TICKET_OPENED',
+        `We received your ${params.type === 'RETURN' ? 'return' : params.type === 'REFUND_REQUEST' ? 'refund' : 'support'} request (${ticket.ticketNumber}). Our team will follow up here and by email.`,
+        `We got your request · ${ticket.ticketNumber}`,
+      );
+      return full;
+    });
   }
-
-  /** Open REFUND_REQUEST when auto cancel-refund fails. */
   async openFailedCancelRefundTicket(params: {
     userId: string;
     orderId: string;
@@ -450,7 +504,7 @@ export class SupportService {
         { user: { email: { contains: q, mode: 'insensitive' } } },
       ];
     }
-    const [total, items] = await Promise.all([
+    const [total, items, statusGroups] = await Promise.all([
       this.prisma.supportTicket.count({ where }),
       this.prisma.supportTicket.findMany({
         where,
@@ -459,11 +513,21 @@ export class SupportService {
         take: pageSize,
         include: this.ticketInclude,
       }),
+      this.prisma.supportTicket.groupBy({
+        by: ['status'],
+        where: params.type ? { type: params.type } : {},
+        _count: { _all: true },
+      }),
     ]);
+    const statusCounts: Record<string, number> = {};
+    for (const g of statusGroups) {
+      statusCounts[g.status] = g._count._all;
+    }
     return {
       total,
       page,
       pageSize,
+      statusCounts,
       items: items.map((t) => this.toPublic(t)),
     };
   }
@@ -491,7 +555,7 @@ export class SupportService {
     const ticket = await this.prisma.supportTicket.findUnique({
       where: { id: params.ticketId },
       include: {
-        user: { select: { email: true } },
+        user: { select: { email: true, emailVerifiedAt: true } },
         order: { select: { email: true, orderNumber: true } },
       },
     });
@@ -505,16 +569,18 @@ export class SupportService {
     }
 
     const attachments = this.normalizeAttachments(params.attachments);
+    const defaultSend =
+      await this.notifications.getSupportReplyEmailDefault();
     const shouldEmail =
-      params.sendEmail !== false &&
+      (params.sendEmail !== undefined ? params.sendEmail : defaultSend) &&
       params.authorKind === TicketMessageAuthor.STAFF;
     let emailedAt: Date | null = null;
 
     if (shouldEmail) {
-      const to = this.contactEmail(ticket.user.email, ticket.order.email);
+      const to = this.profileEmail(ticket.user);
       if (!to) {
         throw new BadRequestException(
-          'Customer has no email on file — cannot send email reply',
+          'Customer has no verified profile email — cannot send email',
         );
       }
       const result = await this.notifications.sendSupportReply({
@@ -522,13 +588,14 @@ export class SupportService {
         ticketNumber: ticket.ticketNumber,
         orderNumber: ticket.order.orderNumber,
         body: params.body.trim(),
+        attachments: attachments.length ? attachments : undefined,
       });
-      if (!result.ok) {
+      if (!result.ok && !result.skipped) {
         throw new BadRequestException(
           result.error || 'Failed to send support email',
         );
       }
-      emailedAt = new Date();
+      if (result.ok && !result.skipped) emailedAt = new Date();
     }
 
     await this.prisma.supportTicketMessage.create({
@@ -595,6 +662,7 @@ export class SupportService {
         },
       });
     });
+    void this.mailTicketStatus(ticketId, 'SUPPORT_APPROVED', body);
     return this.getTicket(ticketId);
   }
 
@@ -602,7 +670,7 @@ export class SupportService {
     const ticket = await this.prisma.supportTicket.findUnique({
       where: { id: ticketId },
       include: {
-        user: { select: { email: true } },
+        user: { select: { email: true, emailVerifiedAt: true } },
         order: { select: { email: true, orderNumber: true } },
       },
     });
@@ -621,27 +689,29 @@ export class SupportService {
       );
     }
     const awb = `SIM-RTN-${ticket.ticketNumber.replace(/\W/g, '').slice(-8).toUpperCase()}`;
-    const to = this.contactEmail(ticket.user.email, ticket.order.email);
+    const to = this.profileEmail(ticket.user);
     if (!to) {
       throw new BadRequestException(
-        'Customer has no email — cannot send return label',
+        'Customer has no verified profile email — cannot send return label',
       );
     }
 
-    const mailed = await this.notifications.sendEmail({
+    const mailed = await this.notifications.sendSupportStatus({
       to,
+      ticketNumber: ticket.ticketNumber,
+      orderNumber: ticket.order.orderNumber,
+      event: 'SUPPORT_RETURN_LABEL',
       subject: `Prepaid return label · ${ticket.ticketNumber}`,
-      html: `
-        <p>Your prepaid return label is ready (simulator / test mode).</p>
-        <p><strong>AWB:</strong> ${awb}</p>
-        <p>Order ${ticket.order.orderNumber}. Pack the item(s) securely and hand over to the courier with this AWB.</p>
-        <p>— YYEKAH</p>
-      `,
-      text: `Prepaid return label AWB ${awb} for ${ticket.ticketNumber}`,
+      summary: `Your prepaid return label is ready (simulator / test mode).\nAWB: ${awb}\nOrder ${ticket.order.orderNumber}. Pack the item(s) securely and hand over to the courier with this AWB.`,
     });
-    if (!mailed.ok) {
+    if (!mailed.ok && !mailed.skipped) {
       throw new BadRequestException(
         mailed.error || 'Failed to email return label',
+      );
+    }
+    if (mailed.skipped) {
+      throw new BadRequestException(
+        'Return-label email is disabled in Console → Email settings',
       );
     }
 
@@ -682,6 +752,12 @@ export class SupportService {
         },
       });
     });
+    void this.mailTicketStatus(
+      ticketId,
+      'SUPPORT_REJECTED',
+      reason.trim() || 'Request declined',
+      `Update · ticket rejected`,
+    );
     return this.getTicket(ticketId);
   }
 
@@ -713,6 +789,11 @@ export class SupportService {
         },
       });
     });
+    void this.mailTicketStatus(
+      ticketId,
+      'SUPPORT_RECEIVED',
+      'Parcel marked as received. Awaiting inspection.',
+    );
     return this.getTicket(ticketId);
   }
 
@@ -736,7 +817,7 @@ export class SupportService {
 
     const lines = (ticket.itemsJson as TicketItemLine[] | null) ?? [];
 
-    await this.prisma.$transaction(async (tx) => {
+    const refundTicketId = await this.prisma.$transaction(async (tx) => {
       if (params.disposition === InspectDisposition.RESTOCK) {
         const linesForStock = lines
           .map((line) => {
@@ -809,8 +890,25 @@ export class SupportService {
             body: `Refund request opened from return ${ticket.ticketNumber}. Awaiting money approval.`,
           },
         });
+        return refundTicket.id;
       }
+      return null;
     });
+
+    void this.mailTicketStatus(
+      params.ticketId,
+      'SUPPORT_RESOLVED',
+      params.note?.trim() ||
+        `Inspection complete · ${params.disposition}.`,
+    );
+    if (refundTicketId) {
+      void this.mailTicketStatus(
+        refundTicketId,
+        'SUPPORT_REFUND_PENDING',
+        'A refund was requested and is awaiting Finance approval. We’ll email again when payment is completed.',
+        'Refund awaiting approval',
+      );
+    }
 
     return this.getTicket(params.ticketId);
   }
@@ -838,6 +936,13 @@ export class SupportService {
     const amount = ticket.refundAmountPaise ?? ticket.order.totalPaise;
     const order = ticket.order;
 
+    // Keep cumulative refund total on the order (multi-pack fails).
+    const priorOnOrder = order.refundAmountPaise ?? 0;
+    const cumulative =
+      order.refundStatus === RefundStatus.NONE
+        ? amount
+        : Math.max(priorOnOrder, amount);
+
     await this.prisma.supportTicket.update({
       where: { id: ticket.id },
       data: { status: SupportTicketStatus.IN_PROGRESS },
@@ -846,8 +951,8 @@ export class SupportService {
     await this.prisma.order.update({
       where: { id: order.id },
       data: {
-        refundStatus: RefundStatus.PENDING,
-        refundAmountPaise: amount,
+        refundStatus: RefundStatus.PROCESSING,
+        refundAmountPaise: cumulative,
       },
     });
 
@@ -867,19 +972,36 @@ export class SupportService {
         refundId = `manual_${ticket.ticketNumber}`;
       }
 
+      const openSiblings = await this.prisma.supportTicket.count({
+        where: {
+          orderId: order.id,
+          type: SupportTicketType.REFUND_REQUEST,
+          id: { not: ticket.id },
+          status: {
+            in: [
+              SupportTicketStatus.OPEN,
+              SupportTicketStatus.IN_PROGRESS,
+            ],
+          },
+        },
+      });
+
       await this.prisma.order.update({
         where: { id: order.id },
         data: {
-          refundStatus: RefundStatus.COMPLETED,
+          refundStatus:
+            openSiblings > 0
+              ? RefundStatus.PENDING
+              : RefundStatus.COMPLETED,
           razorpayRefundId: refundId,
-          refundedAt: new Date(),
-          refundAmountPaise: amount,
+          refundedAt: openSiblings > 0 ? order.refundedAt : new Date(),
+          refundAmountPaise: cumulative,
         },
       });
 
       await this.finance.postOut({
         amountPaise: amount,
-        label: `Refund · ${order.orderNumber}`,
+        label: `Refund · ${order.orderNumber} · ${ticket.ticketNumber}`,
         orderId: order.id,
         razorpayRefundId: refundId ?? undefined,
         createdBy: params.staffLabel,
@@ -915,6 +1037,14 @@ export class SupportService {
       });
       throw new BadRequestException('Refund payment failed — retry later');
     }
+
+    const amountInr = (amount / 100).toFixed(2);
+    void this.mailTicketStatus(
+      ticket.id,
+      'SUPPORT_REFUND_PAID',
+      `Refund of ₹${amountInr} for order ${order.orderNumber} has been completed.`,
+      `Refund paid · ${ticket.ticketNumber}`,
+    );
 
     return this.getTicket(ticket.id);
   }
@@ -1011,5 +1141,125 @@ export class SupportService {
         updatedAt: true,
       },
     });
+  }
+
+  /**
+   * Generic status change + optional customer note (emailed).
+   * Return/refund RMA still uses the specialized action endpoints.
+   */
+  async updateTicketStatus(params: {
+    ticketId: string;
+    status: SupportTicketStatus;
+    note?: string;
+    staffUserId?: string;
+  }) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: params.ticketId },
+    });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+
+    if (ticket.status === params.status && !params.note?.trim()) {
+      return this.getTicket(ticket.id);
+    }
+
+    const allowedByType: Partial<
+      Record<SupportTicketType, SupportTicketStatus[]>
+    > = {
+      [SupportTicketType.SUPPORT]: [
+        SupportTicketStatus.OPEN,
+        SupportTicketStatus.IN_PROGRESS,
+        SupportTicketStatus.RESOLVED,
+        SupportTicketStatus.CLOSED,
+        SupportTicketStatus.REJECTED,
+      ],
+      [SupportTicketType.REFUND_REQUEST]: [
+        SupportTicketStatus.OPEN,
+        SupportTicketStatus.IN_PROGRESS,
+        SupportTicketStatus.RESOLVED,
+        SupportTicketStatus.CLOSED,
+        SupportTicketStatus.REJECTED,
+      ],
+      [SupportTicketType.RETURN]: [
+        SupportTicketStatus.OPEN,
+        SupportTicketStatus.IN_PROGRESS,
+        SupportTicketStatus.AWAITING_SHIPMENT,
+        SupportTicketStatus.RECEIVED,
+        SupportTicketStatus.RESOLVED,
+        SupportTicketStatus.CLOSED,
+        SupportTicketStatus.REJECTED,
+      ],
+    };
+    const allowed = allowedByType[ticket.type] ?? [];
+    if (!allowed.includes(params.status)) {
+      throw new BadRequestException(
+        `Cannot set status ${params.status} for ${ticket.type} tickets`,
+      );
+    }
+
+    const statusLabel = params.status.replace(/_/g, ' ').toLowerCase();
+    const note = params.note?.trim();
+    const body = note
+      ? `Status updated to ${statusLabel}.\n\n${note}`
+      : `Status updated to ${statusLabel}.`;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.supportTicket.update({
+        where: { id: ticket.id },
+        data: { status: params.status },
+      });
+      await tx.supportTicketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorKind: TicketMessageAuthor.STAFF,
+          authorUserId: params.staffUserId,
+          body,
+        },
+      });
+    });
+
+    const eventByStatus: Partial<
+      Record<
+        SupportTicketStatus,
+        Parameters<NotificationsService['sendSupportStatus']>[0]['event']
+      >
+    > = {
+      [SupportTicketStatus.REJECTED]: 'SUPPORT_REJECTED',
+      [SupportTicketStatus.RESOLVED]: 'SUPPORT_RESOLVED',
+      [SupportTicketStatus.CLOSED]: 'SUPPORT_CLOSED',
+      [SupportTicketStatus.RECEIVED]: 'SUPPORT_RECEIVED',
+      [SupportTicketStatus.AWAITING_SHIPMENT]: 'SUPPORT_APPROVED',
+    };
+    const event = eventByStatus[params.status];
+    if (event) {
+      void this.mailTicketStatus(
+        ticket.id,
+        event,
+        body,
+        `Update · ${ticket.ticketNumber}`,
+      );
+    } else {
+      const full = await this.prisma.supportTicket.findUnique({
+        where: { id: ticket.id },
+        include: {
+          user: { select: { email: true, emailVerifiedAt: true } },
+          order: { select: { email: true, orderNumber: true } },
+        },
+      });
+      if (full) {
+        const to = this.profileEmail(full.user);
+        if (to) {
+          void this.notifications
+            .sendSupportReply({
+              to,
+              ticketNumber: full.ticketNumber,
+              orderNumber: full.order.orderNumber,
+              body,
+            })
+            .catch(() => {});
+        }
+      }
+    }
+
+    return this.getTicket(ticket.id);
   }
 }

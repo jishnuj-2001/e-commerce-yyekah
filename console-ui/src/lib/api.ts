@@ -1,6 +1,6 @@
 import {
   authHeaders,
-  ensureFreshSession,
+  API_CREDENTIALS,
   refreshConsoleSession,
 } from "@/lib/auth";
 
@@ -18,12 +18,106 @@ async function parseApiError(res: Response) {
   throw new Error(msg);
 }
 
+/** Print HTML via a real-sized hidden iframe — zero-size frames silently ignore print(). */
+function printHtmlInFrame(html: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const isPdfData = /data:application\/pdf;base64,/i.test(html);
+    const pdfLinkMatch = html.match(
+      /https:\/\/[^"'<\s]+(?:amazonaws\.com|delhivery)[^"'<\s]*\.pdf[^"'<\s]*/i,
+    );
+
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("title", "Print waybill");
+    // Must have real dimensions — width/height 0 makes window.print() a no-op in Chromium
+    iframe.style.cssText =
+      "position:fixed;top:0;left:0;width:100vw;height:100vh;border:0;z-index:2147483646;opacity:0;pointer-events:none";
+    document.body.appendChild(iframe);
+
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      setTimeout(() => {
+        try {
+          iframe.remove();
+        } catch {
+          /* ignore */
+        }
+      }, 1500);
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const triggerPrint = (win: Window) => {
+      try {
+        win.focus();
+        win.print();
+        finish();
+      } catch (e) {
+        finish(e instanceof Error ? e : new Error("Print failed"));
+      }
+    };
+
+    try {
+      // Official Delhivery PDF as blob → print the PDF document itself
+      if (isPdfData) {
+        const b64 = html.match(
+          /data:application\/pdf;base64,([A-Za-z0-9+/=\s]+)/i,
+        )?.[1];
+        if (b64) {
+          const binary = atob(b64.replace(/\s/g, ""));
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          const url = URL.createObjectURL(
+            new Blob([bytes], { type: "application/pdf" }),
+          );
+          iframe.onload = () => {
+            setTimeout(() => {
+              if (iframe.contentWindow) triggerPrint(iframe.contentWindow);
+              else finish(new Error("Print frame unavailable"));
+              URL.revokeObjectURL(url);
+            }, 400);
+          };
+          iframe.src = url;
+          return;
+        }
+      }
+
+      if (pdfLinkMatch?.[0]) {
+        iframe.onload = () => {
+          setTimeout(() => {
+            if (iframe.contentWindow) triggerPrint(iframe.contentWindow);
+            else finish(new Error("Print frame unavailable"));
+          }, 500);
+        };
+        iframe.src = pdfLinkMatch[0];
+        return;
+      }
+
+      const doc = iframe.contentDocument;
+      const win = iframe.contentWindow;
+      if (!doc || !win) {
+        finish(new Error("Could not open print frame"));
+        return;
+      }
+
+      doc.open();
+      doc.write(html);
+      doc.close();
+
+      // Wait for JsBarcode CDN when present
+      const delayMs = /JsBarcode/i.test(html) ? 900 : 350;
+      setTimeout(() => triggerPrint(win), delayMs);
+    } catch (e) {
+      finish(e instanceof Error ? e : new Error("Print failed"));
+    }
+  });
+}
+
 async function api<T>(
   path: string,
   init?: RequestInit & { json?: unknown },
 ): Promise<T> {
-  await ensureFreshSession();
-
   const doFetch = () => {
     const headers: HeadersInit = {
       ...authHeaders(),
@@ -32,6 +126,7 @@ async function api<T>(
     };
     return fetch(`${API_URL}${path}`, {
       ...init,
+      ...API_CREDENTIALS,
       headers,
       body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
     });
@@ -40,7 +135,7 @@ async function api<T>(
   let res = await doFetch();
   if (res.status === 401) {
     const refreshed = await refreshConsoleSession();
-    if (refreshed?.idToken) {
+    if (refreshed) {
       res = await doFetch();
     }
   }
@@ -57,6 +152,110 @@ export type OrderTimelineEvent = {
   at: string;
 };
 
+export type ApiShipmentScan = {
+  status: string;
+  statusType: string | null;
+  location: string | null;
+  instructions: string | null;
+  at: string;
+  source: string;
+};
+
+export type ApiDeliverySim = {
+  id: string;
+  shipmentId: string;
+  awbCode: string;
+  stepIndex: number;
+  stepLabel?: string;
+  totalSteps?: number;
+  status: string;
+  startedAt: string;
+  completedAt: string | null;
+  lastError: string | null;
+  shipment?: {
+    id: string;
+    orderId: string;
+    awbCode: string | null;
+    order?: { orderNumber: string };
+    scans?: ApiShipmentScan[];
+  };
+};
+
+export type ApiFulfillmentSession = {
+  id: string | null;
+  orderId: string;
+  packId?: string;
+  phase: string | null;
+  startedAt?: string;
+  updatedAt?: string;
+  lines: {
+    id: string;
+    orderItemId: string;
+    pickedQty: number;
+    packedQty: number;
+    pickedAt: string | null;
+    packedAt: string | null;
+  }[];
+  pack?: {
+    id: string;
+    sequence: number;
+    status: string;
+    warehouseId: string;
+  };
+  order?: {
+    id: string;
+    orderNumber: string;
+    status: string;
+    items: {
+      id: string;
+      productName: string;
+      imageUrl: string | null;
+      size: string;
+      quantity: number;
+    }[];
+  };
+};
+
+export type ApiDeskPack = {
+  packId: string;
+  sequence: number;
+  label: string;
+  status: string;
+  awbCode: string | null;
+  warehouseId: string;
+  warehouse: {
+    id: string;
+    code: string;
+    city: string;
+    pincode: string;
+  };
+  sessionPhase: string | null;
+  shipment: {
+    id: string;
+    status: string;
+    awbCode: string | null;
+    courierName: string | null;
+  } | null;
+  failIntentAt: string | null;
+  exceptionNote: string | null;
+  items: {
+    id: string;
+    productName: string;
+    imageUrl: string | null;
+    size: string;
+    quantity: number;
+  }[];
+  order: {
+    id: string;
+    orderNumber: string;
+    status: string;
+    shippingName: string | null;
+    shippingCity: string | null;
+    shippingPincode: string | null;
+    createdAt: string;
+  };
+};
+
 export type ApiOrder = {
   id: string;
   orderNumber: string;
@@ -66,7 +265,9 @@ export type ApiOrder = {
   paymentMethod: string | null;
   paymentLabel: string;
   subtotalPaise: number;
+  shippingListPaise?: number;
   shippingPaise: number;
+  shippingDiscountPaise?: number;
   discountPaise: number;
   totalPaise: number;
   timeline: OrderTimelineEvent[];
@@ -87,6 +288,7 @@ export type ApiOrder = {
     name: string;
     city: string;
     pincode: string;
+    shiprocketPickupName?: string | null;
   } | null;
   estimatedDeliveryDays?: number | null;
   shipment?: {
@@ -95,8 +297,20 @@ export type ApiOrder = {
     awbCode: string | null;
     courierName: string | null;
     pickupScheduledAt: string | null;
+    pickupExternalId?: string | null;
     provider: string;
+    scans?: ApiShipmentScan[];
   } | null;
+  scans?: ApiShipmentScan[];
+  trackingUrl?: string | null;
+  warehouseReassignments?: {
+    id: string;
+    reason: string;
+    createdAt: string;
+    createdBy: string | null;
+    fromWarehouse: { id: string; code: string; name: string } | null;
+    toWarehouse: { id: string; code: string; name: string };
+  }[];
   notes: string | null;
   paidAt: string | null;
   deliveredAt?: string | null;
@@ -114,7 +328,46 @@ export type ApiOrder = {
     size: string;
     quantity: number;
     unitPaise: number;
+    compareAtPaise?: number | null;
     variantId: string | null;
+  }[];
+  packs?: {
+    id: string;
+    sequence: number;
+    label: string;
+    status: string;
+    estimatedDays: number | null;
+    shippingListPaise: number;
+    shippingPaise: number;
+    awbCode: string | null;
+    exceptionNote: string | null;
+    failIntentReason?: string | null;
+    failIntentAt?: string | null;
+    failIntentRestock?: { orderItemId: string; quantity: number }[] | null;
+    warehouse: {
+      id: string;
+      code: string;
+      name: string;
+      city: string;
+      pincode: string;
+    };
+    shipment: {
+      id: string;
+      status: string;
+      awbCode: string | null;
+      courierName: string | null;
+      pickupScheduledAt: string | null;
+    } | null;
+    items: {
+      id: string;
+      productId?: string | null;
+      productName: string;
+      imageUrl?: string | null;
+      size: string;
+      quantity: number;
+      unitPaise: number;
+      variantId: string | null;
+    }[];
   }[];
 };
 
@@ -133,6 +386,13 @@ export type ApiWarehouse = {
   pincode: string;
   country: string;
   shiprocketPickupName: string | null;
+  contactPersonName?: string | null;
+  registeredName?: string | null;
+  returnSameAsPickup?: boolean;
+  returnLine1?: string | null;
+  returnPincode?: string | null;
+  returnCity?: string | null;
+  returnState?: string | null;
 };
 
 export type Paginated<T> = {
@@ -261,6 +521,8 @@ export type MediaItem = {
 export type InventoryAdjustment = {
   id: string;
   variantId: string;
+  warehouseId?: string | null;
+  warehouseCode?: string | null;
   sku: string;
   size: string;
   productName: string;
@@ -294,63 +556,113 @@ export const consoleApi = {
   },
   getOrder: (id: string) => api<ApiOrder>(`/admin/orders/${id}`),
   openPackingSlip: async (orderId: string) => {
-    await ensureFreshSession();
-
     const doFetch = () =>
       fetch(`${API_URL}/admin/orders/${orderId}/packing-slip`, {
+        ...API_CREDENTIALS,
         headers: authHeaders(),
       });
 
     let res = await doFetch();
     if (res.status === 401) {
       const refreshed = await refreshConsoleSession();
-      if (refreshed?.idToken) {
+      if (refreshed) {
         res = await doFetch();
       }
     }
 
     if (!res.ok) await parseApiError(res);
     const html = await res.text();
-    const win = window.open("", "_blank");
-    if (!win) {
-      throw new Error("Pop-up blocked — allow pop-ups to print packing slip");
-    }
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    win.onload = () => win.print();
+    await printHtmlInFrame(html);
   },
-  openShippingLabel: async (orderId: string) => {
-    await ensureFreshSession();
+  /** Fetch label HTML and open the system print dialog in this tab (hidden iframe). */
+  printShippingLabel: async (orderId: string) => {
     const doFetch = () =>
       fetch(`${API_URL}/admin/shipping/orders/${orderId}/label`, {
+        ...API_CREDENTIALS,
         headers: authHeaders(),
       });
     let res = await doFetch();
     if (res.status === 401) {
       const refreshed = await refreshConsoleSession();
-      if (refreshed?.idToken) res = await doFetch();
+      if (refreshed) res = await doFetch();
     }
     if (!res.ok) await parseApiError(res);
     const html = await res.text();
-    const win = window.open("", "_blank");
-    if (!win) {
-      throw new Error("Pop-up blocked — allow pop-ups to print label");
+    if (!html.trim()) {
+      throw new Error("Label was empty — try Generate waybill again");
     }
-    win.document.write(html);
-    win.document.close();
-    win.focus();
+    await printHtmlInFrame(html);
   },
-  generateWaybill: (orderId: string) =>
-    api(`/admin/shipping/orders/${orderId}/waybill`, { method: "POST" }),
+  openShippingLabel: async (orderId: string) => {
+    const doFetch = () =>
+      fetch(`${API_URL}/admin/shipping/orders/${orderId}/label`, {
+        ...API_CREDENTIALS,
+        headers: authHeaders(),
+      });
+    let res = await doFetch();
+    if (res.status === 401) {
+      const refreshed = await refreshConsoleSession();
+      if (refreshed) res = await doFetch();
+    }
+    if (!res.ok) await parseApiError(res);
+    const html = await res.text();
+    if (!html.trim()) {
+      throw new Error("Label was empty — try Generate waybill again");
+    }
+    await printHtmlInFrame(html);
+  },
+  generateWaybill: (
+    orderId: string,
+    parcel?: {
+      weightG?: number;
+      lengthCm?: number;
+      widthCm?: number;
+      heightCm?: number;
+      packId?: string;
+    },
+  ) =>
+    api(`/admin/shipping/orders/${orderId}/waybill`, {
+      method: "POST",
+      json: parcel ?? {},
+    }),
   readyForPickup: (orderId: string) =>
-    api(`/admin/shipping/orders/${orderId}/ready-for-pickup`, {
+    api<{
+      id: string;
+      status: string;
+      pickupExternalId?: string | null;
+      simulation?: { started: boolean; runId?: string; reason?: string };
+    }>(`/admin/shipping/orders/${orderId}/ready-for-pickup`, {
       method: "POST",
     }),
-  assignOrderWarehouse: (orderId: string, warehouseId: string) =>
+  shippingMeta: () =>
+    api<{
+      provider: string;
+      simAfterPickup: boolean;
+      simPickup?: boolean;
+      baseUrl: string;
+    }>("/admin/shipping/meta"),
+  listDeliverySims: () =>
+    api<ApiDeliverySim[]>("/admin/shipping/simulations"),
+  listCompletedDeliverySims: () =>
+    api<ApiDeliverySim[]>("/admin/shipping/simulations/completed"),
+  getDeliverySim: (id: string) =>
+    api<ApiDeliverySim>(`/admin/shipping/simulations/${id}`),
+  forceSimNext: (id: string) =>
+    api<ApiDeliverySim>(`/admin/shipping/simulations/${id}/force-next`, {
+      method: "POST",
+    }),
+  forceSimComplete: (id: string) =>
+    api<ApiDeliverySim>(`/admin/shipping/simulations/${id}/force-complete`, {
+      method: "POST",
+    }),
+  assignOrderWarehouse: (
+    orderId: string,
+    warehouseId: string,
+    reason: string,
+  ) =>
     api<ApiOrder>(`/admin/orders/${orderId}/warehouse`, {
       method: "PATCH",
-      json: { warehouseId },
+      json: { warehouseId, reason },
     }),
   updateOrder: (
     id: string,
@@ -361,6 +673,145 @@ export const consoleApi = {
       notes?: string;
     },
   ) => api<ApiOrder>(`/admin/orders/${id}`, { method: "PATCH", json: body }),
+
+  startPick: (orderId: string, packId: string) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/start-pick`,
+      { method: "POST" },
+    ),
+  getFulfillmentSession: (orderId: string, packId: string) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment`,
+    ),
+  pickLine: (orderId: string, packId: string, itemId: string, qty?: number) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/pick-line/${itemId}`,
+      {
+        method: "POST",
+        json: qty != null ? { qty } : {},
+      },
+    ),
+  unpickLine: (orderId: string, packId: string, itemId: string) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/pick-line/${itemId}`,
+      { method: "POST", json: { qty: 0 } },
+    ),
+  completePick: (orderId: string, packId: string) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/complete-pick`,
+      { method: "POST" },
+    ),
+  startPack: (orderId: string, packId: string) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/start-pack`,
+      { method: "POST" },
+    ),
+  packLine: (orderId: string, packId: string, itemId: string, qty?: number) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/pack-line/${itemId}`,
+      {
+        method: "POST",
+        json: qty != null ? { qty } : {},
+      },
+    ),
+  unpackLine: (orderId: string, packId: string, itemId: string) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/pack-line/${itemId}`,
+      { method: "POST", json: { qty: 0 } },
+    ),
+  completePack: (
+    orderId: string,
+    packId: string,
+    body?: { allowIncomplete?: boolean },
+  ) =>
+    api<ApiFulfillmentSession>(
+      `/admin/orders/${orderId}/packs/${packId}/fulfillment/complete-pack`,
+      { method: "POST", json: body ?? {} },
+    ),
+  listFulfillmentDesk: (params: {
+    stage: "to_pick" | "packing" | "waybill" | "ready" | "out" | "failed";
+    warehouseId?: string;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set("stage", params.stage);
+    if (params.warehouseId) qs.set("warehouseId", params.warehouseId);
+    if (params.q) qs.set("q", params.q);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return api<{
+      items: ApiDeskPack[];
+      total: number;
+      page: number;
+      pageSize: number;
+    }>(`/admin/fulfillment/desk?${qs}`);
+  },
+  fulfillmentDeskCounts: (params?: {
+    warehouseId?: string;
+    q?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
+    if (params?.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return api<
+      Partial<
+        Record<
+          "to_pick" | "packing" | "waybill" | "ready" | "out" | "failed",
+          number
+        >
+      >
+    >(`/admin/fulfillment/desk/counts${suffix}`);
+  },
+  stageFailIntent: (
+    orderId: string,
+    packId: string,
+    body?: {
+      reason?: string;
+      restock?: { orderItemId: string; quantity: number }[];
+    },
+  ) =>
+    api<{
+      packId: string;
+      packLabel: string;
+      staged: boolean;
+      failIntentReason: string | null;
+      failIntentAt: string | null;
+    }>(`/admin/orders/${orderId}/packs/${packId}/fail-intent`, {
+      method: "POST",
+      json: body ?? {},
+    }),
+
+  clearFailIntent: (orderId: string, packId: string) =>
+    api<{ packId: string; packLabel: string; staged: boolean }>(
+      `/admin/orders/${orderId}/packs/${packId}/fail-intent`,
+      { method: "DELETE" },
+    ),
+
+  failPack: (
+    orderId: string,
+    packId: string,
+    body?: {
+      reason?: string;
+      restock?: { orderItemId: string; quantity: number }[];
+    },
+  ) =>
+    api<{
+      packId: string;
+      packLabel: string;
+      status: string;
+      exceptionNote: string;
+      restocked: boolean;
+      refundTicketNumber: string;
+      refundAmountPaise: number;
+      orderStatus: string;
+      restockSummary?: string[];
+    }>(`/admin/orders/${orderId}/packs/${packId}/fail`, {
+      method: "POST",
+      json: body ?? {},
+    }),
 
   listWarehouses: (params?: { activeOnly?: boolean }) => {
     const qs = new URLSearchParams();
@@ -638,17 +1089,22 @@ export const consoleApi = {
     variantId: string;
     delta: number;
     reason: string;
+    /** Values shown in the UI when drafting — server rejects if stock moved. */
+    expectedOnHand: number;
+    expectedReserved: number;
     note?: string;
     warehouseId?: string;
   }) =>
     api("/admin/inventory/adjust", { method: "POST", json: body }),
   listInventoryAdjustments: (params?: {
     variantId?: string;
+    warehouseId?: string;
     page?: number;
     pageSize?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params?.variantId) qs.set("variantId", params.variantId);
+    if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
     const q = qs.toString();
@@ -788,6 +1244,14 @@ export const consoleApi = {
         completedAt: string | null;
       }[]
     >("/admin/announcements"),
+  getAnnouncementAudience: () =>
+    api<{
+      customers: number;
+      optedIn: number;
+      optedInWithEmail: number;
+      optedInNoEmail: number;
+      optedOut: number;
+    }>("/admin/announcements/audience"),
   getAnnouncementCampaign: (id: string) =>
     api<{
       id: string;
@@ -829,6 +1293,129 @@ export const consoleApi = {
     saleWindowId?: string | null;
   }) =>
     api("/admin/announcements/send", { method: "POST", json: body }),
+
+  getEmailSettings: () =>
+    api<{
+      categoryEnabled: Record<string, boolean>;
+      eventEnabled: Record<string, boolean>;
+      outboundPaused: boolean;
+      fromName: string | null;
+      fromAddress: string | null;
+      logoUrl: string | null;
+      requireTrackingForShipped: boolean;
+      supportReplyEmailDefault: boolean;
+      dailySoftCap: number;
+      catalog: {
+        categories: {
+          key: string;
+          label: string;
+          events: { key: string; label: string }[];
+        }[];
+      };
+      transport: "mock" | "resend";
+      resolvedFrom: string;
+      usingTestDomain: boolean;
+      updatedAt: string;
+    }>("/admin/email/settings"),
+  updateEmailSettings: (body: Record<string, unknown>) =>
+    api<{
+      categoryEnabled: Record<string, boolean>;
+      eventEnabled: Record<string, boolean>;
+      outboundPaused: boolean;
+      fromName: string | null;
+      fromAddress: string | null;
+      logoUrl: string | null;
+      requireTrackingForShipped: boolean;
+      supportReplyEmailDefault: boolean;
+      dailySoftCap: number;
+      catalog: {
+        categories: {
+          key: string;
+          label: string;
+          events: { key: string; label: string }[];
+        }[];
+      };
+      transport: "mock" | "resend";
+      resolvedFrom: string;
+      usingTestDomain: boolean;
+      updatedAt: string;
+    }>("/admin/email/settings", { method: "PATCH", json: body }),
+  getEmailAnalytics: (params?: {
+    range?: string;
+    from?: string;
+    to?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.range) q.set("range", params.range);
+    if (params?.from) q.set("from", params.from);
+    if (params?.to) q.set("to", params.to);
+    const qs = q.toString();
+    return api<{
+      range: { key: string; from: string; to: string };
+      totals: {
+        sent: number;
+        failed: number;
+        mock: number;
+        skipped: number;
+        total: number;
+      };
+      byCategory: {
+        category: string;
+        sent: number;
+        failed: number;
+        mock: number;
+        skipped: number;
+        total: number;
+      }[];
+      byEvent: {
+        event: string;
+        label: string;
+        category: string;
+        sent: number;
+        failed: number;
+        mock: number;
+        skipped: number;
+        total: number;
+      }[];
+      series: {
+        bucket: string;
+        sent: number;
+        failed: number;
+        mock: number;
+        skipped: number;
+        total: number;
+      }[];
+      todaySent: number;
+      dailySoftCap: number;
+      transport: string;
+      usingTestDomain: boolean;
+    }>(`/admin/email/analytics${qs ? `?${qs}` : ""}`);
+  },
+  getEmailLogs: (params?: {
+    limit?: number;
+    category?: string;
+    event?: string;
+    outcome?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set("limit", String(params.limit));
+    if (params?.category) q.set("category", params.category);
+    if (params?.event) q.set("event", params.event);
+    if (params?.outcome) q.set("outcome", params.outcome);
+    const qs = q.toString();
+    return api<
+      {
+        id: string;
+        category: string;
+        event: string;
+        outcome: string;
+        toEmailMasked: string;
+        subject: string | null;
+        error: string | null;
+        createdAt: string;
+      }[]
+    >(`/admin/email/logs${qs ? `?${qs}` : ""}`);
+  },
 
   listCoupons: () =>
     api<
@@ -922,8 +1509,25 @@ export const consoleApi = {
   getCustomer: (email: string) =>
     api<{
       email: string;
-      orders: unknown[];
-      notes: { id: string; note: string; createdAt: string; createdBy: string | null }[];
+      name: string | null;
+      verifiedEmail: string | null;
+      verifiedPhone: string | null;
+      announceEmailOptIn: boolean | null;
+      orderCount: number;
+      spentPaise: number;
+      orders: {
+        id: string;
+        orderNumber: string;
+        status: string;
+        totalPaise: number;
+        createdAt: string;
+      }[];
+      notes: {
+        id: string;
+        note: string;
+        createdAt: string;
+        createdBy: string | null;
+      }[];
     }>(`/admin/customers/${encodeURIComponent(email)}`),
   addCustomerNote: (email: string, note: string) =>
     api(`/admin/customers/${encodeURIComponent(email)}/notes`, {
@@ -978,6 +1582,7 @@ export const consoleApi = {
       total: number;
       page: number;
       pageSize: number;
+      statusCounts?: Record<string, number>;
       items: SupportTicketAdmin[];
     }>(`/admin/support/tickets${q ? `?${q}` : ""}`);
   },
@@ -1002,6 +1607,14 @@ export const consoleApi = {
         attachments: opts?.attachments,
         sendEmail: opts?.sendEmail !== false,
       },
+    }),
+  updateSupportTicketStatus: (
+    id: string,
+    body: { status: string; note?: string },
+  ) =>
+    api<SupportTicketAdmin>(`/admin/support/tickets/${id}/status`, {
+      method: "PATCH",
+      json: body,
     }),
   approveReturn: (id: string) =>
     api<SupportTicketAdmin>(`/admin/support/tickets/${id}/approve-return`, {
@@ -1073,6 +1686,13 @@ export const consoleApi = {
     return api<{ inPaise: number; outPaise: number; netPaise: number }>(
       `/admin/finance/overview${q ? `?${q}` : ""}`,
     );
+  },
+  financeReport: (params?: { from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    const q = qs.toString();
+    return api<FinanceReport>(`/admin/finance/report${q ? `?${q}` : ""}`);
   },
   financeLedger: (params?: {
     from?: string;
@@ -1250,6 +1870,15 @@ export type SupportTicketAdmin = {
   inspectedAt: string | null;
   disposition: string | null;
   refundAmountPaise: number | null;
+  refundBreakup?: {
+    packLabel?: string;
+    couponCode?: string | null;
+    merchandiseGrossPaise?: number;
+    discountSharePaise?: number;
+    merchandiseNetPaise?: number;
+    shippingPaise?: number;
+    totalPaise?: number;
+  } | null;
   returnLabelAwb?: string | null;
   relatedReturnId: string | null;
   createdAt: string;
@@ -1288,6 +1917,54 @@ export type SupportTicketAdmin = {
     createdAt: string;
   }[];
   attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
+};
+
+export type FinanceReport = {
+  from: string;
+  to: string;
+  cash: { inPaise: number; outPaise: number; netPaise: number };
+  sales: {
+    invoiceCount: number;
+    gmvPaise: number;
+    refundPaise: number;
+    refundCount: number;
+    expensePaise: number;
+    expenseCount: number;
+  };
+  series: { date: string; inPaise: number; outPaise: number; salesPaise: number }[];
+  tax: {
+    gstin: string | null;
+    pan: string | null;
+    sellerState: string;
+    sellerStateCode: string;
+    invoiceCount: number;
+    taxablePaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    igstPaise: number;
+    taxPaise: number;
+    intraStateCount: number;
+    interStateCount: number;
+    byHsn: {
+      hsn: string;
+      gstPct: number;
+      taxablePaise: number;
+      taxPaise: number;
+      lines: number;
+    }[];
+    invoices: {
+      invoiceNo: string;
+      orderNumber: string;
+      date: string;
+      placeOfSupply: string;
+      interState: boolean;
+      taxablePaise: number;
+      cgstPaise: number;
+      sgstPaise: number;
+      igstPaise: number;
+      totalPaise: number;
+    }[];
+  };
 };
 
 export type FinanceLedgerEntry = {

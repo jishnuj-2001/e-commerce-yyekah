@@ -1,3 +1,29 @@
+import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
+
+/**
+ * Minimal handoff between checkout → Razorpay → /payment/processing.
+ * Do NOT store address, email, or full order PII here — confirmation loads
+ * from authenticated GET /me/orders/:id.
+ */
+
+export type PendingPayment = {
+  orderNumber: string;
+  /** Razorpay confirm backup if webhook is slow */
+  razorpay?: {
+    orderId: string;
+    paymentId: string;
+    signature: string;
+  };
+};
+
+export type ConfirmedOrderTimelineEvent = {
+  status: string;
+  label: string;
+  detail: string;
+  at: string;
+};
+
+/** In-memory / API shape for confirmation UI — not persisted to sessionStorage. */
 export type ConfirmedOrder = {
   orderNumber: string;
   email: string;
@@ -5,8 +31,14 @@ export type ConfirmedOrder = {
   totalPaise: number;
   subtotalPaise?: number;
   shippingPaise?: number;
+  shippingListPaise?: number;
+  shippingDiscountPaise?: number;
   discountPaise?: number;
+  couponCode?: string | null;
   invoiceUrl?: string | null;
+  estimatedDeliveryDays?: number | null;
+  packs?: OrderDeliveryPack[];
+  timeline?: ConfirmedOrderTimelineEvent[];
   items: {
     productId?: string | null;
     productName: string;
@@ -14,6 +46,7 @@ export type ConfirmedOrder = {
     size: string;
     quantity: number;
     unitPaise: number;
+    compareAtPaise?: number | null;
   }[];
   shipping: {
     name: string | null;
@@ -25,66 +58,44 @@ export type ConfirmedOrder = {
   };
 };
 
-/** Stashed while we wait for webhook / confirm to mark PAID */
-export type PendingPayment = {
-  orderNumber: string;
-  email: string;
-  totalPaise: number;
-  items: ConfirmedOrder["items"];
-  shipping: ConfirmedOrder["shipping"];
-  razorpay?: {
-    orderId: string;
-    paymentId: string;
-    signature: string;
-  };
-};
-
-const KEY = "yyekah-last-order";
-const EMAIL_KEY = "yyekah-last-order-email";
 const PENDING_KEY = "yyekah-pending-payment";
+/** Legacy keys — cleared so old PII dumps don't linger. */
+const LEGACY_ORDER_KEY = "yyekah-last-order";
+const LEGACY_EMAIL_KEY = "yyekah-last-order-email";
 
-export function saveConfirmedOrder(order: ConfirmedOrder) {
+function scrubLegacy() {
   if (typeof window === "undefined") return;
-  sessionStorage.setItem(KEY, JSON.stringify(order));
-  sessionStorage.setItem(EMAIL_KEY, order.email);
-}
-
-export function readConfirmedOrder(
-  orderNumber?: string | null,
-): ConfirmedOrder | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = sessionStorage.getItem(KEY);
-    if (!raw) return null;
-    const order = JSON.parse(raw) as ConfirmedOrder;
-    if (orderNumber && order.orderNumber !== orderNumber) return null;
-    return order;
-  } catch {
-    return null;
-  }
-}
-
-export function readLastOrderEmail() {
-  if (typeof window === "undefined") return undefined;
-  return sessionStorage.getItem(EMAIL_KEY) || undefined;
+  sessionStorage.removeItem(LEGACY_ORDER_KEY);
+  sessionStorage.removeItem(LEGACY_EMAIL_KEY);
 }
 
 export function savePendingPayment(pending: PendingPayment) {
   if (typeof window === "undefined") return;
-  sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
-  sessionStorage.setItem(EMAIL_KEY, pending.email);
+  scrubLegacy();
+  sessionStorage.setItem(
+    PENDING_KEY,
+    JSON.stringify({
+      orderNumber: pending.orderNumber,
+      ...(pending.razorpay ? { razorpay: pending.razorpay } : {}),
+    } satisfies PendingPayment),
+  );
 }
 
 export function readPendingPayment(
   orderNumber?: string | null,
 ): PendingPayment | null {
   if (typeof window === "undefined") return null;
+  scrubLegacy();
   try {
     const raw = sessionStorage.getItem(PENDING_KEY);
     if (!raw) return null;
     const pending = JSON.parse(raw) as PendingPayment;
+    if (!pending?.orderNumber) return null;
     if (orderNumber && pending.orderNumber !== orderNumber) return null;
-    return pending;
+    return {
+      orderNumber: pending.orderNumber,
+      razorpay: pending.razorpay,
+    };
   } catch {
     return null;
   }
@@ -93,4 +104,23 @@ export function readPendingPayment(
 export function clearPendingPayment() {
   if (typeof window === "undefined") return;
   sessionStorage.removeItem(PENDING_KEY);
+  scrubLegacy();
+}
+
+/** No-op — receipt is loaded via authenticated API only. */
+export function saveConfirmedOrder(_order: ConfirmedOrder) {
+  scrubLegacy();
+}
+
+/** Always null — use fetchMyOrder. */
+export function readConfirmedOrder(
+  _orderNumber?: string | null,
+): ConfirmedOrder | null {
+  scrubLegacy();
+  return null;
+}
+
+export function readLastOrderEmail(): undefined {
+  scrubLegacy();
+  return undefined;
 }

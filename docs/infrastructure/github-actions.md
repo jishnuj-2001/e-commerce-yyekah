@@ -52,6 +52,7 @@ Optional but recommended:
 | `RAZORPAY_KEY_ID` | Optional — updates SM `yyekah/dev/razorpay` | No |
 | `RAZORPAY_KEY_SECRET` | Optional | No |
 | `RAZORPAY_WEBHOOK_SECRET` | Optional | No |
+| `RESEND_API_KEY` | Optional — set SM `yyekah/dev/resend` → `RESEND_API_KEY` | No |
 
 Do **not** put Neon / Razorpay / AWS keys in repository Actions secrets for all environments — use the **`dev` Environment** so staging/prod can be isolated later.
 
@@ -109,6 +110,8 @@ Trust policy sketch:
    - **Also run CDK** — only when infra/CDK changed (default off)
 5. Approve the Environment gate if you enabled reviewers.
 6. Open the job summary for Storefront / Console / API URLs.
+
+If Environment secret `RESEND_API_KEY` is set, deploy updates Secrets Manager `yyekah/dev/resend` (see [resend.md](./resend.md) and [secrets.md](./secrets.md)).
 
 Local Windows remains supported:
 

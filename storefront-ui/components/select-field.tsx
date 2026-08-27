@@ -119,7 +119,7 @@ export function SelectField({
         position: "fixed",
         left: menuPos.left,
         width: menuPos.width,
-        zIndex: 40,
+        zIndex: 120,
         ...(menuPos.openUp
           ? { bottom: window.innerHeight - menuPos.top, top: "auto" }
           : { top: menuPos.top }),

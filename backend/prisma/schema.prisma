@@ -43,10 +43,24 @@ enum OrderStatus {
   PAID
   CONFIRMED
   PACKED
+  /// At least one pack shipped, others still open
+  PARTIALLY_SHIPPED
   SHIPPED
   DELIVERED
   CANCELLED
   FAILED_PAYMENT
+}
+
+enum FulfillmentPackStatus {
+  PLANNED
+  PICKING
+  PACKING
+  PACKED
+  LABELLED
+  SHIPPED
+  DELIVERED
+  EXCEPTION
+  CANCELLED
 }
 
 enum RefundStatus {
@@ -468,13 +482,25 @@ model Warehouse {
   state                String
   pincode              String
   country              String       @default("India")
-  shiprocketPickupName String?
+  /// Delhivery registered pickup location name (case-sensitive). Field name kept for DB compat.
+  shiprocketPickupName String?      @unique
+  contactPersonName    String?
+  registeredName       String?
+  returnSameAsPickup   Boolean      @default(true)
+  returnLine1          String?
+  returnPincode        String?
+  returnCity           String?
+  returnState          String?
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
   stockLevels          StockLevel[]
   adjustments          InventoryAdjustment[]
   orders               Order[]
   shipments            Shipment[]
+  fulfillmentPacks     FulfillmentPack[]
+  orderItems           OrderItem[]  @relation("OrderItemWarehouse")
+  warehouseReassignmentsFrom WarehouseReassignment[] @relation("ReassignFrom")
+  warehouseReassignmentsTo   WarehouseReassignment[] @relation("ReassignTo")
 }
 
 model StockLevel {
@@ -521,6 +547,8 @@ model Shipment {
   order              Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
   warehouseId        String
   warehouse          Warehouse      @relation(fields: [warehouseId], references: [id])
+  fulfillmentPackId  String?        @unique
+  fulfillmentPack    FulfillmentPack? @relation(fields: [fulfillmentPackId], references: [id], onDelete: SetNull)
   provider           String         @default("simulator")
   externalShipmentId String?
   awbCode            String?
@@ -528,12 +556,111 @@ model Shipment {
   labelHtml          String?
   status             ShipmentStatus @default(CREATED)
   pickupScheduledAt  DateTime?
+  /// Delhivery pickup_id from /fm/request/new/
+  pickupExternalId   String?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
+  scans              ShipmentScan[]
+  simulationRuns     DeliverySimulationRun[]
 
   @@index([orderId])
   @@index([warehouseId])
   @@index([awbCode])
+}
+
+/// One physical delivery group from a single warehouse (may be multiple packs per order).
+model FulfillmentPack {
+  id                String                @id @default(cuid())
+  orderId           String
+  order             Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sequence          Int
+  warehouseId       String
+  warehouse         Warehouse             @relation(fields: [warehouseId], references: [id])
+  status            FulfillmentPackStatus @default(PLANNED)
+  estimatedDays     Int?
+  shippingListPaise Int                   @default(0)
+  shippingPaise     Int                   @default(0)
+  awbCode           String?
+  exceptionNote     String?
+  /// Staged during pick — committed (restock + refund) only on complete pick.
+  failIntentReason  String?
+  failIntentRestock Json?
+  failIntentAt      DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  lines             PackLine[]
+  shipment          Shipment?
+  session           FulfillmentSession?
+
+  @@unique([orderId, sequence])
+  @@index([orderId, status])
+  @@index([warehouseId, status])
+}
+
+model PackLine {
+  id          String         @id @default(cuid())
+  packId      String
+  pack        FulfillmentPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+  orderItemId String
+  orderItem   OrderItem      @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  quantity    Int
+
+  @@unique([packId, orderItemId])
+  @@index([orderItemId])
+}
+
+model ShipmentScan {
+  id           String   @id @default(cuid())
+  shipmentId   String
+  shipment     Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  awbCode      String
+  status       String
+  statusType   String?
+  location     String?
+  instructions String?
+  scannedAt    DateTime
+  source       String   @default("webhook") // webhook | sim | manual
+  rawJson      Json?
+  createdAt    DateTime @default(now())
+
+  @@index([shipmentId, scannedAt])
+  @@index([awbCode])
+}
+
+enum DeliverySimStatus {
+  RUNNING
+  COMPLETED
+  CANCELLED
+}
+
+model DeliverySimulationRun {
+  id          String            @id @default(cuid())
+  shipmentId  String
+  shipment    Shipment          @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  awbCode     String
+  stepIndex   Int               @default(0)
+  status      DeliverySimStatus @default(RUNNING)
+  startedAt   DateTime          @default(now())
+  completedAt DateTime?
+  lastError   String?
+
+  @@index([status, startedAt])
+  @@index([shipmentId])
+}
+
+model WarehouseReassignment {
+  id              String    @id @default(cuid())
+  orderId         String
+  order           Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromWarehouseId String?
+  fromWarehouse   Warehouse? @relation("ReassignFrom", fields: [fromWarehouseId], references: [id], onDelete: SetNull)
+  toWarehouseId   String
+  toWarehouse     Warehouse @relation("ReassignTo", fields: [toWarehouseId], references: [id])
+  reason          String
+  createdBy       String?
+  createdAt       DateTime  @default(now())
+
+  @@index([orderId, createdAt])
 }
 
 model Order {
@@ -545,7 +672,11 @@ model Order {
   phone             String?
   status            OrderStatus @default(PENDING_PAYMENT)
   subtotalPaise     Int
+  /// Delhivery quoted delivery before free-shipping promo
+  shippingListPaise Int         @default(0)
   shippingPaise     Int         @default(0)
+  /// Free delivery saving (shippingListPaise - shippingPaise)
+  shippingDiscountPaise Int     @default(0)
   discountPaise     Int         @default(0)
   totalPaise        Int
   currency          String      @default("INR")
@@ -571,9 +702,12 @@ model Order {
   razorpayRefundId  String?
   /// Set when status becomes DELIVERED — starts return-request window
   deliveredAt       DateTime?
+  /// Primary / first pack warehouse (compat); prefer fulfillmentPacks for multi-pack.
   fulfillmentWarehouseId String?
   fulfillmentWarehouse   Warehouse? @relation(fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
   estimatedDeliveryDays  Int?
+  /// Snapshot of allocation at checkout (audit)
+  fulfillmentPlanJson    Json?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
   items             OrderItem[]
@@ -581,6 +715,9 @@ model Order {
   supportTickets    SupportTicket[]
   ledgerEntries     CashLedgerEntry[]
   shipments         Shipment[]
+  fulfillmentPacks  FulfillmentPack[]
+  warehouseReassignments WarehouseReassignment[]
+  fulfillmentSessions    FulfillmentSession[]
 
   @@index([fulfillmentWarehouseId, status])
   @@index([status, createdAt])
@@ -612,6 +749,40 @@ model OrderItem {
   size        String
   quantity    Int
   unitPaise   Int
+  /** List / MRP at purchase (compare-at or catalog price). */
+  compareAtPaise Int?
+  fulfillmentWarehouseId String?
+  fulfillmentWarehouse   Warehouse? @relation("OrderItemWarehouse", fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
+  packLines   PackLine[]
+
+  @@index([fulfillmentWarehouseId])
+}
+
+model FulfillmentSession {
+  id        String          @id @default(cuid())
+  orderId   String
+  order     Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  packId    String          @unique
+  pack      FulfillmentPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+  phase     String          @default("PICKING")
+  startedAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  lines     FulfillmentLineProgress[]
+
+  @@index([orderId])
+}
+
+model FulfillmentLineProgress {
+  id          String             @id @default(cuid())
+  sessionId   String
+  session     FulfillmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  orderItemId String
+  pickedQty   Int                @default(0)
+  packedQty   Int                @default(0)
+  pickedAt    DateTime?
+  packedAt    DateTime?
+
+  @@unique([sessionId, orderItemId])
 }
 
 enum CouponType {
@@ -704,6 +875,8 @@ model SupportTicket {
   inspectedAt     DateTime?
   disposition     InspectDisposition?
   refundAmountPaise Int?
+  /// Coupon-aware breakup: merchandise / discount share / shipping / lines
+  refundBreakupJson Json?
   /// Simulator prepaid return label AWB (not live courier)
   returnLabelAwb  String?
   relatedReturnId String?
@@ -876,4 +1049,45 @@ model ProcessedWebhookEvent {
   id        String   @id // razorpay event id or payment id
   source    String   @default("razorpay")
   createdAt DateTime @default(now())
+}
+
+/// Console Email page — category/event toggles + From/logo overrides.
+model EmailSettings {
+  id                        String   @id @default("default")
+  /// JSON map category key -> boolean (ORDERS, SUPPORT, AUTH, ANNOUNCEMENTS)
+  categoryEnabled           Json     @default("{}")
+  /// JSON map event key -> boolean (ORDER_SHIPPED, SUPPORT_REPLY, …)
+  eventEnabled              Json     @default("{}")
+  outboundPaused            Boolean  @default(false)
+  fromName                  String?
+  fromAddress               String?
+  logoUrl                   String?
+  requireTrackingForShipped Boolean  @default(true)
+  supportReplyEmailDefault  Boolean  @default(true)
+  dailySoftCap              Int      @default(80)
+  updatedAt                 DateTime @updatedAt
+}
+
+enum EmailSendOutcome {
+  SENT
+  FAILED
+  MOCK
+  SKIPPED
+}
+
+model EmailSendLog {
+  id         String           @id @default(cuid())
+  category   String
+  event      String
+  outcome    EmailSendOutcome
+  toEmail    String
+  subject    String?
+  error      String?
+  providerId String?
+  meta       Json?
+  createdAt  DateTime         @default(now())
+
+  @@index([category, event, createdAt])
+  @@index([createdAt])
+  @@index([outcome, createdAt])
 }

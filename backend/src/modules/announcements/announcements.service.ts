@@ -22,6 +22,92 @@ export class AnnouncementsService {
     private readonly alerts: AlertsService,
   ) {}
 
+  /**
+   * Shopper audience: CUSTOMER accounts, plus any account that has placed orders
+   * (staff who also shop on the same User row — e.g. OWNER with a storefront login).
+   */
+  private shopperAudienceWhere() {
+    return {
+      OR: [
+        { role: StaffRole.CUSTOMER },
+        { orders: { some: {} } },
+      ],
+    };
+  }
+
+  /**
+   * Opted-in shoppers with a verified profile email (not checkout email).
+   */
+  private async listOptedInRecipients(): Promise<
+    { userId: string; email: string }[]
+  > {
+    const shoppers = await this.prisma.user.findMany({
+      where: {
+        AND: [
+          this.shopperAudienceWhere(),
+          {
+            announceEmailOptIn: true,
+            emailVerifiedAt: { not: null },
+            email: { not: null },
+          },
+        ],
+      },
+      select: { id: true, email: true },
+    });
+
+    const byEmail = new Map<string, { userId: string; email: string }>();
+    for (const u of shoppers) {
+      const email = u.email?.trim().toLowerCase();
+      if (!email?.includes('@')) continue;
+      if (byEmail.has(email)) continue;
+      byEmail.set(email, { userId: u.id, email });
+    }
+    return [...byEmail.values()];
+  }
+
+  async audienceStats() {
+    const shoppers = await this.prisma.user.findMany({
+      where: this.shopperAudienceWhere(),
+      select: {
+        email: true,
+        emailVerifiedAt: true,
+        announceEmailOptIn: true,
+      },
+    });
+
+    let optedIn = 0;
+    let optedInNoEmail = 0;
+    let optedOut = 0;
+    const emails = new Set<string>();
+
+    for (const u of shoppers) {
+      const email = u.email?.trim().toLowerCase();
+      const verified = Boolean(u.emailVerifiedAt && email?.includes('@'));
+      // Eligible for announcements only when BOTH opt-in and verified profile email
+      if (u.announceEmailOptIn && verified) {
+        optedIn += 1;
+        emails.add(email!);
+        continue;
+      }
+      if (u.announceEmailOptIn && !verified) {
+        optedInNoEmail += 1;
+        continue;
+      }
+      optedOut += 1;
+    }
+
+    return {
+      customers: shoppers.length,
+      /** Opt-in + verified profile email (both required) */
+      optedIn,
+      /** Distinct emails we will send to (same gate as optedIn) */
+      optedInWithEmail: emails.size,
+      /** Toggle on but no verified profile email — not counted as “on” */
+      optedInNoEmail,
+      optedOut,
+    };
+  }
+
   listCampaigns() {
     return this.prisma.announcementCampaign.findMany({
       orderBy: { createdAt: 'desc' },
@@ -111,17 +197,13 @@ export class AnnouncementsService {
       throw new BadRequestException('Subject and body are required');
     }
 
-    const audience = await this.prisma.user.findMany({
-      where: {
-        role: StaffRole.CUSTOMER,
-        announceEmailOptIn: true,
-        email: { not: null },
-      },
-      select: { id: true, email: true },
-    });
-    const recipients = audience.filter(
-      (u): u is { id: string; email: string } => !!u.email?.includes('@'),
-    );
+    const recipients = await this.listOptedInRecipients();
+
+    if (!recipients.length) {
+      throw new BadRequestException(
+        'No customers to email. Need shoppers with announcement emails on and a verified profile email (both required). Checkout email is only used for order receipts.',
+      );
+    }
 
     const campaign = await this.prisma.announcementCampaign.create({
       data: {
@@ -136,8 +218,8 @@ export class AnnouncementsService {
         startedAt: new Date(),
         deliveries: {
           create: recipients.map((r) => ({
-            userId: r.id,
-            email: r.email.trim().toLowerCase(),
+            userId: r.userId,
+            email: r.email,
             status: AnnouncementDeliveryStatus.PENDING,
           })),
         },
@@ -168,8 +250,9 @@ export class AnnouncementsService {
         to: row.email,
         subject: campaign.subject,
         bodyText: campaign.bodyText,
+        campaignId: campaign.id,
       });
-      if (result.ok) {
+      if (result.ok && !result.skipped) {
         await this.prisma.announcementDelivery.update({
           where: { id: row.id },
           data: {
@@ -190,7 +273,9 @@ export class AnnouncementsService {
           where: { id: row.id },
           data: {
             status: AnnouncementDeliveryStatus.FAILED,
-            errorMessage: result.error || 'Send failed',
+            errorMessage: result.skipped
+              ? 'Announcement email disabled in Console → Email'
+              : result.error || 'Send failed',
             sentAt: new Date(),
           },
         });

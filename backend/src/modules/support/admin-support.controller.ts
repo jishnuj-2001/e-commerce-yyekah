@@ -64,6 +64,16 @@ class InspectDto {
   note?: string;
 }
 
+class UpdateStatusDto {
+  @IsEnum(SupportTicketStatus)
+  status!: SupportTicketStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
+}
+
 class UpdateStaffRoleDto {
   @IsEnum(StaffRole)
   role!: StaffRole;
@@ -192,6 +202,23 @@ export class AdminSupportController {
       ticketId: id,
       staffUserId: staff.id,
       staffLabel: user.email || user.sub,
+    });
+  }
+
+  @Patch('support/tickets/:id/status')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('support')
+  async updateStatus(
+    @Param('id') id: string,
+    @Body() body: UpdateStatusDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const staff = await this.support.resolveStaffUser(user);
+    return this.support.updateTicketStatus({
+      ticketId: id,
+      status: body.status,
+      note: body.note,
+      staffUserId: staff.id,
     });
   }
 

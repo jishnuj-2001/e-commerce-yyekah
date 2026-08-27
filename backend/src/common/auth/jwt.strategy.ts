@@ -4,6 +4,8 @@ import { PassportStrategy } from '@nestjs/passport';
 import { StaffRole } from '@prisma/client';
 import { passportJwtSecret } from 'jwks-rsa';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import type { Request } from 'express';
+import { STAFF_ACCESS_COOKIE } from './session-cookies';
 import { AuthUser } from './current-user.decorator';
 
 type CognitoPayload = {
@@ -29,6 +31,15 @@ function asAudienceList(aud?: string | string[]): string[] {
   return Array.isArray(aud) ? aud : [aud];
 }
 
+function staffTokenFromRequest(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (header?.startsWith('Bearer ')) {
+    return header.slice(7);
+  }
+  const cookie = req.cookies?.[STAFF_ACCESS_COOKIE];
+  return typeof cookie === 'string' && cookie.length > 0 ? cookie : null;
+}
+
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   private readonly allowedClientIds: Set<string>;
@@ -42,12 +53,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       config.get<string>('COGNITO_CLIENT_ID_CONSOLE'),
       config.get<string>('COGNITO_CLIENT_ID_STOREFRONT'),
     ].filter(Boolean) as string[];
-    // Assigned after super() — store on this via closure for validate
     const allowed = new Set(clients);
+
+    const jwtFromRequest = ExtractJwt.fromExtractors([
+      (req: Request) => staffTokenFromRequest(req),
+    ]);
 
     if (!userPoolId || authDisabled) {
       super({
-        jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+        jwtFromRequest,
         ignoreExpiration: true,
         secretOrKey: 'local-dev-only-not-for-production',
       });
@@ -57,7 +71,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const issuer = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest,
       ignoreExpiration: false,
       issuer,
       algorithms: ['RS256'],

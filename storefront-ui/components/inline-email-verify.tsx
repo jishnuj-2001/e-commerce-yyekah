@@ -53,8 +53,19 @@ export default function InlineEmailVerify({
       const res = await requestContactOtp({ email: email.trim() });
       setOtpSent(true);
       setOtpDigits(Array(OTP_LEN).fill(""));
-      setDevHint(res.devHint || null);
-      toast(`OTP sent to ${res.destination}`, "success");
+      setDevHint(
+        res.delivery === "resend"
+          ? res.devHint
+            ? `${res.devHint} (also emailed via Resend)`
+            : null
+          : (res.devHint ?? null),
+      );
+      toast(
+        res.delivery === "resend"
+          ? `OTP emailed to ${res.destination}`
+          : `OTP ready for ${res.destination}`,
+        "success",
+      );
     } catch (e) {
       const msg = (e as Error).message;
       setError(msg);
@@ -128,7 +139,7 @@ export default function InlineEmailVerify({
           </p>
           {devHint ? (
             <p className="mt-2 text-xs text-ink/80">
-              Dev: test code <strong>000000</strong>
+              Dev: <strong>{devHint}</strong>
             </p>
           ) : null}
           <div

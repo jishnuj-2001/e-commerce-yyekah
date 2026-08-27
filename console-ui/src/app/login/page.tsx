@@ -10,7 +10,7 @@ import { StaffRole } from "@/lib/auth";
 
 const ROLES: { role: StaffRole; blurb: string }[] = [
   { role: "OWNER", blurb: "Full access" },
-  { role: "ADMIN", blurb: "Catalog, promos, content" },
+  { role: "ADMIN", blurb: "Catalog, marketing, ops — not finance" },
   { role: "OPS", blurb: "Orders, packing, inventory" },
   { role: "VIEWER", blurb: "Read-only" },
 ];

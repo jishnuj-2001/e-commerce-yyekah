@@ -64,6 +64,12 @@ export class AdminAnnouncementsController {
     return this.announcements.listCampaigns();
   }
 
+  @Get('audience')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  audience() {
+    return this.announcements.audienceStats();
+  }
+
   @Get(':id')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
   get(@Param('id') id: string) {

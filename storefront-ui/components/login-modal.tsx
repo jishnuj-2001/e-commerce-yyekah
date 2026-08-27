@@ -167,11 +167,24 @@ export default function LoginModal() {
           ? { phone: composePhoneE164(phoneDial, phone) }
           : { email: email.trim() };
       const res = await requestOtp(payload);
-      setDevHint(res.devHint || "Use test OTP 000000");
+      setDevHint(
+        res.delivery === "resend"
+          ? res.devHint
+            ? `${res.devHint} (also emailed via Resend)`
+            : null
+          : res.devHint || null,
+      );
       setDigits(Array(OTP_LEN).fill(""));
       setStep("otp");
       setSecs(60);
-      toast("Code sent", "success");
+      toast(
+        tab === "email"
+          ? res.delivery === "resend"
+            ? `OTP emailed to ${res.destination}`
+            : `OTP ready (${res.delivery || "local"})`
+          : "Code sent",
+        "success",
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -318,7 +331,7 @@ export default function LoginModal() {
               </p>
               {devHint && (
                 <p className="mt-2 rounded bg-cream-muted px-3 py-2 text-xs text-ink/80">
-                  Dev: test code <strong>000000</strong>
+                  Dev: <strong>{devHint}</strong>
                 </p>
               )}
 

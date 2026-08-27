@@ -12,11 +12,13 @@ import {
   StaffRole,
   SessionUser,
   SESSION_UPDATED_EVENT,
-  clearSession,
   ensureFreshSession,
+  establishCognitoSession,
+  establishMockSession,
   loadSession,
+  logoutConsoleSession,
   saveSession,
-  fetchAdminMe,
+  profileFromMe,
 } from "@/lib/auth";
 import { cognitoPasswordLogin, isCognitoAuthMode } from "@/lib/cognito";
 
@@ -48,9 +50,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => {
     let cancelled = false;
     (async () => {
-      await ensureFreshSession();
+      const session = await ensureFreshSession();
       if (!cancelled) {
-        setUser(loadSession());
+        setUser(session ?? loadSession());
         setReady(true);
       }
     })();
@@ -64,14 +66,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loginMock = useCallback(async (role: StaffRole) => {
-    const me = await fetchAdminMe({ role });
+    const me = await establishMockSession(role);
     const next: SessionUser = {
-      sub: me.sub || "local-mock",
-      email: me.email || `${role.toLowerCase()}@yyekah.local`,
+      ...profileFromMe(me),
       name: NAMES[role],
-      role: me.role || role,
-      permissions: me.permissions,
-      staffStatus: me.staffStatus,
     };
     saveSession(next);
     setUser(next);
@@ -79,24 +77,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginCognito = useCallback(async (email: string, password: string) => {
     const tokens = await cognitoPasswordLogin(email, password);
-    const me = await fetchAdminMe({ idToken: tokens.idToken });
-    const next: SessionUser = {
-      sub: me.sub || tokens.sub,
-      email: me.email || tokens.email,
-      name: tokens.name,
-      role: me.role || tokens.role,
-      permissions: me.permissions,
-      staffStatus: me.staffStatus,
+    const me = await establishCognitoSession({
       idToken: tokens.idToken,
-      accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
+    });
+    const next: SessionUser = {
+      ...profileFromMe(me),
+      name: tokens.name || profileFromMe(me).name,
+      email: me.email || tokens.email,
     };
     saveSession(next);
     setUser(next);
   }, []);
 
   const logout = useCallback(() => {
-    clearSession();
+    void logoutConsoleSession();
     setUser(null);
   }, []);
 

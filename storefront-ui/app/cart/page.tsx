@@ -17,6 +17,8 @@ import { useAction } from "@/lib/use-action";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { toast } from "@/components/toast-host";
 import { fetchBootstrap, quotePromotion } from "@/lib/customer-api";
+import { fetchShippingQuote } from "@/lib/shipping-quote";
+import { useAuthStore } from "@/store/auth";
 
 const DEFAULT_FREE_SHIP_AT = 1000;
 const DEFAULT_FLAT_SHIP = 99;
@@ -33,7 +35,8 @@ export default function CartPage() {
     _hasHydrated,
   } = useCartStore();
   const wish = useWishlistStore();
-  const { coupon, applyCoupon } = useUiStore();
+  const { coupon, applyCoupon, openLogin, setPendingAfterLogin, loginOpen } =
+    useUiStore();
   const { products: catalog, loading: catalogLoading } = useCatalogProducts();
   const [couponInput, setCouponInput] = useState(coupon || "");
   const [discountPaise, setDiscountPaise] = useState(0);
@@ -44,17 +47,69 @@ export default function CartPage() {
   const stockSynced = useRef(false);
   const [freeShipAt, setFreeShipAt] = useState(DEFAULT_FREE_SHIP_AT);
   const [flatShip, setFlatShip] = useState(DEFAULT_FLAT_SHIP);
+  const [quotedListShip, setQuotedListShip] = useState<number | null>(null);
+  const [quotedShip, setQuotedShip] = useState<number | null>(null);
+  const { user, isLoggedIn, ready: authReady } = useAuthStore();
+  const defaultAddr =
+    user?.addresses?.find((a) => a.isDefault) || user?.addresses?.[0];
   const subtotal = getTotal();
   const itemCount = getItemCount();
   const subtotalPaise = Math.round(subtotal * 100);
   const discount = discountPaise / 100;
   const afterDiscount = Math.max(0, subtotal - discount);
-  const shipping = afterDiscount >= freeShipAt || subtotal === 0 ? 0 : flatShip;
+  const afterDiscountPaise = Math.round(afterDiscount * 100);
+  const shipping =
+    quotedShip != null
+      ? quotedShip / 100
+      : afterDiscount >= freeShipAt || subtotal === 0
+        ? 0
+        : flatShip;
+  const listShipFee =
+    quotedListShip != null ? quotedListShip / 100 : flatShip;
   const total = afterDiscount + shipping;
   const couponAction = useAction(500);
   const checkoutAction = useAction(400);
   const requireAuth = useRequireAuth();
+  const loggedIn = authReady && isLoggedIn();
+  const guestGateOpened = useRef(false);
+  const sawLoginOpen = useRef(false);
 
+  // Guests: open login; after success land on /cart (then checkout if bag has items).
+  useEffect(() => {
+    if (!_hasHydrated || !authReady) return;
+    if (isLoggedIn()) {
+      guestGateOpened.current = false;
+      sawLoginOpen.current = false;
+      if (items.length > 0) router.replace("/checkout");
+      return;
+    }
+    if (guestGateOpened.current) return;
+    guestGateOpened.current = true;
+    setPendingAfterLogin(() => {
+      router.replace("/cart");
+    });
+    openLogin();
+  }, [
+    _hasHydrated,
+    authReady,
+    isLoggedIn,
+    items.length,
+    openLogin,
+    router,
+    setPendingAfterLogin,
+    user?.id,
+  ]);
+
+  useEffect(() => {
+    if (loginOpen) sawLoginOpen.current = true;
+  }, [loginOpen]);
+
+  // Dismissed login without signing in → back to browsing
+  useEffect(() => {
+    if (!_hasHydrated || !authReady || isLoggedIn()) return;
+    if (loginOpen || !sawLoginOpen.current) return;
+    router.replace("/shop");
+  }, [_hasHydrated, authReady, isLoggedIn, loginOpen, router]);
   async function applyCouponCode(code: string) {
     const trimmed = code.trim().toUpperCase();
     if (!trimmed) {
@@ -151,6 +206,41 @@ export default function CartPage() {
     };
   }, [subtotalPaise, coupon]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const pin = defaultAddr?.pincode?.replace(/\D/g, "").slice(0, 6);
+    if (!isLoggedIn() || !pin || pin.length !== 6 || afterDiscountPaise <= 0) {
+      setQuotedListShip(null);
+      setQuotedShip(null);
+      return;
+    }
+    void (async () => {
+      try {
+        const q = await fetchShippingQuote({
+          toPin: pin,
+          afterDiscountPaise,
+          weightG: Math.max(500, items.length * 250),
+        });
+        if (cancelled) return;
+        if (q.quoted && q.listPaise != null && q.chargedPaise != null) {
+          setQuotedListShip(q.listPaise);
+          setQuotedShip(q.chargedPaise);
+        } else {
+          setQuotedListShip(null);
+          setQuotedShip(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setQuotedListShip(null);
+          setQuotedShip(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultAddr?.pincode, afterDiscountPaise, items.length, isLoggedIn]);
+
   const cartIds = useMemo(
     () => new Set(items.map((i) => i.productId)),
     [items],
@@ -162,8 +252,32 @@ export default function CartPage() {
   return (
     <main className="container-site py-6 md:py-8">
       <div className="stagger-children mx-auto max-w-6xl">
-        {!_hasHydrated ? (
+        {!_hasHydrated || !authReady ? (
           <BagLinesSkeleton />
+        ) : !loggedIn ? (
+          <div className="border border-cream-dark bg-white/70 px-6 py-16 text-center md:py-20">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-muted">
+              Shopping bag
+            </p>
+            <h1 className="mt-3 font-serif text-3xl md:text-4xl">
+              Sign in to view your bag
+            </h1>
+            <p className="mx-auto mt-3 max-w-sm text-sm text-muted">
+              Guests can browse the shop. Sign in to save items and checkout.
+            </p>
+            <button
+              type="button"
+              className="btn-primary mt-8 !px-8"
+              onClick={() => {
+                setPendingAfterLogin(() => {
+                  router.replace("/cart");
+                });
+                openLogin();
+              }}
+            >
+              Sign in
+            </button>
+          </div>
         ) : items.length === 0 ? (
           <div className="border border-cream-dark bg-white/70 px-6 py-16 text-center md:py-20">
             <p className="text-[11px] uppercase tracking-[0.2em] text-muted">
@@ -353,7 +467,18 @@ export default function CartPage() {
               total={total}
               freeShipAt={freeShipAt}
               afterDiscount={afterDiscount}
-              flatShipFee={flatShip}
+              flatShipFee={listShipFee}
+              deliveryPincode={defaultAddr?.pincode}
+              deliverySummary={
+                defaultAddr
+                  ? {
+                      fullName: defaultAddr.fullName,
+                      city: defaultAddr.city,
+                      pincode: defaultAddr.pincode,
+                      phone: defaultAddr.phone,
+                    }
+                  : null
+              }
               couponInput={couponInput}
               onCouponInputChange={setCouponInput}
               onApplyCoupon={(code) => couponAction.run(() => applyCouponCode(code))}

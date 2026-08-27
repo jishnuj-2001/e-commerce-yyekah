@@ -1,0 +1,15 @@
+{
+  "targetWarehouseCode": "BLR-01",
+  "delhivery": {
+    "facilityName": "Test Warehouse",
+    "contactPersonName": null,
+    "phone": "9446920152",
+    "email": "test@gamil.com",
+    "line1": "GDRA 02 NANDANAM KOTTAPPURAM PARAVUR PO KOLLAM",
+    "city": "Paravur",
+    "state": "Kerala",
+    "pincode": "691301",
+    "country": "India",
+    "returnSameAsPickup": true
+  }
+}

@@ -135,17 +135,22 @@ async function main() {
     data: { reserved: 1, onHand: 1 },
   });
 
-  await fetch(`${API}/auth/otp/request`, {
+  const otpReq = await fetch(`${API}/auth/otp/request`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'smoke-ttl@yyekah.test' }),
   });
+  const otpBody = (await otpReq.json()) as { devHint?: string };
+  const otpCode =
+    process.env.OTP_DEV_CODE ||
+    otpBody.devHint?.match(/\b(\d{6})\b/)?.[1] ||
+    '';
   const verifyRes = await fetch(`${API}/auth/otp/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       email: 'smoke-ttl@yyekah.test',
-      code: process.env.OTP_DEV_CODE || '000000',
+      code: otpCode,
     }),
   });
   const verifyBody = (await verifyRes.json()) as { accessToken?: string };

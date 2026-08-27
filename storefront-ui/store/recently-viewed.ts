@@ -13,6 +13,8 @@ type RecentItem = Pick<
 
 interface RecentlyViewedStore {
   items: RecentItem[];
+  _hasHydrated: boolean;
+  setHasHydrated: (v: boolean) => void;
   track: (product: Product) => void;
 }
 
@@ -20,6 +22,8 @@ export const useRecentlyViewedStore = create<RecentlyViewedStore>()(
   persist(
     (set, get) => ({
       items: [],
+      _hasHydrated: false,
+      setHasHydrated: (v) => set({ _hasHydrated: v }),
       track: (product) => {
         const entry: RecentItem = {
           id: product.id,
@@ -33,6 +37,13 @@ export const useRecentlyViewedStore = create<RecentlyViewedStore>()(
         set({ items: [entry, ...rest].slice(0, MAX) });
       },
     }),
-    { name: "yyekah-recently-viewed" },
+    {
+      name: "yyekah-recently-viewed",
+      skipHydration: true,
+      partialize: (s) => ({ items: s.items }),
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true);
+      },
+    },
   ),
 );

@@ -1,54 +1,242 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
-import { formatINR } from "@/lib/format";
-import { downloadOrderInvoice } from "@/lib/checkout-api";
-import type { ConfirmedOrder, PendingPayment } from "@/lib/last-order";
-import type { TrackingEvent } from "@/lib/mock-tracking";
-import { formatTrackWhen } from "@/lib/mock-tracking";
-import { getDeliveryEstimate } from "@/lib/delivery-estimate";
+import type { ConfirmedOrder } from "@/lib/last-order";
 import { OrderConfirmationSkeleton } from "@/components/skeletons";
-import { BusyContent } from "@/components/loader";
-import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
+import { OrderPriceDetails } from "@/components/order-price-details";
+import {
+  OrderDeliveryPacks,
+  workingDayEddLabel,
+  type OrderDeliveryPack,
+} from "@/components/order-delivery-packs";
+import { formatINR } from "@/lib/format";
+
+const PAID = new Set([
+  "PAID",
+  "CONFIRMED",
+  "PACKED",
+  "SHIPPED",
+  "PARTIALLY_SHIPPED",
+  "DELIVERED",
+]);
+
+type NextStep = {
+  id: string;
+  title: string;
+  detail: string;
+  done: boolean;
+  current?: boolean;
+};
+
+/**
+ * Customer journey after pay — one payment, then each location ships its pack
+ * independently (order may be partially shipped).
+ */
+export function buildWhatHappensNext(
+  order: {
+    status?: string;
+    estimatedDeliveryDays?: number | null;
+  },
+  packs: OrderDeliveryPack[],
+): NextStep[] {
+  const status = order.status || "PENDING_PAYMENT";
+  const paid = PAID.has(status);
+  const multi = packs.length > 1;
+  const packStatuses = packs.map((p) => p.status || "PLANNED");
+  const closed = (s: string) =>
+    s === "EXCEPTION" || s === "CANCELLED";
+  const shippedOrBeyond = (s: string) =>
+    s === "SHIPPED" || s === "DELIVERED" || closed(s);
+  const deliveredOrClosed = (s: string) =>
+    s === "DELIVERED" || closed(s);
+  const anyException = packStatuses.some((s) => s === "EXCEPTION");
+  const anyShipped =
+    packStatuses.some((s) => s === "SHIPPED" || s === "DELIVERED") ||
+    status === "PARTIALLY_SHIPPED" ||
+    status === "SHIPPED";
+  const allShipped =
+    packs.length > 0
+      ? packStatuses.every(shippedOrBeyond)
+      : status === "SHIPPED" || status === "DELIVERED";
+  const allDelivered =
+    packs.length > 0
+      ? packStatuses.every(deliveredOrClosed)
+      : status === "DELIVERED";
+  const anyPacked = packStatuses.some(
+    (s) =>
+      s === "PACKED" ||
+      s === "LABELLED" ||
+      s === "SHIPPED" ||
+      s === "DELIVERED" ||
+      closed(s),
+  );
+  const preparing =
+    paid &&
+    !allShipped &&
+    !allDelivered &&
+    (packStatuses.some((s) => s === "PLANNED" || s === "PICKING" || !s) ||
+      status === "PAID" ||
+      status === "CONFIRMED" ||
+      (!anyPacked && status === "PACKED"));
+
+  const cities = [
+    ...new Set(
+      packs
+        .map((p) => p.warehouse?.city?.trim())
+        .filter((c): c is string => Boolean(c)),
+    ),
+  ];
+  const cityHint =
+    cities.length > 1
+      ? ` from ${cities.join(" & ")}`
+      : cities.length === 1
+        ? ` in ${cities[0]}`
+        : "";
+
+  const eta =
+    order.estimatedDeliveryDays ??
+    (packs.length
+      ? Math.max(...packs.map((p) => p.estimatedDays ?? 0), 0)
+      : 0);
+
+  const steps: NextStep[] = [
+    {
+      id: "paid",
+      title: "Payment received",
+      detail: multi
+        ? "One charge for the whole order. Your items are reserved and being prepared."
+        : "Your payment is confirmed. We're preparing your order.",
+      done: paid,
+      current: !paid,
+    },
+    {
+      id: "prepare",
+      title: multi
+        ? `Preparing ${packs.length} shipments`
+        : "We prepare your order",
+      detail: multi
+        ? `Each shipment is prepared separately${cityHint}. They don't wait for each other.`
+        : "Our team picks and packs your items.",
+      done: anyPacked || anyShipped || allDelivered,
+      current: preparing && !anyPacked && !anyShipped,
+    },
+    {
+      id: "courier",
+      title: multi ? "Each pack ships separately" : "Shipped",
+      detail: multi
+        ? "When a pack ships it gets its own tracking number. Your order may show as partially shipped until every pack is on the way."
+        : eta > 0
+          ? `Expected by ${workingDayEddLabel(eta)}. Tracking appears once this order ships.`
+          : "Tracking appears once this order ships.",
+      done: allShipped || allDelivered,
+      current:
+        paid &&
+        (anyPacked ||
+          status === "PACKED" ||
+          status === "PARTIALLY_SHIPPED") &&
+        !allShipped &&
+        !allDelivered,
+    },
+    {
+      id: "deliver",
+      title: allDelivered
+        ? anyException
+          ? "Complete"
+          : "Delivered"
+        : anyShipped
+          ? multi
+            ? "Packs arriving"
+            : "On the way"
+          : "Delivery",
+      detail: allDelivered
+        ? anyException
+          ? "Your shippable packs are delivered. A refund was opened for any pack we couldn’t ship."
+          : "All packs have been delivered."
+        : anyException
+          ? anyShipped
+            ? "Track shipped packs above. A refund was opened for the pack we couldn’t ship."
+            : "A refund was opened for the pack we couldn’t ship. Remaining packs continue as normal."
+          : multi
+            ? anyShipped
+              ? "Use Track shipment on each shipped pack above. Packs can arrive on different days."
+              : "Each pack gets its own tracking link once it ships. Packs can arrive on different days."
+            : "Track your shipment from View order once it ships.",
+      done: allDelivered,
+      current: anyShipped && !allDelivered,
+    },
+  ];
+
+  return steps;
+}
+
+export function WhatHappensNextSection({
+  order,
+  packs,
+}: {
+  order: {
+    status?: string;
+    estimatedDeliveryDays?: number | null;
+  };
+  packs: OrderDeliveryPack[];
+}) {
+  const nextSteps = buildWhatHappensNext(order, packs);
+  const multi = packs.length > 1;
+  return (
+    <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
+      <h2 className="font-serif text-xl">What happens next</h2>
+      <p className="mt-2 text-sm text-muted">
+        {multi
+          ? "Same order, separate shipments — each location ships on its own schedule."
+          : "We'll prepare your order and ship it to you."}
+      </p>
+      <ol className="mt-4 space-y-4">
+        {nextSteps.map((step) => (
+          <li key={step.id} className="flex gap-3">
+            <span
+              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                step.done || step.current ? "bg-terracotta" : "bg-cream-dark"
+              }`}
+              aria-hidden
+            />
+            <div className="min-w-0">
+              <p
+                className={`text-sm ${
+                  step.done || step.current
+                    ? "font-medium text-ink"
+                    : "text-muted"
+                }`}
+              >
+                {step.title}
+              </p>
+              <p className="text-xs text-muted">{step.detail}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 export function OrderConfirmationDetails({
   order,
-  timeline = [],
   loading = false,
 }: {
   order?: ConfirmedOrder | null;
-  timeline?: TrackingEvent[];
   loading?: boolean;
 }) {
-  const { flatShippingPaise } = useNavTaxonomy();
-
-  if (loading && !order) {
+  if (loading || !order) {
     return <OrderConfirmationSkeleton />;
   }
 
-  if (!order) return null;
-
-  const deliveryEstimate =
-    order.shipping?.pincode ? getDeliveryEstimate(order.shipping.pincode) : null;
-  const nextEvent = timeline.find((e) => !e.done) || timeline[timeline.length - 1];
-  const shipping = (order.shippingPaise ?? 0) / 100;
-  const flatShip = flatShippingPaise / 100;
-  const deliverySaving = shipping === 0 && flatShip > 0 ? flatShip : 0;
-  const discount = (order.discountPaise ?? 0) / 100;
-  const subtotal = (order.subtotalPaise ?? order.totalPaise) / 100;
-
-  const paid =
-    order.status &&
-    order.status !== "PENDING_PAYMENT" &&
-    order.status !== "CANCELLED" &&
-    order.status !== "FAILED_PAYMENT";
+  const packs = order.packs ?? [];
+  const etaDays =
+    order.estimatedDeliveryDays ??
+    (packs.length
+      ? Math.max(...packs.map((p) => p.estimatedDays ?? 0), 0)
+      : null);
 
   return (
     <div className="stagger-children mt-8 space-y-6">
-      {paid ? (
-        <InvoiceDownloadBar order={order} />
-      ) : null}
       <ul className="divide-y divide-line border border-line bg-white">
         {order.items.map((item, i) => (
           <li
@@ -79,73 +267,43 @@ export function OrderConfirmationDetails({
         ))}
       </ul>
 
-      <section className="border border-line bg-white px-4 py-4 text-sm sm:px-5">
-        <p className="text-[10px] uppercase tracking-[0.16em] text-muted">
-          Price details
-        </p>
+      {/* Price first (same breakup as bag), then pack plan */}
+      <OrderPriceDetails
+        order={{
+          status: order.status,
+          totalPaise: order.totalPaise,
+          subtotalPaise: order.subtotalPaise,
+          shippingPaise: order.shippingPaise,
+          shippingListPaise: order.shippingListPaise,
+          shippingDiscountPaise: order.shippingDiscountPaise,
+          discountPaise: order.discountPaise,
+          couponCode: order.couponCode,
+          packCount: packs.length,
+          items: order.items,
+        }}
+      />
 
-        {discount > 0 || deliverySaving > 0 ? (
-          <p className="mt-2 border border-sage/25 bg-sage/5 px-3 py-2 text-xs font-medium text-sage">
-            You save {formatINR(discount + deliverySaving)} on this order
+      {packs.length > 0 ? (
+        <OrderDeliveryPacks
+          packs={packs}
+          estimatedDeliveryDays={order.estimatedDeliveryDays}
+          showTrackLinks
+        />
+      ) : etaDays && etaDays > 0 ? (
+        <section className="border border-line bg-white px-4 py-4 sm:px-5">
+          <h2 className="font-serif text-xl">Delivery</h2>
+          <p className="mt-2 text-sm text-muted">
+            Expected by{" "}
+            <span className="font-medium text-ink">
+              {workingDayEddLabel(etaDays)}
+            </span>
+            {order.shipping?.pincode ? ` · PIN ${order.shipping.pincode}` : ""}
           </p>
-        ) : null}
-
-        <dl className="mt-3 space-y-2">
-          <div className="flex justify-between text-muted">
-            <dt>Subtotal</dt>
-            <dd className="tabular-nums">{formatINR(subtotal)}</dd>
-          </div>
-
-          {discount > 0 ? (
-            <div className="flex justify-between text-terracotta">
-              <dt>Discount</dt>
-              <dd className="tabular-nums">−{formatINR(discount)}</dd>
-            </div>
-          ) : null}
-
-          <div className="flex justify-between text-muted">
-            <dt>
-              Delivery
-              {deliverySaving > 0 ? (
-                <span className="mt-0.5 block text-[10px] text-muted line-through">
-                  {formatINR(flatShip)}
-                </span>
-              ) : null}
-            </dt>
-            <dd
-              className={`tabular-nums ${shipping === 0 ? "font-medium text-sage" : ""}`}
-            >
-              {shipping === 0 ? "FREE" : formatINR(shipping)}
-            </dd>
-          </div>
-
-          {deliverySaving > 0 ? (
-            <div className="flex justify-between text-sage">
-              <dt>Delivery saving</dt>
-              <dd className="tabular-nums">−{formatINR(deliverySaving)}</dd>
-            </div>
-          ) : null}
-
-          {deliveryEstimate ? (
-            <div className="border border-line bg-cream-muted/30 px-3 py-2 text-xs text-ink">
-              <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
-                Estimated delivery
-                {order.shipping.pincode ? ` · ${order.shipping.pincode}` : ""}
-              </p>
-              <p className="mt-1 font-medium">{deliveryEstimate.deliveryLabel}</p>
-              <p className="mt-0.5 text-muted">{deliveryEstimate.dispatchLabel}</p>
-            </div>
-          ) : null}
-
-          <div className="flex justify-between border-t border-cream-dark pt-2 font-serif text-lg text-ink">
-            <dt>Total</dt>
-            <dd className="tabular-nums text-terracotta">
-              {formatINR(order.totalPaise / 100)}
-            </dd>
-          </div>
-        </dl>
-        <p className="pt-2 text-[11px] text-muted">Inclusive of all taxes</p>
-      </section>
+          <p className="mt-1 text-xs text-muted">
+            We&apos;ll prepare your order and ship it to you.
+          </p>
+        </section>
+      ) : null}
 
       {order.shipping?.line1 ? (
         <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
@@ -164,100 +322,15 @@ export function OrderConfirmationDetails({
             {order.shipping.city}, {order.shipping.state}{" "}
             {order.shipping.pincode}
           </p>
-        </section>
-      ) : null}
-
-      {timeline.length > 0 ? (
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <h2 className="font-serif text-xl">What happens next</h2>
-
-          {nextEvent ? (
-            <p className="mt-3 text-sm text-muted">
-              Next: <span className="font-medium text-ink">{nextEvent.title}</span>
+          {order.email ? (
+            <p className="mt-3 text-xs text-muted">
+              Updates · <span className="text-ink">{order.email}</span>
             </p>
           ) : null}
-
-          <ol className="mt-4 space-y-4">
-            {timeline.map((event, i) => (
-              <li key={event.id} className="flex gap-3">
-                <span
-                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full transition duration-300 ${
-                    event.done || event.current
-                      ? "bg-terracotta"
-                      : "bg-cream-dark"
-                  }`}
-                />
-                <div className="min-w-0">
-                  <p
-                    className={`text-sm ${
-                      event.done || event.current
-                        ? "font-medium text-ink"
-                        : "text-muted"
-                    }`}
-                  >
-                    {event.title}
-                  </p>
-                  <p className="text-xs text-muted">
-                    {i === 0 ? formatTrackWhen(event.at) : event.detail}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ol>
         </section>
       ) : null}
+
+      <WhatHappensNextSection order={order} packs={packs} />
     </div>
-  );
-}
-
-export function pendingToConfirmed(pending: PendingPayment): ConfirmedOrder {
-  return {
-    orderNumber: pending.orderNumber,
-    email: pending.email,
-    status: "PENDING_PAYMENT",
-    totalPaise: pending.totalPaise,
-    items: pending.items,
-    shipping: pending.shipping,
-  };
-}
-
-function InvoiceDownloadBar({ order }: { order: ConfirmedOrder }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function download() {
-    setBusy(true);
-    setErr(null);
-    try {
-      await downloadOrderInvoice(order.orderNumber, { email: order.email });
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="border border-line bg-white px-4 py-4 sm:px-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-xl">Payment invoice</h2>
-          <p className="mt-1 text-sm text-muted">
-            Download your tax invoice for this order.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn-outline !min-h-10"
-          disabled={busy}
-          onClick={() => void download()}
-        >
-          <BusyContent busy={busy} spinnerClassName="h-3.5 w-3.5">
-            Download invoice
-          </BusyContent>
-        </button>
-      </div>
-      {err ? <p className="mt-2 text-xs text-terracotta">{err}</p> : null}
-    </section>
   );
 }

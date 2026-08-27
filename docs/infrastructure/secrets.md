@@ -16,9 +16,25 @@
 | `PAYMENTS_DISABLED=true` | Skip Razorpay; checkout marks orders `PAID` immediately (local default) |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Live/test Razorpay (set `PAYMENTS_DISABLED=false`) |
 | `RAZORPAY_WEBHOOK_SECRET` | Verify `POST /api/webhooks/razorpay` |
-| `RESEND_API_KEY` | Order confirmation email (logs to console if unset) |
-| `EMAIL_FROM` | Resend from address |
+| `RESEND_API_KEY` | Transactional email via Resend (mock log if unset / `replace-me`) |
+| `EMAIL_FROM` | Resend from address (verified domain) |
 | `MEDIA_BUCKET` / `MEDIA_CDN_DOMAIN` | Admin media presign |
+| `SHIPPING_PROVIDER` | `delhivery` or `simulator` |
+| `DELHIVERY_BASE_URL` | Staging: `https://staging-express.delhivery.com` → Prod: `https://track.delhivery.com` |
+| `DELHIVERY_API_TOKEN` | Staging/prod API token (`Authorization: Token …`) — never commit |
+| `DELHIVERY_CLIENT` | Registered Delhivery client name |
+| `DELHIVERY_PICKUP_NAME` | Staging override for pickup ClientWarehouse (e.g. `bba663-JISHNUJ-do-B2C`); blank in prod |
+| `DELHIVERY_SIM_AFTER_PICKUP` | `true` locally for post-pickup scan movie; `false` in prod |
+| `WEBHOOK_PUBLIC_URL` | Public origin for Delhivery push (path `/api/webhooks/delhivery/tracking`) |
+
+### Resend (AWS)
+
+- Secret name: `yyekah/{env}/resend` (JSON key `RESEND_API_KEY`)
+- Task env: `EMAIL_FROM=YYEKAH <orders@yyekah.com>` (CDK)
+- Free tier: **3,000/mo**, hard cap **100/day** — fine for Pilot; upgrade to Pro when tight
+- Setup: Resend dashboard → verify domain → paste `re_…` into Secrets Manager → redeploy ECS
+- Health: `GET /api/health` → `checks.email` is `resend` or `mock`
+- OTP SMS stays MSG91 (not Resend)
 
 Storefront: `NEXT_PUBLIC_API_URL`, optional `NEXT_PUBLIC_RAZORPAY_KEY_ID` (key also returned from checkout session).
 

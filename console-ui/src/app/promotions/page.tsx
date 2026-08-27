@@ -594,8 +594,8 @@ export default function PromotionsPage() {
   return (
     <RequireRole roles={["OWNER", "ADMIN"]}>
       <PageHeader
-        eyebrow="Offers"
-        title="Promotions"
+        eyebrow="Marketing"
+        title="Offers"
         description="Coupons, auto discounts (e.g. 10% above ₹X), and home carousel banners."
         actions={
           <div className="flex flex-wrap items-center gap-2">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RequireRole } from "@/components/require-role";
 import {
@@ -30,10 +30,23 @@ const HISTORY_PAGE_SIZE = 10;
 
 type Tab = "stock" | "adjustments" | "goods-in";
 
+function reasonLabel(reason: string) {
+  const map: Record<string, string> = {
+    received: "Received",
+    recount: "Recount",
+    damaged: "Damaged",
+    returned: "Returned",
+    correction: "Correction",
+  };
+  return map[reason] || reason;
+}
+
 export default function InventoryPage() {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("stock");
   const [rows, setRows] = useState<ApiInventoryRow[]>([]);
+  /** Pending draft deltas keyed by variantId (not yet applied). */
+  const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [pending, setPending] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
@@ -50,6 +63,7 @@ export default function InventoryPage() {
   const [historyTotal, setHistoryTotal] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [portalReady, setPortalReady] = useState(false);
+  const historyCloseRef = useRef<HTMLButtonElement>(null);
 
   const [globalAdj, setGlobalAdj] = useState<InventoryAdjustment[]>([]);
   const [globalAdjPage, setGlobalAdjPage] = useState(1);
@@ -145,6 +159,8 @@ export default function InventoryPage() {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKey);
+    // Focus close after paint so Escape/tab start in the dialog
+    requestAnimationFrame(() => historyCloseRef.current?.focus());
     return () => {
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKey);
@@ -161,6 +177,10 @@ export default function InventoryPage() {
   }, [qDebounced, lowOnly, sort, warehouseId]);
 
   useEffect(() => {
+    setDrafts({});
+  }, [warehouseId]);
+
+  useEffect(() => {
     if (tab === "stock" && warehouseId) void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDebounced, lowOnly, sort, page, tab, warehouseId]);
@@ -171,26 +191,104 @@ export default function InventoryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, warehouseId]);
 
-  async function adjust(variantId: string, sku: string, delta: number) {
+  function bumpDraft(variantId: string, step: number, row: ApiInventoryRow) {
+    setDrafts((prev) => {
+      const cur = prev[variantId] ?? 0;
+      let next = cur + step;
+      // Don't draft below zero onHand or below reserved
+      const projected = row.onHand + next;
+      if (projected < 0) next = -row.onHand;
+      if (projected < row.reserved) next = row.reserved - row.onHand;
+      if (next === 0) {
+        const { [variantId]: _, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [variantId]: next };
+    });
+  }
+
+  function clearDraft(variantId: string) {
+    setDrafts((prev) => {
+      const { [variantId]: _, ...rest } = prev;
+      return rest;
+    });
+  }
+
+  async function applyDraft(variantId: string, sku: string) {
+    const delta = drafts[variantId] ?? 0;
+    if (!delta) return;
     if (!warehouseId) {
       toast.error("Select a warehouse first");
       return;
     }
-    setPending(`${variantId}:${delta > 0 ? "inc" : "dec"}`);
+    const row = rows.find((r) => r.id === variantId);
+    if (!row) {
+      toast.error("Row missing — refresh inventory");
+      return;
+    }
+    setPending(variantId);
     try {
       await consoleApi.adjustInventory({
         variantId,
         delta,
         reason: delta > 0 ? "received" : "recount",
         warehouseId,
+        expectedOnHand: row.onHand,
+        expectedReserved: row.reserved,
       });
-      await load(true);
-      if (historyRow?.id === variantId) {
-        await loadHistory(historyRow, historyPage, true);
+      clearDraft(variantId);
+      // Patch in place so sort order / scroll position stay put after Apply
+      setRows((prev) =>
+        prev.map((r) => {
+          if (r.id !== variantId) return r;
+          const onHand = r.onHand + delta;
+          const available = Math.max(0, onHand - r.reserved);
+          return {
+            ...r,
+            onHand,
+            available,
+            isLow: available <= r.lowStockAt,
+          };
+        }),
+      );
+      const histOpen = historyRow?.id === variantId ? historyRow : null;
+      if (histOpen) {
+        const onHand = histOpen.onHand + delta;
+        const available = Math.max(0, onHand - histOpen.reserved);
+        const nextRow = {
+          ...histOpen,
+          onHand,
+          available,
+          isLow: available <= histOpen.lowStockAt,
+        };
+        setHistoryRow(nextRow);
+        await loadHistory(nextRow, 1, true);
       }
-      toast.success(`${sku} ${delta > 0 ? "+" : ""}${delta}`);
+      toast.success(`${sku} ${delta > 0 ? "+" : ""}${delta} applied`);
     } catch (e) {
       toast.error((e as Error).message);
+      // Stale screen after paid order / concurrent adjust — reload truth
+      clearDraft(variantId);
+      try {
+        const res = await consoleApi.listInventory({
+          lowStock: lowOnly || undefined,
+          q: qDebounced || undefined,
+          page,
+          pageSize: PAGE_SIZE,
+          sort,
+          warehouseId: warehouseId || undefined,
+        });
+        setRows(res.items);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+        const fresh = res.items.find((r) => r.id === variantId);
+        if (fresh && historyRow?.id === variantId) {
+          setHistoryRow(fresh);
+          await loadHistory(fresh, historyPage, true);
+        }
+      } catch {
+        await load(true);
+      }
     } finally {
       setPending(null);
     }
@@ -205,6 +303,7 @@ export default function InventoryPage() {
     try {
       const res = await consoleApi.listInventoryAdjustments({
         variantId: row.id,
+        warehouseId: warehouseId || undefined,
         page: histPage,
         pageSize: HISTORY_PAGE_SIZE,
       });
@@ -241,14 +340,16 @@ export default function InventoryPage() {
     }
     setGoodsBusy(true);
     try {
-      const sku =
-        skuOptions.find((r) => r.id === goodsVariantId)?.sku || goodsVariantId;
+      const option = skuOptions.find((r) => r.id === goodsVariantId);
+      const sku = option?.sku || goodsVariantId;
       await consoleApi.adjustInventory({
         variantId: goodsVariantId,
         delta: Math.floor(qty),
         reason: "received",
         note: goodsNote.trim() || undefined,
         warehouseId,
+        expectedOnHand: option?.onHand ?? 0,
+        expectedReserved: option?.reserved ?? 0,
       });
       toast.success(`Received +${Math.floor(qty)} on ${sku}`);
       setGoodsQty("1");
@@ -257,10 +358,14 @@ export default function InventoryPage() {
       if (tab === "stock") await load(true);
     } catch (e) {
       toast.error((e as Error).message);
+      await loadSkuOptions();
     } finally {
       setGoodsBusy(false);
     }
   }
+
+  const activeWarehouseCode =
+    warehouses.find((w) => w.id === warehouseId)?.code ?? "";
 
   return (
     <RequireRole roles={["OWNER", "ADMIN", "OPS"]}>
@@ -344,9 +449,13 @@ export default function InventoryPage() {
                   </thead>
                   <tbody>
                     {rows.map((r) => {
-                      const decBusy = pending === `${r.id}:dec`;
-                      const incBusy = pending === `${r.id}:inc`;
-                      const rowBusy = decBusy || incBusy;
+                      const draft = drafts[r.id] ?? 0;
+                      const busy = pending === r.id;
+                      const previewOnHand = r.onHand + draft;
+                      const previewAvailable = Math.max(
+                        0,
+                        previewOnHand - r.reserved,
+                      );
                       return (
                         <tr key={r.id}>
                           <td>
@@ -357,51 +466,96 @@ export default function InventoryPage() {
                           </td>
                           <td>{r.product.name}</td>
                           <td>{r.size}</td>
-                          <td>{r.onHand}</td>
+                          <td>
+                            <span className="tabular-nums">{r.onHand}</span>
+                            {draft !== 0 ? (
+                              <span
+                                className={`ml-1.5 tabular-nums text-[11px] font-medium ${
+                                  draft > 0 ? "text-sage" : "text-terracotta"
+                                }`}
+                              >
+                                → {previewOnHand}
+                              </span>
+                            ) : null}
+                          </td>
                           <td className="text-muted">{r.reserved}</td>
                           <td>
                             <div className="flex items-center gap-1.5">
                               <span
                                 className={
-                                  r.isLow ? "font-medium text-terracotta" : ""
+                                  r.isLow && draft === 0
+                                    ? "font-medium text-terracotta"
+                                    : "tabular-nums"
                                 }
                               >
-                                {r.available}
+                                {draft !== 0 ? previewAvailable : r.available}
                               </span>
-                              {r.isLow && (
+                              {r.isLow && draft === 0 && (
                                 <SoftBadge tone="terracotta">Low</SoftBadge>
                               )}
                             </div>
                           </td>
                           <td>
-                            <div className="row-actions ml-auto">
+                            <div className="row-actions ml-auto flex flex-wrap items-center justify-end gap-1">
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                className="w-10"
-                                loading={decBusy}
-                                disabled={rowBusy && !decBusy}
-                                onClick={() => adjust(r.id, r.sku, -1)}
+                                className="w-9"
+                                disabled={
+                                  busy ||
+                                  previewOnHand <= r.reserved ||
+                                  previewOnHand <= 0
+                                }
+                                onClick={() => bumpDraft(r.id, -1, r)}
                               >
-                                −1
+                                −
                               </Button>
+                              <span
+                                className={`min-w-[2.5rem] text-center text-xs tabular-nums font-medium ${
+                                  draft === 0
+                                    ? "text-muted"
+                                    : draft > 0
+                                      ? "text-sage"
+                                      : "text-terracotta"
+                                }`}
+                              >
+                                {draft > 0 ? `+${draft}` : draft}
+                              </span>
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                className="w-10"
-                                loading={incBusy}
-                                disabled={rowBusy && !incBusy}
-                                onClick={() => adjust(r.id, r.sku, 1)}
+                                className="w-9"
+                                disabled={busy}
+                                onClick={() => bumpDraft(r.id, 1, r)}
                               >
-                                +1
+                                +
                               </Button>
                               <Button
                                 size="sm"
-                                variant="ghost"
-                                onClick={() => void openHistory(r)}
+                                disabled={busy || draft === 0}
+                                loading={busy}
+                                onClick={() => void applyDraft(r.id, r.sku)}
                               >
-                                History
+                                Apply
                               </Button>
+                              {draft !== 0 ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy}
+                                  onClick={() => clearDraft(r.id)}
+                                >
+                                  Clear
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => void openHistory(r)}
+                                >
+                                  History
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -442,7 +596,7 @@ export default function InventoryPage() {
           >
             <button
               type="button"
-              className="absolute inset-0 bg-ink/35 backdrop-blur-md"
+              className="absolute inset-0 bg-ink/40 backdrop-blur-md"
               aria-label="Dismiss history"
               onClick={closeHistory}
             />
@@ -450,75 +604,118 @@ export default function InventoryPage() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="inventory-history-title"
-              className="glass-panel relative z-10 flex max-h-[min(36rem,88vh)] w-full max-w-2xl flex-col overflow-hidden !rounded-[22px] !shadow-[0_24px_64px_rgba(15,23,42,0.18)] animate-fade-up"
+              className="glass-panel relative z-10 flex max-h-[min(40rem,92vh)] w-full max-w-xl flex-col overflow-hidden !rounded-[22px] !shadow-[0_24px_64px_rgba(15,23,42,0.18)] animate-fade-up"
             >
-              <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-line/70 px-5 py-4">
-                <div className="min-w-0">
+              <div className="flex shrink-0 items-start gap-3 border-b border-line/70 px-5 py-4">
+                <Thumb
+                  src={historyRow.imageUrl}
+                  alt=""
+                  className="h-14 w-11 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
                   <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
-                    Stock
+                    Adjustment history
                   </p>
                   <h2
                     id="inventory-history-title"
-                    className="mt-1 text-lg font-semibold tracking-tight text-ink"
+                    className="mt-0.5 truncate text-base font-semibold tracking-tight text-ink"
                   >
-                    Adjustment history
+                    {historyRow.product.name}
                   </h2>
-                  <p className="mt-0.5 truncate text-xs text-muted">
-                    {historyRow.sku} · {historyRow.product.name} ·{" "}
-                    {historyRow.size}
+                  <p className="mt-0.5 font-mono text-[11px] text-muted">
+                    {historyRow.sku} · size {historyRow.size}
+                    {activeWarehouseCode ? ` · ${activeWarehouseCode}` : ""}
                   </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <SoftBadge tone="neutral">
+                      On hand {historyRow.onHand}
+                    </SoftBadge>
+                    <SoftBadge tone="gold">
+                      Reserved {historyRow.reserved}
+                    </SoftBadge>
+                    <SoftBadge
+                      tone={historyRow.isLow ? "terracotta" : "olive"}
+                    >
+                      Available {historyRow.available}
+                    </SoftBadge>
+                  </div>
                 </div>
-                <Button size="sm" variant="ghost" onClick={closeHistory}>
+                <Button
+                  ref={historyCloseRef}
+                  size="sm"
+                  variant="ghost"
+                  onClick={closeHistory}
+                >
                   Close
                 </Button>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto">
+
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4">
                 {historyLoading ? (
-                  <TableSkeleton rows={6} />
+                  <TableSkeleton rows={5} />
                 ) : historyItems.length === 0 ? (
-                  <p className="px-5 py-8 text-center text-sm text-muted">
-                    No adjustments recorded yet.
-                  </p>
+                  <div className="rounded-xl border border-dashed border-line/80 bg-cream/40 px-5 py-10 text-center">
+                    <p className="text-sm font-medium text-ink">
+                      No adjustments yet
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      ± and Apply on the stock table will show up here for this
+                      warehouse.
+                    </p>
+                  </div>
                 ) : (
-                  <table className="console-table text-xs">
-                    <thead>
-                      <tr>
-                        <th>When</th>
-                        <th>Delta</th>
-                        <th>Reason</th>
-                        <th>Note</th>
-                        <th>By</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {historyItems.map((a) => (
-                        <tr key={a.id}>
-                          <td className="whitespace-nowrap">
+                  <ul className="space-y-2">
+                    {historyItems.map((a) => (
+                      <li
+                        key={a.id}
+                        className="rounded-xl border border-line/60 bg-white/70 px-3.5 py-3 shadow-[0_1px_0_rgba(15,23,42,0.03)]"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex min-w-[2.75rem] justify-center rounded-md px-2 py-0.5 text-sm font-semibold tabular-nums ${
+                                a.delta > 0
+                                  ? "bg-sage/15 text-sage"
+                                  : a.delta < 0
+                                    ? "bg-terracotta/10 text-terracotta"
+                                    : "bg-cream text-muted"
+                              }`}
+                            >
+                              {a.delta > 0 ? "+" : ""}
+                              {a.delta}
+                            </span>
+                            <span className="text-xs font-medium text-ink">
+                              {reasonLabel(a.reason)}
+                            </span>
+                            {a.warehouseCode ? (
+                              <span className="text-[10px] uppercase tracking-wide text-muted">
+                                {a.warehouseCode}
+                              </span>
+                            ) : null}
+                          </div>
+                          {a.note ? (
+                            <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
+                              {a.note}
+                            </p>
+                          ) : null}
+                          <p className="mt-1.5 text-[11px] text-muted">
                             {formatDate(a.createdAt)}
-                          </td>
-                          <td
-                            className={
-                              a.delta > 0
-                                ? "font-medium text-olive"
-                                : a.delta < 0
-                                  ? "font-medium text-terracotta"
-                                  : ""
-                            }
-                          >
-                            {a.delta > 0 ? "+" : ""}
-                            {a.delta}
-                          </td>
-                          <td>{a.reason}</td>
-                          <td className="text-muted">{a.note || "—"}</td>
-                          <td className="text-muted">{a.createdBy || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                            {a.createdBy ? ` · ${a.createdBy}` : ""}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
-              {historyTotalPages > 1 && !historyLoading ? (
-                <div className="shrink-0">
+
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line/70 px-4 py-2.5">
+                <p className="text-[11px] text-muted">
+                  {historyTotal === 0
+                    ? "No records"
+                    : `${historyTotal} adjustment${historyTotal === 1 ? "" : "s"}`}
+                </p>
+                {historyTotalPages > 1 && !historyLoading ? (
                   <ListPagination
                     page={historyPage}
                     totalPages={historyTotalPages}
@@ -528,8 +725,8 @@ export default function InventoryPage() {
                       if (historyRow) void loadHistory(historyRow, p);
                     }}
                   />
-                </div>
-              ) : null}
+                ) : null}
+              </div>
             </div>
           </div>,
           document.body,

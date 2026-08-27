@@ -10,7 +10,6 @@ import {
   deleteAddress,
   fetchMyOrders,
   fetchMySupportTickets,
-  replySupportTicket,
   requestContactOtp,
   saveAddress,
   updateMe,
@@ -19,8 +18,8 @@ import {
   type CustomerOrder,
   type SupportTicket,
 } from "@/lib/customer-api";
+import { getRefundCopy, getOrderFulfillmentCopy } from "@/lib/mock-tracking";
 import { formatINR } from "@/lib/format";
-import { getStatusCopy, getRefundCopy } from "@/lib/mock-tracking";
 import { canTrackOrder } from "@/lib/order-actions";
 import {
   hasVerifiedEmail,
@@ -59,7 +58,11 @@ const emptyAddress = (): Omit<CustomerAddress, "id"> => ({
   isDefault: false,
 });
 
-function statusTone(status: string) {
+function statusTone(status: string, override?: "neutral" | "progress" | "done" | "muted") {
+  if (override === "done") return "bg-sage/15 text-sage";
+  if (override === "progress") return "bg-terracotta/10 text-terracotta";
+  if (override === "muted") return "bg-ink/10 text-muted";
+  if (override === "neutral") return "bg-cream-muted text-ink/70";
   if (status === "DELIVERED") return "bg-sage/15 text-sage";
   if (status === "SHIPPED" || status === "PACKED") return "bg-terracotta/10 text-terracotta";
   if (status === "CANCELLED" || status === "FAILED_PAYMENT") return "bg-ink/10 text-muted";
@@ -73,7 +76,7 @@ function OrderCard({
   order: CustomerOrder;
   onAction?: () => void;
 }) {
-  const copy = getStatusCopy(order.status);
+  const copy = getOrderFulfillmentCopy(order);
   const placed = order.createdAt
     ? new Date(order.createdAt).toLocaleDateString("en-IN", {
         day: "numeric",
@@ -82,6 +85,15 @@ function OrderCard({
       })
     : null;
   const showTrack = canTrackOrder(order.status);
+  const failedPacks =
+    order.packs?.filter(
+      (p) => p.status === "EXCEPTION" || p.status === "CANCELLED",
+    ).length ?? 0;
+  const refund = getRefundCopy(order.refundStatus);
+  const refundAmt =
+    order.refundAmountPaise != null
+      ? formatINR(order.refundAmountPaise / 100)
+      : null;
 
   return (
     <div className="group border border-line bg-white transition duration-300 hover:border-terracotta hover:shadow-card">
@@ -127,14 +139,11 @@ function OrderCard({
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1.5">
               <span
-                className={`inline-flex shrink-0 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] ${statusTone(order.status)}`}
+                className={`inline-flex shrink-0 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] ${statusTone(order.status, copy.tone)}`}
               >
                 {copy.label}
               </span>
-              {(() => {
-                const refund = getRefundCopy(order.refundStatus);
-                if (!refund) return null;
-                return (
+              {refund ? (
                   <span
                     className={`inline-flex shrink-0 px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.14em] ${
                       refund.tone === "done"
@@ -143,15 +152,22 @@ function OrderCard({
                     }`}
                   >
                     {refund.label}
+                    {refundAmt ? ` · ${refundAmt}` : ""}
                   </span>
-                );
-              })()}
+              ) : null}
             </div>
             </div>
             <p className="mt-2 line-clamp-2 text-sm text-ink/70">
               {order.items.map((i) => i.productName).join(" · ")}
             </p>
-            {(order.trackingNumber || order.courier) && showTrack ? (
+            {(order.packs?.length ?? 0) > 1 ? (
+              <p className="mt-2 text-xs text-muted">
+                Ships in {order.packs!.length} separate packs
+                {failedPacks > 0
+                  ? ` · ${failedPacks} couldn’t ship`
+                  : ""}
+              </p>
+            ) : (order.trackingNumber || order.courier) && showTrack ? (
               <p className="mt-2 text-xs text-muted">
                 {order.courier ? `${order.courier}` : "Tracking"}
                 {order.trackingNumber ? ` · ${order.trackingNumber}` : ""}
@@ -210,8 +226,7 @@ function AccountContent() {
   const [contactDevHint, setContactDevHint] = useState<string | null>(null);
   const [contactPending, setContactPending] = useState(false);
   const [announceOptIn, setAnnounceOptIn] = useState(true);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [replyBusy, setReplyBusy] = useState<string | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -252,10 +267,19 @@ function AccountContent() {
     if (!requireAccount()) return;
     setLoadingTickets(true);
     fetchMySupportTickets()
-      .then(setTickets)
+      .then((rows) => {
+        setTickets(rows);
+        setSelectedTicketId((prev) =>
+          prev && rows.some((t) => t.id === prev) ? prev : null,
+        );
+      })
       .catch(() => toast("Could not load support tickets", "error"))
       .finally(() => setLoadingTickets(false));
   }, [ready, tab, requireAccount]);
+
+  useEffect(() => {
+    if (tab !== "support") setSelectedTicketId(null);
+  }, [tab]);
 
   function reloadOrders() {
     fetchMyOrders()
@@ -358,8 +382,22 @@ function AccountContent() {
       );
       setContactOtpChannel(channel);
       setContactOtpDigits(Array(OTP_LEN).fill(""));
-      setContactDevHint(res.devHint || "Dev: test code 000000");
-      toast(`OTP sent to ${res.destination}`, "success");
+      setContactDevHint(
+        res.delivery === "resend"
+          ? res.devHint
+            ? `${res.devHint} (also emailed via Resend)`
+            : null
+          : res.devHint ||
+            (channel === "email" ? "Dev: email mocked — check API logs" : null),
+      );
+      toast(
+        channel === "email"
+          ? res.delivery === "resend"
+            ? `OTP emailed to ${res.destination}`
+            : `OTP ready for ${res.destination} (${res.delivery || "local"})`
+          : `OTP sent to ${res.destination}`,
+        "success",
+      );
     } catch (e) {
       const msg = (e as Error).message;
       setFormError(msg);
@@ -445,7 +483,7 @@ function AccountContent() {
     orders: { eyebrow: "Your pieces", title: "Order history" },
     profile: { eyebrow: "Account", title: "Profile" },
     addresses: { eyebrow: "Delivery", title: "Saved addresses" },
-    support: { eyebrow: "Help", title: "Support" },
+    support: { eyebrow: "Account", title: "Tickets" },
   };
 
   const header = titles[tab] || titles.orders;
@@ -669,7 +707,7 @@ function AccountContent() {
               </p>
               {contactDevHint ? (
                 <p className="mt-2 text-xs text-ink/80">
-                  Dev: test code <strong>000000</strong>
+                  Dev: <strong>{contactDevHint}</strong>
                 </p>
               ) : null}
               <div
@@ -722,22 +760,23 @@ function AccountContent() {
             Sign in with email or mobile — keep at least one verified contact.
             Account email is for sign-in, support replies, and announcements.
             Checkout uses whatever email and address you enter for that order.
-            New contacts need an OTP (test code 000000 in development).
+            New contacts need an OTP emailed via Resend (dev may also show the
+            code on-screen / in API logs).
           </p>
           <label className="flex items-start gap-3 border border-line bg-cream-muted/30 p-3 text-sm">
             <input
               type="checkbox"
               className="mt-1"
-              checked={announceOptIn}
+              checked={announceOptIn && hasVerifiedEmail(user)}
               onChange={(e) => void saveAnnounceOptIn(e.target.checked)}
-              disabled={!user.email}
+              disabled={!hasVerifiedEmail(user)}
             />
             <span>
               <span className="font-medium text-ink">Announcement emails</span>
               <span className="mt-0.5 block text-xs text-muted">
-                {user.email
-                  ? "Sales, coupons, and atelier news — sent to your email only. On by default; turn off anytime."
-                  : "Add and verify an email to receive announcement emails (SMS announcements are not sent)."}
+                {hasVerifiedEmail(user)
+                  ? "Sales, coupons, and atelier news — sent to your verified email only. On by default; turn off anytime."
+                  : "Add and verify an email first — announcements require both a verified profile email and this setting on."}
               </span>
             </span>
           </label>
@@ -944,7 +983,7 @@ function AccountContent() {
           {!hasVerifiedEmail(user) ? (
             <div className="border border-terracotta/25 bg-terracotta/[0.04] p-4">
               <p className="text-sm text-ink/85">
-                Support replies are emailed. Add a verified email to raise tickets
+                Ticket replies are emailed. Add a verified email to raise tickets
                 and get return updates.
               </p>
               <Link
@@ -956,8 +995,8 @@ function AccountContent() {
             </div>
           ) : null}
           <p className="text-sm text-muted">
-            Returns and support threads. Staff replies are emailed to you — you
-            can also reply here. Raise a new request from an order.
+            Track returns and order tickets. We email status updates — raise a
+            new ticket from an order (Orders list or order detail).
           </p>
           {loadingTickets ? (
             <OrdersListSkeleton />
@@ -965,7 +1004,7 @@ function AccountContent() {
             <div className="border border-line bg-white px-6 py-16 text-center">
               <p className="font-serif text-xl text-ink">No tickets yet</p>
               <p className="mt-2 text-sm text-muted">
-                Open an order to request a return or raise a support ticket.
+                Open an order to request a return or raise a ticket.
               </p>
               <Link
                 href="/account?tab=orders"
@@ -975,143 +1014,186 @@ function AccountContent() {
               </Link>
             </div>
           ) : (
-            <ul className="space-y-3">
-              {tickets.map((t) => (
-                <li
-                  key={t.id}
-                  className="border border-line bg-white p-4 sm:p-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="text-xs uppercase tracking-[0.14em] text-muted">
-                        {t.ticketNumber}
-                        {t.order?.orderNumber
-                          ? ` · ${t.order.orderNumber}`
-                          : ""}
-                      </p>
-                      <p className="mt-1 font-serif text-lg text-ink">
-                        {(t.type || t.category).replace(/_/g, " ")}
-                      </p>
-                    </div>
-                    <span className="bg-cream-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-ink/70">
-                      {t.status.replace(/_/g, " ")}
-                    </span>
-                  </div>
-                  <div className="mt-4 max-h-56 space-y-3 overflow-y-auto border-t border-line pt-3">
-                    {(t.messages?.length ? t.messages : [
+            (() => {
+              const selected =
+                tickets.find((t) => t.id === selectedTicketId) || null;
+              const messagesFor = (t: SupportTicket) =>
+                t.messages?.length
+                  ? t.messages
+                  : [
                       {
                         id: "seed",
-                        authorKind: "CUSTOMER",
+                        authorKind: "CUSTOMER" as const,
                         body: t.message,
                         createdAt: t.createdAt,
                       },
-                    ]).map((m) => (
-                      <div key={m.id} className="text-sm">
-                        <p className="text-[10px] uppercase tracking-wide text-muted">
-                          {m.authorKind}
-                          {"emailedAt" in m && m.emailedAt
-                            ? " · emailed"
-                            : ""}
-                        </p>
-                        <p className="mt-0.5 whitespace-pre-wrap text-ink/85">
-                          {m.body}
-                        </p>
-                        {"attachmentsJson" in m &&
-                        Array.isArray(m.attachmentsJson)
-                          ? m.attachmentsJson.map((a, i) =>
-                              a.contentType?.startsWith("image/") &&
-                              a.dataUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  key={`${m.id}-a-${i}`}
-                                  src={a.dataUrl}
-                                  alt={a.name || ""}
-                                  className="mt-2 h-16 w-16 border border-line object-cover"
-                                />
-                              ) : null,
-                            )
-                          : null}
-                      </div>
-                    ))}
-                  </div>
-                  {t.shipByAt && t.status === "AWAITING_SHIPMENT" ? (
-                    <p className="mt-2 text-xs text-terracotta">
-                      Ship by{" "}
-                      {new Date(t.shipByAt).toLocaleDateString("en-IN", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
+                    ];
+
+              return (
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] lg:gap-5">
+                  <div
+                    className={`border border-line bg-white ${
+                      selected ? "hidden lg:block" : ""
+                    }`}
+                  >
+                    <p className="border-b border-line px-4 py-3 text-[10px] font-medium uppercase tracking-[0.14em] text-muted">
+                      Ticket list
                     </p>
-                  ) : null}
-                  <div className="mt-3 space-y-2 border-t border-line pt-3">
-                    <textarea
-                      className="input-field min-h-[4rem] w-full text-sm"
-                      placeholder="Reply…"
-                      value={replyDrafts[t.id] || ""}
-                      onChange={(e) =>
-                        setReplyDrafts((d) => ({
-                          ...d,
-                          [t.id]: e.target.value,
-                        }))
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="btn-outline text-xs disabled:opacity-60"
-                      disabled={
-                        replyBusy === t.id ||
-                        !(replyDrafts[t.id] || "").trim()
-                      }
-                      onClick={() => {
-                        void (async () => {
-                          const body = (replyDrafts[t.id] || "").trim();
-                          if (!body) return;
-                          setReplyBusy(t.id);
-                          try {
-                            const updated = await replySupportTicket(
-                              t.id,
-                              body,
-                            );
-                            setTickets((rows) =>
-                              rows.map((row) =>
-                                row.id === t.id ? updated : row,
-                              ),
-                            );
-                            setReplyDrafts((d) => ({ ...d, [t.id]: "" }));
-                            toast("Reply sent", "success");
-                          } catch (e) {
-                            toast(
-                              e instanceof Error
-                                ? e.message
-                                : "Could not reply",
-                              "error",
-                            );
-                          } finally {
-                            setReplyBusy(null);
-                          }
-                        })();
-                      }}
-                    >
-                      <BusyContent
-                        busy={replyBusy === t.id}
-                        spinnerClassName="h-3 w-3"
-                      >
-                        Send reply
-                      </BusyContent>
-                    </button>
+                    <ul className="divide-y divide-line">
+                      {tickets.map((t) => {
+                        const active = t.id === selectedTicketId;
+                        return (
+                          <li key={t.id}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTicketId(t.id)}
+                              className={`flex w-full flex-col items-start gap-1 px-4 py-3 text-left transition ${
+                                active
+                                  ? "bg-ink text-cream"
+                                  : "hover:bg-cream-muted"
+                              }`}
+                            >
+                              <span
+                                className={`text-[10px] uppercase tracking-[0.12em] ${
+                                  active ? "text-cream/70" : "text-muted"
+                                }`}
+                              >
+                                {t.ticketNumber}
+                              </span>
+                              <span
+                                className={`font-serif text-base leading-snug ${
+                                  active ? "text-cream" : "text-ink"
+                                }`}
+                              >
+                                {(t.type || t.category).replace(/_/g, " ")}
+                              </span>
+                              <span
+                                className={`text-[10px] uppercase tracking-[0.1em] ${
+                                  active ? "text-cream/65" : "text-ink/55"
+                                }`}
+                              >
+                                {t.status.replace(/_/g, " ")}
+                                {t.order?.orderNumber
+                                  ? ` · ${t.order.orderNumber}`
+                                  : ""}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
-                  {t.order?.orderNumber ? (
-                    <Link
-                      href={`/account/orders/${t.order.orderNumber}`}
-                      className="mt-3 inline-block text-xs uppercase tracking-[0.12em] text-terracotta"
-                    >
-                      View order
-                    </Link>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+
+                  <div
+                    className={`border border-line bg-white ${
+                      selected ? "" : "hidden lg:flex lg:min-h-[18rem] lg:items-center lg:justify-center"
+                    }`}
+                  >
+                    {!selected ? (
+                      <p className="px-6 py-10 text-center text-sm text-muted">
+                        Select a ticket to view status and history.
+                      </p>
+                    ) : (
+                      <div className="flex min-h-0 flex-col">
+                        <div className="border-b border-line px-4 py-3 sm:px-5">
+                          <button
+                            type="button"
+                            className="mb-2 text-[11px] uppercase tracking-[0.12em] text-terracotta lg:hidden"
+                            onClick={() => setSelectedTicketId(null)}
+                          >
+                            ← Ticket list
+                          </button>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <p className="text-xs uppercase tracking-[0.14em] text-muted">
+                                {selected.ticketNumber}
+                                {selected.order?.orderNumber
+                                  ? ` · ${selected.order.orderNumber}`
+                                  : ""}
+                              </p>
+                              <p className="mt-1 font-serif text-xl text-ink">
+                                {(selected.type || selected.category).replace(
+                                  /_/g,
+                                  " ",
+                                )}
+                              </p>
+                            </div>
+                            <span className="bg-cream-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-ink/70">
+                              {selected.status.replace(/_/g, " ")}
+                            </span>
+                          </div>
+                          {selected.shipByAt &&
+                          selected.status === "AWAITING_SHIPMENT" ? (
+                            <p className="mt-2 text-xs text-terracotta">
+                              Ship by{" "}
+                              {new Date(selected.shipByAt).toLocaleDateString(
+                                "en-IN",
+                                {
+                                  day: "numeric",
+                                  month: "short",
+                                  year: "numeric",
+                                },
+                              )}
+                            </p>
+                          ) : null}
+                          {selected.order?.orderNumber ? (
+                            <Link
+                              href={`/account/orders/${selected.order.orderNumber}`}
+                              className="mt-2 inline-block text-xs uppercase tracking-[0.12em] text-terracotta"
+                            >
+                              View order →
+                            </Link>
+                          ) : null}
+                          <p className="mt-2 text-xs text-muted">
+                            Updates are emailed to you. This view is status and
+                            history only.
+                          </p>
+                        </div>
+
+                        <div className="max-h-[22rem] space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
+                          {messagesFor(selected).map((m) => (
+                            <div key={m.id} className="text-sm">
+                              <p className="text-[10px] uppercase tracking-wide text-muted">
+                                {m.authorKind}
+                                {"emailedAt" in m && m.emailedAt
+                                  ? " · emailed"
+                                  : ""}
+                                {"createdAt" in m && m.createdAt
+                                  ? ` · ${new Date(m.createdAt).toLocaleString("en-IN", {
+                                      day: "numeric",
+                                      month: "short",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}`
+                                  : ""}
+                              </p>
+                              <p className="mt-0.5 whitespace-pre-wrap text-ink/85">
+                                {m.body}
+                              </p>
+                              {"attachmentsJson" in m &&
+                              Array.isArray(m.attachmentsJson)
+                                ? m.attachmentsJson.map((a, i) =>
+                                    a.contentType?.startsWith("image/") &&
+                                    a.dataUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        key={`${m.id}-a-${i}`}
+                                        src={a.dataUrl}
+                                        alt={a.name || ""}
+                                        className="mt-2 h-16 w-16 border border-line object-cover"
+                                      />
+                                    ) : null,
+                                  )
+                                : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
           )}
         </section>
       )}
