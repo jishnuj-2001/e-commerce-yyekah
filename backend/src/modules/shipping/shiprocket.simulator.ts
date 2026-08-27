@@ -36,7 +36,8 @@ export class ShiprocketSimulator implements ShippingProvider {
     externalShipmentId: string;
     awbCode: string;
     pickupName: string;
-  }): Promise<{ pickupScheduledAt: Date }> {
+    expectedPackageCount?: number;
+  }): Promise<{ pickupScheduledAt: Date; pickupId?: string }> {
     void params;
     return { pickupScheduledAt: new Date() };
   }

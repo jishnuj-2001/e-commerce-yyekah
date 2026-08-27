@@ -241,6 +241,14 @@ export default function Header() {
     });
   }
 
+  function goToProduct(productId: string) {
+    setFocused(false);
+    setMobileSearch(false);
+    setQ("");
+    setSuggestions([]);
+    router.push(`/product/${productId}`);
+  }
+
   const needle = q.trim();
   const freeShipLabel = `Free shipping over ${formatINR(freeShippingMinPaise / 100)}`;
 
@@ -254,10 +262,11 @@ export default function Header() {
             <li key={p.id}>
               <Link
                 href={`/product/${p.id}`}
-                onClick={() => {
-                  setFocused(false);
-                  setMobileSearch(false);
-                  setQ("");
+                // Keep input from blurring before click so the row isn't unmounted mid-tap
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  goToProduct(p.id);
                 }}
                 className="flex items-center gap-3 px-3.5 py-2.5 transition hover:bg-cream-muted"
               >
@@ -293,6 +302,7 @@ export default function Header() {
         type="button"
         className="w-full border-t border-line px-4 py-3 text-left text-[10px] font-medium uppercase tracking-[0.16em] text-terracotta transition hover:bg-cream-muted disabled:opacity-50"
         disabled={searchLoading || !needle}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => runSearch()}
       >
         {searchLoading ? "Searching…" : "Search all results →"}
@@ -480,7 +490,9 @@ export default function Header() {
                 role="combobox"
                 aria-expanded={focused && needle.length >= 2}
                 aria-controls="header-search-results"
-                className="h-10 w-[11rem] border border-line/80 bg-white pl-9 pr-9 text-sm text-ink shadow-sm outline-none transition placeholder:text-ink/35 focus:border-terracotta focus:shadow-md focus:ring-1 focus:ring-terracotta/15 lg:w-[15rem] xl:w-[17rem]"
+                className={`h-10 w-[11rem] border border-line/80 bg-white pl-9 text-sm text-ink shadow-sm outline-none transition placeholder:text-ink/35 focus:border-terracotta focus:shadow-md focus:ring-1 focus:ring-terracotta/15 lg:w-[15rem] xl:w-[17rem] ${
+                  q ? "pr-10" : "pr-3"
+                }`}
               />
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40">
                 <BusyContent
@@ -495,7 +507,7 @@ export default function Header() {
                 <button
                   type="button"
                   aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-1 text-[11px] uppercase tracking-wider text-muted transition hover:text-ink"
+                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-ink/45 transition hover:bg-cream-muted hover:text-ink"
                   onClick={() => {
                     setQ("");
                     if (pathname === "/shop") {
@@ -506,7 +518,19 @@ export default function Header() {
                     }
                   }}
                 >
-                  Clear
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-3.5 w-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden
+                  >
+                    <path
+                      d="M6 6l12 12M18 6 6 18"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </button>
               ) : null}
               {focused && needle.length >= 2 && (
@@ -645,7 +669,7 @@ export default function Header() {
                       className="block px-4 py-2.5 text-[12px] text-ink/75 transition hover:bg-cream-muted hover:text-terracotta"
                       onClick={() => setProfileOpen(false)}
                     >
-                      Support
+                      Tickets
                     </Link>
                     <div className="mx-4 my-1.5 h-px bg-line" aria-hidden />
                     <button
@@ -683,7 +707,9 @@ export default function Header() {
                 onFocus={() => setFocused(true)}
                 placeholder="Search products, fabrics…"
                 autoComplete="off"
-                className="w-full border border-line/80 bg-white py-2.5 pl-10 pr-16 text-sm text-ink shadow-sm outline-none placeholder:text-ink/35 focus:border-terracotta focus:ring-1 focus:ring-terracotta/15"
+                className={`w-full border border-line/80 bg-white py-2.5 pl-10 text-sm text-ink shadow-sm outline-none placeholder:text-ink/35 focus:border-terracotta focus:ring-1 focus:ring-terracotta/15 ${
+                  q ? "pr-11" : "pr-3"
+                }`}
               />
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40">
                 <BusyContent
@@ -698,7 +724,7 @@ export default function Header() {
                 <button
                   type="button"
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] uppercase tracking-wider text-muted transition hover:text-ink"
+                  className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-ink/45 transition hover:bg-cream-muted hover:text-ink"
                   onClick={() => {
                     setQ("");
                     if (pathname === "/shop") {
@@ -709,7 +735,19 @@ export default function Header() {
                     }
                   }}
                 >
-                  Clear
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-3.5 w-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden
+                  >
+                    <path
+                      d="M6 6l12 12M18 6 6 18"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </button>
               ) : null}
               {focused && needle.length >= 2 && (

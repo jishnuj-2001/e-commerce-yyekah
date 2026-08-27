@@ -73,6 +73,34 @@ class CreateWarehouseDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  contactPersonName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  registeredName?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  returnSameAsPickup?: boolean;
+
+  @IsOptional()
+  @IsString()
+  returnLine1?: string | null;
+
+  @IsOptional()
+  @IsString()
+  returnPincode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  returnCity?: string | null;
+
+  @IsOptional()
+  @IsString()
+  returnState?: string | null;
 }
 
 class UpdateWarehouseDto {
@@ -124,15 +152,43 @@ class UpdateWarehouseDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  contactPersonName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  registeredName?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  returnSameAsPickup?: boolean;
+
+  @IsOptional()
+  @IsString()
+  returnLine1?: string | null;
+
+  @IsOptional()
+  @IsString()
+  returnPincode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  returnCity?: string | null;
+
+  @IsOptional()
+  @IsString()
+  returnState?: string | null;
 }
 
 @Controller('admin/warehouses')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
-@RequirePermission('warehouses')
 export class AdminWarehousesController {
   constructor(private readonly warehouses: WarehousesService) {}
 
+  /** Lookup for inventory / pick-pack / orders filters — not warehouse admin. */
   @Get()
   @Roles(
     StaffRole.OWNER,
@@ -140,6 +196,12 @@ export class AdminWarehousesController {
     StaffRole.OPS,
     StaffRole.VIEWER,
   )
+  @RequirePermission([
+    'warehouses',
+    'inventory',
+    'pick_pack',
+    'orders.read',
+  ])
   list(@Query('activeOnly') activeOnly?: string) {
     return this.warehouses.list({
       activeOnly: activeOnly === '1' || activeOnly === 'true',
@@ -153,18 +215,26 @@ export class AdminWarehousesController {
     StaffRole.OPS,
     StaffRole.VIEWER,
   )
+  @RequirePermission([
+    'warehouses',
+    'inventory',
+    'pick_pack',
+    'orders.read',
+  ])
   get(@Param('id') id: string) {
     return this.warehouses.get(id);
   }
 
   @Post()
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  @RequirePermission('warehouses')
   create(@Body() body: CreateWarehouseDto) {
     return this.warehouses.create(body);
   }
 
   @Patch(':id')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  @RequirePermission('warehouses')
   update(@Param('id') id: string, @Body() body: UpdateWarehouseDto) {
     return this.warehouses.update(id, body);
   }

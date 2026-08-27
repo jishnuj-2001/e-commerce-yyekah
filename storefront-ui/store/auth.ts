@@ -4,7 +4,6 @@ import { create } from "zustand";
 import {
   clearStoredAuth,
   fetchMe,
-  getStoredToken,
   type CustomerProfile,
   verifyOtp,
 } from "@/lib/customer-api";
@@ -15,7 +14,6 @@ import {
 
 interface AuthStore {
   ready: boolean;
-  token: string | null;
   user: CustomerProfile | null;
   hydrate: () => Promise<void>;
   loginWithOtp: (input: {
@@ -30,29 +28,22 @@ interface AuthStore {
 
 export const useAuthStore = create<AuthStore>((set, get) => ({
   ready: false,
-  token: null,
   user: null,
 
   hydrate: async () => {
-    const token = getStoredToken();
-    if (!token) {
-      clearLocalSavedItems();
-      set({ ready: true, token: null, user: null });
-      return;
-    }
     try {
       const user = await fetchMe();
-      set({ ready: true, token: getStoredToken(), user });
+      set({ ready: true, user });
       await loadSavedItemsForUser().catch(() => {});
     } catch {
       clearStoredAuth();
       clearLocalSavedItems();
-      set({ ready: true, token: null, user: null });
+      set({ ready: true, user: null });
     }
   },
 
   loginWithOtp: async (input) => {
-    const { accessToken, user, isNewUser } = await verifyOtp(input);
+    const { user, isNewUser } = await verifyOtp(input);
     const profile = await fetchMe().catch(
       () =>
         ({
@@ -65,22 +56,22 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
           addresses: [],
         }) satisfies CustomerProfile,
     );
-    set({ token: accessToken, user: profile, ready: true });
+    set({ user: profile, ready: true });
     await loadSavedItemsForUser().catch(() => {});
     return { isNewUser: Boolean(isNewUser) };
   },
 
   refresh: async () => {
-    if (!get().token && !getStoredToken()) return;
+    if (!get().user) return;
     const user = await fetchMe();
-    set({ token: getStoredToken(), user });
+    set({ user });
   },
 
   logout: () => {
     clearStoredAuth();
     clearLocalSavedItems();
-    set({ token: null, user: null });
+    set({ user: null });
   },
 
-  isLoggedIn: () => Boolean(get().token && get().user),
+  isLoggedIn: () => Boolean(get().user),
 }));

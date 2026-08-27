@@ -35,6 +35,13 @@ export class HealthController {
     const jwt = this.config.get<string>('CUSTOMER_JWT_SECRET') || '';
     checks.customerJwt = jwt.length >= 16 ? 'ok' : 'weak';
 
+    const resendKey = (this.config.get<string>('RESEND_API_KEY') || '').trim();
+    const resendLive =
+      resendKey.length > 8 &&
+      resendKey !== 'replace-me' &&
+      !resendKey.startsWith('re_replace');
+    checks.email = resendLive ? 'resend' : 'mock';
+
     if (checks.database !== 'ok') {
       throw new ServiceUnavailableException({
         status: 'error',

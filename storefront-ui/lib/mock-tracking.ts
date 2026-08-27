@@ -21,7 +21,10 @@ const FLOW = [
 const TERMINAL = ["CANCELLED", "FAILED_PAYMENT"] as const;
 
 export type OrderFlowStatus = (typeof FLOW)[number];
-export type OrderDisplayStatus = OrderFlowStatus | (typeof TERMINAL)[number];
+export type OrderDisplayStatus =
+  | OrderFlowStatus
+  | (typeof TERMINAL)[number]
+  | "PARTIALLY_SHIPPED";
 
 const STATUS_COPY: Record<
   OrderDisplayStatus,
@@ -33,19 +36,23 @@ const STATUS_COPY: Record<
   },
   PAID: {
     label: "Paid",
-    headline: "Payment received. The atelier is preparing your piece.",
+    headline: "Payment received. We're preparing your order for dispatch.",
   },
   CONFIRMED: {
     label: "Confirmed",
-    headline: "Order confirmed. We're getting it ready to pack.",
+    headline: "Order confirmed. Packs are being prepared for courier pickup.",
   },
   PACKED: {
     label: "Packed",
-    headline: "Packed with care and waiting for courier pickup.",
+    headline: "Packed and waiting for courier pickup.",
   },
   SHIPPED: {
     label: "Shipped",
     headline: "On the way to you.",
+  },
+  PARTIALLY_SHIPPED: {
+    label: "Partially shipped",
+    headline: "Some packs are in transit; others are still preparing.",
   },
   DELIVERED: {
     label: "Delivered",
@@ -53,7 +60,7 @@ const STATUS_COPY: Record<
   },
   CANCELLED: {
     label: "Cancelled",
-    headline: "This order was cancelled. No payment was taken.",
+    headline: "This order was cancelled.",
   },
   FAILED_PAYMENT: {
     label: "Payment failed",
@@ -69,22 +76,20 @@ function addDays(base: Date, days: number) {
   return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
-/** Deterministic mock AWB from order number */
+/** Deterministic mock tracking number from order number */
 export function mockTrackingNumber(orderNumber: string) {
   const seed =
     orderNumber.replace(/\W/g, "").slice(-6).toUpperCase() || "YYK000";
   return `YYK${seed}${String(seed.length * 17).padStart(4, "0")}`;
 }
 
-export function mockCourier(orderNumber: string) {
-  const options = ["Delhivery", "BlueDart", "DTDC", "Ecom Express"];
-  let n = 0;
-  for (let i = 0; i < orderNumber.length; i++) n += orderNumber.charCodeAt(i);
-  return options[n % options.length];
+export function mockCourier(_orderNumber: string) {
+  return "Courier";
 }
 
 export function statusIndex(status: string) {
   if (status === "CANCELLED" || status === "FAILED_PAYMENT") return -1;
+  if (status === "PARTIALLY_SHIPPED") return FLOW.indexOf("SHIPPED");
   const idx = FLOW.indexOf(status as OrderFlowStatus);
   return idx >= 0 ? idx : 0;
 }
@@ -114,12 +119,53 @@ export function getRefundCopy(refundStatus?: string | null) {
   }
 }
 
+/** List/detail badge when packs mix success + fail (order.status alone is misleading). */
+export function getOrderFulfillmentCopy(order: {
+  status: string;
+  packs?: { status?: string }[] | null;
+  refundStatus?: string | null;
+  refundAmountPaise?: number | null;
+}): { label: string; headline: string; tone?: "neutral" | "progress" | "done" | "muted" } {
+  const packs = order.packs ?? [];
+  if (packs.length > 1) {
+    const failed = packs.filter(
+      (p) => p.status === "EXCEPTION" || p.status === "CANCELLED",
+    ).length;
+    const active = packs.length - failed;
+    const shipped = packs.filter(
+      (p) => p.status === "SHIPPED" || p.status === "DELIVERED",
+    ).length;
+    if (failed > 0 && active > 0) {
+      if (shipped > 0) {
+        return {
+          label: `${shipped} of ${packs.length} shipped`,
+          headline: `${failed} pack${failed === 1 ? "" : "s"} could not ship — refund for those items is in progress.`,
+          tone: "progress",
+        };
+      }
+      return {
+        label: `${active} of ${packs.length} packs ready`,
+        headline: `${failed} pack${failed === 1 ? "" : "s"} could not ship. Remaining packs continue; refund covers the failed items.`,
+        // Neutral — not an error; refund chip covers the fail separately.
+        tone: "neutral",
+      };
+    }
+    if (failed === packs.length) {
+      return {
+        label: "Cancelled",
+        headline: "All packs on this order could not be fulfilled.",
+        tone: "muted",
+      };
+    }
+  }
+  return getStatusCopy(order.status);
+}
+
 export function buildMockTimeline(order: CustomerOrder): TrackingEvent[] {
   const created = order.createdAt ? new Date(order.createdAt) : new Date();
   const idx = statusIndex(order.status);
   const city = order.shippingCity || "your city";
   const hasShipMeta = Boolean(order.trackingNumber || order.courier);
-  const courier = order.courier || "courier";
 
   const blueprint: Omit<TrackingEvent, "done" | "current">[] = [
     {
@@ -137,15 +183,15 @@ export function buildMockTimeline(order: CustomerOrder): TrackingEvent[] {
     {
       id: "confirmed",
       title: "Order confirmed",
-      detail: "Artisan atelier assigned your piece for fulfilment.",
+      detail: "We're assigning your items for packing and dispatch.",
       at: addHours(created, 6),
     },
     {
       id: "packed",
-      title: hasShipMeta ? "Packed at studio" : "Preparing for dispatch",
+      title: hasShipMeta ? "Packed for dispatch" : "Preparing for dispatch",
       detail: hasShipMeta
-        ? "Quality check done. Parcel sealed for dispatch."
-        : "Your order is being prepared. Tracking appears once we hand it to the courier.",
+        ? "Packed and ready to ship."
+        : "Your order is being prepared. Tracking appears once it ships.",
       at: addDays(created, 1),
     },
   ];
@@ -154,11 +200,9 @@ export function buildMockTimeline(order: CustomerOrder): TrackingEvent[] {
     blueprint.push(
       {
         id: "shipped",
-        title: order.courier
-          ? `Shipped via ${courier}`
-          : "Shipped",
+        title: "Shipped",
         detail: order.trackingNumber
-          ? `AWB ${order.trackingNumber} · In transit toward ${city}.`
+          ? `Tracking no. ${order.trackingNumber} · In transit toward ${city}.`
           : `In transit toward ${city}.`,
         at: addDays(created, 2),
       },

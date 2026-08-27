@@ -38,7 +38,7 @@ export default function PageTransition({
   children: React.ReactNode;
 }) {
   return (
-    <Suspense fallback={<div className="page-shell">{children}</div>}>
+    <Suspense fallback={<div className="page-shell page-enter">{children}</div>}>
       <PageTransitionInner>{children}</PageTransitionInner>
     </Suspense>
   );

@@ -93,6 +93,36 @@ export class PaymentsService {
     }
   }
 
+  /**
+   * Look up a captured payment on Razorpay for an order id (webhook/confirm backup).
+   * Localhost never receives Razorpay webhooks — this is the reliable settle path.
+   */
+  async findCapturedPaymentId(
+    razorpayOrderId: string,
+  ): Promise<string | null> {
+    if (!this.client || this.paymentsDisabled()) return null;
+    try {
+      const list = await this.client.orders.fetchPayments(razorpayOrderId);
+      const items = (list?.items ?? []) as Array<{
+        id?: string;
+        status?: string;
+        captured?: boolean;
+      }>;
+      const captured = items.find(
+        (p) =>
+          p.status === 'captured' ||
+          p.captured === true ||
+          p.status === 'authorized',
+      );
+      return captured?.id ?? null;
+    } catch (e) {
+      this.logger.warn(
+        `Razorpay fetchPayments(${razorpayOrderId}) failed: ${(e as Error).message}`,
+      );
+      return null;
+    }
+  }
+
   /** Refund a captured payment. Uses mock id when payments disabled. */
   async createRefund(params: {
     paymentId: string;

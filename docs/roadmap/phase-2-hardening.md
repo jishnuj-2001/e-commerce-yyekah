@@ -119,14 +119,23 @@ MEDIA_BUCKET=...
 MEDIA_CDN_DOMAIN=...
 ```
 
-## 5. Order email (Resend)
+## 5. Order email (Resend Free)
+
+Free tier: **3,000 emails/mo**, **100/day** hard cap — enough for Pilot. Pro (~$20 / 50k) later.
+
+1. [Resend](https://resend.com) → Domains → verify `yyekah.com` (or subdomain).
+2. Create API key `re_…`.
+3. Local `backend/.env` (or AWS Secrets Manager `yyekah/dev/resend`):
 
 ```
 RESEND_API_KEY=re_...
-EMAIL_FROM=YYEKAH <orders@yourdomain.com>
+EMAIL_FROM=YYEKAH <orders@yyekah.com>
 ```
 
-If unset, confirmation is logged on the API console.
+If unset (or CDK placeholder `replace-me`), sends are mocked and logged as `[email:mock]`. Live sends log `[email:resend] … id=…`.  
+`GET /api/health` → `checks.email`: `resend` | `mock`.
+
+Also used for support replies and announcement emails (not marketing broadcasts).
 
 ---
 
@@ -155,7 +164,7 @@ Add-to-bag and checkout on the storefront require this session.
 |------------|------------|
 | `PAYMENTS_DISABLED=true` until you paste `rzp_test_*` | Razorpay Test Mode (see §3) |
 | Mock shopper OTP | Real SMS/email OTP |
-| Order email → API log | Resend |
+| Order email → API log (`[email:mock]`) | Resend Free (`RESEND_API_KEY`) |
 | Paste image URL | S3 with AWS creds |
 
 **Staff Cognito is not deferred** — use `AUTH_DISABLED=false` with console `NEXT_PUBLIC_AUTH_MODE=cognito`.

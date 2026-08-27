@@ -17,21 +17,23 @@ import {
   StatusBadge,
   TableSkeleton,
 } from "@/components/ui-kit";
-import { Thumb } from "@/components/thumb";
+import { OrderLineThumbs } from "@/components/order-line-thumbs";
 import { useToast } from "@/components/toast";
-import { consoleApi, type ApiOrder } from "@/lib/api";
+import { consoleApi, type ApiOrder, type ApiWarehouse } from "@/lib/api";
 import {
   OrderStatus,
   STATUS_LABEL,
   formatINR,
   formatDate,
 } from "@/lib/mock-data";
+import { orderPackSummary } from "@/components/order-fulfillment-packs";
 
 const FILTERS: (OrderStatus | "ALL")[] = [
   "ALL",
   "PAID",
   "CONFIRMED",
   "PACKED",
+  "PARTIALLY_SHIPPED",
   "SHIPPED",
   "DELIVERED",
   "PENDING_PAYMENT",
@@ -47,8 +49,8 @@ function OrdersInner() {
   const [status, setStatus] = useState<OrderStatus | "ALL">(
     FILTERS.includes(initial) ? initial : "ALL",
   );
-  const [q, setQ] = useState("");
-  const [qDebounced, setQDebounced] = useState("");
+  const [q, setQ] = useState(() => params.get("q") || "");
+  const [qDebounced, setQDebounced] = useState(() => params.get("q") || "");
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
   const [list, setList] = useState<ApiOrder[]>([]);
@@ -56,6 +58,15 @@ function OrdersInner() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [tableKey, setTableKey] = useState(0);
+  const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
+  const [warehouseId, setWarehouseId] = useState("ALL");
+
+  useEffect(() => {
+    void consoleApi
+      .listWarehouses({ activeOnly: true })
+      .then(setWarehouses)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setQDebounced(q), 250);
@@ -64,7 +75,7 @@ function OrdersInner() {
 
   useEffect(() => {
     setPage(1);
-  }, [status, qDebounced, sort]);
+  }, [status, qDebounced, sort, warehouseId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,6 +88,7 @@ function OrdersInner() {
         page,
         pageSize: PAGE_SIZE,
         sort,
+        warehouseId: warehouseId === "ALL" ? undefined : warehouseId,
       })
       .then((res) => {
         if (cancelled) return;
@@ -97,7 +109,7 @@ function OrdersInner() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, qDebounced, sort, page]);
+  }, [status, qDebounced, sort, page, warehouseId]);
 
   return (
     <>
@@ -127,7 +139,19 @@ function OrdersInner() {
           <ListSearch
             value={q}
             onChange={setQ}
-            placeholder="Order, phone, email…"
+            placeholder="Order, AWB, phone, email…"
+          />
+          <ListSelect
+            label="Warehouse"
+            value={warehouseId}
+            onChange={setWarehouseId}
+            options={[
+              { value: "ALL", label: "All WH" },
+              ...warehouses.map((w) => ({
+                value: w.id,
+                label: w.code,
+              })),
+            ]}
           />
           <ListSelect
             label="Sort"
@@ -148,12 +172,14 @@ function OrdersInner() {
           <TableSkeleton rows={8} />
         ) : (
           <div className="overflow-x-auto">
-              <table className="console-table min-w-[760px]">
+              <table className="console-table min-w-[900px]">
                 <thead>
                   <tr>
                     <th className="w-14" />
                     <th>Order</th>
                     <th>Customer</th>
+                    <th>WH / Packs</th>
+                    <th>Courier / AWB</th>
                     <th>Status</th>
                     <th>Total</th>
                     <th>When</th>
@@ -161,36 +187,11 @@ function OrdersInner() {
                 </thead>
                 <tbody key={tableKey} className="table-enter">
                   {list.map((o) => {
-                    const seen = new Set<string>();
-                    const images: string[] = [];
-                    for (const item of o.items) {
-                      const key = item.productId || item.productName || item.id;
-                      if (seen.has(key)) continue;
-                      seen.add(key);
-                      if (item.imageUrl) images.push(item.imageUrl);
-                    }
+                    const packInfo = orderPackSummary(o);
                     return (
                       <tr key={o.id}>
                         <td>
-                          <div className="flex items-center -space-x-2">
-                            {images.length === 0 ? (
-                              <Thumb src={null} alt="" />
-                            ) : (
-                              images.slice(0, 3).map((src, i) => (
-                                <Thumb
-                                  key={`${o.id}-img-${i}`}
-                                  src={src}
-                                  alt=""
-                                  className="ring-2 ring-[var(--glass-strong)]"
-                                />
-                              ))
-                            )}
-                            {images.length > 3 ? (
-                              <span className="relative z-[1] flex h-11 w-9 shrink-0 items-center justify-center rounded-md bg-[rgba(148,163,184,0.16)] text-[10px] font-medium text-muted ring-2 ring-[var(--glass-strong)]">
-                                +{images.length - 3}
-                              </span>
-                            ) : null}
-                          </div>
+                          <OrderLineThumbs items={o.items} />
                         </td>
                         <td>
                           <Link
@@ -205,6 +206,11 @@ function OrdersInner() {
                               ? ` +${o.items.length - 1}`
                               : ""}
                           </p>
+                          {packInfo.packCount > 1 ? (
+                            <p className="mt-1 text-[10px] uppercase tracking-wide text-muted">
+                              {packInfo.packCount} packs
+                            </p>
+                          ) : null}
                         </td>
                         <td>
                           <p>{o.shipping.name || o.email}</p>
@@ -212,6 +218,10 @@ function OrdersInner() {
                             {o.shipping.city}
                             {o.shipping.state ? `, ${o.shipping.state}` : ""}
                           </p>
+                        </td>
+                        <td className="text-xs">{packInfo.whLabel}</td>
+                        <td className="max-w-[140px] truncate text-xs">
+                          {packInfo.awbLabel}
                         </td>
                         <td>
                           <StatusBadge
@@ -232,7 +242,7 @@ function OrdersInner() {
                   })}
                   {list.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="!py-10 text-center text-muted">
+                      <td colSpan={8} className="!py-10 text-center text-muted">
                         No orders yet. Place one from the storefront.
                       </td>
                     </tr>

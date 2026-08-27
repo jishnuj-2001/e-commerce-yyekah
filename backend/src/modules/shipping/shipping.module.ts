@@ -1,11 +1,40 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { SettingsModule } from '../settings/settings.module';
 import { AdminShippingController } from './admin-shipping.controller';
+import { AllocationService } from './allocation.service';
+import { DelhiveryApiService } from './delhivery-api.service';
+import { DeliverySimService } from './delivery-sim.service';
+import { DelhiveryProvider } from './delhivery.provider';
+import { DelhiveryWebhookController } from './delhivery-webhook.controller';
 import { ShiprocketSimulator } from './shiprocket.simulator';
+import { ShippingPublicController } from './shipping-public.controller';
 import { ShippingService } from './shipping.service';
+import { TrackingWebhookService } from './tracking-webhook.service';
 
 @Module({
-  controllers: [AdminShippingController],
-  providers: [ShiprocketSimulator, ShippingService],
-  exports: [ShippingService],
+  imports: [forwardRef(() => NotificationsModule), SettingsModule],
+  controllers: [
+    AdminShippingController,
+    DelhiveryWebhookController,
+    ShippingPublicController,
+  ],
+  providers: [
+    ShiprocketSimulator,
+    DelhiveryProvider,
+    DelhiveryApiService,
+    AllocationService,
+    TrackingWebhookService,
+    DeliverySimService,
+    ShippingService,
+  ],
+  exports: [
+    ShippingService,
+    TrackingWebhookService,
+    DeliverySimService,
+    DelhiveryProvider,
+    DelhiveryApiService,
+    AllocationService,
+  ],
 })
 export class ShippingModule {}

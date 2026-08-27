@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   CustomerOrder,
   OrderEligibility,
@@ -57,8 +57,12 @@ const SUPPORT_CATEGORIES: {
   { value: "DELIVERY_ISSUE", label: "Delivery issue" },
   { value: "PAYMENT_ISSUE", label: "Payment & billing" },
   { value: "DAMAGED_ITEM", label: "Damaged item" },
-  { value: "OTHER", label: "Something else" },
+  { value: "WRONG_ITEM", label: "Wrong item" },
 ];
+
+const MAX_TICKET_PHOTOS = 3;
+/** Keep under Nest attachment MaxLength (~1.8MB data URL). */
+const MAX_PHOTO_BYTES = 1_200_000;
 
 function ActionChip({
   children,
@@ -91,16 +95,52 @@ function fmtDate(iso: string | null | undefined) {
   });
 }
 
-async function readAttachments(files: FileList | null) {
-  if (!files?.length) return [];
-  const picked = Array.from(files).slice(0, 3);
-  const out: { name: string; contentType: string; dataUrl: string }[] = [];
-  for (const file of picked) {
-    if (!file.type.startsWith("image/")) continue;
-    if (file.size > 400_000) {
-      toast(`${file.name} is too large (max 400KB)`, "error");
+function capImageFiles(
+  files: FileList | null,
+  already: File[],
+): File[] {
+  if (!files?.length) return already;
+  const incoming = Array.from(files).filter((f) => f.type.startsWith("image/"));
+  if (!incoming.length) {
+    toast("Choose an image (JPG or PNG)", "error");
+    return already;
+  }
+  if (files.length > incoming.length) {
+    toast("Only image files can be attached", "error");
+  }
+  const room = MAX_TICKET_PHOTOS - already.length;
+  if (room <= 0) {
+    toast(`You can attach up to ${MAX_TICKET_PHOTOS} photos`, "error");
+    return already;
+  }
+
+  const keys = new Set(
+    already.map((f) => `${f.name}:${f.size}:${f.lastModified}`),
+  );
+  const added: File[] = [];
+  for (const f of incoming) {
+    if (added.length >= room) {
+      toast(`You can attach up to ${MAX_TICKET_PHOTOS} photos`, "error");
+      break;
+    }
+    if (f.size > MAX_PHOTO_BYTES) {
+      toast(`${f.name} is too large (max ~1.2MB)`, "error");
       continue;
     }
+    const key = `${f.name}:${f.size}:${f.lastModified}`;
+    if (keys.has(key)) {
+      toast("That photo is already attached", "error");
+      continue;
+    }
+    keys.add(key);
+    added.push(f);
+  }
+  return added.length ? [...already, ...added] : already;
+}
+
+async function readAttachments(files: File[]) {
+  const out: { name: string; contentType: string; dataUrl: string }[] = [];
+  for (const file of files) {
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
@@ -134,7 +174,7 @@ export default function OrderActionsPanel({
   const [note, setNote] = useState("");
   const [returnReason, setReturnReason] = useState<ReturnReason>("SIZE_FIT");
   const [supportCategory, setSupportCategory] =
-    useState<SupportTicketCategory>("OTHER");
+    useState<SupportTicketCategory>("DELIVERY_ISSUE");
   const [selectedItems, setSelectedItems] = useState<Record<string, number>>(
     {},
   );
@@ -144,8 +184,22 @@ export default function OrderActionsPanel({
   );
   const [pending, setPending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [attachmentNames, setAttachmentNames] = useState<string[]>([]);
+  const fileInputId = useId();
+  const [pickedFiles, setPickedFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
 
+  useEffect(() => {
+    const urls = pickedFiles.map((f) => URL.createObjectURL(f));
+    setPreviewUrls(urls);
+    return () => {
+      for (const u of urls) URL.revokeObjectURL(u);
+    };
+  }, [pickedFiles]);
+
+  function resetPhotoPicker() {
+    setPickedFiles([]);
+    if (fileRef.current) fileRef.current.value = "";
+  }
   const loadTickets = useCallback(async () => {
     setLoadingTickets(true);
     try {
@@ -172,6 +226,9 @@ export default function OrderActionsPanel({
 
   const cancelled = order.status === "CANCELLED";
   const refund = getRefundCopy(order.refundStatus);
+  // Ops auto-refund tickets are already covered by the refund chip — don't
+  // dump raw REFUND_REQUEST OPEN/CLOSED badges on the list tile.
+  const visibleTickets = tickets.filter((t) => t.type !== "REFUND_REQUEST");
   const reviewDone = hasOrderAction(
     order.orderNumber,
     "review_submitted",
@@ -192,7 +249,7 @@ export default function OrderActionsPanel({
     !showCancel &&
     !showReturn &&
     !showReview &&
-    !tickets.length &&
+    !visibleTickets.length &&
     !refund &&
     !cancelled
   ) {
@@ -220,14 +277,8 @@ export default function OrderActionsPanel({
     }
   }
 
-  function hasContactEmail() {
-    if (hasVerifiedEmail(authUser)) return true;
-    const orderEmail = order.email?.trim();
-    return Boolean(orderEmail && orderEmail.includes("@"));
-  }
-
   function guardEmail(): boolean {
-    if (hasContactEmail()) return true;
+    if (hasVerifiedEmail(authUser)) return true;
     toast(
       "Add a verified email in Account → Profile for support and returns",
       "error",
@@ -250,7 +301,7 @@ export default function OrderActionsPanel({
     }
     setPending(true);
     try {
-      const attachments = await readAttachments(fileRef.current?.files ?? null);
+      const attachments = await readAttachments(pickedFiles);
       await createOrderSupportTicket(order.orderNumber, {
         type: "RETURN",
         returnReason,
@@ -266,8 +317,7 @@ export default function OrderActionsPanel({
       setModal(null);
       setNote("");
       setSelectedItems({});
-      setAttachmentNames([]);
-      if (fileRef.current) fileRef.current.value = "";
+      resetPhotoPicker();
       refreshLocal();
       toast("Return request submitted", "success");
       onAction?.();
@@ -287,7 +337,7 @@ export default function OrderActionsPanel({
     }
     setPending(true);
     try {
-      const attachments = await readAttachments(fileRef.current?.files ?? null);
+      const attachments = await readAttachments(pickedFiles);
       await createOrderSupportTicket(order.orderNumber, {
         type: "SUPPORT",
         category: supportCategory,
@@ -301,8 +351,7 @@ export default function OrderActionsPanel({
       });
       setModal(null);
       setNote("");
-      setAttachmentNames([]);
-      if (fileRef.current) fileRef.current.value = "";
+      resetPhotoPicker();
       refreshLocal();
       toast("Support ticket opened", "success");
       onAction?.();
@@ -339,6 +388,7 @@ export default function OrderActionsPanel({
     setSelectedItems(initial);
     setReturnReason("WANT_EXCHANGE");
     setNote("");
+    resetPhotoPicker();
     setModal("return");
   }
 
@@ -357,11 +407,11 @@ export default function OrderActionsPanel({
         </div>
       )}
 
-      {!hasContactEmail() ? (
+      {!hasVerifiedEmail(authUser) ? (
         <div className="mb-4 border border-terracotta/25 bg-terracotta/[0.04] p-3">
           <p className="text-xs leading-relaxed text-ink/80">
-            Support and return replies are emailed. Add a verified email to your
-            account to use these actions.
+            Support and returns need a verified email on your account. Status
+            updates are emailed there (not the checkout email).
           </p>
           <Link
             href={profileAddEmailHref({
@@ -374,16 +424,26 @@ export default function OrderActionsPanel({
         </div>
       ) : null}
 
-      {(cancelled || refund || reviewDone || tickets.length > 0) && (
+      {(cancelled || (!compact && refund) || reviewDone || visibleTickets.length > 0) && (
         <div className="mb-3 flex flex-wrap gap-1.5">
           {cancelled ? <ActionChip tone="warn">Cancelled</ActionChip> : null}
-          {refund ? (
-            <ActionChip tone={refund.tone}>{refund.label}</ActionChip>
+          {!compact && refund ? (
+            <ActionChip tone={refund.tone}>
+              {refund.label}
+              {order.refundAmountPaise != null
+                ? ` · ₹${(order.refundAmountPaise / 100).toFixed(0)}`
+                : ""}
+            </ActionChip>
           ) : null}
           {reviewDone ? <ActionChip tone="done">Reviewed</ActionChip> : null}
-          {tickets.slice(0, 3).map((t) => (
+          {visibleTickets.slice(0, 2).map((t) => (
             <ActionChip key={t.id}>
-              {t.type || t.category} · {t.status.replace(/_/g, " ")}
+              {t.type === "RETURN"
+                ? "Return"
+                : t.type === "SUPPORT"
+                  ? "Support"
+                  : t.type || t.category}{" "}
+              · {t.status.replace(/_/g, " ")}
             </ActionChip>
           ))}
         </div>
@@ -422,6 +482,9 @@ export default function OrderActionsPanel({
           className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
           onClick={() => {
             if (!guardEmail()) return;
+            setSupportCategory("DELIVERY_ISSUE");
+            setNote("");
+            resetPhotoPicker();
             setModal("support");
           }}
         >
@@ -479,7 +542,7 @@ export default function OrderActionsPanel({
                   }. After approval, ship back within ${eligibility?.returnShipBackDays ?? 7} days — you arrange return shipping.`
                 : modal === "review"
                   ? "Share how the piece worked for you."
-                  : "We'll reply in your Account → Support thread."}
+                  : `About order ${order.orderNumber}. We'll reply in Account → Tickets.`}
           </p>
 
           {modal === "return" ? (
@@ -611,40 +674,81 @@ export default function OrderActionsPanel({
           {(modal === "support" || modal === "return") && (
             <div className="min-w-0 space-y-2">
               <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">
-                Photos (optional, max 3)
+                Photos (optional, max {MAX_TICKET_PHOTOS})
               </p>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                multiple
-                className="sr-only"
-                tabIndex={-1}
-                onChange={(e) =>
-                  setAttachmentNames(
-                    Array.from(e.target.files || [])
-                      .slice(0, 3)
-                      .map((f) => f.name),
-                  )
-                }
-              />
-              <button
-                type="button"
-                disabled={pending}
-                className="inline-flex items-center border border-line bg-white px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
-                onClick={() => fileRef.current?.click()}
-              >
-                Choose photos
-              </button>
-              {attachmentNames.length ? (
-                <p className="text-xs text-muted">
-                  {attachmentNames.join(", ")}
-                </p>
-              ) : (
-                <p className="text-[11px] text-muted">
-                  JPG or PNG · up to 400KB each
-                </p>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {pickedFiles.map((f, i) => (
+                  <div
+                    key={`${f.name}-${f.size}-${f.lastModified}`}
+                    className="relative h-20 w-20 shrink-0 overflow-hidden border border-line bg-cream-muted"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewUrls[i]}
+                      alt={f.name}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove ${f.name}`}
+                      disabled={pending}
+                      className="absolute right-0.5 top-0.5 z-[1] flex h-5 w-5 items-center justify-center bg-ink/75 text-[11px] leading-none text-cream transition hover:bg-ink"
+                      onClick={() =>
+                        setPickedFiles((prev) =>
+                          prev.filter((_, idx) => idx !== i),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                {pickedFiles.length < MAX_TICKET_PHOTOS ? (
+                  <label
+                    className={`relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border border-dashed border-line bg-white text-muted transition hover:border-terracotta hover:text-terracotta ${
+                      pending ? "pointer-events-none opacity-50" : ""
+                    }`}
+                  >
+                    <input
+                      id={fileInputId}
+                      ref={fileRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/*"
+                      disabled={pending}
+                      className="absolute inset-0 z-[1] h-full w-full cursor-pointer opacity-0"
+                      onChange={(e) => {
+                        const input = e.currentTarget;
+                        const list = input.files;
+                        setPickedFiles((prev) => capImageFiles(list, prev));
+                        // Defer clear so the same file can be re-picked after remove
+                        requestAnimationFrame(() => {
+                          input.value = "";
+                        });
+                      }}
+                    />
+                    <svg
+                      className="pointer-events-none h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      aria-hidden
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M12 5v14M5 12h14"
+                      />
+                    </svg>
+                    <span className="pointer-events-none text-[9px] uppercase tracking-[0.12em]">
+                      Add
+                    </span>
+                  </label>
+                ) : null}
+              </div>
+              <p className="text-[11px] text-muted">
+                JPG or PNG · max ~1.2MB each
+              </p>
             </div>
           )}
 

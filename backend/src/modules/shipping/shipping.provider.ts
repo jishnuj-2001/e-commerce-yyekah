@@ -12,6 +12,14 @@ export type CreateShipmentInput = {
     state: string;
     pincode: string;
     phone?: string | null;
+    email?: string | null;
+    contactPersonName?: string | null;
+    registeredName?: string | null;
+    returnSameAsPickup?: boolean;
+    returnLine1?: string | null;
+    returnPincode?: string | null;
+    returnCity?: string | null;
+    returnState?: string | null;
   };
   shipping: {
     name: string;
@@ -23,6 +31,11 @@ export type CreateShipmentInput = {
     phone?: string | null;
   };
   weightKg?: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+  totalAmountInr?: number;
+  productDescription?: string;
 };
 
 export type ProviderShipmentResult = {
@@ -33,6 +46,11 @@ export type ProviderShipmentResult = {
   status: ShipmentStatus;
 };
 
+export type ProviderPickupResult = {
+  pickupScheduledAt: Date;
+  pickupId?: string;
+};
+
 export interface ShippingProvider {
   readonly name: string;
   createShipment(input: CreateShipmentInput): Promise<ProviderShipmentResult>;
@@ -40,5 +58,6 @@ export interface ShippingProvider {
     externalShipmentId: string;
     awbCode: string;
     pickupName: string;
-  }): Promise<{ pickupScheduledAt: Date }>;
+    expectedPackageCount?: number;
+  }): Promise<ProviderPickupResult>;
 }

@@ -113,7 +113,74 @@ export class CustomersService {
       where: { email: normalized },
       orderBy: { createdAt: 'desc' },
     });
-    return { email: normalized, orders, notes };
+
+    const userIds = [
+      ...new Set(
+        orders.map((o) => o.userId).filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const users = await this.prisma.user.findMany({
+      where: {
+        OR: [
+          {
+            email: { equals: normalized, mode: 'insensitive' },
+            emailVerifiedAt: { not: null },
+          },
+          ...(userIds.length ? [{ id: { in: userIds } }] : []),
+        ],
+      },
+      select: {
+        name: true,
+        email: true,
+        phone: true,
+        emailVerifiedAt: true,
+        phoneVerifiedAt: true,
+        announceEmailOptIn: true,
+      },
+    });
+
+    let verifiedEmail: string | null = null;
+    let verifiedPhone: string | null = null;
+    let profileName: string | null = null;
+    let announceEmailOptIn: boolean | null = null;
+
+    for (const u of users) {
+      if (!profileName && u.name) profileName = u.name;
+      if (u.emailVerifiedAt && u.email?.includes('@')) {
+        verifiedEmail = u.email;
+        announceEmailOptIn = u.announceEmailOptIn;
+      }
+      if (u.phoneVerifiedAt && u.phone) {
+        verifiedPhone = u.phone;
+      }
+    }
+
+    const spentPaise = orders.reduce((sum, o) => {
+      const unpaid: OrderStatus[] = [
+        OrderStatus.CANCELLED,
+        OrderStatus.FAILED_PAYMENT,
+        OrderStatus.PENDING_PAYMENT,
+      ];
+      return unpaid.includes(o.status) ? sum : sum + o.totalPaise;
+    }, 0);
+
+    return {
+      email: normalized,
+      name: profileName || orders[0]?.shippingName || null,
+      verifiedEmail,
+      verifiedPhone,
+      announceEmailOptIn,
+      orderCount: orders.length,
+      spentPaise,
+      orders: orders.map((o) => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        status: o.status,
+        totalPaise: o.totalPaise,
+        createdAt: o.createdAt.toISOString(),
+      })),
+      notes,
+    };
   }
 
   addNote(email: string, note: string, createdBy?: string) {

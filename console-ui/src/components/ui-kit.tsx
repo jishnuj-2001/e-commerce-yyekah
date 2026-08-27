@@ -1,7 +1,7 @@
 "use client";
 
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BrandLoader,
@@ -9,6 +9,7 @@ import {
   FormSkeleton,
   ListRefreshOverlay,
   MediaGridSkeleton,
+  OrderDetailSkeleton,
   PageLoader,
   SkeletonRows,
   Spinner,
@@ -28,22 +29,29 @@ export {
   FormSkeleton,
   MediaGridSkeleton,
   DashboardSkeleton,
+  OrderDetailSkeleton,
   ListRefreshOverlay,
 };
 
-export function Button({
-  children,
-  variant = "primary",
-  size = "md",
-  loading,
-  className = "",
-  type = "button",
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost" | "danger" | "tint";
-  size?: "sm" | "md" | "lg";
-  loading?: boolean;
-}) {
+export const Button = forwardRef<
+  HTMLButtonElement,
+  ButtonHTMLAttributes<HTMLButtonElement> & {
+    variant?: "primary" | "secondary" | "ghost" | "danger" | "tint";
+    size?: "sm" | "md" | "lg";
+    loading?: boolean;
+  }
+>(function Button(
+  {
+    children,
+    variant = "primary",
+    size = "md",
+    loading,
+    className = "",
+    type = "button",
+    ...props
+  },
+  ref,
+) {
   const variants = {
     primary:
       "btn-glass btn-glass-primary",
@@ -64,6 +72,7 @@ export function Button({
 
   return (
     <button
+      ref={ref}
       type={type}
       disabled={loading || props.disabled}
       aria-busy={loading || undefined}
@@ -84,7 +93,7 @@ export function Button({
       ) : null}
     </button>
   );
-}
+});
 
 /** Keep sibling buttons the same height in toolbars / row actions */
 export function ButtonGroup({

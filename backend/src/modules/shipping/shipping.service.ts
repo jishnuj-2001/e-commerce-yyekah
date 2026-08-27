@@ -4,28 +4,117 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, ShipmentStatus } from '@prisma/client';
+import { OrderStatus, ShipmentStatus, Warehouse } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { SettingsService } from '../settings/settings.service';
+import { rollupOrderStatusFromPacks } from '../orders/order-status-rollup.util';
+import { DelhiveryApiService } from './delhivery-api.service';
+import { DelhiveryProvider } from './delhivery.provider';
+import { DeliverySimService } from './delivery-sim.service';
 import { ShiprocketSimulator } from './shiprocket.simulator';
-import type { ShippingProvider } from './shipping.provider';
+import type { CreateShipmentInput, ShippingProvider } from './shipping.provider';
+import { TrackingWebhookService } from './tracking-webhook.service';
 
 @Injectable()
 export class ShippingService {
   private readonly provider: ShippingProvider;
+  private readonly delhivery: DelhiveryProvider;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly settings: SettingsService,
+    private readonly delhiveryApi: DelhiveryApiService,
     simulator: ShiprocketSimulator,
+    delhivery: DelhiveryProvider,
+    private readonly deliverySim: DeliverySimService,
+    private readonly tracking: TrackingWebhookService,
   ) {
+    this.delhivery = delhivery;
     const mode = (
       this.config.get<string>('SHIPPING_PROVIDER') || 'simulator'
     ).toLowerCase();
-    // Live Shiprocket adapter lands later; simulator is the default.
-    this.provider = mode === 'shiprocket' ? simulator : simulator;
+    this.provider = mode === 'delhivery' ? delhivery : simulator;
   }
 
-  async generateWaybill(orderIdOrNumber: string) {
+  providerName() {
+    return this.provider.name;
+  }
+
+  simEnabled() {
+    return this.deliverySim.simEnabled();
+  }
+
+  simPickupEnabled() {
+    const v = (
+      this.config.get<string>('DELHIVERY_SIM_PICKUP') ?? 'true'
+    ).toLowerCase();
+    return v === 'true' || v === '1' || v === 'yes';
+  }
+
+  resolveDelhiveryPickupName(wh: {
+    code: string;
+    shiprocketPickupName: string | null;
+  }): string {
+    // Staging TEST token: one ClientWarehouse — always use env name over DB.
+    const envOverride =
+      this.config.get<string>('DELHIVERY_PICKUP_NAME')?.trim() || '';
+    if (envOverride) return envOverride;
+
+    const configured = wh.shiprocketPickupName?.trim() || '';
+    // Must be set and must not be the internal warehouse code alone.
+    // On staging, pickup name may equal DELHIVERY_CLIENT (e.g. bba663-JISHNUJ-do-B2C).
+    if (!configured || configured === wh.code) {
+      throw new BadRequestException(
+        `Warehouse ${wh.code}: set Delhivery pickup location name in Console → Warehouses (exact Delhivery facility / ClientWarehouse name), or set DELHIVERY_PICKUP_NAME for TEST.`,
+      );
+    }
+    return configured;
+  }
+
+  warehouseToAddress(wh: Warehouse): CreateShipmentInput['warehouseAddress'] {
+    return {
+      line1: wh.line1,
+      line2: wh.line2,
+      city: wh.city,
+      state: wh.state,
+      pincode: wh.pincode,
+      phone: wh.phone,
+      email: wh.email,
+      contactPersonName: wh.contactPersonName,
+      registeredName: wh.registeredName,
+      returnSameAsPickup: wh.returnSameAsPickup,
+      returnLine1: wh.returnLine1,
+      returnPincode: wh.returnPincode,
+      returnCity: wh.returnCity,
+      returnState: wh.returnState,
+    };
+  }
+
+  async quoteShipping(params: {
+    toPin?: string | null;
+    afterDiscountPaise: number;
+    weightG?: number;
+    fromPin?: string | null;
+  }) {
+    const store = await this.settings.get();
+    return this.delhiveryApi.quote({
+      ...params,
+      flatShippingPaise: store.flatShippingPaise,
+      freeShippingMinPaise: store.freeShippingMinPaise,
+    });
+  }
+
+  async generateWaybill(
+    orderIdOrNumber: string,
+    parcel?: {
+      weightG?: number;
+      lengthCm?: number;
+      widthCm?: number;
+      heightCm?: number;
+      packId?: string;
+    },
+  ) {
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
@@ -33,45 +122,74 @@ export class ShippingService {
       include: {
         fulfillmentWarehouse: true,
         items: true,
+        fulfillmentPacks: {
+          include: {
+            warehouse: true,
+            lines: { include: { orderItem: true } },
+            shipment: true,
+          },
+          orderBy: { sequence: 'asc' },
+        },
       },
     });
     if (!order) throw new NotFoundException('Order not found');
     if (
       order.status !== OrderStatus.PACKED &&
-      order.status !== OrderStatus.CONFIRMED
+      order.status !== OrderStatus.CONFIRMED &&
+      order.status !== OrderStatus.PARTIALLY_SHIPPED
     ) {
       throw new BadRequestException(
-        'Order must be CONFIRMED or PACKED before generating a waybill',
+        'Order must be CONFIRMED, PACKED, or PARTIALLY_SHIPPED before generating a waybill',
       );
     }
-    if (!order.fulfillmentWarehouseId || !order.fulfillmentWarehouse) {
-      throw new BadRequestException(
-        'Assign a fulfillment warehouse before generating a waybill',
-      );
-    }
-    if (order.trackingNumber) {
+
+    const packs = order.fulfillmentPacks ?? [];
+    let pack =
+      (parcel?.packId
+        ? packs.find((p) => p.id === parcel.packId)
+        : null) ||
+      packs.find((p) => !p.shipment && !p.awbCode) ||
+      packs[0] ||
+      null;
+
+    // Legacy single-WH orders without packs
+    if (!pack) {
+      if (!order.fulfillmentWarehouseId || !order.fulfillmentWarehouse) {
+        throw new BadRequestException(
+          'Assign a fulfillment warehouse before generating a waybill',
+        );
+      }
+      if (order.trackingNumber) {
+        const existing = await this.prisma.shipment.findFirst({
+          where: { orderId: order.id },
+          orderBy: { createdAt: 'desc' },
+          include: { scans: { orderBy: { scannedAt: 'asc' } } },
+        });
+        if (existing) return existing;
+      }
+    } else if (pack.shipment || pack.awbCode) {
       const existing = await this.prisma.shipment.findFirst({
-        where: { orderId: order.id },
-        orderBy: { createdAt: 'desc' },
+        where: { fulfillmentPackId: pack.id },
+        include: { scans: { orderBy: { scannedAt: 'asc' } } },
       });
       if (existing) return existing;
     }
 
-    const wh = order.fulfillmentWarehouse;
+    const wh = pack?.warehouse || order.fulfillmentWarehouse!;
+    const packItems = pack
+      ? pack.lines.map((l) => l.orderItem)
+      : order.items;
+    const pickupName =
+      this.provider.name === 'delhivery'
+        ? this.resolveDelhiveryPickupName(wh)
+        : wh.shiprocketPickupName?.trim() || wh.code || wh.name;
+
     const result = await this.provider.createShipment({
       orderId: order.id,
       orderNumber: order.orderNumber,
       warehouseId: wh.id,
-      pickupName:
-        wh.shiprocketPickupName || wh.code || wh.name,
-      warehouseAddress: {
-        line1: wh.line1,
-        line2: wh.line2,
-        city: wh.city,
-        state: wh.state,
-        pincode: wh.pincode,
-        phone: wh.phone,
-      },
+      pickupName,
+      warehouseAddress: this.warehouseToAddress(wh),
       shipping: {
         name: order.shippingName || 'Customer',
         line1: order.shippingLine1 || '',
@@ -81,6 +199,23 @@ export class ShippingService {
         pincode: order.shippingPincode || '',
         phone: order.phone,
       },
+      totalAmountInr: Math.max(1, Math.round(order.totalPaise / 100)),
+      productDescription: packItems
+        .map((i) => i.productName)
+        .slice(0, 3)
+        .join(', '),
+      weightKg: Math.max(
+        0.1,
+        parcel?.weightG
+          ? parcel.weightG / 1000
+          : Math.max(
+              0.5,
+              packItems.reduce((n, i) => n + i.quantity, 0) * 0.25,
+            ),
+      ),
+      lengthCm: parcel?.lengthCm,
+      widthCm: parcel?.widthCm,
+      heightCm: parcel?.heightCm,
     });
 
     const shipment = await this.prisma.$transaction(async (tx) => {
@@ -88,6 +223,7 @@ export class ShippingService {
         data: {
           orderId: order.id,
           warehouseId: wh.id,
+          fulfillmentPackId: pack?.id ?? null,
           provider: this.provider.name,
           externalShipmentId: result.externalShipmentId,
           awbCode: result.awbCode,
@@ -96,38 +232,60 @@ export class ShippingService {
           status: result.status,
         },
       });
+      if (pack) {
+        await tx.fulfillmentPack.update({
+          where: { id: pack.id },
+          data: {
+            status: 'LABELLED',
+            awbCode: result.awbCode,
+          },
+        });
+      }
+      const allPacks = await tx.fulfillmentPack.findMany({
+        where: { orderId: order.id },
+        select: { id: true, status: true, awbCode: true, sequence: true },
+      });
+      const packsForRollup = allPacks.map((p) =>
+        p.id === pack?.id
+          ? { status: 'LABELLED' as const }
+          : { status: p.status },
+      );
+      const nextStatus = rollupOrderStatusFromPacks(
+        packsForRollup,
+        order.status,
+      );
+      const labelled = allPacks.filter(
+        (p) => p.awbCode || p.id === pack?.id,
+      ).length;
+      const isMulti = allPacks.length > 1;
+      const allLabelled = isMulti ? labelled >= allPacks.length : true;
+
       await tx.order.update({
         where: { id: order.id },
         data: {
           trackingNumber: result.awbCode,
           courier: result.courierName,
-          ...(order.status === OrderStatus.CONFIRMED
-            ? { status: OrderStatus.PACKED }
-            : {}),
+          status: nextStatus,
         },
       });
-      if (order.status === OrderStatus.CONFIRMED) {
-        await tx.orderStatusEvent.create({
-          data: {
-            orderId: order.id,
-            status: OrderStatus.PACKED,
-            note: 'Packed for waybill',
-          },
-        });
-      }
       await tx.orderStatusEvent.create({
         data: {
           orderId: order.id,
-          status: order.status === OrderStatus.CONFIRMED
-            ? OrderStatus.PACKED
-            : order.status,
-          note: `Waybill ${result.awbCode} (${this.provider.name})`,
+          status: nextStatus,
+          note: pack
+            ? `Waybill ${result.awbCode} · Pack ${String.fromCharCode(64 + pack.sequence)} (${this.provider.name})${
+                isMulti && !allLabelled ? ' — more packs pending' : ''
+              }`
+            : `Waybill ${result.awbCode} (${this.provider.name})`,
         },
       });
       return row;
     });
 
-    return shipment;
+    return this.prisma.shipment.findUniqueOrThrow({
+      where: { id: shipment.id },
+      include: { scans: { orderBy: { scannedAt: 'asc' } } },
+    });
   }
 
   async schedulePickup(orderIdOrNumber: string) {
@@ -139,51 +297,147 @@ export class ShippingService {
     });
     if (!order) throw new NotFoundException('Order not found');
     if (!order.trackingNumber) {
-      throw new BadRequestException('Generate a waybill before scheduling pickup');
+      throw new BadRequestException(
+        'Generate a waybill before scheduling pickup',
+      );
     }
     const shipment = await this.prisma.shipment.findFirst({
       where: { orderId: order.id },
       orderBy: { createdAt: 'desc' },
     });
-    if (!shipment?.externalShipmentId || !shipment.awbCode) {
+    if (!shipment?.awbCode) {
       throw new BadRequestException('No shipment found for this order');
     }
     const wh = order.fulfillmentWarehouse;
-    const pickup = await this.provider.schedulePickup({
-      externalShipmentId: shipment.externalShipmentId,
-      awbCode: shipment.awbCode,
-      pickupName:
-        wh?.shiprocketPickupName || wh?.code || wh?.name || 'Primary',
-    });
-    return this.prisma.shipment.update({
+    const pickupName =
+      this.provider.name === 'delhivery' && wh
+        ? this.resolveDelhiveryPickupName(wh)
+        : wh?.shiprocketPickupName?.trim() || wh?.code || wh?.name || 'Primary';
+
+    const now = new Date();
+    let pickup: { pickupScheduledAt: Date; pickupId?: string };
+
+    if (this.provider.name === 'delhivery' && this.simPickupEnabled()) {
+      pickup = {
+        pickupScheduledAt: now,
+        pickupId: `sim-pickup-${shipment.id.slice(-8)}`,
+      };
+    } else {
+      if (!shipment.externalShipmentId) {
+        throw new BadRequestException('Shipment missing external id');
+      }
+      pickup = await this.provider.schedulePickup({
+        externalShipmentId: shipment.externalShipmentId,
+        awbCode: shipment.awbCode,
+        pickupName,
+        expectedPackageCount: 1,
+      });
+    }
+
+    const updated = await this.prisma.shipment.update({
       where: { id: shipment.id },
       data: {
         status: ShipmentStatus.PICKUP_SCHEDULED,
         pickupScheduledAt: pickup.pickupScheduledAt,
+        pickupExternalId: pickup.pickupId ?? null,
       },
+      include: { scans: { orderBy: { scannedAt: 'asc' } } },
     });
+
+    let simulation: { started: boolean; runId?: string; reason?: string } = {
+      started: false,
+    };
+    if (this.provider.name === 'delhivery' || this.deliverySim.simEnabled()) {
+      const sim = await this.deliverySim.startAfterPickup({
+        shipmentId: updated.id,
+        awbCode: updated.awbCode!,
+      });
+      simulation = {
+        started: sim.started,
+        runId: 'runId' in sim ? sim.runId : undefined,
+        reason: 'reason' in sim ? sim.reason : undefined,
+      };
+    }
+
+    return { ...updated, simulation };
   }
 
   async getLatestShipment(orderIdOrNumber: string) {
-    const order = await this.prisma.order.findFirst({
-      where: {
-        OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
-      },
-    });
-    if (!order) throw new NotFoundException('Order not found');
-    const shipment = await this.prisma.shipment.findFirst({
-      where: { orderId: order.id },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!shipment) throw new NotFoundException('Shipment not found');
-    return shipment;
+    return this.tracking.getShipmentWithScans(orderIdOrNumber);
   }
 
   async labelHtml(orderIdOrNumber: string) {
     const shipment = await this.getLatestShipment(orderIdOrNumber);
+    if (!shipment.awbCode && !shipment.labelHtml) {
+      throw new BadRequestException('Label not available');
+    }
+
+    // Prefer a fresh Delhivery packing-slip PDF / Code-128 label on each print
+    if (this.provider.name === 'delhivery' && shipment.awbCode) {
+      const order = await this.prisma.order.findUnique({
+        where: { id: shipment.orderId },
+        include: { fulfillmentWarehouse: true },
+      });
+      if (order?.fulfillmentWarehouse) {
+        const wh = order.fulfillmentWarehouse;
+        try {
+          const pickupName = this.resolveDelhiveryPickupName(wh);
+          const html = await this.delhivery.buildPrintableLabel(
+            shipment.awbCode,
+            {
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              warehouseId: wh.id,
+              pickupName,
+              warehouseAddress: this.warehouseToAddress(wh),
+              shipping: {
+                name: order.shippingName || 'Customer',
+                line1: order.shippingLine1 || '',
+                line2: order.shippingLine2,
+                city: order.shippingCity || '',
+                state: order.shippingState || '',
+                pincode: order.shippingPincode || '',
+                phone: order.phone,
+              },
+            },
+            pickupName,
+          );
+          // Refresh stored label (skip huge PDF data-URIs)
+          if (html.length < 120_000) {
+            await this.prisma.shipment.update({
+              where: { id: shipment.id },
+              data: { labelHtml: html },
+            });
+          }
+          return html;
+        } catch {
+          // fall through to stored HTML
+        }
+      }
+    }
+
     if (!shipment.labelHtml) {
       throw new BadRequestException('Label not available');
     }
     return shipment.labelHtml;
+  }
+
+  async trackOrder(orderIdOrNumber: string) {
+    const shipment = await this.getLatestShipment(orderIdOrNumber);
+    if (!shipment.awbCode) {
+      throw new BadRequestException('No AWB to track');
+    }
+    return this.delhiveryApi.trackAwb(shipment.awbCode);
+  }
+
+  shippingMeta() {
+    return {
+      provider: this.provider.name,
+      simAfterPickup: this.deliverySim.simEnabled(),
+      simPickup: this.simPickupEnabled(),
+      baseUrl:
+        this.config.get<string>('DELHIVERY_BASE_URL') ||
+        'https://staging-express.delhivery.com',
+    };
   }
 }

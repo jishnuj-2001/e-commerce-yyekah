@@ -8,7 +8,6 @@ import { Reflector } from '@nestjs/core';
 import { StaffRole } from '@prisma/client';
 import { ROLES_KEY } from './roles.decorator';
 import { AuthUser } from './current-user.decorator';
-import { PERMISSION_KEY } from './require-permission.decorator';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -16,10 +15,6 @@ export class RolesGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const required = this.reflector.getAllAndOverride<StaffRole[]>(ROLES_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    const permission = this.reflector.getAllAndOverride<string>(PERMISSION_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
@@ -33,19 +28,11 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Staff only');
     }
 
-    if (permission) {
-      return true;
-    }
-
     if (!required || required.length === 0) {
       return true;
     }
 
-    if (
-      user.role === StaffRole.OWNER ||
-      user.role === StaffRole.ADMIN ||
-      required.includes(user.role)
-    ) {
+    if (user.role === StaffRole.OWNER || required.includes(user.role)) {
       return true;
     }
 

@@ -7,22 +7,17 @@ import PaymentBridge, {
   type PaymentBridgeStage,
 } from "@/components/payment-bridge";
 import { PostPaymentShell } from "@/components/checkout-stepper";
-import {
-  OrderConfirmationDetails,
-  pendingToConfirmed,
-} from "@/components/order-confirmation-details";
+import { OrderConfirmationDetails } from "@/components/order-confirmation-details";
 import { Spinner } from "@/components/loader";
-import {
-  confirmRazorpayPayment,
-  fetchOrder,
-} from "@/lib/checkout-api";
+import { confirmRazorpayPayment, settleRazorpayPayment } from "@/lib/checkout-api";
+import { fetchMyOrder } from "@/lib/customer-api";
 import {
   clearPendingPayment,
-  readLastOrderEmail,
   readPendingPayment,
-  saveConfirmedOrder,
   type ConfirmedOrder,
 } from "@/lib/last-order";
+import { useAuthStore } from "@/store/auth";
+import { useUiStore } from "@/store/ui";
 
 const POLL_MS = 1200;
 const TIMEOUT_MS = 60_000;
@@ -34,11 +29,40 @@ const PAID_STATUSES = new Set([
   "CONFIRMED",
   "PACKED",
   "SHIPPED",
+  "PARTIALLY_SHIPPED",
   "DELIVERED",
 ]);
 
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function fromMyOrder(remote: Awaited<ReturnType<typeof fetchMyOrder>>): ConfirmedOrder {
+  return {
+    orderNumber: remote.orderNumber,
+    email: remote.email,
+    status: remote.status,
+    totalPaise: remote.totalPaise,
+    subtotalPaise: remote.subtotalPaise,
+    shippingPaise: remote.shippingPaise,
+    shippingListPaise: remote.shippingListPaise,
+    shippingDiscountPaise: remote.shippingDiscountPaise,
+    discountPaise: remote.discountPaise,
+    couponCode: remote.couponCode,
+    estimatedDeliveryDays: remote.estimatedDeliveryDays ?? null,
+    packs: remote.packs,
+    timeline: remote.timeline,
+    invoiceUrl: remote.invoiceUrl,
+    items: remote.items,
+    shipping: {
+      name: remote.shippingName,
+      line1: remote.shippingLine1,
+      line2: remote.shippingLine2,
+      city: remote.shippingCity,
+      state: remote.shippingState,
+      pincode: remote.shippingPincode,
+    },
+  };
 }
 
 export default function PaymentProcessingPage() {
@@ -59,71 +83,59 @@ function Content() {
   const router = useRouter();
   const params = useSearchParams();
   const orderId = params.get("order_id") || "";
+  const ready = useAuthStore((s) => s.ready);
+  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const openLogin = useUiStore((s) => s.openLogin);
+  const setPendingAfterLogin = useUiStore((s) => s.setPendingAfterLogin);
   const [attempt, setAttempt] = useState(0);
   const [stage, setStage] = useState<PaymentBridgeStage>("pending");
   const [subOverride, setSubOverride] = useState<string | undefined>();
-  const [previewOrder, setPreviewOrder] = useState<ConfirmedOrder | null>(() => {
-    const pending = readPendingPayment(orderId || undefined);
-    return pending ? pendingToConfirmed(pending) : null;
-  });
+  const [previewOrder, setPreviewOrder] = useState<ConfirmedOrder | null>(null);
 
   useEffect(() => {
+    if (!ready) return;
     if (!orderId) return;
 
-    const pending = readPendingPayment(orderId);
-    if (pending) {
-      setPreviewOrder(pendingToConfirmed(pending));
+    if (!isLoggedIn()) {
+      setPendingAfterLogin(() => {
+        router.replace(
+          `/payment/processing?order_id=${encodeURIComponent(orderId)}`,
+        );
+      });
+      openLogin();
+      return;
     }
-    const email = pending?.email || readLastOrderEmail();
+
+    const pending = readPendingPayment(orderId);
     let cancelled = false;
     const startedAt = Date.now();
     setStage("pending");
     setSubOverride(undefined);
 
     async function settleBackup() {
-      if (!pending?.razorpay) return;
-      try {
-        await confirmRazorpayPayment({
-          razorpayOrderId: pending.razorpay.orderId,
-          razorpayPaymentId: pending.razorpay.paymentId,
-          razorpaySignature: pending.razorpay.signature,
-        });
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : "Could not confirm payment";
-        setSubOverride(msg);
-      }
-    }
-
-    async function persistPaid(status: string) {
-      if (pending) {
-        saveConfirmedOrder({
-          orderNumber: pending.orderNumber,
-          email: pending.email,
-          status,
-          totalPaise: pending.totalPaise,
-          items: pending.items,
-          shipping: pending.shipping,
-        });
-      } else {
+      // 1) Signature confirm when Checkout handler saved Razorpay ids
+      if (pending?.razorpay) {
         try {
-          const remote = await fetchOrder(orderId, email);
-          saveConfirmedOrder({
-            orderNumber: remote.orderNumber,
-            email: remote.email,
-            status: remote.status,
-            totalPaise: remote.totalPaise,
-            subtotalPaise: remote.subtotalPaise,
-            shippingPaise: remote.shippingPaise,
-            discountPaise: remote.discountPaise,
-            items: remote.items,
-            shipping: remote.shipping,
+          await confirmRazorpayPayment({
+            razorpayOrderId: pending.razorpay.orderId,
+            razorpayPaymentId: pending.razorpay.paymentId,
+            razorpaySignature: pending.razorpay.signature,
           });
-        } catch {
-          /* confirmation page may still load by order_id */
+          return;
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : "Could not confirm payment";
+          setSubOverride(msg);
         }
       }
-      clearPendingPayment();
+      // 2) Server asks Razorpay if payment was captured (covers webhook miss / lost session)
+      try {
+        await settleRazorpayPayment({ orderNumber: orderId });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not settle payment";
+        setSubOverride((prev) => prev || msg);
+      }
     }
 
     async function runSuccessSequence(status: string) {
@@ -132,7 +144,7 @@ function Content() {
       if (pendingWait > 0) await sleep(pendingWait);
       if (cancelled) return;
 
-      await persistPaid(status);
+      clearPendingPayment();
       if (cancelled) return;
 
       setStage("placed");
@@ -152,20 +164,48 @@ function Content() {
     const tick = async () => {
       if (cancelled) return;
       try {
-        const order = await fetchOrder(orderId, email);
-        if (PAID_STATUSES.has(order.status)) {
-          await runSuccessSequence(order.status);
+        const order = fromMyOrder(await fetchMyOrder(orderId));
+        setPreviewOrder(order);
+        if (PAID_STATUSES.has(order.status || "")) {
+          await runSuccessSequence(order.status || "PAID");
           return;
         }
         if (order.status === "CANCELLED" || order.status === "FAILED_PAYMENT") {
+          // Payment may have captured after a cancel race — settle before failing UI
+          try {
+            const settled = await settleRazorpayPayment({ orderNumber: orderId });
+            if (settled?.ok || PAID_STATUSES.has(settled?.status || "")) {
+              const again = fromMyOrder(await fetchMyOrder(orderId));
+              setPreviewOrder(again);
+              if (PAID_STATUSES.has(again.status || "")) {
+                await runSuccessSequence(again.status || "PAID");
+                return;
+              }
+            }
+          } catch {
+            /* fall through to failed */
+          }
           clearPendingPayment();
           setStage("failed");
           return;
         }
         setSubOverride(`Order ${orderId} · waiting for confirmation`);
       } catch (e) {
-        if ((e as Error).message === "Unauthorized") {
-          router.replace("/");
+        const msg = (e as Error).message || "";
+        if (msg === "Unauthorized" || /unauthor/i.test(msg)) {
+          setPendingAfterLogin(() => {
+            router.replace(
+              `/payment/processing?order_id=${encodeURIComponent(orderId)}`,
+            );
+          });
+          openLogin();
+          return;
+        }
+        if (/not found/i.test(msg)) {
+          setPreviewOrder(null);
+          clearPendingPayment();
+          setStage("failed");
+          setSubOverride("This order isn’t available on this account.");
           return;
         }
         setSubOverride("Waiting for payment confirmation…");
@@ -182,7 +222,15 @@ function Content() {
     return () => {
       cancelled = true;
     };
-  }, [orderId, router, attempt]);
+  }, [
+    orderId,
+    router,
+    attempt,
+    ready,
+    isLoggedIn,
+    openLogin,
+    setPendingAfterLogin,
+  ]);
 
   if (!orderId) {
     return (
@@ -199,33 +247,52 @@ function Content() {
     );
   }
 
+  if (!ready || !isLoggedIn()) {
+    return (
+      <main className="container-site flex min-h-[60vh] items-center justify-center py-24">
+        <Spinner className="h-6 w-6" />
+      </main>
+    );
+  }
+
+  if (stage === "failed" || stage === "timeout") {
+    return (
+      <main>
+        <PostPaymentShell step={2}>
+          <PaymentBridge
+            stage={stage}
+            orderId={orderId}
+            subOverride={subOverride}
+          />
+          <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Try again
+            </button>
+            <Link href="/cart" className="btn-outline text-center">
+              Back to bag
+            </Link>
+          </div>
+        </PostPaymentShell>
+      </main>
+    );
+  }
+
   return (
-    <main className="page-handoff-enter">
-      <PostPaymentShell step={3}>
+    <main>
+      <PostPaymentShell step={2}>
         <PaymentBridge
           stage={stage}
           orderId={orderId}
           subOverride={subOverride}
-          onRetry={
-            stage === "timeout" || stage === "failed"
-              ? () => setAttempt((n) => n + 1)
-              : undefined
-          }
-          onAccount={
-            stage === "timeout" || stage === "failed"
-              ? () => router.push("/account")
-              : undefined
-          }
         />
-        {(stage === "failed" || stage === "timeout") && previewOrder ? (
-          <OrderConfirmationDetails order={previewOrder} timeline={[]} />
-        ) : null}
-        {(stage === "failed" || stage === "timeout") && (
-          <div className="mt-6 text-center">
-            <Link href="/checkout" className="text-xs text-terracotta underline">
-              Return to checkout
-            </Link>
-          </div>
+        {previewOrder ? (
+          <OrderConfirmationDetails order={previewOrder} />
+        ) : (
+          <OrderConfirmationDetails loading />
         )}
       </PostPaymentShell>
     </main>

@@ -44,12 +44,12 @@ class SubmitExpenseDto {
 
 @Controller('admin/finance')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(StaffRole.OWNER)
 @RequirePermission('finance')
 export class AdminFinanceController {
   constructor(private readonly finance: FinanceService) {}
 
   @Get('overview')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   overview(@Query('from') from?: string, @Query('to') to?: string) {
     return this.finance.overview({
       from: from ? new Date(from) : undefined,
@@ -57,8 +57,12 @@ export class AdminFinanceController {
     });
   }
 
+  @Get('report')
+  report(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.finance.report({ from, to });
+  }
+
   @Get('ledger')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   ledger(
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -76,7 +80,6 @@ export class AdminFinanceController {
   }
 
   @Get('expenses')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   expenses(
     @Query('status') status?: ExpenseStatus,
     @Query('page') page?: string,
@@ -90,7 +93,6 @@ export class AdminFinanceController {
   }
 
   @Post('expenses')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   async submitExpense(
     @Body() body: SubmitExpenseDto,
     @CurrentUser() user: AuthUser,
@@ -105,7 +107,6 @@ export class AdminFinanceController {
   }
 
   @Post('expenses/:id/approve')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   async approveExpense(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
@@ -119,7 +120,6 @@ export class AdminFinanceController {
   }
 
   @Post('expenses/:id/reject')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   async rejectExpense(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,

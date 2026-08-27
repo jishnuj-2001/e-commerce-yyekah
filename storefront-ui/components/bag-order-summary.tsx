@@ -11,6 +11,8 @@ import {
 } from "@/lib/delivery-estimate";
 import CouponPanel from "@/components/coupon-panel";
 import CheckoutTrustStrip from "@/components/checkout-trust-strip";
+import { FulfillmentPlanBlocks } from "@/components/fulfillment-plan-blocks";
+import type { FulfillmentPlan, FulfillmentPlanUnavailable } from "@/lib/checkout-api";
 
 export type DeliverySummary = {
   fullName: string;
@@ -35,8 +37,19 @@ type Props = {
   freeShipAt?: number;
   afterDiscount?: number;
   flatShipFee?: number;
+  /** Selected checkout/cart address PIN — ETA is computed for this PIN only */
   deliveryPincode?: string | null;
+  /** Working days from Delhivery serviceability for deliveryPincode */
+  deliveryTransitDays?: number | null;
+  deliveryServiceable?: boolean | null;
+  deliveryEtaMessage?: string | null;
+  deliveryFromPin?: string | null;
   deliverySummary?: DeliverySummary | null;
+  /** Multi-pack fulfillment plan (preferred over single ETA when set) */
+  fulfillmentPlan?: FulfillmentPlan | null;
+  fulfillmentPlanLoading?: boolean;
+  fulfillmentPlanError?: string | null;
+  onRemoveUnavailable?: (line: FulfillmentPlanUnavailable) => void;
   orderEmail?: string | null;
   returnWindowDays?: number;
   couponInput?: string;
@@ -50,7 +63,10 @@ type Props = {
   footer?: React.ReactNode;
   showTrustStrip?: boolean;
   paymentMethods?: string[];
-  /** bag = offers + full editor; checkout = compact recap + totals only */
+  /**
+   * bag = full pre-pay aside (coupons + delivery preview).
+   * checkout kept as alias of bag (single page before payment).
+   */
   mode?: "bag" | "checkout";
 };
 
@@ -100,10 +116,21 @@ function DeliveryEstimateBlock({
   return (
     <div className="border border-line bg-cream-muted/30 px-3 py-2.5 text-xs">
       <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
-        Estimated delivery · {pincode}
+        Estimated delivery · PIN {pincode}
       </p>
-      <p className="mt-1 font-medium text-ink">{estimate.deliveryLabel}</p>
-      <p className="mt-0.5 text-muted">{estimate.dispatchLabel}</p>
+      {estimate.serviceable === false ? (
+        <p className="mt-1 font-medium text-terracotta">
+          {estimate.message || "Not serviceable for this PIN"}
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 font-medium text-ink">{estimate.deliveryLabel}</p>
+          <p className="mt-0.5 text-muted">{estimate.dispatchLabel}</p>
+          {estimate.message ? (
+            <p className="mt-0.5 text-muted">{estimate.message}</p>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -258,7 +285,15 @@ export default function BagOrderSummary({
   afterDiscount,
   flatShipFee = 0,
   deliveryPincode,
+  deliveryTransitDays,
+  deliveryServiceable,
+  deliveryEtaMessage,
+  deliveryFromPin,
   deliverySummary,
+  fulfillmentPlan = null,
+  fulfillmentPlanLoading,
+  fulfillmentPlanError,
+  onRemoveUnavailable,
   orderEmail,
   returnWindowDays,
   couponInput = "",
@@ -274,13 +309,38 @@ export default function BagOrderSummary({
   paymentMethods,
   mode = "bag",
 }: Props) {
-  const isCheckout = mode === "checkout";
   const deliveryEstimate =
-    deliveryPincode && getDeliveryEstimate(deliveryPincode);
-  const pricing = computeBagPricing(items, discount, shipping, flatShipFee);
-  const payableLabel = isCheckout ? "Amount payable" : "Total";
-  const showItems = isCheckout || showLineItems;
-  const showCoupons = !isCheckout;
+    deliveryPincode &&
+    getDeliveryEstimate(deliveryPincode, {
+      originPincode: deliveryFromPin || undefined,
+      transitDays: deliveryTransitDays,
+      serviceable:
+        deliveryServiceable === null || deliveryServiceable === undefined
+          ? undefined
+          : deliveryServiceable,
+      message: deliveryEtaMessage || undefined,
+    });
+  const pricing =
+    items.length > 0
+      ? computeBagPricing(items, discount, shipping, flatShipFee)
+      : {
+          mrpTotal: subtotal,
+          subtotal,
+          productDiscount: 0,
+          couponDiscount: Math.max(0, discount),
+          afterCoupon: Math.max(0, subtotal - discount),
+          shipping,
+          flatShippingFee: flatShipFee,
+          deliverySaving:
+            shipping === 0 && flatShipFee > 0 ? flatShipFee : 0,
+          total,
+          totalSavings:
+            Math.max(0, discount) +
+            (shipping === 0 && flatShipFee > 0 ? flatShipFee : 0),
+        };
+  const payableLabel = "Amount payable";
+  // Line items live in the bag column; summary only lists them when asked
+  const showItems = showLineItems;
 
   return (
     <aside className="h-fit border border-cream-dark bg-white lg:sticky lg:top-24">
@@ -350,61 +410,41 @@ export default function BagOrderSummary({
         </div>
       ) : null}
 
-      {!isCheckout ? (
+      {deliverySummary || orderEmail ? (
         <CheckoutPreview delivery={deliverySummary} email={orderEmail} />
       ) : null}
 
-      {!isCheckout && freeShipAt != null && afterDiscount != null ? (
+      {freeShipAt != null && afterDiscount != null ? (
         <div className="border-b border-cream-dark px-5 py-4">
           <FreeShipBar freeShipAt={freeShipAt} afterDiscount={afterDiscount} />
         </div>
       ) : null}
 
-      {showCoupons ? (
-        <div className="border-b border-cream-dark px-5 py-4">
-          <CouponPanel
-            subtotalPaise={Math.round(subtotal * 100)}
-            couponInput={couponInput}
-            onCouponInputChange={onCouponInputChange}
-            appliedCode={appliedCode}
-            discountPaise={discountPaise}
-            discountLabel={discountLabel}
-            autoApplied={autoApplied}
-            couponError={couponError}
-            pending={couponPending}
-            onApply={onApplyCoupon}
-            onRemove={onRemoveCoupon}
-            compactWhenApplied={compactCouponWhenApplied}
-          />
-        </div>
-      ) : appliedCode && discount > 0 ? (
-        <div className="border-b border-cream-dark px-5 py-3 text-xs">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-sage">
-            {autoApplied ? "Offer applied" : "Coupon applied"}
-          </p>
-          <p className="mt-1 font-medium text-ink">
-            {appliedCode}
-            {discountLabel && discountLabel !== appliedCode
-              ? ` · ${discountLabel}`
-              : ""}
-          </p>
-          <p className="mt-0.5 text-muted">
-            Saving {formatINR(discount)} ·{" "}
-            <Link href="/cart" className="text-terracotta hover:underline">
-              Change in bag
-            </Link>
-          </p>
-        </div>
-      ) : (
-        <div className="border-b border-cream-dark px-5 py-3 text-xs text-muted">
-          Offers are applied in your bag.{" "}
-          <Link href="/cart" className="text-terracotta hover:underline">
-            Edit bag
-          </Link>
-        </div>
-      )}
+      <div className="border-b border-cream-dark px-5 py-4">
+        <CouponPanel
+          subtotalPaise={Math.round(subtotal * 100)}
+          couponInput={couponInput}
+          onCouponInputChange={onCouponInputChange}
+          appliedCode={appliedCode}
+          discountPaise={discountPaise}
+          discountLabel={discountLabel}
+          autoApplied={autoApplied}
+          couponError={couponError}
+          pending={couponPending}
+          onApply={onApplyCoupon}
+          onRemove={onRemoveCoupon}
+          compactWhenApplied={compactCouponWhenApplied}
+        />
+      </div>
 
-      {deliveryEstimate ? (
+      {fulfillmentPlan || fulfillmentPlanLoading || fulfillmentPlanError ? (
+        <FulfillmentPlanBlocks
+          plan={fulfillmentPlan}
+          loading={fulfillmentPlanLoading}
+          error={fulfillmentPlanError}
+          onRemoveUnavailable={onRemoveUnavailable}
+        />
+      ) : deliveryEstimate ? (
         <div className="border-b border-cream-dark px-5 py-4">
           <DeliveryEstimateBlock
             pincode={deliveryPincode!}

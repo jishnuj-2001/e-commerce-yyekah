@@ -198,8 +198,9 @@ export default function ContentPage() {
   return (
     <RequireRole roles={["OWNER", "ADMIN"]}>
       <PageHeader
+        eyebrow="Marketing"
         title="Content"
-        description="Edit shop copy without a deploy. Promotions live under Storefront → Promotions."
+        description="Edit shop copy without a deploy. Offers and banners live under Marketing → Offers."
       />
 
       {loading ? (

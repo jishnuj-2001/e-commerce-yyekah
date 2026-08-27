@@ -31,10 +31,10 @@ export class PermissionsGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
-    const needed = this.reflector.getAllAndOverride<string>(PERMISSION_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const needed = this.reflector.getAllAndOverride<string | string[]>(
+      PERMISSION_KEY,
+      [context.getHandler(), context.getClass()],
+    );
     if (!needed) return true;
 
     const req = context.switchToHttp().getRequest<{ user?: AuthUser }>();
@@ -45,8 +45,12 @@ export class PermissionsGuard implements CanActivate {
     }
 
     const granted = await this.resolvePermissions(user);
-    if (!hasPermission(granted, needed, false)) {
-      throw new ForbiddenException(`Missing permission: ${needed}`);
+    const neededList = Array.isArray(needed) ? needed : [needed];
+    const ok = neededList.some((p) => hasPermission(granted, p, false));
+    if (!ok) {
+      throw new ForbiddenException(
+        `Missing permission: ${neededList.join(' or ')}`,
+      );
     }
     return true;
   }

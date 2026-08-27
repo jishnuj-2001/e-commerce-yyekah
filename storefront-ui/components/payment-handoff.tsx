@@ -6,7 +6,7 @@ import PaymentBridge from "@/components/payment-bridge";
 /** Same layout as /payment/processing — shown while leaving Razorpay. */
 export default function PaymentHandoff({ orderNumber }: { orderNumber?: string }) {
   return (
-    <PostPaymentShell step={3}>
+    <PostPaymentShell step={2}>
       <PaymentBridge
         stage="pending"
         orderId={orderNumber}

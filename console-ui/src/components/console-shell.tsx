@@ -16,6 +16,7 @@ import {
   IconCollapse,
   IconCustomers,
   IconDashboard,
+  IconEmail,
   IconExpand,
   IconFinance,
   IconInventory,
@@ -37,6 +38,8 @@ import { StaffRole, canAccess, canPermission } from "@/lib/auth";
 import { consoleApi } from "@/lib/api";
 import { Tooltip } from "@/components/tooltip";
 import { useToast } from "@/components/toast";
+import { useNavLoading } from "@/components/navigation-loading";
+import { Spinner } from "@/components/loader";
 
 type NavItem = {
   href: string;
@@ -76,6 +79,13 @@ const NAV_GROUPS: NavGroup[] = [
       {
         href: "/pick-pack",
         label: "Pick & pack",
+        roles: ["OWNER", "ADMIN", "OPS"],
+        permission: "pick_pack",
+        icon: IconPickPack,
+      },
+      {
+        href: "/shipping/sim",
+        label: "Delivery sim",
         roles: ["OWNER", "ADMIN", "OPS"],
         permission: "pick_pack",
         icon: IconPickPack,
@@ -137,15 +147,15 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "storefront",
-    label: "Storefront",
+    id: "marketing",
+    label: "Marketing",
     items: [
       {
-        href: "/content",
-        label: "Content",
+        href: "/promotions",
+        label: "Offers",
         roles: ["OWNER", "ADMIN"],
-        permission: "content",
-        icon: IconStorefront,
+        permission: "promotions",
+        icon: IconPromos,
       },
       {
         href: "/announcements",
@@ -155,18 +165,25 @@ const NAV_GROUPS: NavGroup[] = [
         icon: IconAnnounce,
       },
       {
-        href: "/promotions",
-        label: "Promotions",
+        href: "/content",
+        label: "Store content",
         roles: ["OWNER", "ADMIN"],
-        permission: "promotions",
-        icon: IconPromos,
+        permission: "content",
+        icon: IconStorefront,
       },
     ],
   },
   {
-    id: "customers",
-    label: "Customers",
+    id: "support",
+    label: "Support",
     items: [
+      {
+        href: "/support",
+        label: "Tickets",
+        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+        permission: "support",
+        icon: IconSupport,
+      },
       {
         href: "/customers",
         label: "Customers",
@@ -174,12 +191,18 @@ const NAV_GROUPS: NavGroup[] = [
         permission: "customers",
         icon: IconCustomers,
       },
+    ],
+  },
+  {
+    id: "finance",
+    label: "Finance",
+    items: [
       {
-        href: "/support",
-        label: "Support",
-        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-        permission: "support",
-        icon: IconSupport,
+        href: "/finance",
+        label: "Books",
+        roles: ["OWNER"],
+        permission: "finance",
+        icon: IconFinance,
       },
     ],
   },
@@ -188,11 +211,11 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Admin",
     items: [
       {
-        href: "/finance",
-        label: "Finance",
-        roles: ["OWNER", "ADMIN"],
-        permission: "finance",
-        icon: IconFinance,
+        href: "/emails",
+        label: "Email",
+        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+        permission: "email",
+        icon: IconEmail,
       },
       {
         href: "/access",
@@ -243,6 +266,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const confirm = useConfirm();
   const router = useRouter();
   const pathname = usePathname();
+  const { isPendingHref, pending } = useNavLoading();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -599,6 +623,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                           : pathname === item.href ||
                             pathname.startsWith(`${item.href}/`);
                       const Icon = item.icon;
+                      const navBusy = isPendingHref(item.href);
                       return (
                         <li
                           key={item.href}
@@ -612,30 +637,39 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                           <Link
                             href={item.href}
                             title={item.label}
+                            aria-busy={navBusy || undefined}
+                            onClick={() => setMobileOpen(false)}
                             className={`nav-item group relative flex h-9 w-full items-center rounded-xl text-[13px] font-medium ${
                               collapsed
                                 ? "justify-center px-0"
                                 : "gap-2.5 px-2.5 pl-3"
                             } ${
-                              active
+                              active || navBusy
                                 ? "nav-item-active"
                                 : "text-ink-soft hover:bg-black/[0.04] hover:text-ink"
                             }`}
                           >
                             <span
                               className={`nav-active-bar absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-terracotta transition-opacity duration-200 ${
-                                active && !collapsed
+                                (active || navBusy) && !collapsed
                                   ? "opacity-100"
                                   : "opacity-0"
                               }`}
                             />
-                            <Icon
-                              className={`relative z-[1] transition-colors duration-200 ${
-                                active
-                                  ? "text-terracotta"
-                                  : "text-muted group-hover:text-ink-soft"
-                              }`}
-                            />
+                            {navBusy ? (
+                              <Spinner
+                                size="sm"
+                                className="relative z-[1] !text-terracotta"
+                              />
+                            ) : (
+                              <Icon
+                                className={`relative z-[1] transition-colors duration-200 ${
+                                  active
+                                    ? "text-terracotta"
+                                    : "text-muted group-hover:text-ink-soft"
+                                }`}
+                              />
+                            )}
                             <span className="nav-item-label relative z-[1] overflow-hidden whitespace-nowrap">
                               {item.label}
                             </span>
@@ -698,18 +732,26 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             </div>
             {searchHits.length > 0 ? (
               <ul className="user-menu !absolute !left-0 !right-0 !top-[calc(100%+6px)] !min-w-0 p-1">
-                {searchHits.map((hit) => (
+                {searchHits.map((hit) => {
+                  const busy = isPendingHref(hit.href);
+                  return (
                   <li key={hit.href}>
                     <Link
                       href={hit.href}
                       className="flex items-center gap-2"
+                      aria-busy={busy || undefined}
                       onClick={() => setNavQuery("")}
                     >
-                      <hit.icon className="!h-4 !w-4 text-muted" />
+                      {busy ? (
+                        <Spinner size="sm" className="!text-terracotta" />
+                      ) : (
+                        <hit.icon className="!h-4 !w-4 text-muted" />
+                      )}
                       {hit.label}
                     </Link>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             ) : null}
           </div>
@@ -830,7 +872,13 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="console-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-6 xl:p-8">
-          <div className="console-page page-enter" key={pathname}>
+          {/* Skip enter anim when this path is not the pending destination (superseded click). */}
+          <div
+            className={`console-page ${
+              !pending || isPendingHref(pathname) ? "page-enter" : ""
+            }`}
+            key={pathname}
+          >
             {children}
           </div>
         </main>

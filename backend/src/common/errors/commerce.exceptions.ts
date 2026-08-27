@@ -16,3 +16,24 @@ export class InsufficientStockException extends HttpException {
     );
   }
 }
+
+export class FulfillmentUnavailableException extends HttpException {
+  constructor(params: {
+    message?: string;
+    unavailable?: unknown[];
+    code?: string;
+  }) {
+    super(
+      {
+        statusCode: HttpStatus.BAD_REQUEST,
+        error: 'Bad Request',
+        code: params.code || 'FULFILLMENT_UNAVAILABLE',
+        message:
+          params.message ||
+          'Some items cannot be delivered — adjust your bag',
+        unavailable: params.unavailable ?? [],
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}

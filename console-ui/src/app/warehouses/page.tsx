@@ -25,6 +25,13 @@ const emptyForm = {
   state: "",
   pincode: "",
   shiprocketPickupName: "",
+  contactPersonName: "",
+  registeredName: "",
+  returnSameAsPickup: true,
+  returnLine1: "",
+  returnPincode: "",
+  returnCity: "",
+  returnState: "",
   isPrimary: false,
   isActive: true,
 };
@@ -71,6 +78,13 @@ export default function WarehousesPage() {
       state: w.state,
       pincode: w.pincode,
       shiprocketPickupName: w.shiprocketPickupName || "",
+      contactPersonName: w.contactPersonName || "",
+      registeredName: w.registeredName || "",
+      returnSameAsPickup: w.returnSameAsPickup ?? true,
+      returnLine1: w.returnLine1 || "",
+      returnPincode: w.returnPincode || "",
+      returnCity: w.returnCity || "",
+      returnState: w.returnState || "",
       isPrimary: w.isPrimary,
       isActive: w.isActive,
     });
@@ -89,6 +103,13 @@ export default function WarehousesPage() {
         state: form.state,
         pincode: form.pincode,
         shiprocketPickupName: form.shiprocketPickupName || null,
+        contactPersonName: form.contactPersonName || null,
+        registeredName: form.registeredName || null,
+        returnSameAsPickup: form.returnSameAsPickup,
+        returnLine1: form.returnSameAsPickup ? null : form.returnLine1 || null,
+        returnPincode: form.returnSameAsPickup ? null : form.returnPincode || null,
+        returnCity: form.returnSameAsPickup ? null : form.returnCity || null,
+        returnState: form.returnSameAsPickup ? null : form.returnState || null,
         isPrimary: form.isPrimary,
         isActive: form.isActive,
       };
@@ -181,7 +202,7 @@ export default function WarehousesPage() {
         <Panel>
           <PanelHeader
             title={editingId ? "Edit warehouse" : "New warehouse"}
-            description="Shiprocket pickup name is used by the simulator / live provider."
+            description="Delhivery Facility name must match Delhivery One exactly (case-sensitive). One facility name per warehouse — duplicates are rejected."
           />
           <div className="grid gap-3">
             {!editingId ? (
@@ -271,7 +292,7 @@ export default function WarehousesPage() {
                 />
               </label>
               <label className="block">
-                <FieldLabel>Shiprocket pickup name</FieldLabel>
+                <FieldLabel>Delhivery pickup location name</FieldLabel>
                 <input
                   className="field"
                   value={form.shiprocketPickupName}
@@ -281,9 +302,101 @@ export default function WarehousesPage() {
                       shiprocketPickupName: e.target.value,
                     }))
                   }
+                  placeholder="e.g. Test Warehouse"
+                />
+                <p className="mt-1 text-[11px] text-muted">
+                  Exact Delhivery One Facility name (spaces preserved).
+                </p>
+              </label>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="block">
+                <FieldLabel>Email</FieldLabel>
+                <input
+                  className="field"
+                  value={form.email}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, email: e.target.value }))
+                  }
+                />
+              </label>
+              <label className="block">
+                <FieldLabel>Contact person</FieldLabel>
+                <input
+                  className="field"
+                  value={form.contactPersonName}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      contactPersonName: e.target.value,
+                    }))
+                  }
                 />
               </label>
             </div>
+            <label className="block">
+              <FieldLabel>Registered business name (optional)</FieldLabel>
+              <input
+                className="field"
+                value={form.registeredName}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, registeredName: e.target.value }))
+                }
+              />
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.returnSameAsPickup}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    returnSameAsPickup: e.target.checked,
+                  }))
+                }
+              />
+              Return address same as pickup
+            </label>
+            {!form.returnSameAsPickup ? (
+              <div className="grid gap-3 border border-line p-3">
+                <label className="block">
+                  <FieldLabel>Return address</FieldLabel>
+                  <input
+                    className="field"
+                    value={form.returnLine1}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, returnLine1: e.target.value }))
+                    }
+                  />
+                </label>
+                <div className="grid gap-3 md:grid-cols-3">
+                  <input
+                    className="field"
+                    placeholder="Return city"
+                    value={form.returnCity}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, returnCity: e.target.value }))
+                    }
+                  />
+                  <input
+                    className="field"
+                    placeholder="Return state"
+                    value={form.returnState}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, returnState: e.target.value }))
+                    }
+                  />
+                  <input
+                    className="field"
+                    placeholder="Return PIN"
+                    value={form.returnPincode}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, returnPincode: e.target.value }))
+                    }
+                  />
+                </div>
+              </div>
+            ) : null}
             <div className="flex flex-wrap gap-4 text-sm">
               <label className="inline-flex items-center gap-2">
                 <input

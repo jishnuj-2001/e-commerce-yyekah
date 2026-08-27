@@ -96,11 +96,15 @@ export function addressFormError(input: {
   pincode: string;
 }): string | null {
   if (!input.fullName.trim()) return "Full name is required";
-  const dial = input.phoneDial || "91";
-  if (!isValidMobileForDial(dial, input.phone)) {
-    return dial === "91"
-      ? "Enter a valid 10-digit Indian mobile number"
-      : "Enter a valid mobile number";
+  // Inline form passes national + dial; saved addresses store E.164 (+91…).
+  if (input.phoneDial) {
+    if (!isValidMobileForDial(input.phoneDial, input.phone)) {
+      return input.phoneDial.replace(/\D/g, "") === "91"
+        ? "Enter a valid 10-digit Indian mobile number"
+        : "Enter a valid mobile number";
+    }
+  } else if (!isValidIndianMobile(input.phone)) {
+    return "Enter a valid 10-digit Indian mobile number";
   }
   if (!input.addressLine1.trim()) return "Address line 1 is required";
   if (!input.city.trim()) return "City is required";

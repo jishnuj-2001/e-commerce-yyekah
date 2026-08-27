@@ -1,11 +1,16 @@
 import { normalizeCatalogProduct } from "@/lib/catalog";
 import { fetchJson, preloadImages } from "@/lib/fetch-json";
+import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
 import type { Product } from "@/types";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-const TOKEN_KEY = "yyekah-customer-token";
-const REFRESH_KEY = "yyekah-customer-refresh";
+
+/** Send HttpOnly session cookies on API requests (storefront ↔ backend). */
+export const API_CREDENTIALS = { credentials: "include" as RequestCredentials };
+
+const LEGACY_TOKEN_KEY = "yyekah-customer-token";
+const LEGACY_REFRESH_KEY = "yyekah-customer-refresh";
 
 export type CustomerProfile = {
   id: string;
@@ -38,6 +43,15 @@ export type OrderTimelineEvent = {
   at: string;
 };
 
+export type CustomerShipmentScan = {
+  status: string;
+  statusType: string | null;
+  location: string | null;
+  instructions: string | null;
+  at: string;
+  source: string;
+};
+
 export type CustomerOrder = {
   id: string;
   orderNumber: string;
@@ -47,12 +61,41 @@ export type CustomerOrder = {
   totalPaise: number;
   subtotalPaise: number;
   shippingPaise: number;
+  shippingListPaise?: number;
+  shippingDiscountPaise?: number;
   discountPaise: number;
   paymentMethod?: string | null;
   paymentLabel?: string | null;
   refundStatus?: string;
   refundAmountPaise?: number | null;
   refundedAt?: string | null;
+  /** Ops / return refund tickets with coupon-aware breakup. */
+  refunds?: {
+    id: string;
+    ticketNumber: string;
+    status: string;
+    refundAmountPaise?: number | null;
+    breakup?: {
+      packLabel?: string;
+      couponCode?: string | null;
+      merchandiseGrossPaise?: number;
+      discountSharePaise?: number;
+      merchandiseNetPaise?: number;
+      shippingPaise?: number;
+      totalPaise?: number;
+      lines?: {
+        productName: string;
+        size: string;
+        quantity: number;
+        unitPaise: number;
+        lineGrossPaise: number;
+        discountSharePaise: number;
+        lineNetPaise: number;
+      }[];
+    } | null;
+    message?: string;
+    createdAt?: string;
+  }[];
   invoiceUrl?: string | null;
   shippingName: string | null;
   shippingLine1: string | null;
@@ -62,9 +105,14 @@ export type CustomerOrder = {
   shippingPincode: string | null;
   trackingNumber: string | null;
   courier: string | null;
+  trackingUrl?: string | null;
+  estimatedDeliveryDays?: number | null;
+  packs?: OrderDeliveryPack[];
+  couponCode?: string | null;
+  timeline?: OrderTimelineEvent[];
+  scans?: CustomerShipmentScan[];
   createdAt: string;
   deliveredAt?: string | null;
-  timeline?: OrderTimelineEvent[];
   items: {
     id?: string;
     productId?: string | null;
@@ -73,49 +121,46 @@ export type CustomerOrder = {
     size: string;
     quantity: number;
     unitPaise: number;
+    compareAtPaise?: number | null;
   }[];
 };
 
-let refreshInFlight: Promise<string | null> | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
 
-function authHeaders(): HeadersInit {
-  const token =
-    typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null;
-  return token
-    ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
-    : { "Content-Type": "application/json" };
+function jsonHeaders(): HeadersInit {
+  return { "Content-Type": "application/json" };
 }
 
+function clearLegacyTokenStorage() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
+  localStorage.removeItem(LEGACY_REFRESH_KEY);
+}
+
+/** Session lives in HttpOnly cookies — not readable from JS. */
 export function getStoredToken() {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(TOKEN_KEY);
+  return null;
 }
 
 export function getStoredRefreshToken() {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(REFRESH_KEY);
+  return null;
 }
 
-export function setStoredToken(token: string | null) {
-  if (typeof window === "undefined") return;
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+export function setStoredToken(_token: string | null) {
+  /* no-op — cookies only */
 }
 
-export function setStoredRefreshToken(token: string | null) {
-  if (typeof window === "undefined") return;
-  if (token) localStorage.setItem(REFRESH_KEY, token);
-  else localStorage.removeItem(REFRESH_KEY);
+export function setStoredRefreshToken(_token: string | null) {
+  /* no-op — cookies only */
 }
 
 export function clearStoredAuth() {
-  setStoredToken(null);
-  setStoredRefreshToken(null);
-}
-
-function storeTokenPair(accessToken: string, refreshToken?: string) {
-  setStoredToken(accessToken);
-  if (refreshToken) setStoredRefreshToken(refreshToken);
+  clearLegacyTokenStorage();
+  if (typeof window === "undefined") return;
+  void fetch(`${API_URL}/auth/logout`, {
+    method: "POST",
+    ...API_CREDENTIALS,
+  }).catch(() => {});
 }
 
 async function parseError(res: Response) {
@@ -126,31 +171,24 @@ async function parseError(res: Response) {
   throw new Error(msg);
 }
 
-/** Exchange refresh token for a new access (+ refresh) pair. */
-export async function refreshAccessToken(): Promise<string | null> {
-  const refresh = getStoredRefreshToken();
-  if (!refresh) return null;
+/** Refresh access cookie using HttpOnly refresh cookie. */
+export async function refreshAccessToken(): Promise<boolean> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
         const res = await fetch(`${API_URL}/auth/token/refresh`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken: refresh }),
+          headers: jsonHeaders(),
+          ...API_CREDENTIALS,
         });
         if (!res.ok) {
           clearStoredAuth();
-          return null;
+          return false;
         }
-        const data = (await res.json()) as {
-          accessToken: string;
-          refreshToken?: string;
-        };
-        storeTokenPair(data.accessToken, data.refreshToken || refresh);
-        return data.accessToken;
+        return true;
       } catch {
         clearStoredAuth();
-        return null;
+        return false;
       } finally {
         refreshInFlight = null;
       }
@@ -167,19 +205,18 @@ export async function authedFetch(
   const doFetch = () =>
     fetch(`${API_URL}${path}`, {
       ...init,
+      ...API_CREDENTIALS,
       headers: {
-        ...authHeaders(),
+        ...jsonHeaders(),
         ...init?.headers,
       },
     });
 
   let res = await doFetch();
-  if (res.status === 401 && getStoredRefreshToken()) {
-    const next = await refreshAccessToken();
-    if (next) res = await doFetch();
+  if (res.status === 401) {
+    const ok = await refreshAccessToken();
+    if (ok) res = await doFetch();
   }
-  // If the refresh attempt still fails, force a consistent UX by
-  // clearing auth and redirecting away from protected screens.
   if (res.status === 401 || res.status === 403) {
     clearStoredAuth();
     if (typeof window !== "undefined") {
@@ -192,7 +229,8 @@ export async function authedFetch(
 export async function requestOtp(input: { email?: string; phone?: string }) {
   const res = await fetch(`${API_URL}/auth/otp/request`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: jsonHeaders(),
+    ...API_CREDENTIALS,
     body: JSON.stringify(input),
   });
   if (!res.ok) await parseError(res);
@@ -201,6 +239,8 @@ export async function requestOtp(input: { email?: string; phone?: string }) {
     channel: string;
     destination: string;
     expiresInSec: number;
+    emailed?: boolean;
+    delivery?: "resend" | "mock" | "skipped";
     devHint?: string;
   }>;
 }
@@ -210,15 +250,15 @@ export async function verifyOtp(input: {
   phone?: string;
   code: string;
 }) {
+  clearLegacyTokenStorage();
   const res = await fetch(`${API_URL}/auth/otp/verify`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: jsonHeaders(),
+    ...API_CREDENTIALS,
     body: JSON.stringify(input),
   });
   if (!res.ok) await parseError(res);
   const data = (await res.json()) as {
-    accessToken: string;
-    refreshToken?: string;
     isNewUser?: boolean;
     user: {
       id: string;
@@ -227,8 +267,11 @@ export async function verifyOtp(input: {
       name: string | null;
     };
   };
-  storeTokenPair(data.accessToken, data.refreshToken);
-  return data;
+  return {
+    isNewUser: data.isNewUser,
+    user: data.user,
+    accessToken: "",
+  };
 }
 
 export async function fetchMe(): Promise<CustomerProfile> {
@@ -265,6 +308,8 @@ export async function requestContactOtp(input: {
     channel: string;
     destination: string;
     expiresInSec: number;
+    emailed?: boolean;
+    delivery?: "resend" | "mock" | "skipped";
     devHint?: string;
   }>;
 }
@@ -295,7 +340,40 @@ export async function fetchMyOrder(
     `/me/orders/${encodeURIComponent(orderNumber)}`,
   );
   if (!res.ok) await parseError(res);
-  return res.json();
+  const raw = await res.json();
+  return normalizeCustomerOrder(raw);
+}
+
+/** Map toPublicOrder (nested shipping) → CustomerOrder flat shipping fields. */
+function normalizeCustomerOrder(raw: Record<string, unknown>): CustomerOrder {
+  const shipping = raw.shipping as
+    | {
+        name?: string | null;
+        line1?: string | null;
+        line2?: string | null;
+        city?: string | null;
+        state?: string | null;
+        pincode?: string | null;
+      }
+    | undefined;
+
+  return {
+    ...(raw as unknown as CustomerOrder),
+    shippingName:
+      (raw.shippingName as string | null | undefined) ?? shipping?.name ?? null,
+    shippingLine1:
+      (raw.shippingLine1 as string | null | undefined) ?? shipping?.line1 ?? null,
+    shippingLine2:
+      (raw.shippingLine2 as string | null | undefined) ?? shipping?.line2 ?? null,
+    shippingCity:
+      (raw.shippingCity as string | null | undefined) ?? shipping?.city ?? null,
+    shippingState:
+      (raw.shippingState as string | null | undefined) ?? shipping?.state ?? null,
+    shippingPincode:
+      (raw.shippingPincode as string | null | undefined) ??
+      shipping?.pincode ??
+      null,
+  };
 }
 
 export type SupportTicketCategory =
@@ -364,7 +442,7 @@ export async function cancelMyOrder(
     },
   );
   if (!res.ok) await parseError(res);
-  return res.json();
+  return normalizeCustomerOrder(await res.json());
 }
 
 export async function fetchOrderEligibility(

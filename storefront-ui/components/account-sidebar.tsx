@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { AccountSidebarSkeleton } from "@/components/skeletons";
 import { useAuthStore } from "@/store/auth";
 
 const ITEMS: {
@@ -44,11 +45,15 @@ const ITEMS: {
   },
   {
     id: "support",
-    label: "Support",
+    label: "Tickets",
     icon: ({ className = "" }) => (
       <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 3a7 7 0 00-7 7v2.5A2.5 2.5 0 007.5 15H9v-4H6.2A5.8 5.8 0 0112 5a5.8 5.8 0 015.8 6H15v4h1.5A2.5 2.5 0 0019 12.5V10a7 7 0 00-7-7z" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M9 15v2a3 3 0 006 0v-2" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M4 7.5A1.5 1.5 0 015.5 6h13A1.5 1.5 0 0120 7.5v2a1.75 1.75 0 100 3.5v2A1.5 1.5 0 0118.5 16.5h-13A1.5 1.5 0 014 15v-2a1.75 1.75 0 100-3.5v-2z"
+        />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 9.5h4M9 12.5h6" />
       </svg>
     ),
   },
@@ -64,11 +69,12 @@ export default function AccountSidebar() {
   const pathname = usePathname();
   const params = useSearchParams();
   const tab = params.get("tab") || "orders";
-  const { user, isLoggedIn } = useAuthStore();
+  const { user, isLoggedIn, ready } = useAuthStore();
 
   const onOrderDetail = pathname.includes("/account/orders/");
   const displayName = user?.name || user?.email || user?.phone || "Patron";
 
+  if (!ready) return <AccountSidebarSkeleton />;
   if (!isLoggedIn() || !user) return null;
 
   return (

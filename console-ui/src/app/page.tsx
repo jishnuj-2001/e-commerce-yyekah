@@ -187,7 +187,7 @@ function MixList({
                 <span className="font-mono text-muted">
                   {Math.round((r.value / total) * 100)}%
                 </span>
-              </li>
+          </li>
             ))}
           </ul>
         </div>
@@ -444,7 +444,7 @@ export default function DashboardPage() {
                         >
                           {a.title}
                         </Link>
-                      </li>
+          </li>
                     ))}
                   </ul>
                 )}
@@ -835,7 +835,7 @@ export default function DashboardPage() {
                     />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+        </div>
             </Panel>
             <Panel>
               <ChartHead
@@ -995,7 +995,7 @@ export default function DashboardPage() {
               </table>
             </Panel>
           </div>
-        </div>
+    </div>
       )}
     </RequireRole>
   );

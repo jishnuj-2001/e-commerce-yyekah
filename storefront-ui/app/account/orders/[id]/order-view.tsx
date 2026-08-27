@@ -6,30 +6,50 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
 import { useUiStore } from "@/store/ui";
-import { fetchMyOrder, type CustomerOrder, type OrderTimelineEvent } from "@/lib/customer-api";
+import {
+  fetchMyOrder,
+  type CustomerOrder,
+  type OrderTimelineEvent,
+} from "@/lib/customer-api";
 import { downloadOrderInvoice } from "@/lib/checkout-api";
 import { BusyContent } from "@/components/loader";
 import { formatINR } from "@/lib/format";
 import {
   formatTrackWhen,
+  getOrderFulfillmentCopy,
   getRefundCopy,
-  getStatusCopy,
   isTerminalStatus,
   mockEta,
-  statusIndex,
   type TrackingEvent,
 } from "@/lib/mock-tracking";
 import { OrderDetailSkeleton } from "@/components/skeletons";
 import OrderActionsPanel from "@/components/order-actions-panel";
+import {
+  OrderDeliveryPacks,
+  workingDayEddLabel,
+} from "@/components/order-delivery-packs";
+import { OrderPriceDetails } from "@/components/order-price-details";
+import { WhatHappensNextSection } from "@/components/order-confirmation-details";
+import {
+  courierTrackUrl,
+  friendlyCourierStatus,
+  TRACK_COPY,
+} from "@/lib/shipment-track";
+import {
+  FULFILLMENT_PIPELINE,
+  orderPipelineIndex,
+  packPipelineIndex,
+} from "@/components/pack-tracking-ui";
 import { toast } from "@/components/toast-host";
 
-const PIPELINE = [
-  { key: "PAID", label: "Paid" },
-  { key: "CONFIRMED", label: "Confirmed" },
-  { key: "PACKED", label: "Packed" },
-  { key: "SHIPPED", label: "Shipped" },
-  { key: "DELIVERED", label: "Delivered" },
-] as const;
+const PAID = new Set([
+  "PAID",
+  "CONFIRMED",
+  "PACKED",
+  "SHIPPED",
+  "PARTIALLY_SHIPPED",
+  "DELIVERED",
+]);
 
 function mapApiTimeline(
   events: OrderTimelineEvent[],
@@ -76,15 +96,7 @@ export default function OrderView() {
       .catch(() => setError("Order not found"));
   }, [id, ready, isLoggedIn, openLogin, router]);
 
-  if (!ready) {
-    return <OrderDetailSkeleton />;
-  }
-
-  if (!isLoggedIn()) {
-    return <OrderDetailSkeleton />;
-  }
-
-  if (!order && !error) {
+  if (!ready || !isLoggedIn() || (!order && !error)) {
     return <OrderDetailSkeleton />;
   }
 
@@ -103,18 +115,75 @@ export default function OrderView() {
     );
   }
 
-  const copy = getStatusCopy(order.status);
+  const copy = getOrderFulfillmentCopy(order);
   const refundCopy = getRefundCopy(order.refundStatus);
-  const idx = statusIndex(order.status);
-  const pipelineIdx = Math.max(0, idx - 1); // PAID=0 in pipeline
   const cancelled = isTerminalStatus(order.status);
   const awaitingPay = order.status === "PENDING_PAYMENT";
-  const hasShipMeta = Boolean(order.trackingNumber || order.courier);
-  const courier = order.courier || null;
-  const awb = order.trackingNumber || null;
-  const eta = mockEta(order);
+  const paid = Boolean(order.status && PAID.has(order.status));
+  const packs = order.packs ?? [];
+  const multiPack = packs.length > 1;
+  const singlePackStatus = packs.length === 1 ? packs[0]?.status : undefined;
+  const pipelineIdx =
+    singlePackStatus != null
+      ? packPipelineIndex(singlePackStatus)
+      : orderPipelineIndex(order.status);
+  const refundRows = order.refunds ?? [];
+  const packDays = packs
+    .map((p) => p.estimatedDays)
+    .filter((d): d is number => d != null && d > 0);
+  const packTrackingNumbers = packs
+    .map((p) => p.awbCode)
+    .filter((a): a is string => Boolean(a));
+  const hasTracking = Boolean(
+    order.trackingNumber || packTrackingNumbers.length,
+  );
+  const trackingNo = order.trackingNumber || packTrackingNumbers[0] || null;
+
+  /** Single-pack / order-level ETA only — multi-pack ETAs live on each pack card. */
+  let etaLine: string | null = null;
+  if (!cancelled) {
+    if (multiPack) {
+      if (packDays.length >= 2) {
+        const minD = Math.min(...packDays);
+        const maxD = Math.max(...packDays);
+        etaLine =
+          minD === maxD
+            ? `Per pack · by ${workingDayEddLabel(minD)}`
+            : `Per pack · ${workingDayEddLabel(minD)} – ${workingDayEddLabel(maxD)}`;
+      } else if (packDays.length === 1) {
+        etaLine = `Per pack · by ${workingDayEddLabel(packDays[0])}`;
+      } else if (order.estimatedDeliveryDays != null) {
+        etaLine = `Latest pack · by ${workingDayEddLabel(order.estimatedDeliveryDays)}`;
+      } else {
+        etaLine = "See each pack below";
+      }
+    } else if (order.estimatedDeliveryDays != null) {
+      etaLine = `by ${workingDayEddLabel(order.estimatedDeliveryDays)}`;
+    } else if (packDays[0] != null) {
+      etaLine = `by ${workingDayEddLabel(packDays[0])}`;
+    } else {
+      etaLine = mockEta(order);
+    }
+  }
+
+  const scans = order.scans ?? [];
+  const latestScan = scans.length ? scans[scans.length - 1] : null;
   const timeline = mapApiTimeline(order.timeline ?? [], order.status);
-  const currentEvent = timeline.find((e) => e.current) || timeline[timeline.length - 1];
+  const orderOnlyTimeline = multiPack
+    ? timeline.filter(
+        (e) =>
+          /order placed|paid|refund/i.test(e.title) ||
+          e.id.includes("REFUND"),
+      )
+    : timeline;
+  /** Multi-pack: payment/refund only. Single-pack: pack card covers status. */
+  const showOrderTimelineSection =
+    multiPack && orderOnlyTimeline.length > 0;
+  const statusHeadline = latestScan
+    ? `${friendlyCourierStatus(latestScan.status)}${
+        latestScan.location ? ` · ${latestScan.location}` : ""
+      }`
+    : copy.headline;
 
   return (
     <div className="tab-panel">
@@ -140,94 +209,65 @@ export default function OrderView() {
                   year: "numeric",
                 })
               : "—"}
+            {multiPack ? ` · ${packs.length} packs` : ""}
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
-        <span
-          className={`inline-flex px-3 py-1.5 text-[10px] uppercase tracking-widest ${
-            cancelled
-              ? "bg-ink/10 text-muted"
-              : awaitingPay
-                ? "bg-terracotta/10 text-terracotta"
-                : "bg-ink text-cream"
-          }`}
-        >
-          {copy.label}
-        </span>
-        {refundCopy ? (
           <span
-            className={`inline-flex px-2.5 py-1 text-[9px] uppercase tracking-widest ${
-              refundCopy.tone === "done"
-                ? "bg-sage/15 text-sage"
-                : "bg-terracotta/10 text-terracotta"
+            className={`inline-flex px-3 py-1.5 text-[10px] uppercase tracking-widest ${
+              cancelled
+                ? "bg-ink/10 text-muted"
+                : awaitingPay
+                  ? "bg-terracotta/10 text-terracotta"
+                  : "bg-ink text-cream"
             }`}
           >
-            {refundCopy.label}
+            {copy.label}
           </span>
-        ) : null}
+          {refundCopy ? (
+            <span
+              className={`inline-flex px-2.5 py-1 text-[9px] uppercase tracking-widest ${
+                refundCopy.tone === "done"
+                  ? "bg-sage/15 text-sage"
+                  : "bg-terracotta/10 text-terracotta"
+              }`}
+            >
+              {refundCopy.label}
+              {order.refundAmountPaise != null
+                ? ` · ${formatINR(order.refundAmountPaise / 100)}`
+                : ""}
+            </span>
+          ) : null}
         </div>
       </header>
 
       <div className="stagger-children mt-8 space-y-6">
-        {/* Current status */}
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <p className="text-[10px] uppercase tracking-widest text-muted">
-            Current status
-          </p>
-          <h2
-            className={`mt-2 font-serif text-2xl ${
-              cancelled ? "text-muted" : "text-terracotta"
-            }`}
-          >
-            {copy.label}
-          </h2>
-          <p className="mt-2 text-sm text-ink/75">{copy.headline}</p>
-          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-            {!cancelled ? (
-              <p>
-                <span className="text-muted">ETA · </span>
-                {eta}
-              </p>
-            ) : null}
-            {order.paymentLabel ? (
-              <p>
-                <span className="text-muted">Payment · </span>
-                {order.paymentLabel}
-              </p>
-            ) : null}
-            {!cancelled && hasShipMeta ? (
-              <>
-                <p>
-                  <span className="text-muted">Courier · </span>
-                  {courier || "—"}
+        {paid ? (
+          <section className="border border-line bg-white px-4 py-4 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-xl">Tax invoice</h2>
+                <p className="mt-1 text-sm text-muted">
+                  Download the GST invoice for this payment.
                 </p>
-                <p>
-                  <span className="text-muted">AWB · </span>
-                  <span className="font-mono text-xs">{awb || "—"}</span>
-                </p>
-              </>
-            ) : !cancelled && !awaitingPay ? (
-              <p className="text-muted">
-                Tracking appears once we hand your parcel to the courier.
-              </p>
-            ) : null}
-          </div>
-
-          {!cancelled && !awaitingPay ? (
-            <div className="mt-4">
+              </div>
               <button
                 type="button"
-                className="btn-outline !min-h-9 !px-4 !py-2 text-[11px]"
+                className="btn-outline !min-h-10"
                 disabled={invoiceBusy}
                 onClick={async () => {
-                  if (!order) return;
                   setInvoiceBusy(true);
                   try {
                     await downloadOrderInvoice(order.orderNumber, {
                       authed: true,
                     });
-                  } catch {
-                    toast("Invoice not available yet", "error");
+                  } catch (e) {
+                    toast(
+                      e instanceof Error
+                        ? e.message
+                        : "Could not download invoice",
+                      "error",
+                    );
                   } finally {
                     setInvoiceBusy(false);
                   }
@@ -241,119 +281,324 @@ export default function OrderView() {
                 </BusyContent>
               </button>
             </div>
-          ) : null}
+          </section>
+        ) : null}
 
-          {/* Pipeline — only for active fulfilment */}
-          {!cancelled && !awaitingPay ? (
-            <div className="-mx-4 mt-6 overflow-x-auto px-4 sm:mx-0 sm:overflow-visible sm:px-0">
-              <ol className="grid min-w-[min(100%,320px)] grid-cols-5 gap-1 sm:min-w-0">
-                {PIPELINE.map((step, i) => {
-                const done = i <= pipelineIdx;
-                const active = i === pipelineIdx;
-                return (
-                  <li key={step.key} className="min-w-0 text-center">
-                    <div
-                      className={`mx-auto h-1.5 w-full ${
-                        done ? "bg-terracotta" : "bg-cream-dark"
-                      } ${active ? "ring-1 ring-terracotta/40" : ""}`}
-                    />
-                    <p
-                      className={`mt-2 truncate text-[9px] uppercase tracking-wider sm:text-[10px] ${
-                        done ? "text-ink" : "text-muted"
-                      }`}
+        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
+          <p className="text-[10px] uppercase tracking-widest text-muted">
+            Current status
+          </p>
+          <h2
+            className={`mt-2 font-serif text-2xl ${
+              cancelled ? "text-muted" : "text-terracotta"
+            }`}
+          >
+            {copy.label}
+          </h2>
+          <p className="mt-2 text-sm text-ink/75">{statusHeadline}</p>
+          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {!cancelled && etaLine ? (
+              <p>
+                <span className="text-muted">ETA · </span>
+                {etaLine}
+              </p>
+            ) : null}
+            {order.paymentLabel ? (
+              <p>
+                <span className="text-muted">Payment · </span>
+                {order.paymentLabel}
+              </p>
+            ) : null}
+            {multiPack ? (
+              <p>
+                <span className="text-muted">Packs · </span>
+                {packs.length} separate deliveries
+              </p>
+            ) : null}
+            {!cancelled && hasTracking && !multiPack ? (
+              <>
+                <p>
+                  <span className="text-muted">{TRACK_COPY.trackingNumber} · </span>
+                  <span className="font-mono text-xs">{trackingNo || "—"}</span>
+                </p>
+                {order.trackingUrl || trackingNo ? (
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <a
+                      href={
+                        order.trackingUrl || courierTrackUrl(trackingNo!)
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-terracotta underline-offset-2 hover:underline"
+                      title={TRACK_COPY.trackOpensNewTab}
                     >
-                      {step.label}
-                    </p>
-                  </li>
-                );
-              })}
+                      {TRACK_COPY.trackShipment}
+                    </a>
+                    {trackingNo ? (
+                      <button
+                        type="button"
+                        className="text-[11px] uppercase tracking-wider text-muted hover:text-ink"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(trackingNo);
+                          toast(TRACK_COPY.trackingCopied, "success");
+                        }}
+                      >
+                        {TRACK_COPY.copyTrackingNumber}
+                      </button>
+                    ) : null}
+                  </p>
+                ) : null}
+              </>
+            ) : !cancelled && !awaitingPay && !multiPack ? (
+              <p className="text-muted">
+                Your tracking number appears here once this order ships.
+              </p>
+            ) : multiPack && !cancelled && !awaitingPay ? (
+              <p className="text-muted">
+                {packTrackingNumbers.length > 0
+                  ? TRACK_COPY.trackEachPack
+                  : TRACK_COPY.trackingPending}
+              </p>
+            ) : null}
+          </div>
+
+          {/* Order-level bar is misleading for multi-pack (packs move independently). */}
+          {!cancelled && !awaitingPay && !multiPack && pipelineIdx >= 0 ? (
+            <div className="-mx-4 mt-6 overflow-x-auto px-4 sm:mx-0 sm:overflow-visible sm:px-0">
+              <ol className="grid min-w-[min(100%,320px)] grid-cols-4 gap-1 sm:min-w-0">
+                {FULFILLMENT_PIPELINE.map((step, i) => {
+                  const done = i <= pipelineIdx;
+                  const active = i === pipelineIdx;
+                  return (
+                    <li key={step} className="min-w-0 text-center">
+                      <div
+                        className={`mx-auto h-1.5 w-full ${
+                          done ? "bg-terracotta" : "bg-cream-dark"
+                        } ${active ? "ring-1 ring-terracotta/40" : ""}`}
+                      />
+                      <p
+                        className={`mt-2 truncate text-[9px] uppercase tracking-wider sm:text-[10px] ${
+                          done ? "text-ink" : "text-muted"
+                        }`}
+                      >
+                        {step}
+                      </p>
+                    </li>
+                  );
+                })}
               </ol>
             </div>
           ) : null}
+          {multiPack && !cancelled && !awaitingPay ? (
+            <p className="mt-4 text-xs text-muted">
+              Each pack below shows its own progress and tracking link once
+              shipped.
+            </p>
+          ) : null}
         </section>
 
-        {/* Tracking timeline */}
+        {refundRows.length > 0 ||
+        (order.refundStatus && order.refundStatus !== "NONE") ? (
+          <section className="border border-line bg-white px-4 py-4 sm:px-5">
+            <h2 className="font-serif text-xl">Refund</h2>
+            <p className="mt-1 text-sm text-muted">
+              {refundCopy?.tone === "done"
+                ? "Paid to your original payment method."
+                : "Awaiting Finance approval — we’ll email when paid."}
+            </p>
+            {refundRows.length > 0 ? (
+              <ul className="mt-4 space-y-3">
+                {refundRows.map((r) => {
+                  const b = r.breakup;
+                  const amt = r.refundAmountPaise ?? b?.totalPaise ?? null;
+                  return (
+                    <li
+                      key={r.id}
+                      className="border border-cream-dark bg-cream/30 px-3 py-3 text-sm"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-[0.08em]">
+                          {b?.packLabel || r.ticketNumber}
+                        </p>
+                        <p className="text-[11px] uppercase tracking-wider text-muted">
+                          {r.status.replace(/_/g, " ")}
+                        </p>
+                      </div>
+                      {b ? (
+                        <dl className="mt-2 space-y-1 text-[13px] tabular-nums text-ink/80">
+                          <div className="flex justify-between gap-4">
+                            <dt>Items</dt>
+                            <dd>
+                              {formatINR((b.merchandiseGrossPaise ?? 0) / 100)}
+                            </dd>
+                          </div>
+                          {(b.discountSharePaise ?? 0) > 0 ? (
+                            <div className="flex justify-between gap-4">
+                              <dt>
+                                Coupon
+                                {b.couponCode ? ` (${b.couponCode})` : ""}
+                              </dt>
+                              <dd>
+                                −
+                                {formatINR((b.discountSharePaise ?? 0) / 100)}
+                              </dd>
+                            </div>
+                          ) : null}
+                          {(b.shippingPaise ?? 0) > 0 ? (
+                            <div className="flex justify-between gap-4">
+                              <dt>Delivery for this pack</dt>
+                              <dd>
+                                {formatINR((b.shippingPaise ?? 0) / 100)}
+                              </dd>
+                            </div>
+                          ) : null}
+                          <div className="flex justify-between gap-4 border-t border-line/60 pt-1.5 font-medium text-ink">
+                            <dt>Refund</dt>
+                            <dd>
+                              {formatINR(
+                                (amt ?? b.totalPaise ?? 0) / 100,
+                              )}
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : amt != null ? (
+                        <p className="mt-2 tabular-nums">
+                          {formatINR(amt / 100)}
+                        </p>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : order.refundAmountPaise != null ? (
+              <p className="mt-3 font-serif text-lg text-terracotta">
+                {formatINR(order.refundAmountPaise / 100)}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+
+        {packs.length > 0 ? (
+          <OrderDeliveryPacks
+            packs={packs}
+            estimatedDeliveryDays={order.estimatedDeliveryDays}
+            showTrackLinks
+            showPackTimelines
+          />
+        ) : null}
+
+        {!awaitingPay ? (
+          <WhatHappensNextSection order={order} packs={packs} />
+        ) : null}
+
+        {/* Order-level payment/refund timeline — per-pack steps live on each pack above. */}
+        {showOrderTimelineSection ? (
         <section className="border border-line bg-white">
           <div className="border-b border-cream-dark px-4 py-3.5 sm:px-5 sm:py-4">
-            <h2 className="font-serif text-xl">Tracking timeline</h2>
+            <h2 className="font-serif text-xl">Order updates</h2>
             <p className="mt-1 text-xs text-muted">
-              {timeline.length === 0
-                ? "Tracking updates will appear here as your order progresses."
-                : hasShipMeta
-                  ? "Updates as your order moves through fulfilment."
-                  : "Preparing for dispatch — courier details appear after shipping."}
+              {multiPack
+                ? "Payment and refund updates for the whole order."
+                : hasTracking && scans.length > 0
+                  ? `${TRACK_COPY.latestCourierUpdate} — use Track shipment above for full details.`
+                  : orderOnlyTimeline.length === 0
+                    ? "Updates appear here as your order progresses."
+                    : "How your order is progressing."}
             </p>
           </div>
-          {timeline.length === 0 ? (
+          {!multiPack && hasTracking && scans.length > 0 ? (
+            <div className="border-b border-cream-dark px-4 py-4 sm:px-5">
+              <p className="text-sm text-ink/80">
+                {friendlyCourierStatus(latestScan!.status)}
+                {latestScan!.location ? ` · ${latestScan!.location}` : ""}
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                {formatTrackWhen(new Date(latestScan!.at))}
+              </p>
+              {trackingNo ? (
+                <a
+                  href={order.trackingUrl || courierTrackUrl(trackingNo)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-block text-sm text-terracotta underline-offset-2 hover:underline"
+                >
+                  {TRACK_COPY.trackShipment}
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+          {orderOnlyTimeline.length === 0 &&
+          !(!multiPack && hasTracking && scans.length > 0) ? (
             <p className="px-4 py-5 text-sm text-muted sm:px-5 sm:py-6">
-              No tracking events yet.
+              No updates yet.
             </p>
-          ) : (
-          <ol className="relative px-4 py-4 sm:px-5 sm:py-5">
-            {timeline.map((event, i) => (
-              <li key={event.id} className="relative flex gap-4 pb-6 last:pb-0">
-                {i < timeline.length - 1 && (
+          ) : orderOnlyTimeline.length > 0 ? (
+            <ol className="relative px-4 py-4 sm:px-5 sm:py-5">
+              {orderOnlyTimeline.map((event, i) => (
+                <li
+                  key={event.id}
+                  className="relative flex gap-4 pb-6 last:pb-0"
+                >
+                  {i < orderOnlyTimeline.length - 1 && (
+                    <span
+                      className={`absolute left-[0.55rem] top-4 h-[calc(100%-0.5rem)] w-px ${
+                        event.done ? "bg-terracotta/50" : "bg-cream-dark"
+                      }`}
+                      aria-hidden
+                    />
+                  )}
                   <span
-                    className={`absolute left-[0.55rem] top-4 h-[calc(100%-0.5rem)] w-px ${
-                      event.done ? "bg-terracotta/50" : "bg-cream-dark"
+                    className={`relative z-[1] mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
+                      event.current
+                        ? "bg-terracotta ring-4 ring-terracotta/20"
+                        : event.done
+                          ? "bg-terracotta"
+                          : "bg-cream-dark"
                     }`}
-                    aria-hidden
                   />
-                )}
-                <span
-                  className={`relative z-[1] mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
-                    event.current
-                      ? "bg-terracotta ring-4 ring-terracotta/20"
-                      : event.done
-                        ? "bg-terracotta"
-                        : "bg-cream-dark"
-                  }`}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p
+                        className={`font-medium ${
+                          event.done ? "text-ink" : "text-muted"
+                        }`}
+                      >
+                        {event.title}
+                      </p>
+                      <time
+                        className="text-[11px] tabular-nums text-muted"
+                        dateTime={event.at.toISOString()}
+                      >
+                        {event.done || event.current
+                          ? formatTrackWhen(event.at)
+                          : "Pending"}
+                      </time>
+                    </div>
                     <p
-                      className={`font-medium ${
-                        event.done ? "text-ink" : "text-muted"
+                      className={`mt-0.5 text-sm ${
+                        event.done ? "text-ink/70" : "text-muted"
                       }`}
                     >
-                      {event.title}
-                      {event.current ? (
-                        <span className="ml-2 text-[10px] uppercase tracking-widest text-terracotta">
-                          Now
-                        </span>
-                      ) : null}
+                      {event.detail}
                     </p>
-                    <time
-                      className="text-[11px] tabular-nums text-muted"
-                      dateTime={event.at.toISOString()}
-                    >
-                      {event.done || event.current
-                        ? formatTrackWhen(event.at)
-                        : "Pending"}
-                    </time>
                   </div>
-                  <p
-                    className={`mt-0.5 text-sm ${
-                      event.done ? "text-ink/70" : "text-muted"
-                    }`}
-                  >
-                    {event.detail}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ol>
-          )}
+                </li>
+              ))}
+            </ol>
+          ) : null}
         </section>
+        ) : null}
 
-        {/* Items */}
         <section className="border border-line bg-white">
           <div className="border-b border-cream-dark px-4 py-3.5 sm:px-5 sm:py-4">
             <h2 className="font-serif text-xl">Items</h2>
           </div>
           <ul className="divide-y divide-cream-dark">
             {order.items.map((item, i) => (
-              <li key={i} className="flex gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
+              <li
+                key={i}
+                className="flex gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4"
+              >
                 <div className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-cream-muted sm:h-28 sm:w-20">
                   {item.imageUrl ? (
                     <Image
@@ -392,42 +637,25 @@ export default function OrderView() {
               </li>
             ))}
           </ul>
-          <dl className="space-y-2 border-t border-cream-dark px-4 py-3.5 text-sm sm:px-5 sm:py-4">
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted">Subtotal</dt>
-              <dd>{formatINR(order.subtotalPaise / 100)}</dd>
-            </div>
-            {order.discountPaise > 0 && (
-              <div className="flex justify-between gap-4">
-                <dt className="text-muted">Discount</dt>
-                <dd className="text-terracotta">
-                  −{formatINR(order.discountPaise / 100)}
-                </dd>
-              </div>
-            )}
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted">Delivery</dt>
-              <dd
-                className={order.shippingPaise === 0 ? "text-sage" : undefined}
-              >
-                {order.shippingPaise === 0
-                  ? "FREE"
-                  : formatINR(order.shippingPaise / 100)}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-4 border-t border-cream-dark pt-3 font-serif text-xl">
-              <dt>Total</dt>
-              <dd className="text-terracotta">
-                {formatINR(order.totalPaise / 100)}
-              </dd>
-            </div>
-          </dl>
         </section>
 
+        <OrderPriceDetails
+          order={{
+            status: order.status,
+            totalPaise: order.totalPaise,
+            subtotalPaise: order.subtotalPaise,
+            shippingPaise: order.shippingPaise,
+            shippingListPaise: order.shippingListPaise,
+            shippingDiscountPaise: order.shippingDiscountPaise,
+            discountPaise: order.discountPaise,
+            couponCode: order.couponCode,
+            packCount: packs.length,
+            items: order.items,
+          }}
+        />
+
         <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <p className="text-[10px] uppercase tracking-widest text-muted">
-            Delivery address
-          </p>
+          <h2 className="font-serif text-xl">Delivery address</h2>
           <p className="mt-3 text-sm leading-relaxed text-ink/80">
             {order.shippingName}
             <br />

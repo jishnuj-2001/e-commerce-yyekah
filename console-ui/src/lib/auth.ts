@@ -1,243 +1,225 @@
 import {
-
-  cognitoRefreshTokens,
-
   isCognitoAuthMode,
-
-  isJwtExpiredOrNearExpiry,
-
 } from "@/lib/cognito";
-
-
 
 export type StaffRole = "OWNER" | "ADMIN" | "OPS" | "VIEWER";
 
-
-
 export type SessionUser = {
-
   sub: string;
-
   email: string;
-
   name: string;
-
   role: StaffRole;
-
   permissions?: string[];
-
   staffStatus?: string;
-
-  /** Cognito ID token — send as Bearer when AUTH_MODE=cognito */
-
-  idToken?: string;
-
-  accessToken?: string;
-
-  refreshToken?: string;
-
 };
 
-
-
-const STORAGE_KEY = "yyekah-console-session";
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+const PROFILE_KEY = "yyekah-console-profile";
+const LEGACY_STORAGE_KEY = "yyekah-console-session";
 
 export const SESSION_UPDATED_EVENT = "yyekah-console-session-updated";
 
+export const API_CREDENTIALS = { credentials: "include" as RequestCredentials };
 
-
-let refreshInFlight: Promise<SessionUser | null> | null = null;
-
-
+let refreshInFlight: Promise<boolean> | null = null;
 
 function looksLikeSub(value: string): boolean {
-
   return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(value.trim());
-
 }
 
+export function profileFromMe(me: {
+  sub: string;
+  email?: string;
+  role: StaffRole;
+  permissions?: string[];
+  staffStatus?: string;
+}): SessionUser {
+  const email = me.email || `${me.role.toLowerCase()}@yyekah.local`;
+  return {
+    sub: me.sub,
+    email,
+    name: email.split("@")[0] || "Staff",
+    role: me.role,
+    permissions: me.permissions,
+    staffStatus: me.staffStatus,
+  };
+}
 
+function migrateLegacyStorage() {
+  if (typeof window === "undefined") return;
+  const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as SessionUser & {
+      idToken?: string;
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    const profile: SessionUser = {
+      sub: parsed.sub,
+      email: parsed.email,
+      name:
+        parsed.name && !looksLikeSub(parsed.name)
+          ? parsed.name
+          : parsed.email?.split("@")[0] || "Staff",
+      role: parsed.role,
+      permissions: parsed.permissions,
+      staffStatus: parsed.staffStatus,
+    };
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    /* ignore */
+  }
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
+}
 
 export function loadSession(): SessionUser | null {
-
   if (typeof window === "undefined") return null;
-
+  migrateLegacyStorage();
   try {
-
-    const raw = localStorage.getItem(STORAGE_KEY);
-
+    const raw = localStorage.getItem(PROFILE_KEY);
     if (!raw) return null;
-
     const user = JSON.parse(raw) as SessionUser;
-
-    // Fix sessions that stored Cognito UUID as the display name
-
     if (user.name && looksLikeSub(user.name)) {
-
       user.name = user.email?.split("@")[0] || "Staff";
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(user));
     }
-
     return user;
-
   } catch {
-
     return null;
-
   }
-
 }
-
-
 
 export function saveSession(user: SessionUser) {
-
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(user));
   if (typeof window !== "undefined") {
-
     window.dispatchEvent(new CustomEvent(SESSION_UPDATED_EVENT));
-
   }
-
 }
-
-
 
 export function clearSession() {
-
-  localStorage.removeItem(STORAGE_KEY);
-
+  localStorage.removeItem(PROFILE_KEY);
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
   if (typeof window !== "undefined") {
-
     window.dispatchEvent(new CustomEvent(SESSION_UPDATED_EVENT));
-
   }
-
 }
 
+export async function logoutConsoleSession() {
+  await fetch(`${API_URL}/admin/auth/logout`, {
+    method: "POST",
+    ...API_CREDENTIALS,
+  }).catch(() => {});
+  clearSession();
+}
 
+export async function establishMockSession(role: StaffRole) {
+  const res = await fetch(`${API_URL}/admin/auth/mock-login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    ...API_CREDENTIALS,
+    body: JSON.stringify({ role }),
+  });
+  if (!res.ok) {
+    throw new Error(`Mock login failed (${res.status})`);
+  }
+  return fetchAdminMe();
+}
 
-async function runCognitoRefresh(
+export async function establishCognitoSession(input: {
+  idToken: string;
+  refreshToken?: string | null;
+}) {
+  const res = await fetch(`${API_URL}/admin/auth/session`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    ...API_CREDENTIALS,
+    body: JSON.stringify({
+      idToken: input.idToken,
+      refreshToken: input.refreshToken,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Could not start console session (${res.status})`);
+  }
+  return fetchAdminMe();
+}
 
-  session: SessionUser,
+class HttpStatusError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`);
+  }
+}
 
-): Promise<SessionUser | null> {
-
+async function refreshConsoleCookies(): Promise<boolean> {
   if (!refreshInFlight) {
-
     refreshInFlight = (async () => {
-
       try {
-
-        const tokens = await cognitoRefreshTokens(session.refreshToken!);
-
-        const next: SessionUser = {
-
-          ...session,
-
-          sub: tokens.sub || session.sub,
-
-          email: tokens.email || session.email,
-
-          name: tokens.name || session.name,
-
-          role: tokens.role || session.role,
-
-          idToken: tokens.idToken,
-
-          accessToken: tokens.accessToken,
-
-          refreshToken: tokens.refreshToken,
-
-        };
-
-        saveSession(next);
-
-        return next;
-
+        const res = await fetch(`${API_URL}/admin/auth/refresh`, {
+          method: "POST",
+          ...API_CREDENTIALS,
+        });
+        if (res.ok) return true;
+        if (res.status === 429) return false;
+        await logoutConsoleSession();
+        return false;
       } catch {
-
-        clearSession();
-
-        return null;
-
+        return false;
       } finally {
-
         refreshInFlight = null;
-
       }
-
     })();
-
   }
-
   return refreshInFlight;
-
 }
 
+async function hydrateFromMe(): Promise<SessionUser> {
+  const me = await fetchAdminMe();
+  const user = profileFromMe(me);
+  saveSession(user);
+  return user;
+}
 
-
-/**
-
- * If Cognito id token is missing/expired and a refresh token exists,
-
- * silently refresh and persist. Shared promise so parallel calls only refresh once.
-
- */
-
+/** Hydrate profile from cookie session; refresh cookies only on 401. */
 export async function ensureFreshSession(): Promise<SessionUser | null> {
-
-  const session = loadSession();
-
-  if (!session) return null;
-
-  if (!isCognitoAuthMode()) return session;
-
-  if (!session.refreshToken) return session;
-
-  if (session.idToken && !isJwtExpiredOrNearExpiry(session.idToken)) {
-
-    return session;
-
+  migrateLegacyStorage();
+  try {
+    return await hydrateFromMe();
+  } catch (err) {
+    if (err instanceof HttpStatusError && err.status === 429) {
+      return loadSession();
+    }
+    if (!(err instanceof HttpStatusError) || err.status !== 401) {
+      return loadSession();
+    }
+    const ok = await refreshConsoleCookies();
+    if (!ok) return loadSession();
+    try {
+      return await hydrateFromMe();
+    } catch {
+      return loadSession();
+    }
   }
-
-  return runCognitoRefresh(session);
-
 }
-
-
-
-/** Force refresh using stored refresh token (e.g. after API 401). */
 
 export async function refreshConsoleSession(): Promise<SessionUser | null> {
-
-  const session = loadSession();
-
-  if (!session?.refreshToken || !isCognitoAuthMode()) return null;
-
-  return runCognitoRefresh(session);
-
+  const ok = await refreshConsoleCookies();
+  if (!ok) return null;
+  try {
+    return await hydrateFromMe();
+  } catch {
+    return loadSession();
+  }
 }
 
-
-
 export function canAccess(
-
   role: StaffRole,
-
   allowed: StaffRole[] | "staff",
-
 ): boolean {
-
   if (allowed === "staff") return true;
-
-  if (role === "OWNER" || role === "ADMIN") return true;
-
+  if (role === "OWNER") return true;
   return allowed.includes(role);
-
 }
 
 export function canPermission(
@@ -250,94 +232,39 @@ export function canPermission(
   return granted.includes("*") || granted.includes(permission);
 }
 
-
-
 export function authHeaders(extra?: HeadersInit): HeadersInit {
-
-  const session = loadSession();
-
-  const headers: Record<string, string> = {};
-
-  if (session?.idToken) {
-
-    headers.Authorization = `Bearer ${session.idToken}`;
-
-  } else if (session?.role) {
-
-    headers["X-Mock-Role"] = session.role;
-
-  }
-
-  return { ...headers, ...extra };
-
+  return { ...extra };
 }
 
-
-
-export async function fetchAdminMe(opts?: {
-
-  role?: StaffRole;
-
-  idToken?: string;
-
-}) {
-
-  const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-
+export async function fetchAdminMe(opts?: { role?: StaffRole }) {
   const headers: Record<string, string> = {};
-
-  if (opts?.idToken) {
-
-    headers.Authorization = `Bearer ${opts.idToken}`;
-
-  } else if (opts?.role) {
-
+  if (opts?.role && !isCognitoAuthMode()) {
     headers["X-Mock-Role"] = opts.role;
-
   }
 
-  try {
+  const res = await fetch(`${API_URL}/admin/me`, {
+    ...API_CREDENTIALS,
+    headers,
+  });
 
-    const res = await fetch(`${base}/admin/me`, { headers });
-
-    if (!res.ok) throw new Error(`admin/me failed: ${res.status}`);
-
-    return res.json() as Promise<{
-
-      sub: string;
-
-      email?: string;
-
-      role: StaffRole;
-
-      groups: string[];
-
-      permissions?: string[];
-
-      staffStatus?: string;
-
-    }>;
-
-  } catch {
-
-    if (opts?.idToken) throw new Error("Could not reach API /admin/me");
-
-    const role = opts?.role || "VIEWER";
-
-    return {
-
-      sub: "local-mock",
-
-      email: `${role.toLowerCase()}@yyekah.local`,
-
-      role,
-
-      groups: [role],
-
-    };
-
+  if (!res.ok) {
+    if (opts?.role) {
+      return {
+        sub: "local-mock",
+        email: `${opts.role.toLowerCase()}@yyekah.local`,
+        role: opts.role,
+        groups: [opts.role],
+      };
+    }
+    throw new HttpStatusError(res.status);
   }
 
+  return res.json() as Promise<{
+    sub: string;
+    email?: string;
+    role: StaffRole;
+    groups: string[];
+    permissions?: string[];
+    staffStatus?: string;
+  }>;
 }
-
-

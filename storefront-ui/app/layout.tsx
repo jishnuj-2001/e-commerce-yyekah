@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Cormorant_Garamond, Outfit } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/header";
+import HeaderFallback from "@/components/header-fallback";
 import Footer from "@/components/footer";
 import LoginModal from "@/components/login-modal";
 import AuthProvider from "@/components/auth-provider";
@@ -57,13 +58,16 @@ export default function RootLayout({
         />
         <link rel="dns-prefetch" href="https://d2efygl3g5pghj.cloudfront.net" />
       </head>
-      <body className={`${display.variable} ${sans.variable} antialiased`}>
+      <body
+        className={`${display.variable} ${sans.variable} antialiased`}
+        suppressHydrationWarning
+      >
         <AuthProvider>
           <RouteProgress />
           <ToastHost />
           <AuthUnauthorizedRedirect />
           <div className="flex min-h-screen flex-col bg-cream">
-            <Suspense fallback={null}>
+            <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
             <div className="flex-1">

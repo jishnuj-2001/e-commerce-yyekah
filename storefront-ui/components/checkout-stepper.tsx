@@ -1,9 +1,20 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 
-const STEPS = ["Bag", "Details", "Payment", "Done"] as const;
+/** Pre-pay is one Bag step (items + address + coupons), then payment, then done. */
+const STEPS = ["Bag", "Payment", "Done"] as const;
 
-export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 | 4 }) {
+function scrollTrainToTop() {
+  window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+}
+
+export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
+  useEffect(() => {
+    scrollTrainToTop();
+  }, [current]);
+
   return (
     <ol className="mx-auto mb-8 flex max-w-xl items-center justify-center gap-2 md:mb-10 md:gap-4">
       {STEPS.map((label, i) => {
@@ -38,7 +49,7 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 | 4 })
                 </span>
               </>
             )}
-            {n < 4 && (
+            {n < 3 && (
               <span
                 className={`mx-1 h-px w-6 transition-[background-color,width] duration-500 md:w-10 ${
                   done ? "bg-sage" : "bg-cream-dark"
@@ -57,9 +68,13 @@ export function PostPaymentShell({
   step,
   children,
 }: {
-  step: 3 | 4;
+  step: 2 | 3;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    scrollTrainToTop();
+  }, [step]);
+
   return (
     <div className="container-site py-6 md:py-10">
       <div className="confirm-reveal mx-auto max-w-lg">
