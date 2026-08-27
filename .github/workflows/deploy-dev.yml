@@ -53,6 +53,7 @@ jobs:
       RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
       RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      DELHIVERY_API_TOKEN: ${{ secrets.DELHIVERY_API_TOKEN }}
 
     steps:
       - name: Require Release_Dev

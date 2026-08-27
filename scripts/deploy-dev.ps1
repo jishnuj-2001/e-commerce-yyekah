@@ -71,6 +71,14 @@ if ($ResendKey -and $ResendKey -ne "replace-me") {
   Write-Host "Resend API key unset - email stays mock until secret yyekah/$EnvName/resend is set."
 }
 
+$DelhiveryToken = $env:DELHIVERY_API_TOKEN
+if (-not $DelhiveryToken) { $DelhiveryToken = Read-DotEnvValue $BackendEnv "DELHIVERY_API_TOKEN" }
+if ($DelhiveryToken -and $DelhiveryToken -ne "replace-me") {
+  & (Join-Path $Root "scripts\put-delhivery-secret.ps1") -Region $Region -EnvName $EnvName
+} else {
+  Write-Warning "Delhivery token missing - shipping API calls fail until secret yyekah/$EnvName/delhivery is set."
+}
+
 Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
 if (-not (Test-Path "node_modules")) { npm ci }

@@ -31,6 +31,17 @@ Forward delivery uses the **same code path** in staging and production. Pickup a
 
 Paste `DELHIVERY_API_TOKEN` into `backend/.env` (never commit). See [secrets.md](./secrets.md).
 
+### AWS (ECS)
+
+| Piece | Where |
+|-------|--------|
+| Token | Secrets Manager `yyekah/{env}/delhivery` → ECS `DELHIVERY_API_TOKEN` |
+| Staging client / pickup / sim flags | CDK task env (non-prod defaults match table above) |
+| GitHub | Environment secret `DELHIVERY_API_TOKEN` → Deploy · Dev updates SM |
+| Local push | `.\scripts\put-delhivery-secret.ps1` |
+
+**First deploy of this wiring:** merge → `Release_Dev` → Deploy · Dev with **Also run CDK** = true (creates SM + injects env), with `DELHIVERY_API_TOKEN` set on Environment `dev`.
+
 ## End-to-end flow
 
 | Step | Delhivery API | YYEKAH |

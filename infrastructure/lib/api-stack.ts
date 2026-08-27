@@ -69,6 +69,34 @@ export class ApiStack extends cdk.Stack {
       },
     });
 
+    const delhiverySecret = new secretsmanager.Secret(this, 'DelhiveryConfig', {
+      secretName: `yyekah/${props.envName}/delhivery`,
+      description:
+        'JSON: DELHIVERY_API_TOKEN. Staging TEST token for non-prod; live token for prod.',
+      secretObjectValue: {
+        DELHIVERY_API_TOKEN: cdk.SecretValue.unsafePlainText('replace-me'),
+      },
+    });
+
+    const isProd = props.envName === 'prod';
+    const delhiveryEnv: Record<string, string> = isProd
+      ? {
+          SHIPPING_PROVIDER: 'delhivery',
+          DELHIVERY_BASE_URL: 'https://track.delhivery.com',
+          DELHIVERY_AUTO_CREATE_WAREHOUSE: 'false',
+          DELHIVERY_SIM_PICKUP: 'false',
+          DELHIVERY_SIM_AFTER_PICKUP: 'false',
+        }
+      : {
+          SHIPPING_PROVIDER: 'delhivery',
+          DELHIVERY_BASE_URL: 'https://staging-express.delhivery.com',
+          DELHIVERY_CLIENT: 'bba663-JISHNUJ-do-B2C',
+          DELHIVERY_PICKUP_NAME: 'bba663-JISHNUJ-do-B2C',
+          DELHIVERY_AUTO_CREATE_WAREHOUSE: 'false',
+          DELHIVERY_SIM_PICKUP: 'true',
+          DELHIVERY_SIM_AFTER_PICKUP: 'true',
+        };
+
     this.repository = new ecr.Repository(this, 'ApiRepository', {
       repositoryName: `yyekah-api-${props.envName}`,
       imageScanOnPush: true,
@@ -104,6 +132,7 @@ export class ApiStack extends cdk.Stack {
     customerJwtSecret.grantRead(taskRole);
     razorpaySecret.grantRead(taskRole);
     resendSecret.grantRead(taskRole);
+    delhiverySecret.grantRead(taskRole);
 
     const executionRole = new iam.Role(this, 'ApiExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -117,6 +146,7 @@ export class ApiStack extends cdk.Stack {
     customerJwtSecret.grantRead(executionRole);
     razorpaySecret.grantRead(executionRole);
     resendSecret.grantRead(executionRole);
+    delhiverySecret.grantRead(executionRole);
 
     const logGroup = new logs.LogGroup(this, 'ApiLogs', {
       logGroupName: `/yyekah/${props.envName}/api`,
@@ -159,10 +189,11 @@ export class ApiStack extends cdk.Stack {
         MEDIA_CDN_DOMAIN: props.mediaDistributionDomain,
         CUSTOMER_JWT_ACCESS_TTL: '1h',
         CUSTOMER_JWT_REFRESH_TTL: '90d',
+        // Storefront/console CloudFront hosts ≠ API host → need SameSite=None
+        COOKIE_SAMESITE: 'none',
         EMAIL_FROM: 'YYEKAH <onboarding@resend.dev>',
-        ...(props.envName === 'prod'
-          ? {}
-          : { OTP_DEV_CODE: '000000' }),
+        ...delhiveryEnv,
+        ...(isProd ? {} : { OTP_DEV_CODE: '000000' }),
       },
       secrets: {
         DATABASE_URL: ecs.Secret.fromSecretsManager(neonSecret),
@@ -182,6 +213,10 @@ export class ApiStack extends cdk.Stack {
         RESEND_API_KEY: ecs.Secret.fromSecretsManager(
           resendSecret,
           'RESEND_API_KEY',
+        ),
+        DELHIVERY_API_TOKEN: ecs.Secret.fromSecretsManager(
+          delhiverySecret,
+          'DELHIVERY_API_TOKEN',
         ),
       },
       healthCheck: {
@@ -261,6 +296,9 @@ export class ApiStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'RazorpaySecretName', {
       value: razorpaySecret.secretName,
+    });
+    new cdk.CfnOutput(this, 'DelhiverySecretName', {
+      value: delhiverySecret.secretName,
     });
     new cdk.CfnOutput(this, 'ApiEcrRepositoryUri', {
       value: this.repository.repositoryUri,

@@ -16,6 +16,7 @@
 #   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET
 #                         if set, updates Secrets Manager razorpay JSON
 #   RESEND_API_KEY        if set, updates Secrets Manager resend JSON
+#   DELHIVERY_API_TOKEN   if set, updates Secrets Manager delhivery JSON
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -90,6 +91,20 @@ PY
     --secret-string "$RESEND_JSON" \
     --region "$AWS_REGION" >/dev/null || \
     echo "WARN: could not update yyekah/${ENV_NAME}/resend (create stacks / secret first)"
+fi
+
+if [[ -n "${DELHIVERY_API_TOKEN:-}" && "${DELHIVERY_API_TOKEN}" != "replace-me" ]]; then
+  echo "==> Update Delhivery secret"
+  DELHIVERY_JSON=$(python3 - <<'PY'
+import json, os
+print(json.dumps({"DELHIVERY_API_TOKEN": os.environ["DELHIVERY_API_TOKEN"]}))
+PY
+)
+  aws secretsmanager put-secret-value \
+    --secret-id "yyekah/${ENV_NAME}/delhivery" \
+    --secret-string "$DELHIVERY_JSON" \
+    --region "$AWS_REGION" >/dev/null || \
+    echo "WARN: could not update yyekah/${ENV_NAME}/delhivery (create stacks / secret first)"
 fi
 
 echo "==> Prisma db push"

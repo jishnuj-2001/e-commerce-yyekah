@@ -29,10 +29,16 @@ export function baseCookieOptions(config: ConfigService): CookieOptions {
   const secure =
     config.get<string>('NODE_ENV') === 'production' ||
     config.get<string>('COOKIE_SECURE') === 'true';
+  const raw = (config.get<string>('COOKIE_SAMESITE') || 'lax')
+    .trim()
+    .toLowerCase();
+  const sameSite: CookieOptions['sameSite'] =
+    raw === 'none' || raw === 'strict' || raw === 'lax' ? raw : 'lax';
+  // Browsers require Secure when SameSite=None (cross-site CloudFront UIs → API).
   return {
     httpOnly: true,
-    secure,
-    sameSite: 'lax',
+    secure: sameSite === 'none' ? true : secure,
+    sameSite,
     path: '/api',
   };
 }
