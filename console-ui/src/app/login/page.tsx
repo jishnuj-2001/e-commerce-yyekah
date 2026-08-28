@@ -22,6 +22,11 @@ export default function LoginPage() {
   const [role, setRole] = useState<StaffRole>("OWNER");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordChallenge, setPasswordChallenge] = useState<{
+    session: string;
+    email: string;
+  } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,9 +44,30 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      start(authMode === "cognito" ? "Signing in…" : "Entering console…");
+      start(
+        passwordChallenge
+          ? "Setting password…"
+          : authMode === "cognito"
+            ? "Signing in…"
+            : "Entering console…",
+      );
       if (authMode === "cognito") {
-        await loginCognito(email, password);
+        const result = await loginCognito(
+          passwordChallenge?.email ?? email,
+          password,
+          passwordChallenge
+            ? { session: passwordChallenge.session, newPassword }
+            : undefined,
+        );
+        if (!result.ok && result.needsNewPassword) {
+          setPasswordChallenge({
+            session: result.session,
+            email: result.email,
+          });
+          setError(null);
+          return;
+        }
+        setPasswordChallenge(null);
       } else {
         await loginMock(role);
       }
@@ -90,40 +116,66 @@ export default function LoginPage() {
 
         {authMode === "cognito" ? (
           <div className="mt-7 space-y-4">
-            <label className="block">
-              <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
-              <input
-                type="email"
-                required
-                autoComplete="username"
-                autoFocus
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@yyekah.com"
-                className="field"
-              />
-            </label>
-            <label className="block">
-              <FieldLabel>Password</FieldLabel>
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="field pr-16"
-                />
-                <button
-                  type="button"
-                  className="interactive absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-medium text-muted hover:text-ink"
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? "Hide" : "Show"}
-                </button>
-              </div>
-            </label>
+            {!passwordChallenge ? (
+              <>
+                <label className="block">
+                  <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="username"
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@yyekah.com"
+                    className="field"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>Password</FieldLabel>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="field pr-16"
+                    />
+                    <button
+                      type="button"
+                      className="interactive absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-medium text-muted hover:text-ink"
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </label>
+              </>
+            ) : (
+              <>
+                <p className="rounded-xl border border-line/80 bg-cream/40 px-3 py-2.5 text-xs leading-relaxed text-muted">
+                  Set a permanent password for{" "}
+                  <span className="font-medium text-ink">{passwordChallenge.email}</span>
+                  . Cognito created this account with a temporary password.
+                </p>
+                <label className="block">
+                  <FieldLabel>New password</FieldLabel>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    autoFocus
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 8 chars, upper, lower, digit"
+                    className="field"
+                  />
+                </label>
+              </>
+            )}
           </div>
         ) : (
           <div className="mt-6 grid gap-2">
@@ -175,7 +227,11 @@ export default function LoginPage() {
         ) : null}
 
         <Button type="submit" loading={busy} className="mt-7 w-full" size="lg">
-          {authMode === "cognito" ? "Sign in" : "Enter console"}
+          {authMode === "cognito"
+            ? passwordChallenge
+              ? "Set password & sign in"
+              : "Sign in"
+            : "Enter console"}
         </Button>
         <p className="mt-5 text-center text-[11px] text-muted">
           {authMode === "cognito" ? "Cognito auth" : "Dev · mock roles"}

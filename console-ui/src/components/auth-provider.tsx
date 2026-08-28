@@ -22,12 +22,20 @@ import {
 } from "@/lib/auth";
 import { cognitoPasswordLogin, isCognitoAuthMode } from "@/lib/cognito";
 
+type CognitoLoginResult =
+  | { ok: true }
+  | { ok: false; needsNewPassword: true; session: string; email: string };
+
 type AuthContextValue = {
   user: SessionUser | null;
   ready: boolean;
   authMode: "mock" | "cognito";
   loginMock: (role: StaffRole) => Promise<void>;
-  loginCognito: (email: string, password: string) => Promise<void>;
+  loginCognito: (
+    email: string,
+    password: string,
+    opts?: { newPassword?: string; session?: string },
+  ) => Promise<CognitoLoginResult>;
   logout: () => void;
 };
 
@@ -75,20 +83,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(next);
   }, []);
 
-  const loginCognito = useCallback(async (email: string, password: string) => {
-    const tokens = await cognitoPasswordLogin(email, password);
-    const me = await establishCognitoSession({
-      idToken: tokens.idToken,
-      refreshToken: tokens.refreshToken,
-    });
-    const next: SessionUser = {
-      ...profileFromMe(me),
-      name: tokens.name || profileFromMe(me).name,
-      email: me.email || tokens.email,
-    };
-    saveSession(next);
-    setUser(next);
-  }, []);
+  const loginCognito = useCallback(
+    async (
+      email: string,
+      password: string,
+      opts?: { newPassword?: string; session?: string },
+    ): Promise<CognitoLoginResult> => {
+      const result = await cognitoPasswordLogin(email, password, opts);
+      if (result.needsNewPassword) {
+        return {
+          ok: false,
+          needsNewPassword: true,
+          session: result.session,
+          email: result.email,
+        };
+      }
+      const me = await establishCognitoSession({
+        idToken: result.idToken,
+        refreshToken: result.refreshToken,
+      });
+      const next: SessionUser = {
+        ...profileFromMe(me),
+        name: result.name || profileFromMe(me).name,
+        email: me.email || result.email,
+      };
+      saveSession(next);
+      setUser(next);
+      return { ok: true };
+    },
+    [],
+  );
 
   const logout = useCallback(() => {
     void logoutConsoleSession();

@@ -1,6 +1,7 @@
 import {
   CognitoIdentityProviderClient,
   InitiateAuthCommand,
+  RespondToAuthChallengeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { StaffRole } from "@/lib/auth";
 
@@ -51,23 +52,106 @@ function displayNameFromToken(
   return local;
 }
 
-export async function cognitoPasswordLogin(email: string, password: string) {
+export type CognitoPasswordChallenge = {
+  needsNewPassword: true;
+  session: string;
+  email: string;
+};
+
+export type CognitoLoginTokens = {
+  needsNewPassword: false;
+  sub: string;
+  email: string;
+  name: string;
+  role: StaffRole;
+  idToken: string;
+  accessToken: string;
+  refreshToken?: string;
+};
+
+function tokensFromIdToken(
+  idToken: string,
+  accessToken: string,
+  refreshToken: string | undefined,
+  fallbackEmail: string,
+): Omit<CognitoLoginTokens, "needsNewPassword"> {
+  const payload = decodeJwtPayload(idToken);
+  const groups = (payload["cognito:groups"] as string[]) || [];
+  const role = mapGroupsToRole(groups);
+  const sub = String(payload.sub || "");
+  const tokenEmail = String(payload.email || fallbackEmail);
+  const name = displayNameFromToken(payload, tokenEmail);
+  return {
+    sub,
+    email: tokenEmail,
+    name,
+    role,
+    idToken,
+    accessToken,
+    refreshToken,
+  };
+}
+
+export async function cognitoPasswordLogin(
+  email: string,
+  password: string,
+  opts?: { newPassword?: string; session?: string },
+): Promise<CognitoPasswordChallenge | CognitoLoginTokens> {
   const { region, clientId, userPoolId } = cognitoConfig();
   if (!clientId || !userPoolId) {
     throw new Error("Cognito env not configured (NEXT_PUBLIC_COGNITO_*)");
   }
 
   const client = new CognitoIdentityProviderClient({ region });
+  const username = email.trim();
+
+  if (opts?.session && opts.newPassword) {
+    const res = await client.send(
+      new RespondToAuthChallengeCommand({
+        ClientId: clientId,
+        ChallengeName: "NEW_PASSWORD_REQUIRED",
+        Session: opts.session,
+        ChallengeResponses: {
+          USERNAME: username,
+          NEW_PASSWORD: opts.newPassword,
+        },
+      }),
+    );
+    if (res.ChallengeName) {
+      throw new Error(
+        `Auth challenge required: ${res.ChallengeName}. Complete in Cognito console first.`,
+      );
+    }
+    const idToken = res.AuthenticationResult?.IdToken;
+    const accessToken = res.AuthenticationResult?.AccessToken;
+    const refreshToken = res.AuthenticationResult?.RefreshToken;
+    if (!idToken || !accessToken) {
+      throw new Error("Cognito did not return tokens");
+    }
+    return {
+      needsNewPassword: false,
+      ...tokensFromIdToken(idToken, accessToken, refreshToken, username),
+    };
+  }
+
   const res = await client.send(
     new InitiateAuthCommand({
       AuthFlow: "USER_PASSWORD_AUTH",
       ClientId: clientId,
       AuthParameters: {
-        USERNAME: email.trim(),
+        USERNAME: username,
         PASSWORD: password,
       },
     }),
   );
+
+  if (res.ChallengeName === "NEW_PASSWORD_REQUIRED" && res.Session) {
+    return {
+      needsNewPassword: true,
+      session: res.Session,
+      email: username,
+    };
+  }
 
   if (res.ChallengeName) {
     throw new Error(
@@ -82,21 +166,9 @@ export async function cognitoPasswordLogin(email: string, password: string) {
     throw new Error("Cognito did not return tokens");
   }
 
-  const payload = decodeJwtPayload(idToken);
-  const groups = (payload["cognito:groups"] as string[]) || [];
-  const role = mapGroupsToRole(groups);
-  const sub = String(payload.sub || "");
-  const tokenEmail = String(payload.email || email);
-  const name = displayNameFromToken(payload, tokenEmail);
-
   return {
-    sub,
-    email: tokenEmail,
-    name,
-    role,
-    idToken,
-    accessToken,
-    refreshToken,
+    needsNewPassword: false,
+    ...tokensFromIdToken(idToken, accessToken, refreshToken, username),
   };
 }
 
