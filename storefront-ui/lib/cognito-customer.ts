@@ -21,6 +21,9 @@ function cognitoConfig() {
   return { region, userPoolId, clientId };
 }
 
+export const COGNITO_EMAIL_OTP_LEN = 8;
+export const TEST_OTP_LEN = 6;
+
 export function isStorefrontTestAuthMode(): boolean {
   const raw = (
     process.env.NEXT_PUBLIC_STOREFRONT_TEST_AUTH ?? "true"
