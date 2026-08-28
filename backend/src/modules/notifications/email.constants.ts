@@ -95,7 +95,7 @@ export const DEFAULT_FROM_ADDRESSES: Record<EmailCategory, string> = {
   ANNOUNCEMENTS: 'hello@yyekah.com',
 };
 
-/** SES template names (deploy via scripts/deploy-ses-templates.ts). */
+/** SES template names (deployed via CDK YyekahSes-* stack). */
 export const SES_TEMPLATES = {
   ORDER_CONFIRMED: 'yyekah-order-confirmed',
   ORDER_CANCELLED: 'yyekah-order-cancelled',

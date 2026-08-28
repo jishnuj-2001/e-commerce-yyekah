@@ -4,6 +4,7 @@ import { AuthStack } from '../lib/auth-stack';
 import { StorageStack } from '../lib/storage-stack';
 import { ApiStack } from '../lib/api-stack';
 import { WebStack } from '../lib/web-stack';
+import { SesStack } from '../lib/ses-stack';
 
 const app = new cdk.App();
 
@@ -14,6 +15,10 @@ const region = process.env.CDK_DEFAULT_REGION ?? 'ap-south-1';
 const customerPoolEmailFrom =
   (app.node.tryGetContext('customerPoolEmailFrom') as string | undefined)?.trim() ||
   (envName === 'prod' ? 'hello@yyekah.com' : 'scenariolyf@gmail.com');
+
+const sesSandboxFrom =
+  (app.node.tryGetContext('sesSandboxFrom') as string | undefined)?.trim() ||
+  (envName === 'prod' ? undefined : 'scenariolyf@gmail.com');
 
 const env = { account, region };
 
@@ -45,6 +50,12 @@ const storage = new StorageStack(app, `YyekahStorage-${envName}`, {
   env,
   envName,
   extraCorsOrigins: [storefrontOrigin, consoleOrigin],
+});
+
+new SesStack(app, `YyekahSes-${envName}`, {
+  env,
+  envName,
+  sandboxEmailIdentity: sesSandboxFrom,
 });
 
 new ApiStack(app, `YyekahApi-${envName}`, {

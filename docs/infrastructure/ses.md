@@ -28,7 +28,7 @@ EMAIL_TRANSPORT=mock
 ## SES sandbox with personal Gmail
 
 1. SES (`ap-south-1`) → verify `scenariolyf@gmail.com` as identity (and as recipient in sandbox).
-2. Deploy templates: `cd backend && npx ts-node scripts/deploy-ses-templates.ts`
+2. Deploy templates: included in CDK `YyekahSes-{env}` stack (first deploy: run workflow with **Also run CDK**).
 3. Env for real **transactional** SES (orders/support):
 
 ```env

@@ -12,7 +12,7 @@ on:
         type: string
         default: "Release_Dev"
       run_cdk:
-        description: "Also run CDK (infra stacks — needed after auth/CDK changes)"
+        description: "First deploy / infra changes — CDK (Cognito, SES templates, ECS, S3, CloudFront)"
         type: boolean
         default: false
       deploy_api:
