@@ -1,6 +1,9 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
+import { PrismaModule } from '../prisma/prisma.module';
+import { CustomerAuthGuard } from './customer-auth.guard';
+import { CustomerCognitoService } from './customer-cognito.service';
 import { JwtStrategy } from './jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { StaffAuthService } from './staff-auth.service';
@@ -10,11 +13,17 @@ import { StaffStatusGuard } from './staff-status.guard';
 
 @Global()
 @Module({
-  imports: [ConfigModule, PassportModule.register({ defaultStrategy: 'jwt' })],
+  imports: [
+    ConfigModule,
+    PrismaModule,
+    PassportModule.register({ defaultStrategy: 'jwt' }),
+  ],
   providers: [
     JwtStrategy,
     JwtAuthGuard,
     StaffAuthService,
+    CustomerCognitoService,
+    CustomerAuthGuard,
     RolesGuard,
     PermissionsGuard,
     StaffStatusGuard,
@@ -22,6 +31,8 @@ import { StaffStatusGuard } from './staff-status.guard';
   exports: [
     JwtAuthGuard,
     StaffAuthService,
+    CustomerCognitoService,
+    CustomerAuthGuard,
     RolesGuard,
     PermissionsGuard,
     StaffStatusGuard,

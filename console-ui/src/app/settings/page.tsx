@@ -150,7 +150,7 @@ export default function SettingsPage() {
     <RequireRole roles={["OWNER", "ADMIN"]}>
       <PageHeader
         title="Settings"
-        description="Store ops — shipping, returns window, announcement, GSTIN, and staff roles. Your personal account is under Profile."
+        description="Store operations and staff roles. Email transport is env-driven — pause outbound on Providers."
       />
 
       {loading ? (

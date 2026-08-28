@@ -1826,29 +1826,6 @@ export class OrdersService {
       }
     });
     const updated = await this.adminGet(existing.id);
-    if (patch.status && patch.status !== existing.status) {
-      const email = existing.email;
-      const orderNumber = existing.orderNumber;
-      if (patch.status === OrderStatus.PACKED) {
-        void this.notifications
-          .sendOrderPacked({ email, orderNumber })
-          .catch(() => {});
-      } else if (patch.status === OrderStatus.SHIPPED) {
-        void this.notifications
-          .sendOrderShipped({
-            email,
-            orderNumber,
-            trackingNumber:
-              patch.trackingNumber ?? existing.trackingNumber,
-            courier: patch.courier ?? existing.courier,
-          })
-          .catch(() => {});
-      } else if (patch.status === OrderStatus.DELIVERED) {
-        void this.notifications
-          .sendOrderDelivered({ email, orderNumber })
-          .catch(() => {});
-      }
-    }
     return updated;
   }
 

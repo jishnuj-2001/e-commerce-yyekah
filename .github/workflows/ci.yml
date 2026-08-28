@@ -81,6 +81,7 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: https://example.invalid/api
           NEXT_PUBLIC_USE_API_CATALOG: "true"
+          NEXT_PUBLIC_STOREFRONT_TEST_AUTH: "true"
 
   console:
     name: Console

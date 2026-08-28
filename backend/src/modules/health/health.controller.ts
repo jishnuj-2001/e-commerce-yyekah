@@ -35,12 +35,10 @@ export class HealthController {
     const jwt = this.config.get<string>('CUSTOMER_JWT_SECRET') || '';
     checks.customerJwt = jwt.length >= 16 ? 'ok' : 'weak';
 
-    const resendKey = (this.config.get<string>('RESEND_API_KEY') || '').trim();
-    const resendLive =
-      resendKey.length > 8 &&
-      resendKey !== 'replace-me' &&
-      !resendKey.startsWith('re_replace');
-    checks.email = resendLive ? 'resend' : 'mock';
+    const transport = (this.config.get<string>('EMAIL_TRANSPORT') || '').trim().toLowerCase();
+    const region = (this.config.get<string>('AWS_REGION') || '').trim();
+    checks.email =
+      transport === 'ses' || (transport !== 'mock' && region) ? 'ses' : 'mock';
 
     if (checks.database !== 'ok') {
       throw new ServiceUnavailableException({

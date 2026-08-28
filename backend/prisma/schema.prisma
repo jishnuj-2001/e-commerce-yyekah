@@ -1151,7 +1151,21 @@ model EmailSettings {
   requireTrackingForShipped Boolean  @default(true)
   supportReplyEmailDefault  Boolean  @default(true)
   dailySoftCap              Int      @default(80)
+  /// JSON map category key -> from address (ORDERS, SUPPORT, AUTH, ANNOUNCEMENTS)
+  fromAddresses             Json?
   updatedAt                 DateTime @updatedAt
+}
+
+/// Polled provider usage snapshots (Resend, MSG91, Neon, AWS ECS/ALB).
+model ProviderUsageSnapshot {
+  id       String   @id @default(cuid())
+  provider String
+  env      String   @default("dev")
+  metrics  Json
+  severity String   @default("info")
+  polledAt DateTime @default(now())
+
+  @@index([provider, polledAt])
 }
 
 enum EmailSendOutcome {

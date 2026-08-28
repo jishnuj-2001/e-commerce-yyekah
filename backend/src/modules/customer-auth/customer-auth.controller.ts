@@ -52,6 +52,16 @@ class VerifyOtpDto {
   code!: string;
 }
 
+class CognitoCompleteDto {
+  @IsString()
+  @MinLength(10)
+  idToken!: string;
+
+  @IsOptional()
+  @IsString()
+  refreshToken?: string;
+}
+
 class RefreshTokenDto {
   @IsOptional()
   @IsString()
@@ -151,6 +161,25 @@ export class CustomerAuthController {
   @Post('auth/otp/request')
   requestOtp(@Body() body: RequestOtpDto) {
     return this.auth.requestOtp(body);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('auth/cognito/complete')
+  async completeCognito(
+    @Body() body: CognitoCompleteDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.completeCognitoLogin(body);
+    setCustomerAuthCookies(res, this.config, {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+    });
+    return {
+      ok: true,
+      user: result.user,
+      isNewUser: result.isNewUser,
+    };
   }
 
   @Public()

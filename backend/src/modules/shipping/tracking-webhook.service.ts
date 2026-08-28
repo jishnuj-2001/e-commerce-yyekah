@@ -179,14 +179,6 @@ export class TrackingWebhookService {
           });
         }
       });
-      if (!multi || allDelivered) {
-        void this.notifications
-          .sendOrderDelivered({
-            email: order.email,
-            orderNumber: order.orderNumber,
-          })
-          .catch(() => {});
-      }
     } else if (
       isInTransit &&
       (order.status === OrderStatus.PACKED ||
@@ -220,16 +212,6 @@ export class TrackingWebhookService {
           },
         });
       });
-      if (!multi || allShipped) {
-        void this.notifications
-          .sendOrderShipped({
-            email: order.email,
-            orderNumber: order.orderNumber,
-            trackingNumber: order.trackingNumber || awb,
-            courier: order.courier || shipment.courierName || 'Delhivery',
-          })
-          .catch(() => {});
-      }
     } else if (
       isInTransit &&
       shipment.status !== ShipmentStatus.SHIPPED &&

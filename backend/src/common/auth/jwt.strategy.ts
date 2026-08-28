@@ -46,13 +46,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   constructor(config: ConfigService) {
     const region = config.get<string>('COGNITO_REGION') || 'ap-south-1';
-    const userPoolId = config.get<string>('COGNITO_USER_POOL_ID');
+    const userPoolId =
+      config.get<string>('COGNITO_STAFF_USER_POOL_ID')?.trim() ||
+      config.get<string>('COGNITO_USER_POOL_ID');
     const authDisabled = config.get<string>('AUTH_DISABLED') === 'true';
 
-    const clients = [
-      config.get<string>('COGNITO_CLIENT_ID_CONSOLE'),
-      config.get<string>('COGNITO_CLIENT_ID_STOREFRONT'),
-    ].filter(Boolean) as string[];
+    const clients = [config.get<string>('COGNITO_CLIENT_ID_CONSOLE')]
+      .filter(Boolean) as string[];
     const allowed = new Set(clients);
 
     const jwtFromRequest = ExtractJwt.fromExtractors([

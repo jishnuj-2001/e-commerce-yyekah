@@ -15,9 +15,8 @@
 #   DEPLOY_WEB            true|false (default: true)
 #   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET
 #                         if set, updates Secrets Manager razorpay JSON
-#   RESEND_API_KEY        if set, updates Secrets Manager resend JSON
+#   RESEND_API_KEY        deprecated — email uses SES on ECS
 #   DELHIVERY_API_TOKEN   if set, updates Secrets Manager delhivery JSON
-#   MSG91_AUTH_KEY        if set, updates Secrets Manager msg91 JSON (+ optional template/widget)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -81,17 +80,7 @@ PY
 fi
 
 if [[ -n "${RESEND_API_KEY:-}" && "${RESEND_API_KEY}" != "replace-me" ]]; then
-  echo "==> Update Resend secret"
-  RESEND_JSON=$(python3 - <<'PY'
-import json, os
-print(json.dumps({"RESEND_API_KEY": os.environ["RESEND_API_KEY"]}))
-PY
-)
-  aws secretsmanager put-secret-value \
-    --secret-id "yyekah/${ENV_NAME}/resend" \
-    --secret-string "$RESEND_JSON" \
-    --region "$AWS_REGION" >/dev/null || \
-    echo "WARN: could not update yyekah/${ENV_NAME}/resend (create stacks / secret first)"
+  echo "Resend is deprecated — skipping yyekah/${ENV_NAME}/resend (SES is used for email)."
 fi
 
 if [[ -n "${DELHIVERY_API_TOKEN:-}" && "${DELHIVERY_API_TOKEN}" != "replace-me" ]]; then
@@ -106,24 +95,6 @@ PY
     --secret-string "$DELHIVERY_JSON" \
     --region "$AWS_REGION" >/dev/null || \
     echo "WARN: could not update yyekah/${ENV_NAME}/delhivery (create stacks / secret first)"
-fi
-
-if [[ -n "${MSG91_AUTH_KEY:-}" && "${MSG91_AUTH_KEY}" != "replace-me" ]]; then
-  echo "==> Update MSG91 secret"
-  MSG91_JSON=$(python3 - <<'PY'
-import json, os
-print(json.dumps({
-  "MSG91_AUTH_KEY": os.environ["MSG91_AUTH_KEY"],
-  "MSG91_OTP_TEMPLATE_ID": os.environ.get("MSG91_OTP_TEMPLATE_ID", ""),
-  "MSG91_WIDGET_ID": os.environ.get("MSG91_WIDGET_ID", ""),
-}))
-PY
-)
-  aws secretsmanager put-secret-value \
-    --secret-id "yyekah/${ENV_NAME}/msg91" \
-    --secret-string "$MSG91_JSON" \
-    --region "$AWS_REGION" >/dev/null || \
-    echo "WARN: could not update yyekah/${ENV_NAME}/msg91 (create stacks / secret first)"
 fi
 
 echo "==> Prisma db push"
@@ -148,8 +119,13 @@ if [[ -z "$API_PUBLIC" || "$API_PUBLIC" == "None" ]]; then
   API_PUBLIC="${API_URL%/}/api"
 fi
 ECR_URI="$(cf_out "YyekahApi-${ENV_NAME}" ApiEcrRepositoryUri)"
-POOL_ID="$(cf_out "YyekahAuth-${ENV_NAME}" UserPoolId)"
+POOL_ID="$(cf_out "YyekahAuth-${ENV_NAME}" StaffUserPoolId || true)"
+if [[ -z "$POOL_ID" || "$POOL_ID" == "None" ]]; then
+  POOL_ID="$(cf_out "YyekahAuth-${ENV_NAME}" UserPoolId)"
+fi
+CUSTOMER_POOL_ID="$(cf_out "YyekahAuth-${ENV_NAME}" CustomerUserPoolId)"
 CONSOLE_CLIENT_ID="$(cf_out "YyekahAuth-${ENV_NAME}" ConsoleClientId)"
+STOREFRONT_CLIENT_ID="$(cf_out "YyekahAuth-${ENV_NAME}" StorefrontClientId)"
 SF_BUCKET="$(cf_out "YyekahWeb-${ENV_NAME}" StorefrontBucketName)"
 CO_BUCKET="$(cf_out "YyekahWeb-${ENV_NAME}" ConsoleBucketName)"
 SF_DIST="$(cf_out "YyekahWeb-${ENV_NAME}" StorefrontDistributionId)"
@@ -193,9 +169,17 @@ if [[ "$DEPLOY_WEB" == "true" ]]; then
   echo "==> Build and sync storefront"
   export NEXT_PUBLIC_API_URL="$API_PUBLIC"
   export NEXT_PUBLIC_USE_API_CATALOG=true
+  export NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false
+  export NEXT_PUBLIC_COGNITO_REGION="$AWS_REGION"
+  export NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID="$CUSTOMER_POOL_ID"
+  export NEXT_PUBLIC_COGNITO_CLIENT_ID="$STOREFRONT_CLIENT_ID"
   cat > "$ROOT/storefront-ui/.env.production.local" <<EOF
 NEXT_PUBLIC_API_URL=${API_PUBLIC}
 NEXT_PUBLIC_USE_API_CATALOG=true
+NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false
+NEXT_PUBLIC_COGNITO_REGION=${AWS_REGION}
+NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=${CUSTOMER_POOL_ID}
+NEXT_PUBLIC_COGNITO_CLIENT_ID=${STOREFRONT_CLIENT_ID}
 EOF
   cd "$ROOT/storefront-ui"
   if [[ ! -d node_modules ]]; then npm ci; fi
@@ -240,6 +224,7 @@ echo "Console HTTP $CO_CODE"
 
 echo ""
 echo "Done."
-echo "  Storefront: $SF_URL"
-echo "  Console:    $CO_URL"
+echo "  Storefront: $SF_URL  (Cognito email OTP — verify recipient in SES sandbox)"
+echo "  Console:    $CO_URL  (staff pool $POOL_ID)"
 echo "  API:        $API_PUBLIC"
+echo "  Customer pool: $CUSTOMER_POOL_ID · storefront client: $STOREFRONT_CLIENT_ID"

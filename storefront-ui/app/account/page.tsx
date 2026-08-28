@@ -211,16 +211,12 @@ function AccountContent() {
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
   const [email, setEmail] = useState("");
-  const [phoneDial, setPhoneDial] = useState(DEFAULT_PHONE_COUNTRY.dial);
-  const [phone, setPhone] = useState("");
   const [addrPhoneDial, setAddrPhoneDial] = useState(DEFAULT_PHONE_COUNTRY.dial);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [addrForm, setAddrForm] = useState(emptyAddress());
   const [editingId, setEditingId] = useState<string | undefined>();
-  const [contactOtpChannel, setContactOtpChannel] = useState<
-    "email" | "phone" | null
-  >(null);
+  const [contactOtpOpen, setContactOtpOpen] = useState(false);
   const [contactOtpDigits, setContactOtpDigits] = useState<string[]>(() =>
     Array(OTP_LEN).fill(""),
   );
@@ -236,10 +232,7 @@ function AccountContent() {
     setEditingName(false);
     setEmail(user?.email || "");
     setAnnounceOptIn(user?.announceEmailOptIn !== false);
-    const split = splitPhoneE164(user?.phone);
-    setPhoneDial(split.dial);
-    setPhone(split.national);
-    setContactOtpChannel(null);
+    setContactOtpOpen(false);
     setContactOtpDigits(Array(OTP_LEN).fill(""));
   }, [ready, user, requireAccount]);
 
@@ -344,49 +337,23 @@ function AccountContent() {
 
   const emailDirty =
     email.trim().toLowerCase() !== (user.email || "").toLowerCase();
-  const phoneE164 = phone.trim()
-    ? composePhoneE164(phoneDial, phone)
-    : "";
-  const phoneDirty = phoneE164 !== (user.phone || "");
   const showEmailVerify =
     isValidEmail(email) && (!user.emailVerified || emailDirty);
-  const showPhoneVerify =
-    isValidMobileForDial(phoneDial, phone) &&
-    (!user.phoneVerified || phoneDirty);
 
-  async function sendContactOtp(channel: "email" | "phone") {
+  async function sendContactOtp() {
     setFormError(null);
-    if (channel === "email") {
-      if (!isValidEmail(email)) {
-        setFormError("Enter a valid email address");
-        toast("Enter a valid email address", "error");
-        return;
-      }
-    } else if (!isValidMobileForDial(phoneDial, phone)) {
-      setFormError(
-        phoneDial === "91"
-          ? "Enter a valid 10-digit Indian mobile number"
-          : "Enter a valid mobile number",
-      );
-      toast("Enter a valid mobile number", "error");
+    if (!isValidEmail(email)) {
+      setFormError("Enter a valid email address");
+      toast("Enter a valid email address", "error");
       return;
     }
 
     setContactPending(true);
     try {
-      const res = await requestContactOtp(
-        channel === "email"
-          ? { email: email.trim() }
-          : { phone: normalizeMobileE164(phoneDial, phone) },
-      );
-      setContactOtpChannel(channel);
+      const res = await requestContactOtp({ email: email.trim() });
+      setContactOtpOpen(true);
       setContactOtpDigits(Array(OTP_LEN).fill(""));
-      toast(
-        channel === "email"
-          ? `OTP emailed to ${res.destination}`
-          : `OTP sent to ${res.destination}`,
-        "success",
-      );
+      toast(`OTP emailed to ${res.destination}`, "success");
     } catch (e) {
       const msg = (e as Error).message;
       setFormError(msg);
@@ -397,26 +364,16 @@ function AccountContent() {
   }
 
   async function confirmContactOtp(code: string) {
-    if (!contactOtpChannel || code.length !== OTP_LEN) return;
+    if (!contactOtpOpen || code.length !== OTP_LEN) return;
     setContactPending(true);
     setFormError(null);
     try {
-      await verifyContactOtp({
-        ...(contactOtpChannel === "email"
-          ? { email: email.trim() }
-          : { phone: normalizeMobileE164(phoneDial, phone) }),
-        code,
-      });
+      await verifyContactOtp({ email: email.trim(), code });
       await refresh();
-      setContactOtpChannel(null);
+      setContactOtpOpen(false);
       setContactOtpDigits(Array(OTP_LEN).fill(""));
-      toast(
-        contactOtpChannel === "email"
-          ? "Email verified and added"
-          : "Mobile verified and added",
-        "success",
-      );
-      if (contactOtpChannel === "email" && returnTo) {
+      toast("Email verified and added", "success");
+      if (returnTo) {
         router.push(returnTo);
       }
     } catch (e) {
@@ -602,8 +559,8 @@ function AccountContent() {
               onChange={(e) => {
                 setEmail(e.target.value);
                 setFormError(null);
-                if (contactOtpChannel === "email") {
-                  setContactOtpChannel(null);
+                if (contactOtpOpen) {
+                  setContactOtpOpen(false);
                 }
               }}
               autoComplete="email"
@@ -613,13 +570,13 @@ function AccountContent() {
                 type="button"
                 className="mt-2 text-[11px] font-medium uppercase tracking-[0.14em] text-terracotta hover:underline disabled:opacity-60"
                 disabled={contactPending}
-                onClick={() => void sendContactOtp("email")}
+                onClick={() => void sendContactOtp()}
               >
                 <BusyContent
                   busy={contactPending}
                   spinnerClassName="h-3 w-3"
                 >
-                  {contactOtpChannel === "email"
+                  {contactOtpOpen
                     ? "Resend OTP"
                     : "Send OTP to verify email"}
                 </BusyContent>
@@ -627,68 +584,11 @@ function AccountContent() {
             ) : null}
           </div>
 
-          <div className="block">
-            <div className="flex items-center justify-between gap-2">
-              <span className="field-label mb-0">Mobile</span>
-              {user.phone && user.phoneVerified ? (
-                <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-sage">
-                  Verified
-                </span>
-              ) : null}
-            </div>
-            <div className="mt-1.5">
-              <PhoneField
-                dial={phoneDial}
-                national={phone}
-                onDialChange={(d) => {
-                  setPhoneDial(d);
-                  setFormError(null);
-                  if (contactOtpChannel === "phone") {
-                    setContactOtpChannel(null);
-                  }
-                }}
-                onNationalChange={(n) => {
-                  setPhone(n);
-                  setFormError(null);
-                  if (contactOtpChannel === "phone") {
-                    setContactOtpChannel(null);
-                  }
-                }}
-              />
-            </div>
-            {user.phone && !phoneDirty ? (
-              <p className="mt-1.5 text-[11px] text-muted">
-                Change the number to re-verify with OTP.
-              </p>
-            ) : null}
-            {showPhoneVerify ? (
-              <button
-                type="button"
-                className="mt-2 text-[11px] font-medium uppercase tracking-[0.14em] text-terracotta hover:underline disabled:opacity-60"
-                disabled={contactPending}
-                onClick={() => void sendContactOtp("phone")}
-              >
-                <BusyContent
-                  busy={contactPending}
-                  spinnerClassName="h-3 w-3"
-                >
-                  {contactOtpChannel === "phone"
-                    ? "Resend OTP"
-                    : "Send OTP to verify mobile"}
-                </BusyContent>
-              </button>
-            ) : null}
-          </div>
-
-          {contactOtpChannel ? (
+          {contactOtpOpen ? (
             <div className="border border-line bg-cream-muted/40 p-4">
               <p className="text-sm text-ink">
                 Enter the OTP sent to{" "}
-                <span className="font-medium">
-                  {contactOtpChannel === "email"
-                    ? email.trim()
-                    : composePhoneE164(phoneDial, phone)}
-                </span>
+                <span className="font-medium">{email.trim()}</span>
               </p>
               <div
                 className="mt-3 flex justify-between gap-2"

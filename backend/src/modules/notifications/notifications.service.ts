@@ -3,15 +3,16 @@ import { ConfigService } from '@nestjs/config';
 import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
-  defaultCategoryEnabled,
-  defaultEventEnabled,
+  applySandboxFromOverride,
+  fromAddressesFromEnv,
   DEFAULT_EMAIL_LOGO_URL,
-  EMAIL_EVENT_META,
+  DEFAULT_FROM_FALLBACK,
   EmailCategory,
   EmailEvent,
-  PILOT_FROM,
+  SES_TEMPLATES,
 } from './email.constants';
 import { escapeEmailText, wrapBrandedEmail } from './email-layout';
+import { SesEmailService } from './ses-email.service';
 
 export type SendEmailResult = {
   ok: boolean;
@@ -22,15 +23,12 @@ export type SendEmailResult = {
 };
 
 type EmailSettingsRow = {
-  categoryEnabled: unknown;
-  eventEnabled: unknown;
   outboundPaused: boolean;
   fromName: string | null;
   fromAddress: string | null;
+  fromAddresses: unknown;
   logoUrl: string | null;
-  requireTrackingForShipped: boolean;
   supportReplyEmailDefault: boolean;
-  dailySoftCap: number;
 };
 
 @Injectable()
@@ -41,6 +39,7 @@ export class NotificationsService {
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
+    private readonly ses: SesEmailService,
   ) {}
 
   async getOrCreateSettings() {
@@ -51,8 +50,7 @@ export class NotificationsService {
     return this.prisma.emailSettings.create({
       data: {
         id: 'default',
-        categoryEnabled: defaultCategoryEnabled(),
-        eventEnabled: defaultEventEnabled(),
+        fromAddresses: fromAddressesFromEnv(this.config),
         logoUrl: DEFAULT_EMAIL_LOGO_URL,
       },
     });
@@ -72,31 +70,20 @@ export class NotificationsService {
     return row;
   }
 
-  private asBoolMap(raw: unknown): Record<string, boolean> {
+  private asStringMap(raw: unknown): Record<string, string> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    const out: Record<string, boolean> = {};
+    const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof v === 'boolean') out[k] = v;
+      if (typeof v === 'string' && v.trim()) out[k] = v.trim();
     }
     return out;
   }
 
   async isEventEnabled(event: EmailEvent): Promise<boolean> {
     const settings = await this.loadSettings();
-    const meta = EMAIL_EVENT_META[event];
-    if (settings.outboundPaused && event !== 'EMAIL_OTP' && event !== 'SMS_OTP') {
+    if (settings.outboundPaused && event !== 'EMAIL_OTP') {
       return false;
     }
-    const cats = {
-      ...defaultCategoryEnabled(),
-      ...this.asBoolMap(settings.categoryEnabled),
-    };
-    const events = {
-      ...defaultEventEnabled(),
-      ...this.asBoolMap(settings.eventEnabled),
-    };
-    if (cats[meta.category] === false) return false;
-    if (events[event] === false) return false;
     return true;
   }
 
@@ -105,29 +92,54 @@ export class NotificationsService {
     return s.supportReplyEmailDefault !== false;
   }
 
-  async getRequireTrackingForShipped(): Promise<boolean> {
-    const s = await this.loadSettings();
-    return s.requireTrackingForShipped !== false;
+  resolveTransport(): 'mock' | 'ses' {
+    return this.ses.resolveTransport();
   }
 
-  resolveTransport(): 'mock' | 'resend' {
-    return this.resolveResendApiKey() ? 'resend' : 'mock';
-  }
-
-  resolveFromAddress(settings?: EmailSettingsRow): string {
+  resolveFromAddress(
+    settings?: EmailSettingsRow,
+    category?: EmailCategory,
+  ): string {
+    const fromMap = applySandboxFromOverride(
+      {
+        ...fromAddressesFromEnv(this.config),
+        ...this.asStringMap(settings?.fromAddresses),
+      },
+      this.config,
+    );
+    const categoryAddr = category ? fromMap[category]?.trim() : '';
     const envFrom = (this.config.get<string>('EMAIL_FROM') || '').trim();
+    const name = settings?.fromName?.trim() || 'YYEKAH';
+
+    if (categoryAddr) {
+      if (categoryAddr.includes('<')) return categoryAddr;
+      return `${name} <${categoryAddr}>`;
+    }
     if (settings?.fromAddress?.trim()) {
-      const name = settings.fromName?.trim() || 'YYEKAH';
       const addr = settings.fromAddress.trim();
       if (addr.includes('<')) return addr;
       return `${name} <${addr}>`;
     }
-    return envFrom || PILOT_FROM;
+    return envFrom || DEFAULT_FROM_FALLBACK;
   }
 
-  usingTestDomain(from?: string): boolean {
-    const f = from || this.resolveFromAddress();
-    return /resend\.dev|resend\.app/i.test(f);
+  resolveFromAddressForCategory(
+    category: EmailCategory,
+    settings?: EmailSettingsRow,
+  ): string {
+    return this.resolveFromAddress(settings, category);
+  }
+
+  usingTestDomain(_from?: string): boolean {
+    return false;
+  }
+
+  private logoUrl(settings: EmailSettingsRow): string {
+    return (
+      settings.logoUrl?.trim() ||
+      (this.config.get<string>('EMAIL_LOGO_URL') || '').trim() ||
+      DEFAULT_EMAIL_LOGO_URL
+    );
   }
 
   async sendEmail(params: {
@@ -138,8 +150,9 @@ export class NotificationsService {
     category: EmailCategory;
     event: EmailEvent;
     meta?: Record<string, unknown>;
-    /** Pre-wrapped branded HTML; if false, wrap body */
     branded?: boolean;
+    templateName?: string;
+    templateData?: Record<string, string>;
     attachments?: { name: string; contentType: string; dataUrl: string }[];
   }): Promise<SendEmailResult> {
     const email = params.to?.trim().toLowerCase();
@@ -164,36 +177,30 @@ export class NotificationsService {
     }
 
     const settings = await this.loadSettings();
-    const apiKey = this.resolveResendApiKey();
-    const from = this.resolveFromAddress(settings);
-    const logoUrl =
-      settings.logoUrl?.trim() ||
-      (this.config.get<string>('EMAIL_LOGO_URL') || '').trim() ||
-      DEFAULT_EMAIL_LOGO_URL;
+    const from = this.resolveFromAddress(settings, params.category);
+    const logoUrl = this.logoUrl(settings);
     const html =
       params.branded === false
         ? params.html
         : wrapBrandedEmail({ bodyHtml: params.html, logoUrl });
 
-    const resendAttachments = (params.attachments ?? [])
+    const attachmentBuffers = (params.attachments ?? [])
       .slice(0, 3)
       .map((a) => {
         const match = /^data:([^;]+);base64,(.+)$/i.exec(a.dataUrl || '');
         if (!match) return null;
         return {
-          filename: a.name?.slice(0, 120) || 'attachment',
-          content: match[2],
-          content_type: a.contentType || match[1],
+          name: a.name?.slice(0, 120) || 'attachment',
+          contentType: a.contentType || match[1],
+          data: Buffer.from(match[2], 'base64'),
         };
       })
       .filter((a): a is NonNullable<typeof a> => Boolean(a));
 
-    if (!apiKey) {
+    const transport = this.resolveTransport();
+    if (transport === 'mock') {
       this.logger.log(
-        `[email:mock] event=${params.event} To=${email} Subject=${params.subject}` +
-          (resendAttachments.length
-            ? ` attachments=${resendAttachments.length}`
-            : ''),
+        `[email:mock] event=${params.event} To=${email} Subject=${params.subject}`,
       );
       await this.logSend({
         category: params.category,
@@ -206,72 +213,64 @@ export class NotificationsService {
       return { ok: true, mock: true };
     }
 
-    try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from,
-          to: [email],
-          subject: params.subject,
-          html,
-          text: params.text,
-          ...(resendAttachments.length
-            ? { attachments: resendAttachments }
-            : {}),
-        }),
+    let result: Awaited<ReturnType<SesEmailService['sendHtml']>>;
+    if (params.templateName && params.templateData && !attachmentBuffers.length) {
+      result = await this.ses.sendTemplated({
+        from,
+        to: email,
+        templateName: params.templateName,
+        templateData: { ...params.templateData, logoUrl },
       });
-      if (!res.ok) {
-        const text = await res.text();
-        this.logger.warn(`Resend failed: ${res.status} ${text}`);
-        await this.logSend({
-          category: params.category,
-          event: params.event,
-          outcome: EmailSendOutcome.FAILED,
-          toEmail: email,
-          subject: params.subject,
-          error: `Resend ${res.status}: ${text.slice(0, 200)}`,
-          meta: params.meta,
-        });
-        return {
-          ok: false,
-          mock: false,
-          error: `Resend ${res.status}: ${text.slice(0, 200)}`,
-        };
-      }
-      const body = (await res.json().catch(() => null)) as {
-        id?: string;
-      } | null;
-      this.logger.log(
-        `[email:resend] event=${params.event} To=${email} Subject=${params.subject}${body?.id ? ` id=${body.id}` : ''}`,
-      );
-      await this.logSend({
-        category: params.category,
-        event: params.event,
-        outcome: EmailSendOutcome.SENT,
-        toEmail: email,
+    } else if (attachmentBuffers.length) {
+      const raw = this.ses.buildMimeMessage({
+        from,
+        to: email,
         subject: params.subject,
-        providerId: body?.id,
-        meta: params.meta,
+        html,
+        text: params.text,
+        attachments: attachmentBuffers,
       });
-      return { ok: true, mock: false, providerId: body?.id };
-    } catch (err) {
-      const message = (err as Error).message;
-      this.logger.warn(`Resend error: ${message}`);
+      result = await this.ses.sendRaw({ from, to: email, raw });
+    } else {
+      result = await this.ses.sendHtml({
+        from,
+        to: email,
+        subject: params.subject,
+        html,
+        text: params.text,
+      });
+    }
+
+    if (!result.ok) {
       await this.logSend({
         category: params.category,
         event: params.event,
         outcome: EmailSendOutcome.FAILED,
         toEmail: email,
         subject: params.subject,
-        error: message,
+        error: result.error?.slice(0, 200),
         meta: params.meta,
       });
-      return { ok: false, mock: false, error: message };
+      return {
+        ok: false,
+        mock: false,
+        error: result.error,
+      };
     }
+
+    this.logger.log(
+      `[email:ses] event=${params.event} To=${email} Subject=${params.subject}${result.providerId ? ` id=${result.providerId}` : ''}`,
+    );
+    await this.logSend({
+      category: params.category,
+      event: params.event,
+      outcome: EmailSendOutcome.SENT,
+      toEmail: email,
+      subject: params.subject,
+      providerId: result.providerId,
+      meta: params.meta,
+    });
+    return { ok: true, mock: false, providerId: result.providerId };
   }
 
   private async logSend(row: {
@@ -304,35 +303,6 @@ export class NotificationsService {
     }
   }
 
-  async logSmsSend(params: {
-    event: EmailEvent;
-    to: string;
-    outcome: EmailSendOutcome;
-    error?: string;
-    providerId?: string;
-    meta?: Record<string, unknown>;
-  }): Promise<void> {
-    const meta = EMAIL_EVENT_META[params.event];
-    await this.logSend({
-      category: meta?.category ?? 'AUTH',
-      event: params.event,
-      channel: 'sms',
-      outcome: params.outcome,
-      toEmail: params.to,
-      error: params.error,
-      providerId: params.providerId,
-      meta: params.meta,
-    });
-  }
-
-  private resolveResendApiKey(): string | undefined {
-    const raw = (this.config.get<string>('RESEND_API_KEY') || '').trim();
-    if (!raw || raw === 'replace-me' || raw.startsWith('re_replace')) {
-      return undefined;
-    }
-    return raw;
-  }
-
   async sendOrderConfirmation(params: {
     email: string;
     orderNumber: string;
@@ -345,81 +315,17 @@ export class NotificationsService {
       event: 'ORDER_CONFIRMED',
       subject: `Order confirmed · ${params.orderNumber}`,
       meta: { orderNumber: params.orderNumber },
+      templateName: SES_TEMPLATES.ORDER_CONFIRMED,
+      templateData: {
+        orderNumber: params.orderNumber,
+        totalInr,
+      },
       html: `
         <p style="margin:0 0 12px">Thank you for your order.</p>
         <p style="margin:0 0 12px"><strong>${params.orderNumber}</strong> · ₹${totalInr}</p>
-        <p style="margin:0">We'll email again when it ships.</p>
+        <p style="margin:0">Track delivery in Account → Orders. Courier SMS goes to your delivery mobile.</p>
       `,
       text: `Order confirmed ${params.orderNumber} · ₹${totalInr}`,
-    });
-  }
-
-  async sendOrderPacked(params: {
-    email: string;
-    orderNumber: string;
-  }): Promise<SendEmailResult> {
-    return this.sendEmail({
-      to: params.email,
-      category: 'ORDERS',
-      event: 'ORDER_PACKED',
-      subject: `We're preparing ${params.orderNumber}`,
-      meta: { orderNumber: params.orderNumber },
-      html: `
-        <p style="margin:0 0 12px">Your order <strong>${params.orderNumber}</strong> is being prepared.</p>
-        <p style="margin:0">We'll send tracking when it ships.</p>
-      `,
-      text: `We're preparing ${params.orderNumber}`,
-    });
-  }
-
-  async sendOrderShipped(params: {
-    email: string;
-    orderNumber: string;
-    trackingNumber?: string | null;
-    courier?: string | null;
-  }): Promise<SendEmailResult> {
-    if (
-      (await this.getRequireTrackingForShipped()) &&
-      !params.trackingNumber?.trim()
-    ) {
-      this.logger.log(
-        `[email:skipped] ORDER_SHIPPED missing tracking ${params.orderNumber}`,
-      );
-      return { ok: true, mock: false, skipped: true };
-    }
-    const track = params.trackingNumber?.trim();
-    const courier = params.courier?.trim();
-    return this.sendEmail({
-      to: params.email,
-      category: 'ORDERS',
-      event: 'ORDER_SHIPPED',
-      subject: `Shipped · ${params.orderNumber}`,
-      meta: { orderNumber: params.orderNumber, trackingNumber: track },
-      html: `
-        <p style="margin:0 0 12px">Your order <strong>${params.orderNumber}</strong> is on its way.</p>
-        ${courier ? `<p style="margin:0 0 8px">Courier: ${escapeEmailText(courier)}</p>` : ''}
-        ${track ? `<p style="margin:0">Tracking: <strong>${escapeEmailText(track)}</strong></p>` : ''}
-        <p style="margin:16px 0 0;font-size:14px;color:#6b6560">Track details also appear in Account → Orders.</p>
-      `,
-      text: `Shipped ${params.orderNumber}${track ? ` · ${track}` : ''}`,
-    });
-  }
-
-  async sendOrderDelivered(params: {
-    email: string;
-    orderNumber: string;
-  }): Promise<SendEmailResult> {
-    return this.sendEmail({
-      to: params.email,
-      category: 'ORDERS',
-      event: 'ORDER_DELIVERED',
-      subject: `Delivered · ${params.orderNumber}`,
-      meta: { orderNumber: params.orderNumber },
-      html: `
-        <p style="margin:0 0 12px">Your order <strong>${params.orderNumber}</strong> was marked delivered.</p>
-        <p style="margin:0">We hope you love it. Need help? Open Account → Support.</p>
-      `,
-      text: `Delivered ${params.orderNumber}`,
     });
   }
 
@@ -433,79 +339,13 @@ export class NotificationsService {
       event: 'ORDER_CANCELLED',
       subject: `Cancelled · ${params.orderNumber}`,
       meta: { orderNumber: params.orderNumber },
+      templateName: SES_TEMPLATES.ORDER_CANCELLED,
+      templateData: { orderNumber: params.orderNumber },
       html: `
         <p style="margin:0 0 12px">Order <strong>${params.orderNumber}</strong> has been cancelled.</p>
         <p style="margin:0">If a refund is due, our Finance team reviews payouts manually — we'll email when paid.</p>
       `,
       text: `Cancelled ${params.orderNumber}`,
-    });
-  }
-
-  async sendPackFailed(params: {
-    email: string;
-    orderNumber: string;
-    packLabel: string;
-    warehouseCode: string;
-    reason: string;
-    itemNames: string[];
-    refundAmountPaise: number;
-    refundBreakup?: {
-      merchandiseGrossPaise: number;
-      discountSharePaise: number;
-      merchandiseNetPaise: number;
-      shippingPaise: number;
-      totalPaise: number;
-      couponCode?: string | null;
-    };
-  }): Promise<SendEmailResult> {
-    const items =
-      params.itemNames.length > 0
-        ? `<ul style="margin:8px 0 12px;padding-left:18px">${params.itemNames
-            .map((n) => `<li>${n}</li>`)
-            .join('')}</ul>`
-        : '';
-    const inr = (p: number) =>
-      `₹${(p / 100).toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`;
-    const refundInr = inr(params.refundAmountPaise);
-    const b = params.refundBreakup;
-    const breakupHtml = b
-      ? `<table style="margin:0 0 12px;border-collapse:collapse;font-size:14px;color:#333">
-          <tr><td style="padding:2px 12px 2px 0">Items</td><td style="text-align:right">${inr(b.merchandiseGrossPaise)}</td></tr>
-          ${
-            b.discountSharePaise > 0
-              ? `<tr><td style="padding:2px 12px 2px 0">Coupon${b.couponCode ? ` (${b.couponCode})` : ''}</td><td style="text-align:right">−${inr(b.discountSharePaise)}</td></tr>`
-              : ''
-          }
-          ${
-            b.shippingPaise > 0
-              ? `<tr><td style="padding:2px 12px 2px 0">Delivery for this pack</td><td style="text-align:right">${inr(b.shippingPaise)}</td></tr>`
-              : ''
-          }
-          <tr><td style="padding:6px 12px 2px 0;font-weight:600">Refund</td><td style="padding-top:6px;text-align:right;font-weight:600">${refundInr}</td></tr>
-        </table>`
-      : `<p style="margin:0 0 12px">Refund: <strong>${refundInr}</strong></p>`;
-    return this.sendEmail({
-      to: params.email,
-      category: 'ORDERS',
-      event: 'ORDER_PACK_FAILED',
-      subject: `Update · ${params.orderNumber} · ${params.packLabel} cannot ship`,
-      meta: {
-        orderNumber: params.orderNumber,
-        packLabel: params.packLabel,
-      },
-      html: `
-        <p style="margin:0 0 12px">We could not ship <strong>${params.packLabel}</strong> from ${params.warehouseCode} for order <strong>${params.orderNumber}</strong>.</p>
-        <p style="margin:0 0 8px"><strong>Reason:</strong> ${params.reason}</p>
-        ${items}
-        <p style="margin:0 0 8px">Those items are being restocked. Refund breakdown:</p>
-        ${breakupHtml}
-        <p style="margin:0 0 12px">Finance will process this to your original payment method. We'll email again when paid.</p>
-        <p style="margin:0">Any other packs on this order will continue separately.</p>
-      `,
-      text: `Pack ${params.packLabel} on ${params.orderNumber} cannot ship (${params.reason}). Refund ${refundInr} pending.`,
     });
   }
 
@@ -527,6 +367,12 @@ export class NotificationsService {
       subject: `Re: ${params.ticketNumber} · Order ${params.orderNumber}`,
       meta: { ticketNumber: params.ticketNumber, orderNumber: params.orderNumber },
       attachments: params.attachments,
+      templateName: SES_TEMPLATES.SUPPORT_REPLY,
+      templateData: {
+        ticketNumber: params.ticketNumber,
+        orderNumber: params.orderNumber,
+        body: escapeEmailText(params.body),
+      },
       html: `
         <p style="margin:0 0 12px">YYEKAH Support replied on ticket <strong>${params.ticketNumber}</strong>
         (order ${params.orderNumber}):</p>
@@ -565,6 +411,12 @@ export class NotificationsService {
       event: params.event,
       subject: params.subject || `Update · ${params.ticketNumber}`,
       meta: { ticketNumber: params.ticketNumber, orderNumber: params.orderNumber },
+      templateName: SES_TEMPLATES.SUPPORT_STATUS,
+      templateData: {
+        ticketNumber: params.ticketNumber,
+        orderNumber: params.orderNumber,
+        summary: escapeEmailText(params.summary),
+      },
       html: `
         <p style="margin:0 0 12px">Update on ticket <strong>${params.ticketNumber}</strong>
         (order ${params.orderNumber}):</p>
@@ -584,6 +436,8 @@ export class NotificationsService {
       category: 'AUTH',
       event: 'EMAIL_OTP',
       subject: 'Your YYEKAH code',
+      templateName: SES_TEMPLATES.EMAIL_OTP,
+      templateData: { code: params.code },
       html: `
         <p style="margin:0 0 12px">Your sign-in code is:</p>
         <p style="margin:0;font-size:28px;letter-spacing:0.2em;font-family:system-ui,sans-serif"><strong>${params.code}</strong></p>

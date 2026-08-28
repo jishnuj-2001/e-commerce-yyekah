@@ -806,19 +806,6 @@ export class FulfillmentService {
       };
     });
 
-    void this.notifications
-      .sendPackFailed({
-        email: order.email,
-        orderNumber: order.orderNumber,
-        packLabel,
-        warehouseCode: pack.warehouse.code,
-        reason,
-        itemNames,
-        refundAmountPaise: result.refundAmountPaise,
-        refundBreakup: result.refundBreakup,
-      })
-      .catch(() => {});
-
     return {
       packId: pack.id,
       packLabel,

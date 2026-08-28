@@ -6,20 +6,28 @@ export interface AuthStackProps extends cdk.StackProps {
   envName: string;
   storefrontCallbackUrls: string[];
   consoleCallbackUrls: string[];
+  /** SES-verified From for customer pool OTP email (sandbox: personal Gmail). */
+  customerPoolEmailFrom?: string;
 }
 
 export class AuthStack extends cdk.Stack {
-  readonly userPool: cognito.UserPool;
-  readonly storefrontClient: cognito.UserPoolClient;
+  readonly staffUserPool: cognito.UserPool;
+  readonly customerUserPool: cognito.UserPool;
   readonly consoleClient: cognito.UserPoolClient;
+  readonly storefrontClient: cognito.UserPoolClient;
 
   constructor(scope: Construct, id: string, props: AuthStackProps) {
     super(scope, id, props);
 
-    this.userPool = new cognito.UserPool(this, 'UserPool', {
-      userPoolName: `yyekah-${props.envName}`,
-      selfSignUpEnabled: true,
-      signInAliases: { email: true, phone: true },
+    const removalPolicy =
+      props.envName === 'prod'
+        ? cdk.RemovalPolicy.RETAIN
+        : cdk.RemovalPolicy.DESTROY;
+
+    this.staffUserPool = new cognito.UserPool(this, 'StaffUserPool', {
+      userPoolName: `yyekah-staff-${props.envName}`,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
       autoVerify: { email: true },
       standardAttributes: {
         email: { required: true, mutable: true },
@@ -33,41 +41,20 @@ export class AuthStack extends cdk.Stack {
         requireSymbols: false,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
-      removalPolicy:
-        props.envName === 'prod'
-          ? cdk.RemovalPolicy.RETAIN
-          : cdk.RemovalPolicy.DESTROY,
+      featurePlan: cognito.FeaturePlan.LITE,
+      removalPolicy,
     });
 
-    const groups = ['OWNER', 'ADMIN', 'OPS', 'VIEWER', 'customer'] as const;
-    for (const groupName of groups) {
-      new cognito.CfnUserPoolGroup(this, `Group${groupName}`, {
-        userPoolId: this.userPool.userPoolId,
+    const staffGroups = ['OWNER', 'ADMIN', 'OPS', 'VIEWER'] as const;
+    for (const groupName of staffGroups) {
+      new cognito.CfnUserPoolGroup(this, `StaffGroup${groupName}`, {
+        userPoolId: this.staffUserPool.userPoolId,
         groupName,
-        description: `YYEKAH ${groupName}`,
+        description: `YYEKAH staff ${groupName}`,
       });
     }
 
-    this.storefrontClient = this.userPool.addClient('StorefrontClient', {
-      userPoolClientName: `yyekah-storefront-${props.envName}`,
-      authFlows: {
-        userSrp: true,
-        userPassword: true,
-      },
-      oAuth: {
-        flows: { authorizationCodeGrant: true },
-        scopes: [
-          cognito.OAuthScope.OPENID,
-          cognito.OAuthScope.EMAIL,
-          cognito.OAuthScope.PROFILE,
-        ],
-        callbackUrls: props.storefrontCallbackUrls,
-        logoutUrls: props.storefrontCallbackUrls,
-      },
-      generateSecret: false,
-    });
-
-    this.consoleClient = this.userPool.addClient('ConsoleClient', {
+    this.consoleClient = this.staffUserPool.addClient('ConsoleClient', {
       userPoolClientName: `yyekah-console-${props.envName}`,
       authFlows: {
         userSrp: true,
@@ -86,26 +73,99 @@ export class AuthStack extends cdk.Stack {
       generateSecret: false,
     });
 
-    const domain = this.userPool.addDomain('Domain', {
+    const staffDomain = this.staffUserPool.addDomain('StaffDomain', {
       cognitoDomain: {
-        domainPrefix: `yyekah-${props.envName}-${this.account.slice(-6)}`,
+        domainPrefix: `yyekah-staff-${props.envName}-${this.account.slice(-6)}`,
       },
     });
 
-    new cdk.CfnOutput(this, 'UserPoolId', {
-      value: this.userPool.userPoolId,
+    const customerEmailFrom =
+      props.customerPoolEmailFrom?.trim() || 'hello@yyekah.com';
+
+    this.customerUserPool = new cognito.UserPool(this, 'CustomerUserPool', {
+      userPoolName: `yyekah-customers-${props.envName}`,
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      standardAttributes: {
+        email: { required: true, mutable: true },
+        fullname: { required: false, mutable: true },
+      },
+      passwordPolicy: {
+        minLength: 8,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: false,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      featurePlan: cognito.FeaturePlan.ESSENTIALS,
+      signInPolicy: {
+        allowedFirstAuthFactors: {
+          password: true,
+          emailOtp: true,
+        },
+      },
+      email: cognito.UserPoolEmail.withSES({
+        fromEmail: customerEmailFrom,
+        fromName: 'YYEKAH',
+      }),
+      removalPolicy,
     });
-    new cdk.CfnOutput(this, 'UserPoolProviderUrl', {
-      value: this.userPool.userPoolProviderUrl,
+
+    this.storefrontClient = this.customerUserPool.addClient('StorefrontClient', {
+      userPoolClientName: `yyekah-storefront-${props.envName}`,
+      authFlows: {
+        user: true,
+        userSrp: true,
+        userPassword: true,
+      },
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [
+          cognito.OAuthScope.OPENID,
+          cognito.OAuthScope.EMAIL,
+          cognito.OAuthScope.PROFILE,
+        ],
+        callbackUrls: props.storefrontCallbackUrls,
+        logoutUrls: props.storefrontCallbackUrls,
+      },
+      generateSecret: false,
     });
-    new cdk.CfnOutput(this, 'UserPoolDomain', {
-      value: domain.domainName,
+
+    const customerDomain = this.customerUserPool.addDomain('CustomerDomain', {
+      cognitoDomain: {
+        domainPrefix: `yyekah-shop-${props.envName}-${this.account.slice(-6)}`,
+      },
+    });
+
+    new cdk.CfnOutput(this, 'StaffUserPoolId', {
+      value: this.staffUserPool.userPoolId,
+    });
+    new cdk.CfnOutput(this, 'CustomerUserPoolId', {
+      value: this.customerUserPool.userPoolId,
+    });
+    new cdk.CfnOutput(this, 'StaffUserPoolProviderUrl', {
+      value: this.staffUserPool.userPoolProviderUrl,
+    });
+    new cdk.CfnOutput(this, 'CustomerUserPoolProviderUrl', {
+      value: this.customerUserPool.userPoolProviderUrl,
+    });
+    new cdk.CfnOutput(this, 'StaffUserPoolDomain', {
+      value: staffDomain.domainName,
+    });
+    new cdk.CfnOutput(this, 'CustomerUserPoolDomain', {
+      value: customerDomain.domainName,
+    });
+    new cdk.CfnOutput(this, 'ConsoleClientId', {
+      value: this.consoleClient.userPoolClientId,
     });
     new cdk.CfnOutput(this, 'StorefrontClientId', {
       value: this.storefrontClient.userPoolClientId,
     });
-    new cdk.CfnOutput(this, 'ConsoleClientId', {
-      value: this.consoleClient.userPoolClientId,
+    // Legacy output name for scripts that expect UserPoolId = staff pool
+    new cdk.CfnOutput(this, 'UserPoolId', {
+      value: this.staffUserPool.userPoolId,
     });
   }
 }

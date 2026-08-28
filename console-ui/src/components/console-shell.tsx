@@ -218,8 +218,8 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Admin",
     items: [
       {
-        href: "/messages",
-        label: "Messages",
+        href: "/providers",
+        label: "Providers",
         roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
         permission: "email",
         icon: IconEmail,

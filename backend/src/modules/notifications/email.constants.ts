@@ -1,3 +1,5 @@
+import type { ConfigService } from '@nestjs/config';
+
 export const EMAIL_CATEGORIES = [
   'ORDERS',
   'SUPPORT',
@@ -78,8 +80,94 @@ export function defaultEventEnabled(): Record<EmailEvent, boolean> {
   ) as Record<EmailEvent, boolean>;
 }
 
-export const PILOT_FROM = 'YYEKAH <onboarding@resend.dev>';
+/** Fallback when env From not set (use verified SES identity in sandbox). */
+export const DEFAULT_FROM_FALLBACK = 'YYEKAH <hello@yyekah.com>';
 
 /** Absolute HTTPS logo for email clients (CloudFront brand assets). */
 export const DEFAULT_EMAIL_LOGO_URL =
   'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png';
+
+/** Default per-category From addresses (verify in SES before prod). */
+export const DEFAULT_FROM_ADDRESSES: Record<EmailCategory, string> = {
+  ORDERS: 'orders@yyekah.com',
+  SUPPORT: 'support@yyekah.com',
+  AUTH: 'hello@yyekah.com',
+  ANNOUNCEMENTS: 'hello@yyekah.com',
+};
+
+/** SES template names (deploy via scripts/deploy-ses-templates.ts). */
+export const SES_TEMPLATES = {
+  ORDER_CONFIRMED: 'yyekah-order-confirmed',
+  ORDER_CANCELLED: 'yyekah-order-cancelled',
+  EMAIL_OTP: 'yyekah-email-otp',
+  SUPPORT_REPLY: 'yyekah-support-reply',
+  SUPPORT_STATUS: 'yyekah-support-status',
+} as const;
+
+/** Events that always send when outbound is not paused (no Console toggles). */
+export const ALWAYS_ENABLED_EVENTS: Set<EmailEvent> = new Set([
+  'ORDER_CONFIRMED',
+  'ORDER_CANCELLED',
+  'EMAIL_OTP',
+  'SUPPORT_REPLY',
+  'SUPPORT_TICKET_OPENED',
+  'SUPPORT_APPROVED',
+  'SUPPORT_RETURN_LABEL',
+  'SUPPORT_REJECTED',
+  'SUPPORT_RECEIVED',
+  'SUPPORT_REFUND_PENDING',
+  'SUPPORT_REFUND_PAID',
+  'SUPPORT_RESOLVED',
+  'SUPPORT_CLOSED',
+  'ANNOUNCEMENT_SEND',
+]);
+
+export function defaultFromAddresses(): Record<EmailCategory, string> {
+  return fromAddressesFromEnv();
+}
+
+const ENV_FROM_KEYS: Record<EmailCategory, string> = {
+  ORDERS: 'EMAIL_FROM_ORDERS',
+  AUTH: 'EMAIL_FROM_AUTH',
+  SUPPORT: 'EMAIL_FROM_SUPPORT',
+  ANNOUNCEMENTS: 'EMAIL_FROM_ANNOUNCEMENTS',
+};
+
+/** Merge DEFAULT_FROM_ADDRESSES with optional per-category env overrides. */
+export function fromAddressesFromEnv(
+  config?: ConfigService,
+): Record<EmailCategory, string> {
+  const out = { ...DEFAULT_FROM_ADDRESSES };
+  if (!config) return out;
+  for (const cat of EMAIL_CATEGORIES) {
+    const raw = (config.get<string>(ENV_FROM_KEYS[cat]) || '').trim();
+    if (raw) out[cat] = raw;
+  }
+  return out;
+}
+
+/** Dev SES sandbox — overrides all category From addresses when set. */
+export function sandboxFromAddress(config?: ConfigService): string | null {
+  if (!config) return null;
+  const raw = (config.get<string>('EMAIL_SANDBOX_FROM') || '').trim();
+  if (!raw) return null;
+  if (raw.includes('<')) return raw;
+  return `YYEKAH <${raw}>`;
+}
+
+/** Apply sandbox From to every category (plain email or formatted header). */
+export function applySandboxFromOverride(
+  map: Record<EmailCategory, string>,
+  config?: ConfigService,
+): Record<EmailCategory, string> {
+  const sandbox = sandboxFromAddress(config);
+  if (!sandbox) return map;
+  const plain = sandbox.includes('<')
+    ? sandbox.replace(/^[^<]*<([^>]+)>$/, '$1').trim()
+    : sandbox;
+  const next = { ...map };
+  for (const cat of EMAIL_CATEGORIES) {
+    next[cat] = plain;
+  }
+  return next;
+}

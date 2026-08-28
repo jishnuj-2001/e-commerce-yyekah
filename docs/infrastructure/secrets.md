@@ -1,5 +1,9 @@
 # Secrets hygiene
 
+**Operations runbook:** [operations.md](./operations.md) — deploy flow, env drift, vendor cost guards, failure playbooks.
+
+**Progress tracker:** [progress.md](./progress.md) — infra change checklist by phase.
+
 - Never commit `.env` / `.env.local` (root `.gitignore` blocks `.env` and `.env.*`, allows `*.example`).
 - Neon `DATABASE_URL` lives in:
   - local: `backend/.env`
@@ -81,6 +85,13 @@ Prod CDK: `TEST_OTP=false`, Delhivery sim flags `false`, live Delhivery base URL
 - Task env: `TEST_OTP=true` + `OTP_DEV_CODE=123456` on non-prod (fixed dev OTP)
 - Setup: GitHub Environment secrets or `.\scripts\put-msg91-secret.ps1` → CDK deploy once (creates secret) + ECS restart
 - When `TEST_OTP=false`, set `MSG91_OTP_TEMPLATE_ID` (recommended) or `MSG91_WIDGET_ID`
+
+### Neon management API (usage polling)
+
+- Secret name: `yyekah/{env}/neon-mgmt` (JSON: `NEON_API_KEY`, `NEON_PROJECT_ID`)
+- **Not** `DATABASE_URL` — create API key in Neon console → Account settings → API keys
+- Used by Console **Providers** page for compute/storage/transfer vs free-tier limits
+- Optional locally: set `NEON_API_KEY` + `NEON_PROJECT_ID` in `backend/.env`
 
 ### Delhivery (AWS)
 

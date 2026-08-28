@@ -11,6 +11,10 @@ const envName = app.node.tryGetContext('env') ?? 'dev';
 const account = process.env.CDK_DEFAULT_ACCOUNT ?? '103731055251';
 const region = process.env.CDK_DEFAULT_REGION ?? 'ap-south-1';
 
+const customerPoolEmailFrom =
+  (app.node.tryGetContext('customerPoolEmailFrom') as string | undefined)?.trim() ||
+  (envName === 'prod' ? 'hello@yyekah.com' : 'scenariolyf@gmail.com');
+
 const env = { account, region };
 
 const web = new WebStack(app, `YyekahWeb-${envName}`, {
@@ -24,6 +28,7 @@ const consoleOrigin = `https://${web.consoleDistribution.distributionDomainName}
 const auth = new AuthStack(app, `YyekahAuth-${envName}`, {
   env,
   envName,
+  customerPoolEmailFrom,
   storefrontCallbackUrls: [
     'http://localhost:3000',
     'https://www.yyekah.com',
@@ -45,9 +50,10 @@ const storage = new StorageStack(app, `YyekahStorage-${envName}`, {
 new ApiStack(app, `YyekahApi-${envName}`, {
   env,
   envName,
-  userPool: auth.userPool,
-  storefrontClientId: auth.storefrontClient.userPoolClientId,
-  consoleClientId: auth.consoleClient.userPoolClientId,
+  staffUserPool: auth.staffUserPool,
+  customerUserPool: auth.customerUserPool,
+  staffClientId: auth.consoleClient.userPoolClientId,
+  customerClientId: auth.storefrontClient.userPoolClientId,
   mediaBucket: storage.mediaBucket,
   mediaDistributionDomain: storage.distribution.distributionDomainName,
   extraCorsOrigins: [storefrontOrigin, consoleOrigin],

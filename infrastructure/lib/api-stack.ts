@@ -14,9 +14,10 @@ import { Construct } from 'constructs';
 
 export interface ApiStackProps extends cdk.StackProps {
   envName: string;
-  userPool: cognito.UserPool;
-  storefrontClientId: string;
-  consoleClientId: string;
+  staffUserPool: cognito.IUserPool;
+  customerUserPool: cognito.IUserPool;
+  staffClientId: string;
+  customerClientId: string;
   mediaBucket: s3.IBucket;
   mediaDistributionDomain: string;
   /** Extra browser origins allowed by CORS (CloudFront UI URLs). */
@@ -60,15 +61,6 @@ export class ApiStack extends cdk.Stack {
       },
     });
 
-    const resendSecret = new secretsmanager.Secret(this, 'ResendConfig', {
-      secretName: `yyekah/${props.envName}/resend`,
-      description:
-        'JSON: RESEND_API_KEY (Free tier OK for Pilot). Leave replace-me to keep email mock.',
-      secretObjectValue: {
-        RESEND_API_KEY: cdk.SecretValue.unsafePlainText('replace-me'),
-      },
-    });
-
     const delhiverySecret = new secretsmanager.Secret(this, 'DelhiveryConfig', {
       secretName: `yyekah/${props.envName}/delhivery`,
       description:
@@ -78,18 +70,21 @@ export class ApiStack extends cdk.Stack {
       },
     });
 
-    const msg91Secret = new secretsmanager.Secret(this, 'Msg91Config', {
-      secretName: `yyekah/${props.envName}/msg91`,
-      description:
-        'JSON: MSG91_AUTH_KEY, MSG91_OTP_TEMPLATE_ID (recommended), MSG91_WIDGET_ID (fallback)',
+    const neonMgmtSecret = new secretsmanager.Secret(this, 'NeonMgmtConfig', {
+      secretName: `yyekah/${props.envName}/neon-mgmt`,
+      description: 'JSON: NEON_API_KEY, NEON_PROJECT_ID (usage polling; not DATABASE_URL)',
       secretObjectValue: {
-        MSG91_AUTH_KEY: cdk.SecretValue.unsafePlainText('replace-me'),
-        MSG91_OTP_TEMPLATE_ID: cdk.SecretValue.unsafePlainText(''),
-        MSG91_WIDGET_ID: cdk.SecretValue.unsafePlainText(''),
+        NEON_API_KEY: cdk.SecretValue.unsafePlainText('replace-me'),
+        NEON_PROJECT_ID: cdk.SecretValue.unsafePlainText('replace-me'),
       },
     });
 
+    const apiServiceName = `yyekah-api-${props.envName}`;
     const isProd = props.envName === 'prod';
+    const sesSandboxFrom = isProd
+      ? undefined
+      : (this.node.tryGetContext('sesSandboxFrom') as string | undefined)?.trim() ||
+        'scenariolyf@gmail.com';
     const delhiveryEnv: Record<string, string> = isProd
       ? {
           SHIPPING_PROVIDER: 'delhivery',
@@ -108,12 +103,15 @@ export class ApiStack extends cdk.Stack {
           DELHIVERY_SIM_AFTER_PICKUP: 'true',
         };
 
-    const otpEnv: Record<string, string> = isProd
-      ? { TEST_OTP: 'false' }
-      : { TEST_OTP: 'true', OTP_DEV_CODE: '123456' };
-
     const emailLogoUrl =
       'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png';
+
+    const emailEnv: Record<string, string> = sesSandboxFrom
+      ? {
+          EMAIL_SANDBOX_FROM: sesSandboxFrom,
+          SES_REPLY_TO_SUPPORT: sesSandboxFrom,
+        }
+      : {};
 
     this.repository = new ecr.Repository(this, 'ApiRepository', {
       repositoryName: `yyekah-api-${props.envName}`,
@@ -149,9 +147,26 @@ export class ApiStack extends cdk.Stack {
     neonSecret.grantRead(taskRole);
     customerJwtSecret.grantRead(taskRole);
     razorpaySecret.grantRead(taskRole);
-    resendSecret.grantRead(taskRole);
     delhiverySecret.grantRead(taskRole);
-    msg91Secret.grantRead(taskRole);
+    neonMgmtSecret.grantRead(taskRole);
+    taskRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['cloudwatch:GetMetricData', 'cloudwatch:GetMetricStatistics'],
+        resources: ['*'],
+      }),
+    );
+    taskRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          'ses:SendEmail',
+          'ses:SendRawEmail',
+          'ses:SendTemplatedEmail',
+          'ses:GetSendQuota',
+          'ses:GetSendStatistics',
+        ],
+        resources: ['*'],
+      }),
+    );
 
     const executionRole = new iam.Role(this, 'ApiExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -164,9 +179,8 @@ export class ApiStack extends cdk.Stack {
     neonSecret.grantRead(executionRole);
     customerJwtSecret.grantRead(executionRole);
     razorpaySecret.grantRead(executionRole);
-    resendSecret.grantRead(executionRole);
     delhiverySecret.grantRead(executionRole);
-    msg91Secret.grantRead(executionRole);
+    neonMgmtSecret.grantRead(executionRole);
 
     const logGroup = new logs.LogGroup(this, 'ApiLogs', {
       logGroupName: `/yyekah/${props.envName}/api`,
@@ -201,9 +215,11 @@ export class ApiStack extends cdk.Stack {
         AUTH_DISABLED: 'false',
         PAYMENTS_DISABLED: 'false',
         COGNITO_REGION: this.region,
-        COGNITO_USER_POOL_ID: props.userPool.userPoolId,
-        COGNITO_CLIENT_ID_STOREFRONT: props.storefrontClientId,
-        COGNITO_CLIENT_ID_CONSOLE: props.consoleClientId,
+        COGNITO_STAFF_USER_POOL_ID: props.staffUserPool.userPoolId,
+        COGNITO_CUSTOMER_USER_POOL_ID: props.customerUserPool.userPoolId,
+        COGNITO_USER_POOL_ID: props.staffUserPool.userPoolId,
+        COGNITO_CLIENT_ID_STOREFRONT: props.customerClientId,
+        COGNITO_CLIENT_ID_CONSOLE: props.staffClientId,
         AWS_REGION: this.region,
         MEDIA_BUCKET: props.mediaBucket.bucketName,
         MEDIA_CDN_DOMAIN: props.mediaDistributionDomain,
@@ -211,10 +227,26 @@ export class ApiStack extends cdk.Stack {
         CUSTOMER_JWT_REFRESH_TTL: '90d',
         // Storefront/console CloudFront hosts ≠ API host → need SameSite=None
         COOKIE_SAMESITE: 'none',
-        EMAIL_FROM: 'YYEKAH <onboarding@resend.dev>',
+        EMAIL_TRANSPORT: 'ses',
+        EMAIL_FROM_AUTH: 'hello@yyekah.com',
+        EMAIL_FROM_ORDERS: 'orders@yyekah.com',
+        EMAIL_FROM_SUPPORT: 'support@yyekah.com',
+        EMAIL_FROM_ANNOUNCEMENTS: 'hello@yyekah.com',
+        SES_REPLY_TO_SUPPORT: 'support@yyekah.com',
+        EMAIL_OTP_MAX_PER_HOUR: '3',
+        EMAIL_OTP_MAX_PER_DAY: '10',
         EMAIL_LOGO_URL: emailLogoUrl,
+        STOREFRONT_TEST_AUTH: 'false',
+        ECS_CLUSTER: `yyekah-api-${props.envName}`,
+        ECS_SERVICE: apiServiceName,
+        ECS_TASK_CPU: '256',
+        ECS_TASK_MEMORY_MB: '512',
+        ECS_DESIRED_COUNT: '1',
+        NEON_COMPUTE_LIMIT_CU_H: '100',
+        NEON_STORAGE_LIMIT_GB: '0.5',
+        NEON_TRANSFER_LIMIT_GB: '5',
         ...delhiveryEnv,
-        ...otpEnv,
+        ...emailEnv,
       },
       secrets: {
         DATABASE_URL: ecs.Secret.fromSecretsManager(neonSecret),
@@ -231,25 +263,17 @@ export class ApiStack extends cdk.Stack {
           razorpaySecret,
           'RAZORPAY_WEBHOOK_SECRET',
         ),
-        RESEND_API_KEY: ecs.Secret.fromSecretsManager(
-          resendSecret,
-          'RESEND_API_KEY',
-        ),
         DELHIVERY_API_TOKEN: ecs.Secret.fromSecretsManager(
           delhiverySecret,
           'DELHIVERY_API_TOKEN',
         ),
-        MSG91_AUTH_KEY: ecs.Secret.fromSecretsManager(
-          msg91Secret,
-          'MSG91_AUTH_KEY',
+        NEON_API_KEY: ecs.Secret.fromSecretsManager(
+          neonMgmtSecret,
+          'NEON_API_KEY',
         ),
-        MSG91_OTP_TEMPLATE_ID: ecs.Secret.fromSecretsManager(
-          msg91Secret,
-          'MSG91_OTP_TEMPLATE_ID',
-        ),
-        MSG91_WIDGET_ID: ecs.Secret.fromSecretsManager(
-          msg91Secret,
-          'MSG91_WIDGET_ID',
+        NEON_PROJECT_ID: ecs.Secret.fromSecretsManager(
+          neonMgmtSecret,
+          'NEON_PROJECT_ID',
         ),
       },
       healthCheck: {
@@ -280,6 +304,7 @@ export class ApiStack extends cdk.Stack {
 
     const service = new ecs.FargateService(this, 'ApiService', {
       cluster,
+      serviceName: apiServiceName,
       taskDefinition: taskDef,
       desiredCount: 1,
       assignPublicIp: true,
@@ -295,6 +320,7 @@ export class ApiStack extends cdk.Stack {
       internetFacing: true,
       securityGroup: albSg,
     });
+    container.addEnvironment('ECS_ALB_NAME', alb.loadBalancerFullName);
     const listener = alb.addListener('Http', { port: 80, open: true });
     listener.addTargets('ApiTargets', {
       port: 4000,
@@ -323,6 +349,7 @@ export class ApiStack extends cdk.Stack {
     });
 
     this.apiUrl = `https://${apiCdn.distributionDomainName}`;
+    container.addEnvironment('API_CLOUDFRONT_DIST_ID', apiCdn.distributionId);
 
     new cdk.CfnOutput(this, 'NeonSecretName', {
       value: neonSecret.secretName,
@@ -332,9 +359,6 @@ export class ApiStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'DelhiverySecretName', {
       value: delhiverySecret.secretName,
-    });
-    new cdk.CfnOutput(this, 'Msg91SecretName', {
-      value: msg91Secret.secretName,
     });
     new cdk.CfnOutput(this, 'ApiEcrRepositoryUri', {
       value: this.repository.repositoryUri,
@@ -351,8 +375,14 @@ export class ApiStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ApiAlbDns', {
       value: alb.loadBalancerDnsName,
     });
+    new cdk.CfnOutput(this, 'StaffUserPoolId', {
+      value: props.staffUserPool.userPoolId,
+    });
+    new cdk.CfnOutput(this, 'CustomerUserPoolId', {
+      value: props.customerUserPool.userPoolId,
+    });
     new cdk.CfnOutput(this, 'CognitoUserPoolId', {
-      value: props.userPool.userPoolId,
+      value: props.staffUserPool.userPoolId,
     });
     new cdk.CfnOutput(this, 'MediaBucketName', {
       value: props.mediaBucket.bucketName,

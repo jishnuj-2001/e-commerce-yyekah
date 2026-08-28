@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import {
   clearStoredAuth,
+  completeCognitoLogin,
   fetchMe,
   type CustomerProfile,
   verifyOtp,
@@ -21,9 +22,35 @@ interface AuthStore {
     phone?: string;
     code: string;
   }) => Promise<{ isNewUser: boolean }>;
+  loginWithCognito: (input: {
+    idToken: string;
+    refreshToken?: string;
+  }) => Promise<{ isNewUser: boolean }>;
   refresh: () => Promise<void>;
   logout: () => void;
   isLoggedIn: () => boolean;
+}
+
+async function profileAfterLogin(
+  user: {
+    id: string;
+    email: string | null;
+    phone: string | null;
+    name: string | null;
+  },
+): Promise<CustomerProfile> {
+  return fetchMe().catch(
+    () =>
+      ({
+        id: user.id,
+        email: user.email,
+        phone: user.phone,
+        name: user.name,
+        emailVerified: Boolean(user.email),
+        phoneVerified: Boolean(user.phone),
+        addresses: [],
+      }) satisfies CustomerProfile,
+  );
 }
 
 export const useAuthStore = create<AuthStore>((set, get) => ({
@@ -44,18 +71,15 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
   loginWithOtp: async (input) => {
     const { user, isNewUser } = await verifyOtp(input);
-    const profile = await fetchMe().catch(
-      () =>
-        ({
-          id: user.id,
-          email: user.email,
-          phone: user.phone,
-          name: user.name,
-          emailVerified: Boolean(user.email),
-          phoneVerified: Boolean(user.phone),
-          addresses: [],
-        }) satisfies CustomerProfile,
-    );
+    const profile = await profileAfterLogin(user);
+    set({ user: profile, ready: true });
+    await loadSavedItemsForUser().catch(() => {});
+    return { isNewUser: Boolean(isNewUser) };
+  },
+
+  loginWithCognito: async (input) => {
+    const { user, isNewUser } = await completeCognitoLogin(input);
+    const profile = await profileAfterLogin(user);
     set({ user: profile, ready: true });
     await loadSavedItemsForUser().catch(() => {});
     return { isNewUser: Boolean(isNewUser) };
