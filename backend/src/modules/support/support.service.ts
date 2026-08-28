@@ -1182,7 +1182,7 @@ export class SupportService {
       await this.prisma.supportTicket.update({
         where: { id: ticket.id },
         data: {
-          razorpayRefundId: refundId,
+          razorpayRefundId: refundId ?? undefined,
           refundAmountPaise: amount,
         },
       });
@@ -1202,7 +1202,7 @@ export class SupportService {
           message:
             'Could not retry books completion — refresh and try again, or contact support if Razorpay already paid',
           retryable: true,
-          razorpayRefundId: ticket.razorpayRefundId,
+          razorpayRefundId: ticket.razorpayRefundId ?? undefined,
         });
       }
       refundId = ticket.razorpayRefundId;
@@ -1239,7 +1239,7 @@ export class SupportService {
         message:
           'Razorpay refund may have succeeded — books (ledger / credit note) did not complete. Retry approve to finish books only.',
         detail,
-        razorpayRefundId: refundId,
+        razorpayRefundId: refundId ?? undefined,
         retryable: true,
       });
     }
@@ -1312,7 +1312,7 @@ export class SupportService {
             ? {
                 ...t,
                 status: SupportTicketStatus.RESOLVED,
-                razorpayRefundId: refundId,
+                razorpayRefundId: refundId ?? undefined,
                 refundAmountPaise: amount,
               }
             : t,
@@ -1335,7 +1335,7 @@ export class SupportService {
       data: {
         refundStatus:
           openSiblings > 0 ? RefundStatus.PENDING : RefundStatus.COMPLETED,
-        razorpayRefundId: refundId,
+        razorpayRefundId: refundId ?? undefined,
         refundedAt: openSiblings > 0 ? order.refundedAt : new Date(),
         refundAmountPaise: completedPaise,
       },

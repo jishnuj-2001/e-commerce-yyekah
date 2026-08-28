@@ -79,6 +79,14 @@ if ($DelhiveryToken -and $DelhiveryToken -ne "replace-me") {
   Write-Warning "Delhivery token missing - shipping API calls fail until secret yyekah/$EnvName/delhivery is set."
 }
 
+$Msg91Key = $env:MSG91_AUTH_KEY
+if (-not $Msg91Key) { $Msg91Key = Read-DotEnvValue $BackendEnv "MSG91_AUTH_KEY" }
+if ($Msg91Key -and $Msg91Key -ne "replace-me") {
+  & (Join-Path $Root "scripts\put-msg91-secret.ps1") -Region $Region -EnvName $EnvName
+} else {
+  Write-Host "MSG91 key unset - SMS OTP stays off until secret yyekah/$EnvName/msg91 is set (TEST_OTP=true still uses OTP_DEV_CODE)."
+}
+
 Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
 if (-not (Test-Path "node_modules")) { npm ci }
