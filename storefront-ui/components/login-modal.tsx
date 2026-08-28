@@ -38,8 +38,8 @@ export default function LoginModal() {
   );
   const [secs, setSecs] = useState(0);
   const [pending, setPending] = useState(false);
-  const [devHint, setDevHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [devHint, setDevHint] = useState<string | null>(null);
   const inputsRef = useRef<(HTMLInputElement | null)[]>([]);
   const verifyingRef = useRef(false);
 
@@ -167,22 +167,14 @@ export default function LoginModal() {
           ? { phone: composePhoneE164(phoneDial, phone) }
           : { email: email.trim() };
       const res = await requestOtp(payload);
-      setDevHint(
-        res.delivery === "resend"
-          ? res.devHint
-            ? `${res.devHint} (also emailed via Resend)`
-            : null
-          : res.devHint || null,
-      );
       setDigits(Array(OTP_LEN).fill(""));
       setStep("otp");
       setSecs(60);
+      setDevHint(res.testMode && res.devHint ? res.devHint : null);
       toast(
         tab === "email"
-          ? res.delivery === "resend"
-            ? `OTP emailed to ${res.destination}`
-            : `OTP ready (${res.delivery || "local"})`
-          : "Code sent",
+          ? `OTP emailed to ${res.destination}`
+          : `OTP sent to ${res.destination}`,
         "success",
       );
     } catch (e) {
@@ -329,11 +321,12 @@ export default function LoginModal() {
                     : email}
                 </span>
               </p>
-              {devHint && (
-                <p className="mt-2 rounded bg-cream-muted px-3 py-2 text-xs text-ink/80">
-                  Dev: <strong>{devHint}</strong>
+
+              {devHint ? (
+                <p className="mt-3 rounded border border-olive/30 bg-olive/5 px-3 py-2 text-xs text-ink/80">
+                  {devHint}
                 </p>
-              )}
+              ) : null}
 
               <div
                 className="mt-6 flex justify-between gap-2"

@@ -15,7 +15,32 @@ async function parseApiError(res: Response) {
       : Array.isArray(err.message)
         ? err.message.join(", ")
         : `Request failed (${res.status})`;
-  throw new Error(msg);
+  const e = new Error(msg) as ApiRequestError;
+  if (typeof err.code === "string") e.code = err.code;
+  if (typeof err.detail === "string") e.detail = err.detail;
+  if (typeof err.razorpayRefundId === "string") {
+    e.razorpayRefundId = err.razorpayRefundId;
+  }
+  if (typeof err.retryable === "boolean") e.retryable = err.retryable;
+  throw e;
+}
+
+/** Structured API error body from Nest commerce exceptions. */
+export type ApiRequestError = Error & {
+  code?: string;
+  detail?: string;
+  razorpayRefundId?: string;
+  retryable?: boolean;
+};
+
+export function formatApiError(err: unknown): string {
+  const e = err as ApiRequestError;
+  const parts = [e.message || "Request failed"];
+  if (e.detail) parts.push(e.detail);
+  if (e.razorpayRefundId) {
+    parts.push(`Razorpay refund ${e.razorpayRefundId}`);
+  }
+  return parts.join(" — ");
 }
 
 /** Print HTML via a real-sized hidden iframe — zero-size frames silently ignore print(). */
@@ -625,7 +650,7 @@ export const consoleApi = {
       method: "POST",
       json: parcel ?? {},
     }),
-  readyForPickup: (orderId: string) =>
+  readyForPickup: (orderId: string, opts?: { packId?: string }) =>
     api<{
       id: string;
       status: string;
@@ -633,6 +658,16 @@ export const consoleApi = {
       simulation?: { started: boolean; runId?: string; reason?: string };
     }>(`/admin/shipping/orders/${orderId}/ready-for-pickup`, {
       method: "POST",
+      json: opts ?? {},
+    }),
+  cancelPickup: (orderId: string, opts?: { packId?: string }) =>
+    api<{
+      id: string;
+      status: string;
+      pickupScheduledAt?: string | null;
+    }>(`/admin/shipping/orders/${orderId}/cancel-pickup`, {
+      method: "POST",
+      json: opts ?? {},
     }),
   shippingMeta: () =>
     api<{
@@ -1294,30 +1329,23 @@ export const consoleApi = {
   }) =>
     api("/admin/announcements/send", { method: "POST", json: body }),
 
-  getEmailSettings: () =>
-    api<{
-      categoryEnabled: Record<string, boolean>;
-      eventEnabled: Record<string, boolean>;
-      outboundPaused: boolean;
-      fromName: string | null;
-      fromAddress: string | null;
-      logoUrl: string | null;
-      requireTrackingForShipped: boolean;
-      supportReplyEmailDefault: boolean;
-      dailySoftCap: number;
-      catalog: {
-        categories: {
-          key: string;
-          label: string;
-          events: { key: string; label: string }[];
-        }[];
-      };
-      transport: "mock" | "resend";
-      resolvedFrom: string;
-      usingTestDomain: boolean;
-      updatedAt: string;
-    }>("/admin/email/settings"),
+  getEmailSettings: () => consoleApi.getMessageSettings(),
   updateEmailSettings: (body: Record<string, unknown>) =>
+    consoleApi.updateMessageSettings(body),
+  getEmailAnalytics: (params?: {
+    range?: string;
+    from?: string;
+    to?: string;
+  }) => consoleApi.getMessageAnalytics(params),
+  getEmailLogs: (params?: {
+    limit?: number;
+    category?: string;
+    event?: string;
+    outcome?: string;
+    channel?: string;
+  }) => consoleApi.getMessageLogs(params),
+
+  getMessageSettings: () =>
     api<{
       categoryEnabled: Record<string, boolean>;
       eventEnabled: Record<string, boolean>;
@@ -1336,11 +1364,38 @@ export const consoleApi = {
         }[];
       };
       transport: "mock" | "resend";
+      smsTransport: "mock" | "msg91";
+      testOtpMode: boolean;
       resolvedFrom: string;
       usingTestDomain: boolean;
       updatedAt: string;
-    }>("/admin/email/settings", { method: "PATCH", json: body }),
-  getEmailAnalytics: (params?: {
+    }>("/admin/messages/settings"),
+  updateMessageSettings: (body: Record<string, unknown>) =>
+    api<{
+      categoryEnabled: Record<string, boolean>;
+      eventEnabled: Record<string, boolean>;
+      outboundPaused: boolean;
+      fromName: string | null;
+      fromAddress: string | null;
+      logoUrl: string | null;
+      requireTrackingForShipped: boolean;
+      supportReplyEmailDefault: boolean;
+      dailySoftCap: number;
+      catalog: {
+        categories: {
+          key: string;
+          label: string;
+          events: { key: string; label: string }[];
+        }[];
+      };
+      transport: "mock" | "resend";
+      smsTransport: "mock" | "msg91";
+      testOtpMode: boolean;
+      resolvedFrom: string;
+      usingTestDomain: boolean;
+      updatedAt: string;
+    }>("/admin/messages/settings", { method: "PATCH", json: body }),
+  getMessageAnalytics: (params?: {
     range?: string;
     from?: string;
     to?: string;
@@ -1377,6 +1432,14 @@ export const consoleApi = {
         skipped: number;
         total: number;
       }[];
+      byChannel: {
+        channel: string;
+        sent: number;
+        failed: number;
+        mock: number;
+        skipped: number;
+        total: number;
+      }[];
       series: {
         bucket: string;
         sent: number;
@@ -1388,33 +1451,37 @@ export const consoleApi = {
       todaySent: number;
       dailySoftCap: number;
       transport: string;
+      smsTransport: string;
       usingTestDomain: boolean;
-    }>(`/admin/email/analytics${qs ? `?${qs}` : ""}`);
+    }>(`/admin/messages/analytics${qs ? `?${qs}` : ""}`);
   },
-  getEmailLogs: (params?: {
+  getMessageLogs: (params?: {
     limit?: number;
     category?: string;
     event?: string;
     outcome?: string;
+    channel?: string;
   }) => {
     const q = new URLSearchParams();
     if (params?.limit) q.set("limit", String(params.limit));
     if (params?.category) q.set("category", params.category);
     if (params?.event) q.set("event", params.event);
     if (params?.outcome) q.set("outcome", params.outcome);
+    if (params?.channel) q.set("channel", params.channel);
     const qs = q.toString();
     return api<
       {
         id: string;
         category: string;
         event: string;
+        channel: string;
         outcome: string;
         toEmailMasked: string;
         subject: string | null;
         error: string | null;
         createdAt: string;
       }[]
-    >(`/admin/email/logs${qs ? `?${qs}` : ""}`);
+    >(`/admin/messages/logs${qs ? `?${qs}` : ""}`);
   },
 
   listCoupons: () =>
@@ -1683,10 +1750,157 @@ export const consoleApi = {
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
     const q = qs.toString();
-    return api<{ inPaise: number; outPaise: number; netPaise: number }>(
-      `/admin/finance/overview${q ? `?${q}` : ""}`,
-    );
+    return api<{
+      inPaise: number;
+      outPaise: number;
+      netPaise: number;
+      issues?: {
+        missingLedgerInCount: number;
+        missingLedgerInPaise: number;
+        missingLedgerIn: {
+          id: string;
+          orderNumber: string;
+          totalPaise: number;
+          paidAt: string | null;
+        }[];
+        gmvPaise: number;
+        gmvVsLedgerInGapPaise: number;
+        paidOrderCount: number;
+      };
+    }>(`/admin/finance/overview${q ? `?${q}` : ""}`);
   },
+  financeMoneyMesh: (params?: { from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    const q = qs.toString();
+    return api<{
+      definitions: Record<string, string>;
+      commerce: {
+        gmvPaise: number;
+        refundPaise: number;
+        netPaise: number;
+        expensesPaise: number;
+        expenseCount: number;
+        paidOrderCount: number;
+      };
+      bank: {
+        matchedSettlementPaise: number;
+        feesPaise: number;
+        taxOnFeesPaise: number;
+        matchedCount: number;
+        unmatchedCount: number;
+      };
+    }>(`/admin/finance/money-mesh${q ? `?${q}` : ""}`);
+  },
+  financePayments: (params?: {
+    page?: number;
+    pageSize?: number;
+    from?: string;
+    to?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    const q = qs.toString();
+    return api<{
+      total: number;
+      items: {
+        id: string;
+        orderNumber: string;
+        totalPaise: number;
+        paidAt: string | null;
+        razorpayPaymentId: string | null;
+        refundStatus: string;
+        refundAmountPaise: number | null;
+        status: string;
+      }[];
+    }>(`/admin/finance/payments${q ? `?${q}` : ""}`);
+  },
+  financeBanks: () =>
+    api<
+      {
+        id: string;
+        label: string;
+        bankName: string | null;
+        accountLast4: string | null;
+        ifsc: string | null;
+        isPrimary: boolean;
+      }[]
+    >("/admin/finance/banks"),
+  financeUpsertBank: (body: {
+    id?: string;
+    label: string;
+    bankName?: string;
+    accountLast4?: string;
+    ifsc?: string;
+    isPrimary?: boolean;
+  }) =>
+    api("/admin/finance/banks", { method: "POST", json: body }),
+  financeSettlements: (params?: {
+    page?: number;
+    pageSize?: number;
+    from?: string;
+    to?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    const q = qs.toString();
+    return api<{
+      total: number;
+      items: {
+        id: string;
+        razorpaySettlementId: string;
+        amountPaise: number;
+        feesPaise: number;
+        taxPaise: number;
+        refundsPaise: number;
+        settledAt: string | null;
+        utr: string | null;
+        matchedAt: string | null;
+      }[];
+    }>(`/admin/finance/settlements${q ? `?${q}` : ""}`);
+  },
+  financeSyncSettlements: (params?: { from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    const q = qs.toString();
+    return api<{
+      fetched: number;
+      upserted: number;
+      emptyHint: string | null;
+    }>(`/admin/finance/settlements/sync${q ? `?${q}` : ""}`, {
+      method: "POST",
+      json: {},
+    });
+  },
+  financeUpsertSettlement: (body: {
+    razorpaySettlementId: string;
+    amountPaise: number;
+    feesPaise?: number;
+    taxPaise?: number;
+    refundsPaise?: number;
+    settledAt?: string;
+    utr?: string;
+    bankAccountId?: string;
+    match?: boolean;
+    notes?: string;
+  }) =>
+    api("/admin/finance/settlements", { method: "POST", json: body }),
+  financeMatchSettlement: (
+    id: string,
+    body?: { utr?: string; bankAccountId?: string },
+  ) =>
+    api(`/admin/finance/settlements/${id}/match`, {
+      method: "POST",
+      json: body ?? {},
+    }),
   financeReport: (params?: { from?: string; to?: string }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set("from", params.from);
@@ -1719,11 +1933,15 @@ export const consoleApi = {
     status?: string;
     page?: number;
     pageSize?: number;
+    from?: string;
+    to?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
     const q = qs.toString();
     return api<{
       total: number;
@@ -1736,6 +1954,17 @@ export const consoleApi = {
     title: string;
     amountPaise: number;
     note?: string;
+    category?: string;
+    vendorName?: string;
+    vendorGstin?: string;
+    billNumber?: string;
+    billDate?: string;
+    taxablePaise?: number;
+    cgstPaise?: number;
+    sgstPaise?: number;
+    igstPaise?: number;
+    itcEligible?: boolean;
+    billUrl?: string;
   }) =>
     api<FinanceExpense>("/admin/finance/expenses", {
       method: "POST",
@@ -1881,6 +2110,7 @@ export type SupportTicketAdmin = {
   } | null;
   returnLabelAwb?: string | null;
   relatedReturnId: string | null;
+  razorpayRefundId?: string | null;
   createdAt: string;
   updatedAt: string;
   order: {
@@ -1922,12 +2152,14 @@ export type SupportTicketAdmin = {
 export type FinanceReport = {
   from: string;
   to: string;
+  definitions?: Record<string, string>;
   cash: { inPaise: number; outPaise: number; netPaise: number };
   sales: {
     invoiceCount: number;
     gmvPaise: number;
     refundPaise: number;
     refundCount: number;
+    netPaise?: number;
     expensePaise: number;
     expenseCount: number;
   };
@@ -1943,6 +2175,9 @@ export type FinanceReport = {
     sgstPaise: number;
     igstPaise: number;
     taxPaise: number;
+    creditNoteTaxablePaise?: number;
+    netTaxablePaise?: number;
+    netTaxPaise?: number;
     intraStateCount: number;
     interStateCount: number;
     byHsn: {
@@ -1963,6 +2198,32 @@ export type FinanceReport = {
       sgstPaise: number;
       igstPaise: number;
       totalPaise: number;
+    }[];
+    creditNotes?: {
+      creditNoteNumber: string;
+      orderNumber: string;
+      date: string;
+      amountPaise: number;
+      taxablePaise: number;
+      cgstPaise: number;
+      sgstPaise: number;
+      igstPaise: number;
+    }[];
+    purchases?: {
+      id: string;
+      title: string;
+      category: string;
+      vendorName: string | null;
+      vendorGstin: string | null;
+      billNumber: string | null;
+      billDate: string | null;
+      billUrl: string | null;
+      amountPaise: number;
+      taxablePaise: number | null;
+      cgstPaise: number;
+      sgstPaise: number;
+      igstPaise: number;
+      itcEligible: boolean;
     }[];
   };
 };
@@ -1987,6 +2248,17 @@ export type FinanceExpense = {
   title: string;
   amountPaise: number;
   note: string | null;
+  category: string;
+  vendorName: string | null;
+  vendorGstin: string | null;
+  billNumber: string | null;
+  billDate: string | null;
+  taxablePaise: number | null;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  itcEligible: boolean;
+  billUrl: string | null;
   status: string;
   submittedBy: { email: string | null; name: string | null };
   approvedBy: { email: string | null; name: string | null } | null;

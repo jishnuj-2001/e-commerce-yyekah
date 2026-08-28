@@ -48,8 +48,19 @@ export class AdminShippingController {
   }
 
   @Post('orders/:id/ready-for-pickup')
-  readyForPickup(@Param('id') id: string) {
-    return this.shipping.schedulePickup(id);
+  readyForPickup(
+    @Param('id') id: string,
+    @Body() body?: { packId?: string },
+  ) {
+    return this.shipping.schedulePickup(id, { packId: body?.packId });
+  }
+
+  @Post('orders/:id/cancel-pickup')
+  cancelPickup(
+    @Param('id') id: string,
+    @Body() body?: { packId?: string },
+  ) {
+    return this.shipping.cancelPickup(id, { packId: body?.packId });
   }
 
   @Get('orders/:id/shipment')

@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
 import { useUiStore } from "@/store/ui";
 import {
+  cancelReturnTicket,
   deleteAddress,
   fetchMyOrders,
   fetchMySupportTickets,
@@ -223,7 +224,6 @@ function AccountContent() {
   const [contactOtpDigits, setContactOtpDigits] = useState<string[]>(() =>
     Array(OTP_LEN).fill(""),
   );
-  const [contactDevHint, setContactDevHint] = useState<string | null>(null);
   const [contactPending, setContactPending] = useState(false);
   const [announceOptIn, setAnnounceOptIn] = useState(true);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -241,7 +241,6 @@ function AccountContent() {
     setPhone(split.national);
     setContactOtpChannel(null);
     setContactOtpDigits(Array(OTP_LEN).fill(""));
-    setContactDevHint(null);
   }, [ready, user, requireAccount]);
 
   useEffect(() => {
@@ -382,19 +381,9 @@ function AccountContent() {
       );
       setContactOtpChannel(channel);
       setContactOtpDigits(Array(OTP_LEN).fill(""));
-      setContactDevHint(
-        res.delivery === "resend"
-          ? res.devHint
-            ? `${res.devHint} (also emailed via Resend)`
-            : null
-          : res.devHint ||
-            (channel === "email" ? "Dev: email mocked — check API logs" : null),
-      );
       toast(
         channel === "email"
-          ? res.delivery === "resend"
-            ? `OTP emailed to ${res.destination}`
-            : `OTP ready for ${res.destination} (${res.delivery || "local"})`
+          ? `OTP emailed to ${res.destination}`
           : `OTP sent to ${res.destination}`,
         "success",
       );
@@ -421,7 +410,6 @@ function AccountContent() {
       await refresh();
       setContactOtpChannel(null);
       setContactOtpDigits(Array(OTP_LEN).fill(""));
-      setContactDevHint(null);
       toast(
         contactOtpChannel === "email"
           ? "Email verified and added"
@@ -616,7 +604,6 @@ function AccountContent() {
                 setFormError(null);
                 if (contactOtpChannel === "email") {
                   setContactOtpChannel(null);
-                  setContactDevHint(null);
                 }
               }}
               autoComplete="email"
@@ -658,7 +645,6 @@ function AccountContent() {
                   setFormError(null);
                   if (contactOtpChannel === "phone") {
                     setContactOtpChannel(null);
-                    setContactDevHint(null);
                   }
                 }}
                 onNationalChange={(n) => {
@@ -666,7 +652,6 @@ function AccountContent() {
                   setFormError(null);
                   if (contactOtpChannel === "phone") {
                     setContactOtpChannel(null);
-                    setContactDevHint(null);
                   }
                 }}
               />
@@ -705,11 +690,6 @@ function AccountContent() {
                     : composePhoneE164(phoneDial, phone)}
                 </span>
               </p>
-              {contactDevHint ? (
-                <p className="mt-2 text-xs text-ink/80">
-                  Dev: <strong>{contactDevHint}</strong>
-                </p>
-              ) : null}
               <div
                 className="mt-3 flex justify-between gap-2"
                 role="group"
@@ -760,8 +740,8 @@ function AccountContent() {
             Sign in with email or mobile — keep at least one verified contact.
             Account email is for sign-in, support replies, and announcements.
             Checkout uses whatever email and address you enter for that order.
-            New contacts need an OTP emailed via Resend (dev may also show the
-            code on-screen / in API logs).
+            New contacts need an OTP via email (Resend) or SMS (MSG91). With
+            TEST_OTP=true on the API, dev codes appear in logs and the login modal.
           </p>
           <label className="flex items-start gap-3 border border-line bg-cream-muted/30 p-3 text-sm">
             <input
@@ -1125,7 +1105,11 @@ function AccountContent() {
                           {selected.shipByAt &&
                           selected.status === "AWAITING_SHIPMENT" ? (
                             <p className="mt-2 text-xs text-terracotta">
-                              Ship by{" "}
+                              Keep parcel ready for reverse pickup
+                              {selected.returnLabelAwb
+                                ? ` · AWB ${selected.returnLabelAwb}`
+                                : ""}{" "}
+                              by{" "}
                               {new Date(selected.shipByAt).toLocaleDateString(
                                 "en-IN",
                                 {
@@ -1135,6 +1119,35 @@ function AccountContent() {
                                 },
                               )}
                             </p>
+                          ) : null}
+                          {selected.type === "RETURN" &&
+                          ["OPEN", "IN_PROGRESS", "AWAITING_SHIPMENT"].includes(
+                            selected.status,
+                          ) ? (
+                            <button
+                              type="button"
+                              className="mt-3 border border-line px-3 py-2 text-[11px] font-medium uppercase tracking-[0.12em] text-ink"
+                              onClick={() => {
+                                void (async () => {
+                                  try {
+                                    await cancelReturnTicket(selected.id);
+                                    toast("Return cancelled", "success");
+                                    const list = await fetchMySupportTickets();
+                                    setTickets(list);
+                                    setSelectedTicketId(null);
+                                  } catch (e) {
+                                    toast(
+                                      e instanceof Error
+                                        ? e.message
+                                        : "Could not cancel",
+                                      "error",
+                                    );
+                                  }
+                                })();
+                              }}
+                            >
+                              Cancel return
+                            </button>
                           ) : null}
                           {selected.order?.orderNumber ? (
                             <Link

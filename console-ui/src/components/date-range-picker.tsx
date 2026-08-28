@@ -247,29 +247,35 @@ export function DateRangePicker({
   }, [from, to]);
 
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-      <SegmentedControl
-        value={preset === "custom" ? "30" : preset}
-        onChange={(v) => {
-          const next = rangeForPreset(v as DatePreset);
-          setDraftFrom(next.from);
-          setDraftTo(next.to);
-          onPreset(v as DatePreset, next);
-        }}
-        options={DATE_PRESETS.filter((p) => p.value !== "custom").map((p) => ({
-          value: p.value,
-          label: p.label,
-        }))}
-      />
-      <DateField label="From" value={draftFrom} onChange={setDraftFrom} />
-      <DateField label="To" value={draftTo} onChange={setDraftTo} />
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => onApply({ from: draftFrom, to: draftTo })}
-      >
-        Apply
-      </Button>
+    <div className="flex w-full flex-col gap-2">
+      <div className="overflow-x-auto pb-0.5">
+        <SegmentedControl
+          value={preset === "custom" ? "30" : preset}
+          onChange={(v) => {
+            const next = rangeForPreset(v as DatePreset);
+            setDraftFrom(next.from);
+            setDraftTo(next.to);
+            onPreset(v as DatePreset, next);
+          }}
+          options={DATE_PRESETS.filter((p) => p.value !== "custom").map(
+            (p) => ({
+              value: p.value,
+              label: p.label,
+            }),
+          )}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <DateField label="From" value={draftFrom} onChange={setDraftFrom} />
+        <DateField label="To" value={draftTo} onChange={setDraftTo} />
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onApply({ from: draftFrom, to: draftTo })}
+        >
+          Apply
+        </Button>
+      </div>
     </div>
   );
 }

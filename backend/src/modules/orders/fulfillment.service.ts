@@ -21,6 +21,7 @@ import {
   allocatePackRefund,
   formatRefundBreakupText,
 } from './pack-refund.util';
+import { remainingRefundablePaise } from './refund-remaining.util';
 
 type DeskStage = 'to_pick' | 'packing' | 'waybill' | 'ready' | 'out' | 'failed';
 
@@ -705,14 +706,20 @@ export class FulfillmentService {
         unitPaise: l.orderItem.unitPaise,
       })),
     });
-    const alreadyRefunded =
-      order.refundStatus === RefundStatus.COMPLETED
-        ? order.refundAmountPaise ?? 0
-        : order.refundStatus === RefundStatus.PENDING ||
-            order.refundStatus === RefundStatus.PROCESSING
-          ? order.refundAmountPaise ?? 0
-          : 0;
-    const remaining = Math.max(0, order.totalPaise - alreadyRefunded);
+    const refundTickets = await this.prisma.supportTicket.findMany({
+      where: { orderId: order.id },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        refundAmountPaise: true,
+        razorpayRefundId: true,
+      },
+    });
+    const remaining = remainingRefundablePaise(
+      order.totalPaise,
+      refundTickets,
+    );
     const cappedRefund = Math.min(breakup.totalPaise, remaining);
     const breakupForStore =
       cappedRefund === breakup.totalPaise

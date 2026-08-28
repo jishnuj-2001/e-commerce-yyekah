@@ -114,11 +114,13 @@ export function PageHeader({
   eyebrow,
   title,
   description,
+  info,
   actions,
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
+  info?: string;
   actions?: ReactNode;
 }) {
   return (
@@ -129,8 +131,9 @@ export function PageHeader({
             {eyebrow}
           </p>
         ) : null}
-        <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-ink md:text-2xl">
+        <h1 className="mt-0.5 flex items-center gap-2 text-xl font-semibold tracking-tight text-ink md:text-2xl">
           {title}
+          {info ? <InfoTip content={info} /> : null}
         </h1>
         {description ? (
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
@@ -196,16 +199,21 @@ export function DataPanel({
 export function PanelHeader({
   title,
   description,
+  info,
   actions,
 }: {
   title: string;
   description?: string;
+  info?: string;
   actions?: ReactNode;
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-line/70 pb-3">
       <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+          {title}
+          {info ? <InfoTip content={info} /> : null}
+        </h2>
         {description ? (
           <p className="mt-0.5 text-xs text-muted">{description}</p>
         ) : null}

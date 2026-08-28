@@ -157,6 +157,7 @@ Invoices today always split CGST+SGST with IGST=0 — **wrong for inter-state**.
 ## Related docs
 
 - Historical build order: [phases.md](./phases.md)
+- Parallel work while product UI paused: [parallel-work-product-ui-paused.md](./parallel-work-product-ui-paused.md)
 - Phase 2 hardening notes: [phase-2-hardening.md](./phase-2-hardening.md)
 - Razorpay webhooks: [../infrastructure/razorpay-webhooks.md](../infrastructure/razorpay-webhooks.md)
 - Multi-pack fulfillment: [../ops/fulfillment-playbook.md](../ops/fulfillment-playbook.md)

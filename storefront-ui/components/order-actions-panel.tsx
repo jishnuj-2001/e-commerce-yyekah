@@ -10,10 +10,12 @@ import type {
 } from "@/lib/customer-api";
 import {
   cancelMyOrder,
+  cancelReturnTicket,
   createOrderSupportTicket,
   fetchOrderEligibility,
   fetchOrderSupportTickets,
 } from "@/lib/customer-api";
+import { formatINR } from "@/lib/format";
 import {
   addOrderAction,
   canCancelOrder,
@@ -277,6 +279,23 @@ export default function OrderActionsPanel({
     }
   }
 
+  async function cancelReturn(ticketId: string) {
+    setPending(true);
+    try {
+      await cancelReturnTicket(ticketId);
+      toast("Return cancelled", "success");
+      onAction?.();
+      void loadTickets();
+    } catch (e) {
+      toast(
+        e instanceof Error ? e.message : "Could not cancel return",
+        "error",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
   function guardEmail(): boolean {
     if (hasVerifiedEmail(authUser)) return true;
     toast(
@@ -431,7 +450,7 @@ export default function OrderActionsPanel({
             <ActionChip tone={refund.tone}>
               {refund.label}
               {order.refundAmountPaise != null
-                ? ` · ₹${(order.refundAmountPaise / 100).toFixed(0)}`
+                ? ` · ${formatINR(order.refundAmountPaise / 100)}`
                 : ""}
             </ActionChip>
           ) : null}
@@ -468,6 +487,25 @@ export default function OrderActionsPanel({
             Request return
           </button>
         ) : null}
+        {tickets
+          .filter(
+            (t) =>
+              t.type === "RETURN" &&
+              ["OPEN", "IN_PROGRESS", "AWAITING_SHIPMENT"].includes(t.status) &&
+              !t.receivedAt,
+          )
+          .slice(0, 1)
+          .map((t) => (
+            <button
+              key={`cancel-${t.id}`}
+              type="button"
+              className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
+              disabled={pending}
+              onClick={() => void cancelReturn(t.id)}
+            >
+              Cancel return
+            </button>
+          ))}
         {showReview ? (
           <button
             type="button"
@@ -498,11 +536,15 @@ export default function OrderActionsPanel({
 
       {tickets.some((t) => t.shipByAt && t.status === "AWAITING_SHIPMENT") ? (
         <p className="mt-3 text-xs text-terracotta">
-          Ship return by{" "}
+          Keep the parcel ready — we arrange reverse pickup
+          {tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb
+            ? ` (AWB ${tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb})`
+            : ""}
+          . Ready by{" "}
           {fmtDate(
             tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.shipByAt,
           )}
-          . Customer arranges return shipping.
+          .
         </p>
       ) : null}
 

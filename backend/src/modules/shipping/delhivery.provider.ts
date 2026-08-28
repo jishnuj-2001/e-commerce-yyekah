@@ -681,4 +681,142 @@ export class DelhiveryProvider implements ShippingProvider {
       pickupId: json.pickup_id != null ? String(json.pickup_id) : undefined,
     };
   }
+
+  /**
+   * Cancel shipment before dispatch — POST /api/p/edit with cancellation:"true".
+   * Also used when ops cancels a scheduled pickup (no dedicated cancel-PUR API).
+   */
+  async cancelShipment(params: { awbCode: string }) {
+    const url = `${this.baseUrl()}/api/p/edit`;
+    const body = {
+      waybill: params.awbCode,
+      cancellation: 'true',
+    };
+    this.logger.log(`Delhivery cancel ${params.awbCode}`);
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: this.authHeaders(true),
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let json: { status?: boolean | string; remark?: string; error?: string };
+    try {
+      json = JSON.parse(text) as typeof json;
+    } catch {
+      throw new BadRequestException(
+        `Delhivery cancel failed (${res.status}): ${text.slice(0, 300)}`,
+      );
+    }
+    if (!res.ok || json.error) {
+      throw new BadRequestException(
+        `Delhivery cancel failed: ${json.error || json.remark || text.slice(0, 300)}`,
+      );
+    }
+    return { cancelled: true };
+  }
+
+  /** Reverse pickup (RVP) — payment_mode Pickup; optional RVP QC 3.0. */
+  async createReverseShipment(
+    input: import('./shipping.provider').CreateReverseShipmentInput,
+  ): Promise<ProviderShipmentResult> {
+    const client = this.clientName();
+    const wh = input.warehouseAddress;
+    const cust = input.customer;
+    const shipment: Record<string, unknown> = {
+      name: cust.name,
+      add: cust.line1,
+      add2: cust.line2 || '',
+      city: cust.city,
+      state: cust.state,
+      pin: cust.pincode,
+      phone: cust.phone || '',
+      payment_mode: 'Pickup',
+      order: `${input.orderNumber}-RVP`,
+      shipping_mode: 'Surface',
+      weight: input.weightKg ?? 0.5,
+      products_desc: input.productDescription || 'Return',
+      total_amount: input.totalAmountInr ?? 0,
+      // Destination warehouse name for return-to
+      return_name: input.warehousePickupName,
+      return_add: wh.line1,
+      return_city: wh.city,
+      return_state: wh.state,
+      return_pin: wh.pincode,
+      return_phone: wh.phone || '',
+    };
+    if (input.qc?.questions?.length) {
+      shipment.qc_type = 'param';
+      shipment.custom_qc = {
+        items: [
+          {
+            images: [],
+            descr: input.productDescription || 'Return item',
+            questions: input.qc.questions.map((q) => ({
+              question: q.question,
+              expected: q.expected ?? '',
+              values: q.values ?? [],
+              type: q.type ?? 'varchar',
+              required: q.required ?? true,
+            })),
+          },
+        ],
+      };
+    }
+    if (client) shipment.client = client;
+
+    const url = `${this.baseUrl()}/api/cmu/create.json`;
+    const form = new URLSearchParams();
+    form.set('format', 'json');
+    form.set('data', JSON.stringify({ shipments: [shipment] }));
+
+    this.logger.log(`Delhivery RVP create ${input.orderNumber}`);
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(false),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    });
+    const text = await res.text();
+    let json: {
+      success?: boolean;
+      packages?: Array<Record<string, unknown>>;
+      rmk?: string;
+      error?: string;
+    };
+    try {
+      json = JSON.parse(text) as typeof json;
+    } catch {
+      throw new BadRequestException(
+        `Delhivery RVP failed (${res.status}): ${text.slice(0, 300)}`,
+      );
+    }
+    const pkg = json.packages?.[0];
+    const awb =
+      this.strField(pkg, 'waybill') ||
+      this.strField(pkg, 'wbn') ||
+      '';
+    if (!res.ok || !json.success || !awb) {
+      throw new BadRequestException(
+        `Delhivery RVP failed: ${
+          json.error ||
+          json.rmk ||
+          this.strField(pkg, 'remarks') ||
+          text.slice(0, 300)
+        }`,
+      );
+    }
+    const externalShipmentId =
+      this.strField(pkg, 'refnum') ||
+      this.strField(pkg, 'order_id') ||
+      awb;
+    return {
+      externalShipmentId,
+      awbCode: awb,
+      courierName: 'Delhivery',
+      labelHtml: `<html><body><p>RVP AWB ${awb}</p></body></html>`,
+      status: ShipmentStatus.LABEL_READY,
+    };
+  }
 }

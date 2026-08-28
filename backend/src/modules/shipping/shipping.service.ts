@@ -288,7 +288,10 @@ export class ShippingService {
     });
   }
 
-  async schedulePickup(orderIdOrNumber: string) {
+  async schedulePickup(
+    orderIdOrNumber: string,
+    opts?: { packId?: string },
+  ) {
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
@@ -296,18 +299,29 @@ export class ShippingService {
       include: { fulfillmentWarehouse: true },
     });
     if (!order) throw new NotFoundException('Order not found');
-    if (!order.trackingNumber) {
+
+    const shipment = opts?.packId
+      ? await this.prisma.shipment.findFirst({
+          where: { orderId: order.id, fulfillmentPackId: opts.packId },
+          orderBy: { createdAt: 'desc' },
+        })
+      : await this.prisma.shipment.findFirst({
+          where: { orderId: order.id },
+          orderBy: { createdAt: 'desc' },
+        });
+
+    if (!shipment?.awbCode) {
       throw new BadRequestException(
         'Generate a waybill before scheduling pickup',
       );
     }
-    const shipment = await this.prisma.shipment.findFirst({
-      where: { orderId: order.id },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!shipment?.awbCode) {
-      throw new BadRequestException('No shipment found for this order');
+    if (shipment.status === ShipmentStatus.SHIPPED) {
+      throw new BadRequestException('Shipment already in transit');
     }
+    if (shipment.status === ShipmentStatus.CANCELLED) {
+      throw new BadRequestException('Shipment is cancelled');
+    }
+
     const wh = order.fulfillmentWarehouse;
     const pickupName =
       this.provider.name === 'delhivery' && wh
@@ -317,7 +331,10 @@ export class ShippingService {
     const now = new Date();
     let pickup: { pickupScheduledAt: Date; pickupId?: string };
 
-    if (this.provider.name === 'delhivery' && this.simPickupEnabled()) {
+    if (
+      (this.provider.name === 'delhivery' && this.simPickupEnabled()) ||
+      this.provider.name === 'simulator'
+    ) {
       pickup = {
         pickupScheduledAt: now,
         pickupId: `sim-pickup-${shipment.id.slice(-8)}`,
@@ -360,6 +377,147 @@ export class ShippingService {
     }
 
     return { ...updated, simulation };
+  }
+
+  /**
+   * Cancel scheduled pickup / shipment before in-transit.
+   * Sim: clear local schedule. Live: Delhivery cancel_shipment (/api/p/edit).
+   */
+  async cancelPickup(
+    orderIdOrNumber: string,
+    opts?: { packId?: string },
+  ) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+
+    const shipment = opts?.packId
+      ? await this.prisma.shipment.findFirst({
+          where: { orderId: order.id, fulfillmentPackId: opts.packId },
+          orderBy: { createdAt: 'desc' },
+        })
+      : await this.prisma.shipment.findFirst({
+          where: { orderId: order.id },
+          orderBy: { createdAt: 'desc' },
+        });
+
+    if (!shipment) throw new BadRequestException('No shipment found');
+    if (shipment.status === ShipmentStatus.SHIPPED) {
+      throw new BadRequestException(
+        'Cannot cancel pickup — shipment already in transit',
+      );
+    }
+    if (shipment.status === ShipmentStatus.CANCELLED) {
+      return shipment;
+    }
+    if (
+      shipment.status !== ShipmentStatus.PICKUP_SCHEDULED &&
+      shipment.status !== ShipmentStatus.LABEL_READY &&
+      shipment.status !== ShipmentStatus.AWB_ASSIGNED
+    ) {
+      throw new BadRequestException(
+        `Cannot cancel pickup from status ${shipment.status}`,
+      );
+    }
+
+    const useSim =
+      this.provider.name === 'simulator' ||
+      (this.provider.name === 'delhivery' && this.simPickupEnabled());
+
+    if (!useSim && shipment.awbCode && this.provider.cancelShipment) {
+      await this.provider.cancelShipment({ awbCode: shipment.awbCode });
+    }
+
+    return this.prisma.shipment.update({
+      where: { id: shipment.id },
+      data: {
+        status:
+          shipment.awbCode && useSim
+            ? ShipmentStatus.LABEL_READY
+            : ShipmentStatus.CANCELLED,
+        pickupScheduledAt: null,
+        pickupExternalId: null,
+      },
+      include: { scans: { orderBy: { scannedAt: 'asc' } } },
+    });
+  }
+
+  /**
+   * Seller-arranged reverse pickup for a return ticket.
+   * Sim flags true → fake AWB only (no live Delhivery).
+   */
+  async createReturnRvp(params: {
+    orderId: string;
+    ticketId: string;
+    ticketNumber: string;
+  }) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: params.orderId },
+      include: { fulfillmentWarehouse: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    const wh = order.fulfillmentWarehouse;
+    if (!wh) {
+      throw new BadRequestException('Order has no fulfillment warehouse');
+    }
+
+    const useSim =
+      this.provider.name === 'simulator' ||
+      (this.provider.name === 'delhivery' && this.simPickupEnabled());
+
+    let awb: string;
+    let externalId: string;
+
+    if (useSim) {
+      awb = `SIM-RVP-${params.ticketNumber.replace(/\W/g, '').slice(-8).toUpperCase()}`;
+      externalId = `sim-rvp-${params.ticketId.slice(-8)}`;
+    } else {
+      if (!this.provider.createReverseShipment) {
+        throw new BadRequestException(
+          'Provider does not support reverse pickup',
+        );
+      }
+      const pickupName = this.resolveDelhiveryPickupName(wh);
+      const result = await this.provider.createReverseShipment({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        warehousePickupName: pickupName,
+        warehouseAddress: this.warehouseToAddress(wh),
+        customer: {
+          name: order.shippingName || 'Customer',
+          line1: order.shippingLine1 || '',
+          line2: order.shippingLine2,
+          city: order.shippingCity || '',
+          state: order.shippingState || '',
+          pincode: order.shippingPincode || '',
+          phone: order.phone,
+        },
+        productDescription: `Return ${order.orderNumber}`,
+        totalAmountInr: Math.round(order.totalPaise / 100),
+        qc: {
+          questions: [
+            {
+              question: 'Is the product unused / with tags?',
+              expected: 'Yes',
+              type: 'multi',
+              values: ['Yes', 'No'],
+              required: true,
+            },
+          ],
+        },
+      });
+      awb = result.awbCode;
+      externalId = result.externalShipmentId;
+    }
+
+    return {
+      awbCode: awb,
+      externalShipmentId: externalId,
+      simulated: useSim,
+    };
   }
 
   async getLatestShipment(orderIdOrNumber: string) {

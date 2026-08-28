@@ -240,7 +240,8 @@ export async function requestOtp(input: { email?: string; phone?: string }) {
     destination: string;
     expiresInSec: number;
     emailed?: boolean;
-    delivery?: "resend" | "mock" | "skipped";
+    delivery?: "resend" | "mock" | "skipped" | "msg91";
+    testMode?: boolean;
     devHint?: string;
   }>;
 }
@@ -309,7 +310,8 @@ export async function requestContactOtp(input: {
     destination: string;
     expiresInSec: number;
     emailed?: boolean;
-    delivery?: "resend" | "mock" | "skipped";
+    delivery?: "resend" | "mock" | "skipped" | "msg91";
+    testMode?: boolean;
     devHint?: string;
   }>;
 }
@@ -405,6 +407,8 @@ export type SupportTicket = {
   message: string;
   shipByAt?: string | null;
   approvedAt?: string | null;
+  receivedAt?: string | null;
+  returnLabelAwb?: string | null;
   refundAmountPaise?: number | null;
   createdAt: string;
   order?: { orderNumber: string; status: string };
@@ -503,6 +507,17 @@ export async function replySupportTicket(
       method: "POST",
       body: JSON.stringify({ body }),
     },
+  );
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function cancelReturnTicket(
+  ticketId: string,
+): Promise<SupportTicket> {
+  const res = await authedFetch(
+    `/me/support/tickets/${encodeURIComponent(ticketId)}/cancel-return`,
+    { method: "POST", body: JSON.stringify({}) },
   );
   if (!res.ok) await parseError(res);
   return res.json();

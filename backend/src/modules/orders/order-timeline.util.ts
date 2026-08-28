@@ -160,7 +160,10 @@ function appendRefundEvents(
 
   const amt =
     order.refundAmountPaise != null
-      ? `₹${(order.refundAmountPaise / 100).toFixed(0)}`
+      ? `₹${(order.refundAmountPaise / 100).toLocaleString('en-IN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`
       : '';
   const at = (order.refundedAt ?? order.updatedAt).toISOString();
   const extra = order.refundDetail?.trim();

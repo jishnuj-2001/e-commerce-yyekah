@@ -741,7 +741,7 @@ export default function SupportPage() {
                           <>
                             Money payout is handled in{" "}
                             <Link
-                              href="/finance"
+                              href="/finance/refunds"
                               className="font-medium text-terracotta underline-offset-2 hover:underline"
                             >
                               Finance → Refunds

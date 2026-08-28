@@ -193,7 +193,6 @@ export class ApiStack extends cdk.Stack {
         COOKIE_SAMESITE: 'none',
         EMAIL_FROM: 'YYEKAH <onboarding@resend.dev>',
         ...delhiveryEnv,
-        ...(isProd ? {} : { OTP_DEV_CODE: '000000' }),
       },
       secrets: {
         DATABASE_URL: ecs.Secret.fromSecretsManager(neonSecret),

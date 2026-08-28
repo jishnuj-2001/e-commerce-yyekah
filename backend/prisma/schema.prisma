@@ -123,6 +123,15 @@ enum ExpenseStatus {
   REJECTED
 }
 
+enum ExpenseCategory {
+  GATEWAY_FEES
+  COURIER
+  ADS
+  RENT
+  PACKAGING
+  OTHER
+}
+
 enum TicketMessageAuthor {
   CUSTOMER
   STAFF
@@ -211,13 +220,15 @@ model AuditEvent {
 }
 
 model OtpChallenge {
-  id          String   @id @default(cuid())
-  channel     String
-  destination String
-  codeHash    String
-  expiresAt   DateTime
-  attempts    Int      @default(0)
-  createdAt   DateTime @default(now())
+  id            String   @id @default(cuid())
+  channel       String
+  destination   String
+  codeHash      String
+  expiresAt     DateTime
+  attempts      Int      @default(0)
+  provider      String?
+  providerReqId String?
+  createdAt     DateTime @default(now())
 
   @@index([destination, channel])
 }
@@ -714,6 +725,7 @@ model Order {
   statusEvents      OrderStatusEvent[]
   supportTickets    SupportTicket[]
   ledgerEntries     CashLedgerEntry[]
+  creditNotes       CreditNote[]
   shipments         Shipment[]
   fulfillmentPacks  FulfillmentPack[]
   warehouseReassignments WarehouseReassignment[]
@@ -877,11 +889,16 @@ model SupportTicket {
   refundAmountPaise Int?
   /// Coupon-aware breakup: merchandise / discount share / shipping / lines
   refundBreakupJson Json?
-  /// Simulator prepaid return label AWB (not live courier)
+  /// Set when Finance successfully refunds this ticket (idempotency key)
+  razorpayRefundId String? @unique
+  /// Simulator prepaid return label AWB (not live courier) / RVP AWB
   returnLabelAwb  String?
+  /// Delhivery reverse shipment id when live RVP created
+  returnShipmentExternalId String?
   relatedReturnId String?
   relatedReturn   SupportTicket? @relation("ReturnToRefund", fields: [relatedReturnId], references: [id])
   refundTickets   SupportTicket[] @relation("ReturnToRefund")
+  creditNote      CreditNote?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
   messages        SupportTicketMessage[]
@@ -973,7 +990,7 @@ model CashLedgerEntry {
   orderId           String?
   order             Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
   razorpayPaymentId String?
-  razorpayRefundId  String?
+  razorpayRefundId  String?         @unique
   expenseId         String?         @unique
   expense           Expense?        @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   createdBy         String?
@@ -984,23 +1001,92 @@ model CashLedgerEntry {
   @@index([orderId])
 }
 
+model CreditNote {
+  id               String         @id @default(cuid())
+  creditNoteNumber String         @unique
+  orderId          String
+  order            Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supportTicketId  String?        @unique
+  supportTicket    SupportTicket? @relation(fields: [supportTicketId], references: [id], onDelete: SetNull)
+  amountPaise      Int
+  taxablePaise     Int            @default(0)
+  cgstPaise        Int            @default(0)
+  sgstPaise        Int            @default(0)
+  igstPaise        Int            @default(0)
+  reason           String?
+  razorpayRefundId String?
+  createdAt        DateTime       @default(now())
+
+  @@index([orderId, createdAt])
+  @@index([createdAt])
+}
+
+model BankAccount {
+  id            String            @id @default(cuid())
+  label         String
+  bankName      String?
+  accountLast4  String?
+  ifsc          String?
+  isPrimary     Boolean           @default(false)
+  active        Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  settlements   GatewaySettlement[]
+
+  @@index([active])
+}
+
+/// Razorpay settlement batch (gateway → bank). Manual UTR match for CA/cash recon.
+model GatewaySettlement {
+  id                   String       @id @default(cuid())
+  razorpaySettlementId String       @unique
+  amountPaise          Int
+  feesPaise            Int          @default(0)
+  taxPaise             Int          @default(0)
+  refundsPaise         Int          @default(0)
+  settledAt            DateTime?
+  utr                  String?
+  bankAccountId        String?
+  bankAccount          BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  matchedAt            DateTime?
+  notes                String?
+  rawJson              Json?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@index([settledAt])
+  @@index([bankAccountId])
+}
+
 model Expense {
-  id              String        @id @default(cuid())
+  id              String           @id @default(cuid())
   title           String
   amountPaise     Int
   note            String?
-  status          ExpenseStatus @default(SUBMITTED)
+  category        ExpenseCategory  @default(OTHER)
+  vendorName      String?
+  vendorGstin     String?
+  billNumber      String?
+  billDate        DateTime?
+  taxablePaise    Int?
+  cgstPaise       Int              @default(0)
+  sgstPaise       Int              @default(0)
+  igstPaise       Int              @default(0)
+  itcEligible     Boolean          @default(false)
+  billUrl         String?
+  status          ExpenseStatus    @default(SUBMITTED)
   submittedById   String
-  submittedBy     User          @relation("ExpenseSubmitter", fields: [submittedById], references: [id])
+  submittedBy     User             @relation("ExpenseSubmitter", fields: [submittedById], references: [id])
   approvedById    String?
-  approvedBy      User?         @relation("ExpenseApprover", fields: [approvedById], references: [id])
+  approvedBy      User?            @relation("ExpenseApprover", fields: [approvedById], references: [id])
   approvedAt      DateTime?
   rejectedAt      DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
   ledgerEntry     CashLedgerEntry?
 
   @@index([status, createdAt])
+  @@index([category, createdAt])
 }
 
 model SiteContent {
@@ -1079,6 +1165,7 @@ model EmailSendLog {
   id         String           @id @default(cuid())
   category   String
   event      String
+  channel    String           @default("email")
   outcome    EmailSendOutcome
   toEmail    String
   subject    String?
@@ -1088,6 +1175,7 @@ model EmailSendLog {
   createdAt  DateTime         @default(now())
 
   @@index([category, event, createdAt])
+  @@index([channel, createdAt])
   @@index([createdAt])
   @@index([outcome, createdAt])
 }

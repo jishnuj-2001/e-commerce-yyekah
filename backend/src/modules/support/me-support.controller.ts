@@ -146,6 +146,19 @@ export class MeSupportController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Post('me/support/tickets/:id/cancel-return')
+  cancelReturn(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('id') id: string,
+  ) {
+    return this.support.cancelReturnByCustomer({
+      userId: customer.userId,
+      ticketId: id,
+    });
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
   @Post('me/support/tickets/:id/reply')
   reply(
     @CurrentCustomer() customer: CustomerUser,

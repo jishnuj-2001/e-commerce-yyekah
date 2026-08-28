@@ -37,3 +37,38 @@ export class FulfillmentUnavailableException extends HttpException {
     );
   }
 }
+
+export type RefundErrorCode =
+  | 'REFUND_NOT_FOUND'
+  | 'REFUND_NOT_ELIGIBLE'
+  | 'REFUND_ALREADY_PAID'
+  | 'REFUND_IN_PROGRESS'
+  | 'REFUND_NOTHING_LEFT'
+  | 'REFUND_NO_PAYMENT_ID'
+  | 'REFUND_RAZORPAY_NOT_CONFIGURED'
+  | 'REFUND_RAZORPAY_FAILED'
+  | 'REFUND_BOOKS_FAILED';
+
+/** Finance approve-refund — structured errors for Console. */
+export class RefundOperationException extends HttpException {
+  constructor(params: {
+    code: RefundErrorCode;
+    message: string;
+    detail?: string;
+    razorpayRefundId?: string;
+    retryable?: boolean;
+  }) {
+    super(
+      {
+        statusCode: HttpStatus.BAD_REQUEST,
+        error: 'Bad Request',
+        code: params.code,
+        message: params.message,
+        detail: params.detail,
+        razorpayRefundId: params.razorpayRefundId,
+        retryable: params.retryable ?? true,
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}

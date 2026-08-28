@@ -88,7 +88,10 @@ async function main() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  const otpBody = (await otpReq.json()) as { devHint?: string };
+  const otpBody = (await otpReq.json()) as {
+    devHint?: string;
+    testMode?: boolean;
+  };
   const otpCode =
     process.env.OTP_DEV_CODE ||
     otpBody.devHint?.match(/\b(\d{6})\b/)?.[1] ||

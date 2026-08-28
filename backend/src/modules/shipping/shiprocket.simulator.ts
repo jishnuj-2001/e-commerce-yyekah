@@ -42,6 +42,26 @@ export class ShiprocketSimulator implements ShippingProvider {
     return { pickupScheduledAt: new Date() };
   }
 
+  async cancelShipment(params: { awbCode: string }) {
+    void params;
+    return { cancelled: true };
+  }
+
+  async createReverseShipment(
+    input: import('./shipping.provider').CreateReverseShipmentInput,
+  ): Promise<ProviderShipmentResult> {
+    const stamp = Date.now().toString(36).toUpperCase();
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const awbCode = `SIMRVP${stamp}${rand}`;
+    return {
+      externalShipmentId: `SIM-RVP-${input.orderNumber}-${rand}`,
+      awbCode,
+      courierName: 'Shiprocket Simulator RVP',
+      labelHtml: `<html><body><p>Sim reverse ${awbCode}</p></body></html>`,
+      status: ShipmentStatus.LABEL_READY,
+    };
+  }
+
   private buildLabelHtml(
     input: CreateShipmentInput & { awbCode: string; courierName: string },
   ): string {

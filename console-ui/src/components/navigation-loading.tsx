@@ -77,13 +77,8 @@ function hrefMatchesPending(itemHref: string, pendingHref: string | null) {
   try {
     const pending = new URL(pendingHref, "http://local");
     const item = new URL(itemHref, "http://local");
-    if (item.pathname === "/") {
-      return pending.pathname === "/";
-    }
-    return (
-      pending.pathname === item.pathname ||
-      pending.pathname.startsWith(`${item.pathname}/`)
-    );
+    // Exact path only — prefix match made /finance spin when going to /finance/refunds.
+    return pending.pathname === item.pathname;
   } catch {
     return pendingHref === itemHref;
   }

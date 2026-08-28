@@ -26,7 +26,6 @@ export default function InlineEmailVerify({
   const [email, setEmail] = useState(initialEmail || "");
   const [contactPending, setContactPending] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
-  const [devHint, setDevHint] = useState<string | null>(null);
   const [otpDigits, setOtpDigits] = useState<string[]>(
     Array(OTP_LEN).fill(""),
   );
@@ -53,19 +52,7 @@ export default function InlineEmailVerify({
       const res = await requestContactOtp({ email: email.trim() });
       setOtpSent(true);
       setOtpDigits(Array(OTP_LEN).fill(""));
-      setDevHint(
-        res.delivery === "resend"
-          ? res.devHint
-            ? `${res.devHint} (also emailed via Resend)`
-            : null
-          : (res.devHint ?? null),
-      );
-      toast(
-        res.delivery === "resend"
-          ? `OTP emailed to ${res.destination}`
-          : `OTP ready for ${res.destination}`,
-        "success",
-      );
+      toast(`OTP emailed to ${res.destination}`, "success");
     } catch (e) {
       const msg = (e as Error).message;
       setError(msg);
@@ -84,7 +71,6 @@ export default function InlineEmailVerify({
       await refresh();
       setOtpSent(false);
       setOtpDigits(Array(OTP_LEN).fill(""));
-      setDevHint(null);
       toast("Email verified", "success");
       onVerified?.(email.trim());
     } catch (e) {
@@ -112,7 +98,6 @@ export default function InlineEmailVerify({
             setError(null);
             if (otpSent) {
               setOtpSent(false);
-              setDevHint(null);
             }
           }}
           autoComplete="email"
@@ -137,11 +122,6 @@ export default function InlineEmailVerify({
             Enter the code sent to{" "}
             <span className="font-medium">{email.trim()}</span>
           </p>
-          {devHint ? (
-            <p className="mt-2 text-xs text-ink/80">
-              Dev: <strong>{devHint}</strong>
-            </p>
-          ) : null}
           <div
             className="mt-3 flex justify-between gap-2"
             role="group"
