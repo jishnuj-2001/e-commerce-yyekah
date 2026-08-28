@@ -1,7 +1,7 @@
 # YYEKAH · Deploy · Dev
 # Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
-# Source of truth for this environment: branch Release_Dev
-# (Release_Staging → staging, Release_Prod → production — wired later)
+# Source of truth: branch Release_Dev
+# Storefront login: Cognito customer-pool EMAIL_OTP (NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false on deploy)
 name: YYEKAH · Deploy · Dev
 
 on:
@@ -12,7 +12,7 @@ on:
         type: string
         default: "Release_Dev"
       run_cdk:
-        description: "Also run CDK (infra stacks)"
+        description: "Also run CDK (infra stacks — needed after auth/CDK changes)"
         type: boolean
         default: false
       deploy_api:
@@ -20,7 +20,7 @@ on:
         type: boolean
         default: true
       deploy_web:
-        description: "Build & sync storefront + console"
+        description: "Build & sync storefront + console (Cognito env from stack outputs)"
         type: boolean
         default: true
 
@@ -39,7 +39,6 @@ jobs:
     timeout-minutes: 90
     environment:
       name: dev
-      # Filled after deploy via job summary; set a fixed URL in GitHub Settings → Environments → dev if you prefer
       url: ${{ steps.urls.outputs.storefront_url }}
     env:
       ENV_NAME: dev
@@ -52,11 +51,7 @@ jobs:
       RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
       RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
       RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       DELHIVERY_API_TOKEN: ${{ secrets.DELHIVERY_API_TOKEN }}
-      MSG91_AUTH_KEY: ${{ secrets.MSG91_AUTH_KEY }}
-      MSG91_OTP_TEMPLATE_ID: ${{ secrets.MSG91_OTP_TEMPLATE_ID }}
-      MSG91_WIDGET_ID: ${{ secrets.MSG91_WIDGET_ID }}
 
     steps:
       - name: Require Release_Dev
@@ -64,7 +59,7 @@ jobs:
           REF="${{ inputs.git_ref }}"
           REF="${REF#refs/heads/}"
           if [ "$REF" != "Release_Dev" ]; then
-            echo "::error::Deploy · Dev only deploys from branch Release_Dev (got: ${{ inputs.git_ref }}). Use Release_Staging / Release_Prod workflows for other environments."
+            echo "::error::Deploy · Dev only deploys from branch Release_Dev (got: ${{ inputs.git_ref }})."
             exit 1
           fi
 
@@ -80,7 +75,7 @@ jobs:
             exit 1
           fi
           if [ -z "${{ vars.AWS_ROLE_ARN }}" ] && [ -z "${{ secrets.AWS_ACCESS_KEY_ID }}" ]; then
-            echo "::error::Configure either vars.AWS_ROLE_ARN (OIDC) or secrets.AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY on Environment \`dev\`"
+            echo "::error::Configure vars.AWS_ROLE_ARN (OIDC) or secrets.AWS_ACCESS_KEY_ID on Environment \`dev\`"
             exit 1
           fi
 
@@ -140,7 +135,10 @@ jobs:
               echo "| Console | ${CONSOLE_URL} |"
               echo "| API | ${API_PUBLIC} |"
               echo ""
-              echo "Branch: \`Release_Dev\` · Environment: \`dev\` · Region: \`${AWS_REGION}\` · Run CDK: \`${RUN_CDK}\`"
+              echo "Storefront uses **Cognito email OTP** (not mock 123456)."
+              echo "SES sandbox: verify login email as identity + recipient before testing."
+              echo ""
+              echo "Branch: \`Release_Dev\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "storefront_url=" >> "$GITHUB_OUTPUT"

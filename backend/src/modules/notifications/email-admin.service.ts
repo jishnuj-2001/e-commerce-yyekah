@@ -3,9 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
-  defaultCategoryEnabled,
-  defaultEventEnabled,
   DEFAULT_EMAIL_LOGO_URL,
+  defaultFromAddresses,
   EMAIL_CATEGORIES,
   EMAIL_CATEGORY_LABELS,
   EMAIL_EVENT_META,
@@ -14,12 +13,7 @@ import {
   EmailEvent,
 } from './email.constants';
 import { NotificationsService } from './notifications.service';
-import { Msg91Service } from './msg91.service';
-
-function isTestOtpFlag(raw: string | undefined): boolean {
-  const v = (raw ?? '').trim().toLowerCase();
-  return v === 'true' || v === '1' || v === 'yes';
-}
+import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
 
 function maskDestination(to: string, channel: string): string {
   if (channel === 'sms') {
@@ -72,38 +66,31 @@ export class EmailAdminService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
-    private readonly msg91: Msg91Service,
   ) {}
 
   async getSettings() {
     const row = await this.notifications.getOrCreateSettings();
-    const categoryEnabled = {
-      ...defaultCategoryEnabled(),
-      ...(typeof row.categoryEnabled === 'object' && row.categoryEnabled
-        ? (row.categoryEnabled as Record<string, boolean>)
+    const fromAddresses = {
+      ...defaultFromAddresses(),
+      ...(typeof row.fromAddresses === 'object' && row.fromAddresses
+        ? (row.fromAddresses as Record<string, string>)
         : {}),
     };
-    const eventEnabled = {
-      ...defaultEventEnabled(),
-      ...(typeof row.eventEnabled === 'object' && row.eventEnabled
-        ? (row.eventEnabled as Record<string, boolean>)
-        : {}),
-    };
-    const from = this.notifications.resolveFromAddress(row);
+    const resolvedFromByCategory = Object.fromEntries(
+      EMAIL_CATEGORIES.map((c) => [
+        c,
+        this.notifications.resolveFromAddressForCategory(c, row),
+      ]),
+    );
     const logoUrl =
       row.logoUrl?.trim() ||
       (this.config.get<string>('EMAIL_LOGO_URL') || '').trim() ||
       DEFAULT_EMAIL_LOGO_URL;
     return {
-      categoryEnabled,
-      eventEnabled,
       outboundPaused: row.outboundPaused,
-      fromName: row.fromName,
-      fromAddress: row.fromAddress,
-      logoUrl,
-      requireTrackingForShipped: row.requireTrackingForShipped,
       supportReplyEmailDefault: row.supportReplyEmailDefault,
-      dailySoftCap: row.dailySoftCap,
+      fromAddresses,
+      logoUrl,
       catalog: {
         categories: EMAIL_CATEGORIES.map((c) => ({
           key: c,
@@ -114,59 +101,23 @@ export class EmailAdminService {
         })),
       },
       transport: this.notifications.resolveTransport(),
-      smsTransport: this.msg91.isConfigured() ? 'msg91' : 'mock',
-      testOtpMode: isTestOtpFlag(this.config.get<string>('TEST_OTP')),
-      resolvedFrom: from,
-      usingTestDomain: this.notifications.usingTestDomain(from),
+      testOtpMode: isStorefrontTestAuth(this.config),
+      resolvedFromByCategory,
       updatedAt: row.updatedAt,
     };
   }
 
   async updateSettings(body: {
-    categoryEnabled?: Record<string, boolean>;
-    eventEnabled?: Record<string, boolean>;
     outboundPaused?: boolean;
-    fromName?: string | null;
-    fromAddress?: string | null;
-    logoUrl?: string | null;
-    requireTrackingForShipped?: boolean;
     supportReplyEmailDefault?: boolean;
-    dailySoftCap?: number;
   }) {
     await this.notifications.getOrCreateSettings();
     const data: Prisma.EmailSettingsUpdateInput = {};
-    if (body.categoryEnabled) {
-      const next = { ...defaultCategoryEnabled() };
-      for (const c of EMAIL_CATEGORIES) {
-        if (typeof body.categoryEnabled[c] === 'boolean') {
-          next[c] = body.categoryEnabled[c];
-        }
-      }
-      data.categoryEnabled = next;
-    }
-    if (body.eventEnabled) {
-      const next = { ...defaultEventEnabled() };
-      for (const e of EMAIL_EVENTS) {
-        if (typeof body.eventEnabled[e] === 'boolean') {
-          next[e] = body.eventEnabled[e];
-        }
-      }
-      data.eventEnabled = next;
-    }
     if (typeof body.outboundPaused === 'boolean') {
       data.outboundPaused = body.outboundPaused;
     }
-    if (body.fromName !== undefined) data.fromName = body.fromName;
-    if (body.fromAddress !== undefined) data.fromAddress = body.fromAddress;
-    if (body.logoUrl !== undefined) data.logoUrl = body.logoUrl;
-    if (typeof body.requireTrackingForShipped === 'boolean') {
-      data.requireTrackingForShipped = body.requireTrackingForShipped;
-    }
     if (typeof body.supportReplyEmailDefault === 'boolean') {
       data.supportReplyEmailDefault = body.supportReplyEmailDefault;
-    }
-    if (typeof body.dailySoftCap === 'number' && body.dailySoftCap >= 1) {
-      data.dailySoftCap = Math.min(body.dailySoftCap, 10_000);
     }
     await this.prisma.emailSettings.update({
       where: { id: 'default' },
@@ -236,16 +187,6 @@ export class EmailAdminService {
       bump(seriesMap.get(key)!, r.outcome);
     }
 
-    const settings = await this.getSettings();
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-    const todaySent = await this.prisma.emailSendLog.count({
-      where: {
-        createdAt: { gte: startOfDay },
-        outcome: { in: [EmailSendOutcome.SENT, EmailSendOutcome.MOCK] },
-      },
-    });
-
     return {
       range: { key: range, from: from.toISOString(), to: to.toISOString() },
       totals,
@@ -265,11 +206,7 @@ export class EmailAdminService {
       series: [...seriesMap.entries()]
         .map(([bucket, stats]) => ({ bucket, ...stats }))
         .sort((a, b) => a.bucket.localeCompare(b.bucket)),
-      todaySent,
-      dailySoftCap: settings.dailySoftCap,
-      transport: settings.transport,
-      smsTransport: settings.smsTransport,
-      usingTestDomain: settings.usingTestDomain,
+      transport: this.notifications.resolveTransport(),
     };
   }
 

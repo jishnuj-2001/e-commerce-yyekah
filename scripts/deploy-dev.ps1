@@ -3,7 +3,8 @@
 param(
   [string]$Region = "ap-south-1",
   [string]$EnvName = "dev",
-  [string]$Account = "103731055251"
+  [string]$Account = "103731055251",
+  [switch]$SkipCdk
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,10 +41,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "==> CDK deploy --all"
+if ($SkipCdk) {
+  Write-Host "Skipping CDK (-SkipCdk)"
+} else {
 Set-Location (Join-Path $Root "infrastructure")
 if (-not (Test-Path "node_modules")) { npm ci }
 npx cdk deploy --all -c "env=$EnvName" --require-approval never
 if ($LASTEXITCODE -ne 0) { throw "cdk deploy failed" }
+}
 
 aws secretsmanager put-secret-value `
   --secret-id $SecretName `
@@ -60,15 +65,7 @@ if (-not $RzWebhook) { $RzWebhook = Read-DotEnvValue $BackendEnv "RAZORPAY_WEBHO
 if ($RzKeyId -and $RzKeySecret -and $RzWebhook) {
   & (Join-Path $Root "scripts\put-razorpay-secret.ps1") -Region $Region -EnvName $EnvName
 } else {
-  Write-Warning "Razorpay keys missing in backend/.env - payments will fail until secret yyekah/$EnvName/razorpay is set."
-}
-
-$ResendKey = $env:RESEND_API_KEY
-if (-not $ResendKey) { $ResendKey = Read-DotEnvValue $BackendEnv "RESEND_API_KEY" }
-if ($ResendKey -and $ResendKey -ne "replace-me") {
-  & (Join-Path $Root "scripts\put-resend-secret.ps1") -Region $Region -EnvName $EnvName
-} else {
-  Write-Host "Resend API key unset - email stays mock until secret yyekah/$EnvName/resend is set."
+  Write-Warning "Razorpay keys missing in backend/.env - payments will fail until secret is set."
 }
 
 $DelhiveryToken = $env:DELHIVERY_API_TOKEN
@@ -79,13 +76,7 @@ if ($DelhiveryToken -and $DelhiveryToken -ne "replace-me") {
   Write-Warning "Delhivery token missing - shipping API calls fail until secret yyekah/$EnvName/delhivery is set."
 }
 
-$Msg91Key = $env:MSG91_AUTH_KEY
-if (-not $Msg91Key) { $Msg91Key = Read-DotEnvValue $BackendEnv "MSG91_AUTH_KEY" }
-if ($Msg91Key -and $Msg91Key -ne "replace-me") {
-  & (Join-Path $Root "scripts\put-msg91-secret.ps1") -Region $Region -EnvName $EnvName
-} else {
-  Write-Host "MSG91 key unset - SMS OTP stays off until secret yyekah/$EnvName/msg91 is set (TEST_OTP=true still uses OTP_DEV_CODE)."
-}
+# MSG91 secret removed from CDK stack — SMS deferred until India DLT
 
 Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
@@ -114,12 +105,29 @@ $EcrUri = aws cloudformation describe-stacks `
   --region $Region
 $PoolId = aws cloudformation describe-stacks `
   --stack-name "YyekahAuth-$EnvName" `
-  --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" `
+  --query "Stacks[0].Outputs[?OutputKey=='StaffUserPoolId'].OutputValue" `
+  --output text `
+  --region $Region
+if (-not $PoolId -or $PoolId -eq "None") {
+  $PoolId = aws cloudformation describe-stacks `
+    --stack-name "YyekahAuth-$EnvName" `
+    --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" `
+    --output text `
+    --region $Region
+}
+$CustomerPoolId = aws cloudformation describe-stacks `
+  --stack-name "YyekahAuth-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='CustomerUserPoolId'].OutputValue" `
   --output text `
   --region $Region
 $ConsoleClientId = aws cloudformation describe-stacks `
   --stack-name "YyekahAuth-$EnvName" `
   --query "Stacks[0].Outputs[?OutputKey=='ConsoleClientId'].OutputValue" `
+  --output text `
+  --region $Region
+$StorefrontClientId = aws cloudformation describe-stacks `
+  --stack-name "YyekahAuth-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='StorefrontClientId'].OutputValue" `
   --output text `
   --region $Region
 $SfBucket = aws cloudformation describe-stacks `
@@ -163,6 +171,10 @@ $sfEnvPath = Join-Path $Root "storefront-ui\.env.production"
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
   "NEXT_PUBLIC_USE_API_CATALOG=true"
+  "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false"
+  "NEXT_PUBLIC_COGNITO_REGION=$Region"
+  "NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=$CustomerPoolId"
+  "NEXT_PUBLIC_COGNITO_CLIENT_ID=$StorefrontClientId"
 ) | Set-Content $sfEnvPath -Encoding utf8
 $coEnvPath = Join-Path $Root "console-ui\.env.production"
 @(
@@ -184,7 +196,7 @@ Set-Location (Join-Path $Root "backend")
 $ApiImageLocal = "yyekah-api-${EnvName}"
 docker build -t "${ApiImageLocal}:latest" .
 if ($LASTEXITCODE -ne 0) { throw "docker build failed" }
-# Use ${EnvName} — bare $EnvName:latest is parsed as PowerShell scope and becomes empty
+# Use ${EnvName}:latest - bare $EnvName:latest breaks PowerShell parsing
 docker tag "${ApiImageLocal}:latest" "${EcrUri}:latest"
 if ($LASTEXITCODE -ne 0) { throw "docker tag failed" }
 docker push "${EcrUri}:latest"
@@ -206,6 +218,10 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
   "NEXT_PUBLIC_USE_API_CATALOG=true"
+  "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false"
+  "NEXT_PUBLIC_COGNITO_REGION=$Region"
+  "NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=$CustomerPoolId"
+  "NEXT_PUBLIC_COGNITO_CLIENT_ID=$StorefrontClientId"
 ) | Set-Content $sfProdLocal -Encoding utf8
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
@@ -218,10 +234,12 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 # Shell env as backup (Next.js also reads process.env when already set)
 $env:NEXT_PUBLIC_API_URL = $ApiPublic
 $env:NEXT_PUBLIC_USE_API_CATALOG = "true"
-$env:NEXT_PUBLIC_AUTH_MODE = "cognito"
+$env:NEXT_PUBLIC_STOREFRONT_TEST_AUTH = "false"
 $env:NEXT_PUBLIC_COGNITO_REGION = $Region
+$env:NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID = $CustomerPoolId
+$env:NEXT_PUBLIC_COGNITO_CLIENT_ID = $StorefrontClientId
+$env:NEXT_PUBLIC_AUTH_MODE = "cognito"
 $env:NEXT_PUBLIC_COGNITO_USER_POOL_ID = $PoolId
-$env:NEXT_PUBLIC_COGNITO_CLIENT_ID = $ConsoleClientId
 
 Set-Location (Join-Path $Root "storefront-ui")
 if (-not (Test-Path "node_modules")) { npm ci }
@@ -231,6 +249,7 @@ aws s3 sync out/ "s3://$SfBucket" --delete --region $Region
 aws cloudfront create-invalidation --distribution-id $SfDist --paths "/*" --region $Region | Out-Null
 
 Set-Location (Join-Path $Root "console-ui")
+$env:NEXT_PUBLIC_COGNITO_CLIENT_ID = $ConsoleClientId
 if (-not (Test-Path "node_modules")) { npm ci }
 npm run build
 if ($LASTEXITCODE -ne 0) { throw "console build failed" }
@@ -267,6 +286,7 @@ try {
 
 Write-Host ""
 Write-Host "Done."
-Write-Host "  Storefront: $SfUrl"
-Write-Host "  Console:    $CoUrl"
+Write-Host "  Storefront: $SfUrl  (Cognito email OTP - verify recipient in SES sandbox)"
+Write-Host "  Console:    $CoUrl  (staff pool $PoolId)"
 Write-Host "  API:        $ApiPublic"
+Write-Host "  Customer pool: $CustomerPoolId / storefront client: $StorefrontClientId"

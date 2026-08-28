@@ -266,6 +266,11 @@ body {
     @apply fixed inset-0 z-[110] flex items-end justify-center sm:items-center sm:p-4;
   }
 
+  /* Above modal-root (110) and select-menu-portal (120) */
+  .toast-host {
+    z-index: 130;
+  }
+
   .modal-backdrop {
     @apply absolute inset-0 bg-ink/55 backdrop-blur-[4px];
     animation: fade-in 0.24s ease both;

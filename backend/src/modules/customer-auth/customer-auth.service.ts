@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EmailSendOutcome, StaffRole } from '@prisma/client';
+import { StaffRole } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -16,7 +16,9 @@ import {
 import { formatRefundBreakupText } from '../orders/pack-refund.util';
 import type { PackRefundBreakup } from '../orders/pack-refund.util';
 import { NotificationsService } from '../notifications/notifications.service';
-import { Msg91Service } from '../notifications/msg91.service';
+import { EmailRateLimitService } from '../notifications/email-rate-limit.service';
+import { CustomerCognitoService } from '../../common/auth/customer-cognito.service';
+import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
 
 function isTestOtpFlag(raw: string | undefined): boolean {
   const v = (raw ?? '').trim().toLowerCase();
@@ -110,11 +112,12 @@ export class CustomerAuthService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly notifications: NotificationsService,
-    private readonly msg91: Msg91Service,
+    private readonly emailRateLimit: EmailRateLimitService,
+    private readonly customerCognito: CustomerCognitoService,
   ) {}
 
   private isTestOtpMode(): boolean {
-    return isTestOtpFlag(this.config.get<string>('TEST_OTP'));
+    return isStorefrontTestAuth(this.config);
   }
 
   private devOtpCode(): string | null {
@@ -214,33 +217,24 @@ export class CustomerAuthService {
     const devCode = this.devOtpCode();
     if (devCode && trimmed === devCode) return;
 
-    if (
-      challenge.provider?.startsWith('msg91') &&
-      challenge.providerReqId &&
-      !this.isTestOtpMode()
-    ) {
-      await this.msg91.verifyOtp(
-        challenge.provider,
-        challenge.providerReqId,
-        trimmed,
-      );
-      return;
-    }
+    if (devCode && trimmed === devCode) return;
 
     if (this.hash(trimmed) !== challenge.codeHash) {
       throw new UnauthorizedException('Incorrect OTP');
     }
   }
 
-  async requestOtp(input: { email?: string; phone?: string }) {
-    const channel = input.email ? 'email' : input.phone ? 'phone' : null;
-    if (!channel) {
-      throw new BadRequestException('Provide email or phone');
+  async requestOtp(input: { email?: string }) {
+    if (!this.isTestOtpMode()) {
+      throw new BadRequestException(
+        'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true for mock login',
+      );
     }
-    const destination =
-      channel === 'email'
-        ? normalizeEmail(input.email!)
-        : normalizePhone(input.phone!);
+    if (!input.email?.trim()) {
+      throw new BadRequestException('Email is required');
+    }
+    const destination = normalizeEmail(input.email);
+    const channel = 'email';
 
     const testMode = this.isTestOtpMode();
 
@@ -275,13 +269,11 @@ export class CustomerAuthService {
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await this.prisma.otpChallenge.deleteMany({
-      where: { destination, channel },
+      where: { destination, channel: 'email' },
     });
 
     let emailed: boolean | undefined;
-    let delivery: 'resend' | 'msg91' | 'mock' | 'skipped' | undefined;
-    let provider: string | null = null;
-    let providerReqId: string | null = null;
+    let delivery: 'ses' | 'mock' | 'skipped' | undefined;
     let codeHash = '';
     let devHint: string | undefined;
 
@@ -291,44 +283,10 @@ export class CustomerAuthService {
       delivery = 'mock';
       devHint = `Dev OTP: ${code}`;
       this.logger.log(
-        `[OTP:TEST] ${channel}=${destination} code=${code} (valid 10m, resend reuses same code)`,
+        `[OTP:TEST] email=${destination} code=${code} (valid 10m, resend reuses same code)`,
       );
-    } else if (channel === 'phone') {
-      if (!(await this.notifications.isEventEnabled('SMS_OTP'))) {
-        throw new BadRequestException(
-          'SMS OTP is disabled in Console → Messages (AUTH / SMS_OTP). Turn it on to sign in with phone.',
-        );
-      }
-      if (!this.msg91.isConfigured()) {
-        throw new BadRequestException(
-          'SMS OTP not configured — set MSG91_AUTH_KEY plus MSG91_OTP_TEMPLATE_ID (recommended) or MSG91_WIDGET_ID',
-        );
-      }
-      const identifier = Msg91Service.phoneIdentifier(destination);
-      try {
-        const sent = await this.msg91.sendOtp(identifier);
-        provider = sent.provider;
-        providerReqId = sent.reqId;
-        codeHash = this.hash(sent.reqId);
-        delivery = 'msg91';
-        await this.notifications.logSmsSend({
-          event: 'SMS_OTP',
-          to: destination,
-          outcome: EmailSendOutcome.SENT,
-          providerId: sent.reqId,
-        });
-        this.logger.log(`[OTP] phone=${destination} sent via MSG91 (valid 10m)`);
-      } catch (e) {
-        const message = (e as Error).message;
-        await this.notifications.logSmsSend({
-          event: 'SMS_OTP',
-          to: destination,
-          outcome: EmailSendOutcome.FAILED,
-          error: message,
-        });
-        throw e;
-      }
     } else {
+      await this.emailRateLimit.assertOtpEmailAllowed(destination);
       const code = String(Math.floor(100000 + Math.random() * 900000));
       codeHash = this.hash(code);
       const result = await this.notifications.sendEmailOtp({
@@ -337,20 +295,17 @@ export class CustomerAuthService {
       });
       if (!result.ok) {
         throw new BadRequestException(
-          result.error?.includes('403') || result.error?.includes('domain')
-            ? 'Could not email OTP — Resend From domain is not verified. Set EMAIL_FROM to onboarding@resend.dev (account-owner inbox only) or a verified domain, then restart the API.'
-            : result.error ||
-                'Could not email OTP via Resend. Check RESEND_API_KEY and Console → Messages.',
+          result.error?.includes('Email address is not verified')
+            ? 'Could not email OTP — verify this address in SES sandbox or use TEST_OTP=true locally.'
+            : result.error || 'Could not email OTP via SES. Check EMAIL_TRANSPORT and SES identity.',
         );
       }
       if (result.skipped) {
-        throw new BadRequestException(
-          'Email OTP is disabled in Console → Messages (AUTH / EMAIL_OTP). Turn it on to verify profile email.',
-        );
+        throw new BadRequestException('Outbound email is paused — contact support.');
       }
       emailed = true;
-      delivery = result.mock ? 'mock' : 'resend';
-      this.logger.log(`[OTP] email=${destination} sent via Resend (valid 10m)`);
+      delivery = result.mock ? 'mock' : 'ses';
+      this.logger.log(`[OTP] email=${destination} sent via SES (valid 10m)`);
     }
 
     await this.prisma.otpChallenge.create({
@@ -359,8 +314,8 @@ export class CustomerAuthService {
         destination,
         codeHash,
         expiresAt,
-        provider,
-        providerReqId,
+        provider: null,
+        providerReqId: null,
       },
     });
 
@@ -376,20 +331,18 @@ export class CustomerAuthService {
     };
   }
 
-  async verifyOtp(input: {
-    email?: string;
-    phone?: string;
-    code: string;
-  }) {
-    const channel = input.email ? 'email' : input.phone ? 'phone' : null;
-    if (!channel) throw new BadRequestException('Provide email or phone');
-    const destination =
-      channel === 'email'
-        ? normalizeEmail(input.email!)
-        : normalizePhone(input.phone!);
+  async verifyOtp(input: { email?: string; code: string }) {
+    if (!this.isTestOtpMode()) {
+      throw new BadRequestException(
+        'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true for mock login',
+      );
+    }
+    if (!input.email?.trim()) throw new BadRequestException('Email is required');
+    const channel = 'email';
+    const destination = normalizeEmail(input.email);
 
     const challenge = await this.prisma.otpChallenge.findFirst({
-      where: { destination, channel },
+      where: { destination, channel: 'email' },
       orderBy: { createdAt: 'desc' },
     });
     if (!challenge || challenge.expiresAt < new Date()) {
@@ -414,13 +367,12 @@ export class CustomerAuthService {
     }
 
     await this.prisma.otpChallenge.deleteMany({
-      where: { destination, channel },
+      where: { destination, channel: 'email' },
     });
 
-    const existing =
-      channel === 'email'
-        ? await this.prisma.user.findUnique({ where: { email: destination } })
-        : await this.prisma.user.findUnique({ where: { phone: destination } });
+    const existing = await this.prisma.user.findUnique({
+      where: { email: destination },
+    });
 
     const isNewUser = !existing;
     const user =
@@ -428,27 +380,84 @@ export class CustomerAuthService {
       (await this.prisma.user.create({
         data: {
           role: StaffRole.CUSTOMER,
-          email: channel === 'email' ? destination : null,
-          phone: channel === 'phone' ? destination : null,
-          emailVerifiedAt: channel === 'email' ? new Date() : null,
-          phoneVerifiedAt: channel === 'phone' ? new Date() : null,
+          email: destination,
+          emailVerifiedAt: new Date(),
         },
       }));
 
     if (existing) {
       await this.prisma.user.update({
         where: { id: existing.id },
-        data:
-          channel === 'email'
-            ? { emailVerifiedAt: new Date() }
-            : { phoneVerifiedAt: new Date() },
+        data: { emailVerifiedAt: new Date() },
       });
     }
 
     return { ...this.issueTokenPair(user), isNewUser };
   }
 
+  async completeCognitoLogin(input: { idToken: string; refreshToken?: string }) {
+    if (this.isTestOtpMode()) {
+      throw new BadRequestException(
+        'Cognito login disabled when STOREFRONT_TEST_AUTH=true',
+      );
+    }
+    const payload = await this.customerCognito.verifyIdToken(input.idToken);
+    const email = payload.email ? normalizeEmail(payload.email) : null;
+
+    let existing = await this.prisma.user.findFirst({
+      where: {
+        role: StaffRole.CUSTOMER,
+        OR: [
+          { cognitoSub: payload.sub },
+          ...(email ? [{ email }] : []),
+        ],
+      },
+    });
+
+    const isNewUser = !existing;
+    const user =
+      existing ??
+      (await this.prisma.user.create({
+        data: {
+          role: StaffRole.CUSTOMER,
+          cognitoSub: payload.sub,
+          email,
+          emailVerifiedAt: email ? new Date() : undefined,
+        },
+      }));
+
+    if (existing) {
+      await this.prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          cognitoSub: payload.sub,
+          emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
+        },
+      });
+    }
+
+    const refreshToken = input.refreshToken?.trim() || '';
+    return {
+      accessToken: input.idToken.trim(),
+      refreshToken,
+      isNewUser,
+      user: {
+        id: user.id,
+        email: user.email,
+        phone: user.phone,
+        name: user.name ?? null,
+      },
+    };
+  }
+
   async refreshSession(refreshToken: string) {
+    if (!this.isTestOtpMode()) {
+      const pair = await this.customerCognito.refreshSession(refreshToken);
+      return {
+        accessToken: pair.accessToken,
+        refreshToken: pair.refreshToken,
+      };
+    }
     if (!refreshToken?.trim()) {
       throw new UnauthorizedException('Refresh token required');
     }
@@ -523,12 +532,9 @@ export class CustomerAuthService {
       }
     }
     if (data.phone !== undefined) {
-      const next = data.phone.trim() ? normalizePhone(data.phone) : null;
-      if (next && next !== current.phone) {
-        throw new BadRequestException(
-          'Verify the new mobile with OTP before saving',
-        );
-      }
+      throw new BadRequestException(
+        'Profile mobile is not linked via account settings — use delivery phone on addresses.',
+      );
     }
 
     return this.prisma.user.update({
@@ -548,65 +554,39 @@ export class CustomerAuthService {
   }
 
   /** Authenticated: send OTP to a new email/phone before linking. */
-  async requestContactOtp(
-    userId: string,
-    input: { email?: string; phone?: string },
-  ) {
-    const channel = input.email ? 'email' : input.phone ? 'phone' : null;
-    if (!channel) throw new BadRequestException('Provide email or phone');
+  async requestContactOtp(userId: string, input: { email?: string }) {
+    if (!input.email?.trim()) throw new BadRequestException('Email is required');
 
-    const destination =
-      channel === 'email'
-        ? normalizeEmail(input.email!)
-        : normalizePhone(input.phone!);
+    const destination = normalizeEmail(input.email);
 
     const current = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!current) throw new UnauthorizedException('User not found');
 
-    if (channel === 'email' && current.email === destination) {
+    if (current.email === destination) {
       throw new BadRequestException('This email is already on your account');
     }
-    if (channel === 'phone' && current.phone === destination) {
-      throw new BadRequestException('This mobile is already on your account');
-    }
 
-    const taken =
-      channel === 'email'
-        ? await this.prisma.user.findFirst({
-            where: { email: destination, NOT: { id: userId } },
-          })
-        : await this.prisma.user.findFirst({
-            where: { phone: destination, NOT: { id: userId } },
-          });
+    const taken = await this.prisma.user.findFirst({
+      where: { email: destination, NOT: { id: userId } },
+    });
     if (taken) {
-      throw new BadRequestException(
-        channel === 'email'
-          ? 'Email already linked to another account'
-          : 'Mobile already linked to another account',
-      );
+      throw new BadRequestException('Email already linked to another account');
     }
 
-    return this.requestOtp(
-      channel === 'email' ? { email: destination } : { phone: destination },
-    );
+    return this.requestOtp({ email: destination });
   }
 
-  /** Authenticated: confirm OTP and attach email/phone as verified. */
   async verifyContactOtp(
     userId: string,
-    input: { email?: string; phone?: string; code: string },
+    input: { email?: string; code: string },
   ) {
-    const channel = input.email ? 'email' : input.phone ? 'phone' : null;
-    if (!channel) throw new BadRequestException('Provide email or phone');
+    if (!input.email?.trim()) throw new BadRequestException('Email is required');
     if (!input.code?.trim()) throw new BadRequestException('OTP is required');
 
-    const destination =
-      channel === 'email'
-        ? normalizeEmail(input.email!)
-        : normalizePhone(input.phone!);
+    const destination = normalizeEmail(input.email);
 
     const challenge = await this.prisma.otpChallenge.findFirst({
-      where: { destination, channel },
+      where: { destination, channel: 'email' },
       orderBy: { createdAt: 'desc' },
     });
     if (!challenge || challenge.expiresAt < new Date()) {
@@ -631,31 +611,19 @@ export class CustomerAuthService {
     }
 
     await this.prisma.otpChallenge.deleteMany({
-      where: { destination, channel },
+      where: { destination, channel: 'email' },
     });
 
-    const taken =
-      channel === 'email'
-        ? await this.prisma.user.findFirst({
-            where: { email: destination, NOT: { id: userId } },
-          })
-        : await this.prisma.user.findFirst({
-            where: { phone: destination, NOT: { id: userId } },
-          });
+    const taken = await this.prisma.user.findFirst({
+      where: { email: destination, NOT: { id: userId } },
+    });
     if (taken) {
-      throw new BadRequestException(
-        channel === 'email'
-          ? 'Email already linked to another account'
-          : 'Mobile already linked to another account',
-      );
+      throw new BadRequestException('Email already linked to another account');
     }
 
     const user = await this.prisma.user.update({
       where: { id: userId },
-      data:
-        channel === 'email'
-          ? { email: destination, emailVerifiedAt: new Date() }
-          : { phone: destination, phoneVerifiedAt: new Date() },
+      data: { email: destination, emailVerifiedAt: new Date() },
       include: { addresses: { orderBy: { isDefault: 'desc' } } },
     });
 

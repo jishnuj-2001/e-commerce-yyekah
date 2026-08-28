@@ -275,6 +275,30 @@ export async function verifyOtp(input: {
   };
 }
 
+export async function completeCognitoLogin(input: {
+  idToken: string;
+  refreshToken?: string;
+}) {
+  clearLegacyTokenStorage();
+  const res = await fetch(`${API_URL}/auth/cognito/complete`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    ...API_CREDENTIALS,
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) await parseError(res);
+  const data = (await res.json()) as {
+    isNewUser?: boolean;
+    user: {
+      id: string;
+      email: string | null;
+      phone: string | null;
+      name: string | null;
+    };
+  };
+  return { isNewUser: data.isNewUser, user: data.user };
+}
+
 export async function fetchMe(): Promise<CustomerProfile> {
   const res = await authedFetch("/me");
   if (!res.ok) await parseError(res);
@@ -692,7 +716,7 @@ export async function fetchMerch(): Promise<MerchPayload | null> {
     homeFeatured?: Parameters<typeof normalizeCatalogProduct>[0][];
     handpicked?: Parameters<typeof normalizeCatalogProduct>[0][];
     originalsHighlight?: Parameters<typeof normalizeCatalogProduct>[0][];
-  }>(`${API_URL}/storefront/merch`, { cache: "no-store" });
+  }>(`${API_URL}/storefront/merch`, { cache: "no-store", timeoutMs: 20_000 });
   if (!data) return null;
   const mapList = (
     list: Parameters<typeof normalizeCatalogProduct>[0][] | undefined,

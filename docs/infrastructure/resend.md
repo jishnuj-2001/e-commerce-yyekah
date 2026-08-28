@@ -1,6 +1,6 @@
 # Resend (transactional email)
 
-Nest `NotificationsService` sends via Resend when `RESEND_API_KEY` is set; otherwise logs `[email:mock]`. Console **Email** (`/emails`) controls category + event toggles and shows analytics.
+Nest `NotificationsService` sends via Resend when `RESEND_API_KEY` is set; otherwise logs `[email:mock]`. Console **Settings → Messaging** controls category/event toggles and per-category From addresses. **Providers** (`/providers`) shows Resend quota (API headers), analytics, and infra usage.
 
 ## No custom domain (Pilot)
 
@@ -12,6 +12,39 @@ Nest `NotificationsService` sends via Resend when `RESEND_API_KEY` is set; other
 A 403 like `domain is not verified` means `EMAIL_FROM` (or Console → Email From) points at a domain not verified on the API key’s Resend account — switch From to `onboarding@resend.dev` or a verified domain.
 
 Free tier: **3,000/mo**, **100/day**. OTP SMS stays MSG91 later — email OTP uses Resend when enabled.
+
+## Plans and cost control
+
+Resend **Transactional** plans (not Marketing/Broadcast for order email):
+
+| Plan | Cost | Volume | YYEKAH use |
+|------|------|--------|------------|
+| **Free** | $0 | 3,000/mo, **100/day hard cap** | Dev dogfood; early prod if &lt;100 emails/day |
+| **Pro** | $20/mo | 50,000/mo, no daily cap | First prod with verified domain |
+| **Overages** | On paid plans only | ~$0.90 per extra **1,000** emails | Occasional sale spike after Pro |
+
+“Pay as you go” is **Transactional Overages** (Settings → toggle) when you exceed a **paid** plan’s monthly bucket — not a separate starter plan. Default overage cap is 5× monthly quota.
+
+**Rough volume:** ~2–4 emails per order + OTP + support. ~30 orders/day ≈ 60–120 emails/day → **100/day free cap** is often the limit before Pro.
+
+**App guards (no extra infra):** Settings → Messaging **pause outbound** (transactional only; OTP still allowed), per-event toggles, `TEST_OTP=true` on dev ECS (no Resend on login OTP). Quota bars on **Providers** use Resend API headers (not internal log counts). See [operations.md](./operations.md#vendor-cost-control).
+
+## Per-category From addresses
+
+| Category | Default From | Resend requirement |
+|----------|--------------|-------------------|
+| ORDERS | `order@yyekah.com` | Verified on domain |
+| SUPPORT | `support@yyekah.com` | Verified on domain |
+| AUTH (email OTP) | `hello@yyekah.com` | Verified on domain |
+| ANNOUNCEMENTS | `hello@yyekah.com` | Verified on domain |
+
+Configure in Console → Settings → Messaging. Fallback: global `fromAddress` → `EMAIL_FROM` → `onboarding@resend.dev`.
+
+## Quota monitoring
+
+Resend has no `GET /account/usage`. The API returns `x-resend-daily-quota` and `x-resend-monthly-quota` on send responses; backend stores these and polls `GET /emails/metrics` for the monthly cycle. Limits configured via `RESEND_DAILY_LIMIT` / `RESEND_MONTHLY_LIMIT` (default 100 / 3000).
+
+**Recommendation:** Free + `TEST_OTP` for dev; verify domain for prod; upgrade to **Pro** when hitting 100/day or needing predictable sending.
 
 ## Categories & events
 

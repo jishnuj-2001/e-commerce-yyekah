@@ -1,5 +1,9 @@
 # Infrastructure overview (AWS + Neon)
 
+**Operations runbook:** [operations.md](./operations.md) — deploy, migrations, rollback, cost control, vendor abuse prevention.
+
+**Infra progress tracker:** [progress.md](./progress.md) — current vs future changes by phase.
+
 ## Chosen building blocks
 
 | Concern | Choice | Notes |
@@ -15,15 +19,31 @@
 
 ---
 
-## Cognito model
+## Cognito model (implemented: Option B)
 
-**Option A (simpler for Phase 1):** one User Pool, **two App Clients** (`storefront`, `console`) — one client per separate frontend app — groups: `customer` (default), `OWNER`, `ADMIN`, `OPS`, `VIEWER`.
+**Two user pools** — staff vs shoppers — so staff MFA and customer passwordless email OTP do not conflict on one pool.
 
-**Option B:** separate pools for customers vs staff (cleaner isolation; slightly more CDK).
+| Pool | App client | Sign-in |
+|------|------------|---------|
+| `yyekah-staff-{env}` | Console | Email + password (SRP). MFA later. |
+| `yyekah-customers-{env}` | Storefront | Passwordless **EMAIL_OTP** (`USER_AUTH`). No SMS until India DLT. |
 
-Recommendation: **Option A** until staff/customer policies diverge.
+Backend env: `COGNITO_STAFF_USER_POOL_ID`, `COGNITO_CUSTOMER_USER_POOL_ID`, `COGNITO_CLIENT_ID_CONSOLE`, `COGNITO_CLIENT_ID_STOREFRONT`. Legacy `COGNITO_USER_POOL_ID` = staff pool.
 
-API validates JWT on every request; `/admin/*` requires staff groups. Console app client callback URLs point only at `console.*`; storefront client only at `www.*` / shop origin.
+**Storefront auth modes** (`STOREFRONT_TEST_AUTH`):
+
+- `true` — mock OTP `123456` via API (local default).
+- `false` — Cognito customer pool email OTP → `POST /auth/cognito/complete` → HttpOnly cookies with Cognito ID token.
+
+**Transactional email** (orders, support) uses **SES** via `EMAIL_FROM_*` — not Cognito OTP mail.
+
+Cognito customer-pool OTP uses SES identity configured on the pool (sandbox: verified personal Gmail until `hello@yyekah.com` domain verify).
+
+**SMS / DLT (deferred):** enable `smsOtp` on customer pool only after India DLT entity + template IDs via Cognito **EUMS** path (`InEntityId`, `InTemplateId`). Staff MFA SMS uses the same DLT registration when enabled.
+
+API validates staff JWT on `/admin/*`; customer session on `/me/*` via `CustomerAuthGuard`.
+
+Console callback URLs: `console.*` only. Storefront callbacks: `www.*` / shop origin only.
 
 ### Frontend hosting
 
@@ -98,7 +118,30 @@ Skip full APM until traffic justifies it.
 
 ---
 
-## Cost posture (early)
+## Cost posture (early / small scale)
+
+Target **~$30–40/month AWS** at pilot (Neon and vendors separate). **Honest range:** often **$35–50** because ALB is ~$16–22/mo alone.
+
+| Component | Pilot choice | Saves money | Trade-off |
+|-----------|--------------|-------------|-----------|
+| API compute | 1 Fargate 256 CPU / 512 MiB | vs multi-task | Brief API blip on deploy |
+| Networking | Public subnets, **no NAT** | ~$32+/mo | Tasks have public IPs (SG restricted) |
+| API edge | ALB + CloudFront | — | ALB hourly cost; stable CF origin |
+| Database | Neon (not RDS) | Free/launch tier | External DB; use pooler in prod |
+| Frontends | S3 + CloudFront static export | Pennies at low traffic | No SSR on AWS |
+| Identity | Cognito MAU free tier | $0 early | MFA/WAF later |
+
+**Defer until profit/metrics justify:** NAT, private subnets, WAF, GuardDuty, multi-AZ, 2+ permanent Fargate tasks, ElastiCache for rate limits.
+
+**Upgrade triggers:**
+
+- Sustained API CPU >70% or latency SLO breach → second task or larger task size
+- Abuse/bot traffic → WAF (~$5+/mo)
+- Prod go-live → custom domain, WebStack RETAIN, Cognito MFA
+
+**Keep for first prod (do not replatform prematurely):** CloudFront → ALB → ECS. Scaling is incremental CDK changes, not a platform swap.
+
+Phase-wise roadmap and ALB rationale: [operations.md](./operations.md).
 
 For 0–100 orders/day expect low spend if you:
 

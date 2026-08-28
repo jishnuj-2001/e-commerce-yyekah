@@ -37,6 +37,10 @@ class UpdateMessageSettingsDto {
   fromAddress?: string | null;
 
   @IsOptional()
+  @IsObject()
+  fromAddresses?: Record<string, string>;
+
+  @IsOptional()
   @IsString()
   logoUrl?: string | null;
 

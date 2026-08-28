@@ -1352,6 +1352,7 @@ export const consoleApi = {
       outboundPaused: boolean;
       fromName: string | null;
       fromAddress: string | null;
+      fromAddresses?: Record<string, string>;
       logoUrl: string | null;
       requireTrackingForShipped: boolean;
       supportReplyEmailDefault: boolean;
@@ -1363,11 +1364,9 @@ export const consoleApi = {
           events: { key: string; label: string }[];
         }[];
       };
-      transport: "mock" | "resend";
-      smsTransport: "mock" | "msg91";
+      transport: "mock" | "ses";
       testOtpMode: boolean;
-      resolvedFrom: string;
-      usingTestDomain: boolean;
+      resolvedFromByCategory?: Record<string, string>;
       updatedAt: string;
     }>("/admin/messages/settings"),
   updateMessageSettings: (body: Record<string, unknown>) =>
@@ -1377,6 +1376,7 @@ export const consoleApi = {
       outboundPaused: boolean;
       fromName: string | null;
       fromAddress: string | null;
+      fromAddresses?: Record<string, string>;
       logoUrl: string | null;
       requireTrackingForShipped: boolean;
       supportReplyEmailDefault: boolean;
@@ -1388,11 +1388,9 @@ export const consoleApi = {
           events: { key: string; label: string }[];
         }[];
       };
-      transport: "mock" | "resend";
-      smsTransport: "mock" | "msg91";
+      transport: "mock" | "ses";
       testOtpMode: boolean;
-      resolvedFrom: string;
-      usingTestDomain: boolean;
+      resolvedFromByCategory?: Record<string, string>;
       updatedAt: string;
     }>("/admin/messages/settings", { method: "PATCH", json: body }),
   getMessageAnalytics: (params?: {
@@ -1482,6 +1480,124 @@ export const consoleApi = {
         createdAt: string;
       }[]
     >(`/admin/messages/logs${qs ? `?${qs}` : ""}`);
+  },
+
+  getProvidersStatus: (range?: string) => {
+    const q = range ? `?range=${encodeURIComponent(range)}` : "";
+    return api<{
+      polledAt: string;
+      aws: {
+        ses: {
+          max24HourSend?: number;
+          sentLast24h?: number;
+          bounces24h?: number;
+          complaints24h?: number;
+          transport: "mock" | "ses";
+          configured: boolean;
+          severity: string;
+        };
+        ecs: {
+          cpuPct?: number;
+          memoryPct?: number;
+          desiredCount: number;
+          taskCpu: number;
+          taskMemoryMiB: number;
+          p95LatencyMs?: number;
+          unhealthyHosts?: number;
+          configured: boolean;
+          recommendation?: string;
+          severity: string;
+        };
+        alb: {
+          p95LatencyMs?: number;
+          requestCount?: number;
+          target5xx?: number;
+          configured: boolean;
+          severity: string;
+        };
+        s3: {
+          bucket?: string;
+          sizeBytes?: number;
+          objectCount?: number;
+          requests24h?: number;
+          configured: boolean;
+          severity: string;
+        };
+        cognito: {
+          signInSuccesses?: number;
+          signUpSuccesses?: number;
+          tokenRefreshSuccesses?: number;
+          configured: boolean;
+          severity: string;
+        };
+        cloudfront: Array<{
+          label: string;
+          distributionId?: string;
+          requests24h?: number;
+          bytesDownloaded?: number;
+          errorRatePct?: number;
+          configured: boolean;
+          severity: string;
+        }>;
+        severity: string;
+      };
+      neon: {
+        computeCuHours: number;
+        computeLimit: number;
+        storageGb: number;
+        storageLimit: number;
+        transferGb: number;
+        transferLimit: number;
+        cycleStart?: string;
+        dbLatencyMs?: number;
+        configured: boolean;
+        severity: string;
+      };
+      emailAnalytics: Awaited<ReturnType<typeof consoleApi.getMessageAnalytics>>;
+      outboundPaused: boolean;
+      otpLimits: { perHour: number; perDay: number };
+      otpSendsLast24h: number;
+    }>(`/admin/providers/status${q}`);
+  },
+  setOutboundPaused: (paused: boolean) =>
+    api<{ outboundPaused: boolean }>("/admin/providers/outbound-pause", {
+      method: "POST",
+      body: JSON.stringify({ paused }),
+    }),
+  refreshProviders: (range?: string) => {
+    const q = range ? `?range=${encodeURIComponent(range)}` : "";
+    return api<Awaited<ReturnType<typeof consoleApi.getProvidersStatus>>>(
+      `/admin/providers/refresh${q}`,
+      { method: "POST" },
+    );
+  },
+  getProviderLogs: (params?: {
+    limit?: number;
+    category?: string;
+    event?: string;
+    outcome?: string;
+    channel?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set("limit", String(params.limit));
+    if (params?.category) q.set("category", params.category);
+    if (params?.event) q.set("event", params.event);
+    if (params?.outcome) q.set("outcome", params.outcome);
+    if (params?.channel) q.set("channel", params.channel);
+    const qs = q.toString();
+    return api<
+      {
+        id: string;
+        category: string;
+        event: string;
+        channel: string;
+        outcome: string;
+        toEmailMasked: string;
+        subject: string | null;
+        error: string | null;
+        createdAt: string;
+      }[]
+    >(`/admin/providers/logs${qs ? `?${qs}` : ""}`);
   },
 
   listCoupons: () =>

@@ -8,6 +8,8 @@ Internal docs for the Phase-1 e-commerce platform (storefront, console, API, AWS
 | [Backend decision](./architecture/backend-decision.md) | Express vs Spring — recommendation |
 | [Console product scope](./console-ui/product-scope.md) | What the ops console must do |
 | [Infrastructure (AWS)](./infrastructure/aws-overview.md) | Cognito, S3, Neon, CDK shape |
+| [Operations runbook](./infrastructure/operations.md) | Deploy, migrations, rollback, cost, vendor abuse |
+| [Infrastructure progress](./infrastructure/progress.md) | Current vs future CDK/deploy/ops checklist |
 | [GitHub Actions (dev)](./infrastructure/github-actions.md) | Manual deploy + CI; Environment `dev` |
 | [Resend (email)](./infrastructure/resend.md) | Free-tier transactional email setup |
 | [Delhivery (shipping)](./infrastructure/delhivery.md) | Staging+sim hybrid; prod cutover = URL + token + sim flag |

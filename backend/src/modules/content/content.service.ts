@@ -60,6 +60,8 @@ function parseIdArray(raw?: string): string[] {
 
 @Injectable()
 export class ContentService {
+  private defaultsEnsured = false;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: CatalogService,
@@ -91,16 +93,23 @@ export class ContentService {
   }
 
   async ensureDefaults() {
-    for (const [key, value] of Object.entries(DEFAULT_CONTENT)) {
-      const existing = await this.prisma.siteContent.findUnique({
-        where: { key },
+    if (this.defaultsEnsured) return;
+    const keys = Object.keys(DEFAULT_CONTENT);
+    const existing = await this.prisma.siteContent.findMany({
+      where: { key: { in: keys } },
+      select: { key: true },
+    });
+    const have = new Set(existing.map((r) => r.key));
+    const toCreate = Object.entries(DEFAULT_CONTENT)
+      .filter(([key]) => !have.has(key))
+      .map(([key, value]) => ({ key, value }));
+    if (toCreate.length) {
+      await this.prisma.siteContent.createMany({
+        data: toCreate,
+        skipDuplicates: true,
       });
-      if (!existing) {
-        await this.prisma.siteContent.create({
-          data: { key, value },
-        });
-      }
     }
+    this.defaultsEnsured = true;
   }
 
   async getMerch(): Promise<{
@@ -108,45 +117,51 @@ export class ContentService {
     handpicked: CatalogProductDto[];
     originalsHighlight: CatalogProductDto[];
   }> {
-    await this.ensureDefaults();
     const map = await this.getMap([
       'merch_home_featured',
       'merch_handpicked',
     ]);
 
     const homeIds = parseIdArray(map.merch_home_featured);
-    let homeFeatured = await this.catalog.findPublishedByIds(homeIds);
+    const handpickedIds = parseIdArray(map.merch_handpicked);
+
+    const [homeByIds, handpickedByIds, originalsHighlight] = await Promise.all([
+      homeIds.length
+        ? this.catalog.findPublishedByIds(homeIds)
+        : Promise.resolve([]),
+      handpickedIds.length
+        ? this.catalog.findPublishedByIds(handpickedIds)
+        : Promise.resolve([]),
+      this.catalog.listPublishedItems({
+        isOriginal: true,
+        sort: 'featured',
+        page: 1,
+        pageSize: 6,
+      }),
+    ]);
+
+    let homeFeatured = homeByIds;
     if (!homeFeatured.length) {
-      const fallback = await this.catalog.listPublished({
+      homeFeatured = await this.catalog.listPublishedItems({
         sort: 'featured',
         page: 1,
         pageSize: 8,
       });
-      homeFeatured = fallback.items;
     }
 
-    const handpickedIds = parseIdArray(map.merch_handpicked);
-    let handpicked = await this.catalog.findPublishedByIds(handpickedIds);
+    let handpicked = handpickedByIds;
     if (!handpicked.length) {
-      const byBadge = await this.catalog.listPublished({
+      handpicked = await this.catalog.listPublishedItems({
         badge: 'HANDPICKED',
         page: 1,
         pageSize: 24,
       });
-      handpicked = byBadge.items;
     }
-
-    const originals = await this.catalog.listPublished({
-      isOriginal: true,
-      sort: 'featured',
-      page: 1,
-      pageSize: 6,
-    });
 
     return {
       homeFeatured,
       handpicked,
-      originalsHighlight: originals.items,
+      originalsHighlight,
     };
   }
 }

@@ -7,6 +7,8 @@
 
 Deploy script: [scripts/deploy-dev.sh](../../scripts/deploy-dev.sh) (Linux/CI). Local Windows: [scripts/deploy-dev.ps1](../../scripts/deploy-dev.ps1).
 
+**Full ops runbook:** [operations.md](./operations.md) (deploy order, failures, migrations, rollback, cost control).
+
 ---
 
 ## Environment ↔ branch map
@@ -54,6 +56,9 @@ Optional but recommended:
 | `RAZORPAY_WEBHOOK_SECRET` | Optional | No |
 | `RESEND_API_KEY` | Optional — set SM `yyekah/dev/resend` → `RESEND_API_KEY` | No |
 | `DELHIVERY_API_TOKEN` | Optional — set SM `yyekah/dev/delhivery` → `DELHIVERY_API_TOKEN` | No |
+| `MSG91_AUTH_KEY` | Optional — set SM `yyekah/dev/msg91` | No |
+| `MSG91_OTP_TEMPLATE_ID` | Optional — with MSG91 secret | No |
+| `MSG91_WIDGET_ID` | Optional — with MSG91 secret | No |
 
 Do **not** put Neon / Razorpay / AWS keys in repository Actions secrets for all environments — use the **`dev` Environment** so staging/prod can be isolated later.
 
@@ -121,6 +126,65 @@ Local Windows remains supported:
 ```powershell
 .\scripts\deploy-dev.ps1
 ```
+
+---
+
+## Deploy order and customer impact
+
+The deploy script runs **sequentially** (`set -e` — later steps skip on failure):
+
+1. Optional CDK (`run_cdk`, default off)
+2. Vendor secrets → Secrets Manager
+3. **`prisma db push`** (today) — target: **`prisma migrate deploy`** for promoted envs
+4. **API** — ECR `:latest` → ECS restart → wait stable
+5. **Storefront** — build → S3 sync → CloudFront invalidation
+6. **Console** — build → S3 sync → CloudFront invalidation
+7. **Smoke** — API health, storefront 200, console 200
+
+**Order rule for coordinated releases:** database → **API before UIs**. Never deploy web before API when the UI needs new API behavior.
+
+**Customer impact (current):** Single ECS task + `minHealthyPercent: 0` → brief API outage (~30–120s) during API deploy. Static UIs may show cached assets for ~1–2 min after sync. Deploy off-peak for prod.
+
+Details: [operations.md](./operations.md#customer-impact-during-deploy).
+
+---
+
+## Versioning and rollback
+
+**Today:** No build id in health or UIs. ECR image tag is `:latest` only. Job summary shows URLs but not git SHA (yet).
+
+**Target:** Inject `github.sha` at deploy into ECR tag, API `BUILD_ID`, console `NEXT_PUBLIC_BUILD_ID`, and job summary. **No manual version field** — git SHA is ops truth. Optional human tag `v0.2.0` on `Release_Prod` for changelog.
+
+### Manual rollback (no auto-revert)
+
+Deploying API + UIs together does **not** auto-rollback if smoke fails.
+
+1. Note the bad deploy from GHA logs or (future) health `buildId`
+2. **Actions → YYEKAH · Deploy · Dev** — checkout **previous known-good commit** on `Release_Dev` (merge that SHA to the branch first, or use workflow ref if supported)
+3. Or locally: `git checkout <sha>` on `Release_Dev`, run `deploy-dev.sh` / `deploy-dev.ps1`
+4. **UIs:** rebuild + S3 sync from same SHA (S3 has no built-in rollback)
+5. **Database:** forward-fix or Neon PITR — migrations do not auto-undo
+
+| Failure | Typical fix |
+|---------|-------------|
+| DB step red | Fix migration; redeploy |
+| API red after DB | Re-run API deploy (schema may be ahead) |
+| Web red after API | Re-run web deploy only |
+| UI live, API not | **Deploy API immediately** or rollback UI SHA |
+
+Full playbooks: [operations.md](./operations.md#rollback-manual).
+
+---
+
+## Deploy workflow options
+
+| Input | Default | Use |
+|-------|---------|-----|
+| `deploy_api` | true | API image + ECS |
+| `deploy_web` | true | Storefront + console |
+| `run_cdk` | false | Infra/CDK changes only |
+
+**Smoke runs even if API/web skipped** — can be misleading if surfaces were not deployed.
 
 ---
 

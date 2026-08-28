@@ -574,6 +574,42 @@ export class CatalogService {
     };
   }
 
+  /** Storefront slices (merch, carousels) — skips facet aggregation and total count. */
+  async listPublishedItems(params?: CatalogListParams): Promise<CatalogProductDto[]> {
+    const page = Math.max(1, params?.page ?? 1);
+    const pageSize = Math.min(48, Math.max(1, params?.pageSize ?? 24));
+    const where = await this.buildBaseWhere(params, {
+      includeFacetFilters: true,
+    });
+    const orderBy = this.orderBy(params?.sort);
+
+    const [products, hexMap] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        include: {
+          images: { orderBy: { sortOrder: 'asc' } },
+          variants: { orderBy: { size: 'asc' } },
+          attributes: {
+            include: {
+              definition: {
+                include: {
+                  options: { where: { active: true } },
+                },
+              },
+            },
+            orderBy: { definition: { sortOrder: 'asc' } },
+          },
+        },
+        orderBy,
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.colorHexMap(),
+    ]);
+
+    return Promise.all(products.map((p) => this.toDtoWithSale(p, hexMap)));
+  }
+
   async listPublished(params?: CatalogListParams): Promise<{
     items: CatalogProductDto[];
     total: number;
