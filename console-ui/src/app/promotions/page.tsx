@@ -18,6 +18,7 @@ import {
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { consoleApi, type CatalogOption } from "@/lib/api";
+import { formatINR } from "@/lib/mock-data";
 
 type Coupon = {
   id: string;
@@ -1178,11 +1179,11 @@ export default function PromotionsPage() {
                       <td>
                         {c.type === "PERCENT"
                           ? `${c.value}%`
-                          : `₹${(c.value / 100).toFixed(0)}`}
+                          : formatINR(c.value / 100)}
                       </td>
                       <td>
                         {c.minSubtotalPaise > 0
-                          ? `₹${(c.minSubtotalPaise / 100).toFixed(0)}`
+                          ? formatINR(c.minSubtotalPaise / 100)
                           : "—"}
                       </td>
                       <td>

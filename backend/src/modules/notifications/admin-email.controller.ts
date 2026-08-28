@@ -90,12 +90,14 @@ export class AdminEmailController {
     @Query('category') category?: string,
     @Query('event') event?: string,
     @Query('outcome') outcome?: string,
+    @Query('channel') channel?: string,
   ) {
     return this.emailAdmin.logs({
       limit: limit ? Number(limit) : undefined,
       category,
       event,
       outcome,
+      channel,
     });
   }
 }

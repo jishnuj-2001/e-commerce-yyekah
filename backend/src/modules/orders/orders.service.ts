@@ -1089,14 +1089,37 @@ export class OrdersService {
         })
         .catch(() => {});
       void this.ensureInvoice(result.order.id).catch(() => {});
-      void this.finance
+    void this.finance
         .postIn({
           amountPaise: result.order.totalPaise,
           label: `Payment · ${result.order.orderNumber}`,
           orderId: result.order.id,
           razorpayPaymentId: result.order.razorpayPaymentId ?? undefined,
         })
-        .catch(() => {});
+        .catch(async (err) => {
+          // Retry once — paidAt without Ledger IN is a revenue mismatch.
+          try {
+            await this.finance.postIn({
+              amountPaise: result.order.totalPaise,
+              label: `Payment · ${result.order.orderNumber}`,
+              orderId: result.order.id,
+              razorpayPaymentId: result.order.razorpayPaymentId ?? undefined,
+            });
+          } catch {
+            void this.alerts
+              .emit({
+                type: 'finance.ledger_in_missing',
+                severity: 'danger',
+                title: `Ledger IN missing · ${result.order.orderNumber}`,
+                href: `/finance`,
+                payload: {
+                  orderId: result.order.id,
+                  error: err instanceof Error ? err.message : 'postIn failed',
+                },
+              })
+              .catch(() => {});
+          }
+        });
       void this.alerts
         .emit({
           type: 'order.paid',
@@ -1688,6 +1711,24 @@ export class OrdersService {
         existing.status === OrderStatus.PAID ||
         existing.status === OrderStatus.CONFIRMED
       ) {
+        // Paid/confirmed: same money path as customer cancel (auto refund).
+        if (
+          existing.status === OrderStatus.PAID ||
+          existing.status === OrderStatus.CONFIRMED
+        ) {
+          if (!existing.userId) {
+            throw new BadRequestException(
+              'Paid order has no customer — open a refund ticket from Support',
+            );
+          }
+          await this.customerCancelOrder({
+            userId: existing.userId,
+            orderNumber: existing.orderNumber,
+            reason: patch.notes?.trim() || 'Cancelled by staff',
+          });
+          return this.adminGet(existing.id);
+        }
+
         await this.prisma.$transaction(async (tx) => {
           const lines = existing.items
             .filter((i) => i.variantId)
@@ -1695,19 +1736,11 @@ export class OrdersService {
               variantId: i.variantId as string,
               quantity: i.quantity,
             }));
-          if (existing.status === OrderStatus.PENDING_PAYMENT) {
-            await this.inventory.release(
-              tx,
-              lines,
-              existing.fulfillmentWarehouseId,
-            );
-          } else {
-            await this.inventory.restock(
-              tx,
-              lines,
-              existing.fulfillmentWarehouseId,
-            );
-          }
+          await this.inventory.release(
+            tx,
+            lines,
+            existing.fulfillmentWarehouseId,
+          );
           await tx.order.update({
             where: { id: existing.id },
             data: {
@@ -2051,6 +2084,12 @@ export class OrdersService {
           orderId: order.id,
           razorpayRefundId: refund.id,
         });
+        await this.finance.issueCreditNote({
+          orderId: order.id,
+          amountPaise: order.totalPaise,
+          razorpayRefundId: refund.id,
+          reason: `Cancel · ${order.orderNumber}`,
+        });
       } catch {
         await this.prisma.order.update({
           where: { id: order.id },
@@ -2073,11 +2112,18 @@ export class OrdersService {
           refundedAt: new Date(),
         },
       });
+      const mockId = `mock_cancel_${order.orderNumber}`;
       await this.finance.postOut({
         amountPaise: order.totalPaise,
         label: `Cancel refund · ${order.orderNumber}`,
         orderId: order.id,
-        razorpayRefundId: `mock_cancel_${order.orderNumber}`,
+        razorpayRefundId: mockId,
+      });
+      await this.finance.issueCreditNote({
+        orderId: order.id,
+        amountPaise: order.totalPaise,
+        razorpayRefundId: mockId,
+        reason: `Cancel · ${order.orderNumber}`,
       });
     }
 

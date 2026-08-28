@@ -152,7 +152,10 @@ export class AnnouncementsService {
       const off =
         coupon.type === CouponType.PERCENT
           ? `${coupon.value}% off`
-          : `₹${(coupon.value / 100).toFixed(0)} off`;
+          : `₹${(coupon.value / 100).toLocaleString('en-IN', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })} off`;
       return {
         subject: `${coupon.code} — ${off} at YYEKAH`,
         bodyText: `Hello,\n\nUse code ${coupon.code} for ${off} on your next order at YYEKAH.\n\nShop now and treat yourself to something lasting.\n\n— YYEKAH`,

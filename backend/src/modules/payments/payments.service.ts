@@ -139,13 +139,98 @@ export class PaymentsService {
     if (!this.client) {
       throw new Error('Razorpay is not configured');
     }
-    const refund = await this.client.payments.refund(params.paymentId, {
-      amount: params.amountPaise,
-      notes: params.notes,
-    });
-    return {
-      id: refund.id as string,
-      status: (refund.status as string) ?? 'processed',
-    };
+    try {
+      const refund = await this.client.payments.refund(params.paymentId, {
+        amount: params.amountPaise,
+        notes: params.notes,
+      });
+      return {
+        id: refund.id as string,
+        status: (refund.status as string) ?? 'processed',
+      };
+    } catch (e: unknown) {
+      const detail = this.formatRazorpayError(e);
+      this.logger.warn(
+        `Razorpay refund failed payment=${params.paymentId} amount=${params.amountPaise}: ${detail}`,
+      );
+      throw new Error(detail);
+    }
+  }
+
+  private formatRazorpayError(e: unknown): string {
+    if (e && typeof e === 'object') {
+      const err = e as {
+        error?: { description?: string; reason?: string; code?: string };
+        description?: string;
+        message?: string;
+      };
+      const nested = err.error;
+      const parts = [
+        nested?.description,
+        nested?.reason,
+        nested?.code,
+        err.description,
+        err.message,
+      ].filter((p) => typeof p === 'string' && p.trim());
+      if (parts.length) return parts.join(' · ');
+    }
+    if (e instanceof Error && e.message) return e.message;
+    return 'Razorpay refund request failed';
+  }
+
+  /**
+   * Fetch Razorpay settlements (often empty in test mode).
+   * https://razorpay.com/docs/api/settlements/fetch-all/
+   */
+  async fetchSettlements(params?: {
+    fromUnix?: number;
+    toUnix?: number;
+    count?: number;
+    skip?: number;
+  }): Promise<
+    Array<{
+      id: string;
+      amount: number;
+      fees: number;
+      tax: number;
+      utr: string | null;
+      status: string;
+      created_at: number;
+    }>
+  > {
+    if (!this.client || this.paymentsDisabled()) return [];
+    try {
+      const list = await this.client.settlements.all({
+        count: params?.count ?? 40,
+        skip: params?.skip ?? 0,
+        ...(params?.fromUnix != null ? { from: params.fromUnix } : {}),
+        ...(params?.toUnix != null ? { to: params.toUnix } : {}),
+      });
+      const items = (list?.items ?? []) as Array<{
+        id?: string;
+        amount?: number;
+        fees?: number | null;
+        tax?: number | null;
+        utr?: string | null;
+        status?: string;
+        created_at?: number;
+      }>;
+      return items
+        .filter((s) => !!s.id)
+        .map((s) => ({
+          id: String(s.id),
+          amount: Number(s.amount ?? 0),
+          fees: Number(s.fees ?? 0),
+          tax: Number(s.tax ?? 0),
+          utr: s.utr ?? null,
+          status: String(s.status ?? 'processed'),
+          created_at: Number(s.created_at ?? 0),
+        }));
+    } catch (e) {
+      this.logger.warn(
+        `Razorpay settlements.all failed: ${(e as Error).message}`,
+      );
+      return [];
+    }
   }
 }

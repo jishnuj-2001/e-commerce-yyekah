@@ -930,11 +930,11 @@ export class CatalogService {
       slug: product.slug,
       name: product.name,
       description: product.description,
-      price: pricing?.price ?? Math.round(product.pricePaise / 100),
+      price: pricing?.price ?? product.pricePaise / 100,
       compareAtPrice:
         pricing?.compareAtPrice ??
         (product.compareAtPaise
-          ? Math.round(product.compareAtPaise / 100)
+          ? product.compareAtPaise / 100
           : undefined),
       images: product.images.map((i) => i.url),
       category: product.category,

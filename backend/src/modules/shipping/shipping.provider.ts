@@ -51,6 +51,29 @@ export type ProviderPickupResult = {
   pickupId?: string;
 };
 
+export type CreateReverseShipmentInput = {
+  orderId: string;
+  orderNumber: string;
+  /** Warehouse receiving the return (destination). */
+  warehousePickupName: string;
+  warehouseAddress: CreateShipmentInput['warehouseAddress'];
+  /** Customer address (pickup from). */
+  customer: CreateShipmentInput['shipping'];
+  weightKg?: number;
+  productDescription?: string;
+  totalAmountInr?: number;
+  /** Optional QC questions for RVP QC 3.0 */
+  qc?: {
+    questions: Array<{
+      question: string;
+      expected?: string;
+      values?: string[];
+      type?: 'varchar' | 'multi';
+      required?: boolean;
+    }>;
+  };
+};
+
 export interface ShippingProvider {
   readonly name: string;
   createShipment(input: CreateShipmentInput): Promise<ProviderShipmentResult>;
@@ -60,4 +83,10 @@ export interface ShippingProvider {
     pickupName: string;
     expectedPackageCount?: number;
   }): Promise<ProviderPickupResult>;
+  cancelShipment?(params: {
+    awbCode: string;
+  }): Promise<{ cancelled: boolean }>;
+  createReverseShipment?(
+    input: CreateReverseShipmentInput,
+  ): Promise<ProviderShipmentResult>;
 }

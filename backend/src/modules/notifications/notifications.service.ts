@@ -84,7 +84,9 @@ export class NotificationsService {
   async isEventEnabled(event: EmailEvent): Promise<boolean> {
     const settings = await this.loadSettings();
     const meta = EMAIL_EVENT_META[event];
-    if (settings.outboundPaused && event !== 'EMAIL_OTP') return false;
+    if (settings.outboundPaused && event !== 'EMAIL_OTP' && event !== 'SMS_OTP') {
+      return false;
+    }
     const cats = {
       ...defaultCategoryEnabled(),
       ...this.asBoolMap(settings.categoryEnabled),
@@ -277,6 +279,7 @@ export class NotificationsService {
     event: EmailEvent;
     outcome: EmailSendOutcome;
     toEmail: string;
+    channel?: 'email' | 'sms';
     subject?: string;
     error?: string;
     providerId?: string;
@@ -287,6 +290,7 @@ export class NotificationsService {
         data: {
           category: row.category,
           event: row.event,
+          channel: row.channel ?? 'email',
           outcome: row.outcome,
           toEmail: row.toEmail,
           subject: row.subject,
@@ -298,6 +302,27 @@ export class NotificationsService {
     } catch (e) {
       this.logger.warn(`EmailSendLog write failed: ${(e as Error).message}`);
     }
+  }
+
+  async logSmsSend(params: {
+    event: EmailEvent;
+    to: string;
+    outcome: EmailSendOutcome;
+    error?: string;
+    providerId?: string;
+    meta?: Record<string, unknown>;
+  }): Promise<void> {
+    const meta = EMAIL_EVENT_META[params.event];
+    await this.logSend({
+      category: meta?.category ?? 'AUTH',
+      event: params.event,
+      channel: 'sms',
+      outcome: params.outcome,
+      toEmail: params.to,
+      error: params.error,
+      providerId: params.providerId,
+      meta: params.meta,
+    });
   }
 
   private resolveResendApiKey(): string | undefined {
@@ -439,7 +464,11 @@ export class NotificationsService {
             .map((n) => `<li>${n}</li>`)
             .join('')}</ul>`
         : '';
-    const inr = (p: number) => `₹${(p / 100).toFixed(0)}`;
+    const inr = (p: number) =>
+      `₹${(p / 100).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
     const refundInr = inr(params.refundAmountPaise);
     const b = params.refundBreakup;
     const breakupHtml = b

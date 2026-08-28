@@ -212,6 +212,7 @@ export class CustomerAuthController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('me/contact/otp/request')
   requestContactOtp(
     @CurrentCustomer() customer: CustomerUser,
@@ -222,6 +223,7 @@ export class CustomerAuthController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('me/contact/otp/verify')
   verifyContactOtp(
     @CurrentCustomer() customer: CustomerUser,

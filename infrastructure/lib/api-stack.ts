@@ -78,6 +78,17 @@ export class ApiStack extends cdk.Stack {
       },
     });
 
+    const msg91Secret = new secretsmanager.Secret(this, 'Msg91Config', {
+      secretName: `yyekah/${props.envName}/msg91`,
+      description:
+        'JSON: MSG91_AUTH_KEY, MSG91_OTP_TEMPLATE_ID (recommended), MSG91_WIDGET_ID (fallback)',
+      secretObjectValue: {
+        MSG91_AUTH_KEY: cdk.SecretValue.unsafePlainText('replace-me'),
+        MSG91_OTP_TEMPLATE_ID: cdk.SecretValue.unsafePlainText(''),
+        MSG91_WIDGET_ID: cdk.SecretValue.unsafePlainText(''),
+      },
+    });
+
     const isProd = props.envName === 'prod';
     const delhiveryEnv: Record<string, string> = isProd
       ? {
@@ -96,6 +107,13 @@ export class ApiStack extends cdk.Stack {
           DELHIVERY_SIM_PICKUP: 'true',
           DELHIVERY_SIM_AFTER_PICKUP: 'true',
         };
+
+    const otpEnv: Record<string, string> = isProd
+      ? { TEST_OTP: 'false' }
+      : { TEST_OTP: 'true', OTP_DEV_CODE: '123456' };
+
+    const emailLogoUrl =
+      'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png';
 
     this.repository = new ecr.Repository(this, 'ApiRepository', {
       repositoryName: `yyekah-api-${props.envName}`,
@@ -133,6 +151,7 @@ export class ApiStack extends cdk.Stack {
     razorpaySecret.grantRead(taskRole);
     resendSecret.grantRead(taskRole);
     delhiverySecret.grantRead(taskRole);
+    msg91Secret.grantRead(taskRole);
 
     const executionRole = new iam.Role(this, 'ApiExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -147,6 +166,7 @@ export class ApiStack extends cdk.Stack {
     razorpaySecret.grantRead(executionRole);
     resendSecret.grantRead(executionRole);
     delhiverySecret.grantRead(executionRole);
+    msg91Secret.grantRead(executionRole);
 
     const logGroup = new logs.LogGroup(this, 'ApiLogs', {
       logGroupName: `/yyekah/${props.envName}/api`,
@@ -192,8 +212,9 @@ export class ApiStack extends cdk.Stack {
         // Storefront/console CloudFront hosts ≠ API host → need SameSite=None
         COOKIE_SAMESITE: 'none',
         EMAIL_FROM: 'YYEKAH <onboarding@resend.dev>',
+        EMAIL_LOGO_URL: emailLogoUrl,
         ...delhiveryEnv,
-        ...(isProd ? {} : { OTP_DEV_CODE: '000000' }),
+        ...otpEnv,
       },
       secrets: {
         DATABASE_URL: ecs.Secret.fromSecretsManager(neonSecret),
@@ -217,6 +238,18 @@ export class ApiStack extends cdk.Stack {
         DELHIVERY_API_TOKEN: ecs.Secret.fromSecretsManager(
           delhiverySecret,
           'DELHIVERY_API_TOKEN',
+        ),
+        MSG91_AUTH_KEY: ecs.Secret.fromSecretsManager(
+          msg91Secret,
+          'MSG91_AUTH_KEY',
+        ),
+        MSG91_OTP_TEMPLATE_ID: ecs.Secret.fromSecretsManager(
+          msg91Secret,
+          'MSG91_OTP_TEMPLATE_ID',
+        ),
+        MSG91_WIDGET_ID: ecs.Secret.fromSecretsManager(
+          msg91Secret,
+          'MSG91_WIDGET_ID',
         ),
       },
       healthCheck: {
@@ -299,6 +332,9 @@ export class ApiStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'DelhiverySecretName', {
       value: delhiverySecret.secretName,
+    });
+    new cdk.CfnOutput(this, 'Msg91SecretName', {
+      value: msg91Secret.secretName,
     });
     new cdk.CfnOutput(this, 'ApiEcrRepositoryUri', {
       value: this.repository.repositoryUri,

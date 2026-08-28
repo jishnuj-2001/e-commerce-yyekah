@@ -256,12 +256,15 @@ export const MOCK_COUPONS = [
   { code: "MONSOON", type: "%", value: 15, uses: 91, limit: 91, active: false },
 ];
 
+/** Display INR with exact paise (always 2 fraction digits). `n` is rupees. */
 export function formatINR(n: number) {
+  const value = Number.isFinite(n) ? n : 0;
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n);
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 export function formatDate(iso: string) {

@@ -131,7 +131,10 @@ export class PromotionsService {
     }
     if (subtotalPaise < coupon.minSubtotalPaise) {
       throw new BadRequestException(
-        `Minimum cart ₹${(coupon.minSubtotalPaise / 100).toFixed(0)} required`,
+        `Minimum cart ₹${(coupon.minSubtotalPaise / 100).toLocaleString('en-IN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })} required`,
       );
     }
     return {
@@ -185,9 +188,18 @@ export class PromotionsService {
         const fallback =
           (c.type === CouponType.PERCENT
             ? `${c.value}% off`
-            : `₹${(c.value / 100).toFixed(0)} off`) +
+            : `₹${(c.value / 100).toLocaleString('en-IN', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })} off`) +
           (c.minSubtotalPaise > 0
-            ? ` on orders above ₹${(c.minSubtotalPaise / 100).toFixed(0)}`
+            ? ` on orders above ₹${(c.minSubtotalPaise / 100).toLocaleString(
+                'en-IN',
+                {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                },
+              )}`
             : '');
         return {
           code: c.autoApply ? null : c.code,
@@ -611,9 +623,9 @@ export class PromotionsService {
     const pct = await this.salePercentForProduct(input);
     if (pct <= 0) {
       return {
-        price: Math.round(input.pricePaise / 100),
+        price: input.pricePaise / 100,
         compareAtPrice: input.compareAtPaise
-          ? Math.round(input.compareAtPaise / 100)
+          ? input.compareAtPaise / 100
           : undefined,
         salePercent: 0,
       };
@@ -627,8 +639,8 @@ export class PromotionsService {
         ? input.compareAtPaise
         : input.pricePaise;
     return {
-      price: Math.round(effective / 100),
-      compareAtPrice: Math.round(compareFrom / 100),
+      price: effective / 100,
+      compareAtPrice: compareFrom / 100,
       salePercent: pct,
     };
   }

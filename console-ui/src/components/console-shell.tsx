@@ -204,6 +204,13 @@ const NAV_GROUPS: NavGroup[] = [
         permission: "finance",
         icon: IconFinance,
       },
+      {
+        href: "/finance/refunds",
+        label: "Refunds",
+        roles: ["OWNER"],
+        permission: "finance",
+        icon: IconFinance,
+      },
     ],
   },
   {
@@ -211,8 +218,8 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Admin",
     items: [
       {
-        href: "/emails",
-        label: "Email",
+        href: "/messages",
+        label: "Messages",
         roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
         permission: "email",
         icon: IconEmail,
@@ -245,15 +252,27 @@ const NAV_GROUPS: NavGroup[] = [
 const COLLAPSE_KEY = "yyekah-console-sidebar-collapsed";
 const GROUPS_KEY = "yyekah-console-sidebar-groups";
 
+/** Longest matching nav href wins so /finance/refunds highlights Refunds, not Books. */
+function bestMatchingNavHref(pathname: string, hrefs: string[]): string | null {
+  let best: string | null = null;
+  for (const href of hrefs) {
+    const match =
+      href === "/"
+        ? pathname === "/"
+        : pathname === href || pathname.startsWith(`${href}/`);
+    if (!match) continue;
+    if (!best || href.length > best.length) best = href;
+  }
+  return best;
+}
+
 function pageTitle(pathname: string, groups: NavGroup[]) {
-  for (const g of groups) {
-    for (const item of g.items) {
-      if (item.href === "/") {
-        if (pathname === "/") return item.label;
-        continue;
-      }
-      if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
-        return item.label;
+  const hrefs = groups.flatMap((g) => g.items.map((i) => i.href));
+  const best = bestMatchingNavHref(pathname, hrefs);
+  if (best) {
+    for (const g of groups) {
+      for (const item of g.items) {
+        if (item.href === best) return item.label;
       }
     }
   }
@@ -430,11 +449,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   }
 
   function isGroupOpen(groupId: string, items: NavItem[]) {
-    const hasActive = items.some((item) =>
-      item.href === "/"
-        ? pathname === "/"
-        : pathname === item.href || pathname.startsWith(`${item.href}/`),
-    );
+    const hrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));
+    const best = bestMatchingNavHref(pathname, hrefs);
+    const hasActive = items.some((item) => item.href === best);
     if (hasActive) return true;
     const stored = openGroups[groupId];
     if (typeof stored === "boolean") return stored;
@@ -443,11 +460,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
 
   function toggleGroup(groupId: string, items: NavItem[]) {
     setOpenGroups((prev) => {
-      const hasActive = items.some((item) =>
-        item.href === "/"
-          ? pathname === "/"
-          : pathname === item.href || pathname.startsWith(`${item.href}/`),
-      );
+      const hrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));
+      const best = bestMatchingNavHref(pathname, hrefs);
+      const hasActive = items.some((item) => item.href === best);
       const stored = prev[groupId];
       const currently =
         hasActive ||
@@ -490,6 +505,12 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     () => visibleGroups.flatMap((g) => g.items),
     [visibleGroups],
   );
+
+  const navHrefs = useMemo(
+    () => flatNav.map((i) => i.href),
+    [flatNav],
+  );
+  const activeNavHref = bestMatchingNavHref(pathname, navHrefs);
 
   const searchHits = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -617,11 +638,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                 >
                   <ul className="space-y-0.5">
                     {group.items.map((item, ii) => {
-                      const active =
-                        item.href === "/"
-                          ? pathname === "/"
-                          : pathname === item.href ||
-                            pathname.startsWith(`${item.href}/`);
+                      const active = item.href === activeNavHref;
                       const Icon = item.icon;
                       const navBusy = isPendingHref(item.href);
                       return (

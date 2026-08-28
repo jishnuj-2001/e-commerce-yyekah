@@ -24,29 +24,71 @@ import {
   StatTile,
   EmptyState,
   TableSkeleton,
-  FormSkeleton,
 } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
-import { OrderFulfillmentPacksPanel } from "@/components/order-fulfillment-packs";
+import { InfoTip } from "@/components/tooltip";
 import {
   consoleApi,
-  type ApiOrder,
   type FinanceExpense,
   type FinanceLedgerEntry,
   type FinanceReport,
-  type SupportTicketAdmin,
 } from "@/lib/api";
 import { rangeForPreset, type DatePreset } from "@/lib/date-range";
 import { formatDate, formatINR } from "@/lib/mock-data";
+import {
+  FINANCE_BOOKS_INFO,
+  FINANCE_GST_CONTEXT,
+  FINANCE_GST_STATS,
+  FINANCE_LEDGER_STATS,
+  FINANCE_OVERVIEW_STATS,
+  FINANCE_TAB_INFO,
+} from "./finance-help";
 
 const TABS = [
   { value: "overview", label: "Overview" },
+  { value: "payments", label: "Payments" },
+  { value: "settlements", label: "Settlements" },
   { value: "tax", label: "GST" },
-  { value: "refunds", label: "Refunds" },
   { value: "expenses", label: "Expenses" },
   { value: "ledger", label: "Ledger" },
 ] as const;
+
+const EXPENSE_CATEGORIES = [
+  { value: "OTHER", label: "Other" },
+  { value: "GATEWAY_FEES", label: "Gateway fees" },
+  { value: "COURIER", label: "Courier" },
+  { value: "ADS", label: "Ads" },
+  { value: "RENT", label: "Rent" },
+  { value: "PACKAGING", label: "Packaging" },
+] as const;
+
+const EMPTY_EXPENSE_FORM = {
+  title: "",
+  amountRupees: "",
+  note: "",
+  category: "OTHER",
+  vendorName: "",
+  vendorGstin: "",
+  billNumber: "",
+  billDate: "",
+  taxableRupees: "",
+  cgstRupees: "",
+  sgstRupees: "",
+  igstRupees: "",
+  itcEligible: false,
+};
+
+function parseRupees(s: string): number | null {
+  const trimmed = s.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+function rupeesToPaise(r: number) {
+  return Math.round(r * 100);
+}
 
 function csvEscape(v: string | number) {
   const s = String(v);
@@ -65,65 +107,285 @@ function downloadCsv(filename: string, rows: string[][]) {
   URL.revokeObjectURL(url);
 }
 
+async function downloadCsvWithLoader(
+  filename: string,
+  rows: string[][],
+  onBusy: (busy: boolean) => void,
+) {
+  onBusy(true);
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+  try {
+    downloadCsv(filename, rows);
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+  } finally {
+    onBusy(false);
+  }
+}
+
+type GstTax = NonNullable<FinanceReport["tax"]>;
+
+const GST_CA_EXPORTS: {
+  id: string;
+  title: string;
+  info: string;
+  filename: (from: string, to: string) => string;
+  buildRows: (tax: GstTax) => string[][];
+}[] = [
+  {
+    id: "invoices",
+    title: "Sales invoices",
+    info:
+      "Invoice-level sales register for your CA — line items for GSTR-1 B2B/B2C reporting.",
+    filename: (from, to) => `yyekah-invoices-${from}-${to}.csv`,
+    buildRows: (tax) => [
+      [
+        "Invoice",
+        "Order",
+        "Date",
+        "Place of supply",
+        "Type",
+        "Taxable",
+        "CGST",
+        "SGST",
+        "IGST",
+        "Total",
+      ],
+      ...tax.invoices.map((i) => [
+        i.invoiceNo,
+        i.orderNumber,
+        i.date.slice(0, 10),
+        i.placeOfSupply,
+        i.interState ? "IGST" : "CGST+SGST",
+        (i.taxablePaise / 100).toFixed(2),
+        (i.cgstPaise / 100).toFixed(2),
+        (i.sgstPaise / 100).toFixed(2),
+        (i.igstPaise / 100).toFixed(2),
+        (i.totalPaise / 100).toFixed(2),
+      ]),
+    ],
+  },
+  {
+    id: "hsn",
+    title: "HSN summary",
+    info:
+      "HSN-wise sales totals for GSTR-1 Table 12. HSN is the product tax code (4–8 digits) each SKU uses.",
+    filename: (from, to) => `yyekah-hsn-${from}-${to}.csv`,
+    buildRows: (tax) => [
+      ["HSN", "GST %", "Qty", "Taxable", "Tax"],
+      ...tax.byHsn.map((h) => [
+        h.hsn,
+        String(h.gstPct),
+        String(h.lines),
+        (h.taxablePaise / 100).toFixed(2),
+        (h.taxPaise / 100).toFixed(2),
+      ]),
+    ],
+  },
+  {
+    id: "credit-notes",
+    title: "Credit notes",
+    info: "Sales returns and refund adjustments for GSTR-1 credit-note reporting.",
+    filename: (from, to) => `yyekah-credit-notes-${from}-${to}.csv`,
+    buildRows: (tax) => [
+      ["CN", "Order", "Date", "Amount", "Taxable", "CGST", "SGST", "IGST"],
+      ...(tax.creditNotes ?? []).map((c) => [
+        c.creditNoteNumber,
+        c.orderNumber,
+        c.date.slice(0, 10),
+        (c.amountPaise / 100).toFixed(2),
+        (c.taxablePaise / 100).toFixed(2),
+        (c.cgstPaise / 100).toFixed(2),
+        (c.sgstPaise / 100).toFixed(2),
+        (c.igstPaise / 100).toFixed(2),
+      ]),
+    ],
+  },
+  {
+    id: "purchases",
+    title: "Purchases / ITC",
+    info:
+      "Approved vendor bills with GSTIN, bill no, date, tax split, and bill file. ITC rows only when all fields present.",
+    filename: (from, to) => `yyekah-purchases-${from}-${to}.csv`,
+    buildRows: (tax) => [
+      [
+        "Title",
+        "Category",
+        "Vendor",
+        "GSTIN",
+        "Bill",
+        "Bill date",
+        "Amount",
+        "Taxable",
+        "CGST",
+        "SGST",
+        "IGST",
+        "ITC",
+        "Bill URL",
+      ],
+      ...(tax.purchases ?? []).map((p) => [
+        p.title,
+        p.category,
+        p.vendorName ?? "",
+        p.vendorGstin ?? "",
+        p.billNumber ?? "",
+        p.billDate ? p.billDate.slice(0, 10) : "",
+        (p.amountPaise / 100).toFixed(2),
+        ((p.taxablePaise ?? 0) / 100).toFixed(2),
+        (p.cgstPaise / 100).toFixed(2),
+        (p.sgstPaise / 100).toFixed(2),
+        (p.igstPaise / 100).toFixed(2),
+        p.itcEligible ? "Y" : "N",
+        p.billUrl ?? "",
+      ]),
+    ],
+  },
+];
+
 export default function FinancePage() {
   const toast = useToast();
   const confirm = useConfirm();
   const [tab, setTab] = useState<(typeof TABS)[number]["value"]>("overview");
+  const [gstExportBusy, setGstExportBusy] = useState<string | null>(null);
   const [preset, setPreset] = useState<DatePreset>("30");
   const [applied, setApplied] = useState(() => rangeForPreset("30"));
   const [report, setReport] = useState<FinanceReport | null>(null);
-  const [overview, setOverview] = useState({
+  const [overview, setOverview] = useState<{
+    inPaise: number;
+    outPaise: number;
+    netPaise: number;
+    issues?: {
+      missingLedgerInCount: number;
+      missingLedgerInPaise: number;
+      missingLedgerIn: {
+        id: string;
+        orderNumber: string;
+        totalPaise: number;
+        paidAt: string | null;
+      }[];
+      gmvPaise: number;
+      gmvVsLedgerInGapPaise: number;
+      paidOrderCount: number;
+    };
+  }>({
     inPaise: 0,
     outPaise: 0,
     netPaise: 0,
   });
+  const [mesh, setMesh] = useState<{
+    commerce: {
+      gmvPaise: number;
+      refundPaise: number;
+      netPaise: number;
+      expensesPaise: number;
+      expenseCount: number;
+      paidOrderCount: number;
+    };
+    bank: {
+      matchedSettlementPaise: number;
+      feesPaise: number;
+      taxOnFeesPaise: number;
+      unmatchedCount: number;
+    };
+  } | null>(null);
+  const [payments, setPayments] = useState<
+    {
+      id: string;
+      orderNumber: string;
+      totalPaise: number;
+      paidAt: string | null;
+      razorpayPaymentId: string | null;
+      refundStatus: string;
+      refundAmountPaise: number | null;
+      status: string;
+    }[]
+  >([]);
+  const [settlements, setSettlements] = useState<
+    {
+      id: string;
+      razorpaySettlementId: string;
+      amountPaise: number;
+      feesPaise: number;
+      taxPaise: number;
+      refundsPaise: number;
+      settledAt: string | null;
+      utr: string | null;
+      matchedAt: string | null;
+    }[]
+  >([]);
+  const [settlementForm, setSettlementForm] = useState({
+    razorpaySettlementId: "",
+    amountRupees: "",
+    feesRupees: "",
+    taxRupees: "",
+    utr: "",
+  });
   const [ledger, setLedger] = useState<FinanceLedgerEntry[]>([]);
   const [expenses, setExpenses] = useState<FinanceExpense[]>([]);
-  const [pendingRefunds, setPendingRefunds] = useState<SupportTicketAdmin[]>(
-    [],
+  const [settlementSyncHint, setSettlementSyncHint] = useState<string | null>(
+    null,
   );
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [ticket, setTicket] = useState<SupportTicketAdmin | null>(null);
-  const [order, setOrder] = useState<ApiOrder | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
-  const [amountRupees, setAmountRupees] = useState("");
-  const [note, setNote] = useState("");
-  const [rejectNote, setRejectNote] = useState("");
+  const [expenseForm, setExpenseForm] = useState({ ...EMPTY_EXPENSE_FORM });
+  const [billUrl, setBillUrl] = useState<string | null>(null);
+  const [billFileName, setBillFileName] = useState<string | null>(null);
+
+  async function syncSettlementsQuiet(): Promise<string | null> {
+    try {
+      const sync = await consoleApi.financeSyncSettlements({
+        from: applied.from,
+        to: applied.to,
+      });
+      return sync.emptyHint;
+    } catch (e) {
+      toast.error(`Settlement sync: ${(e as Error).message}`);
+      return null;
+    }
+  }
 
   async function reloadList() {
-    const [ov, led, exp, refunds, rep] = await Promise.all([
+    const hint = await syncSettlementsQuiet();
+    setSettlementSyncHint(hint);
+    const [ov, meshRes, led, exp, rep, pay, sett] = await Promise.all([
       consoleApi.financeOverview({ from: applied.from, to: applied.to }),
-      consoleApi.financeLedger({ pageSize: 40, from: applied.from, to: applied.to }),
-      consoleApi.listExpenses({ pageSize: 40 }),
-      consoleApi.listSupportTickets({
-        type: "REFUND_REQUEST",
-        pageSize: 50,
+      consoleApi.financeMoneyMesh({ from: applied.from, to: applied.to }),
+      consoleApi.financeLedger({
+        pageSize: 40,
+        from: applied.from,
+        to: applied.to,
+      }),
+      consoleApi.listExpenses({
+        pageSize: 40,
+        from: applied.from,
+        to: applied.to,
       }),
       consoleApi.financeReport({ from: applied.from, to: applied.to }),
+      consoleApi.financePayments({
+        pageSize: 40,
+        from: applied.from,
+        to: applied.to,
+      }),
+      consoleApi.financeSettlements({
+        pageSize: 40,
+        from: applied.from,
+        to: applied.to,
+      }),
     ]);
     setOverview(ov);
+    setMesh(meshRes);
     setLedger(led.items);
     setExpenses(exp.items);
     setReport(rep);
-    const pending = refunds.items.filter(
-      (t) => t.status === "OPEN" || t.status === "IN_PROGRESS",
-    );
-    setPendingRefunds(pending);
-    return pending;
+    setPayments(pay.items);
+    setSettlements(sett.items);
   }
 
   async function reload() {
     setLoading(true);
     try {
-      const pending = await reloadList();
-      if (selectedId && !pending.some((t) => t.id === selectedId)) {
-        setSelectedId(pending[0]?.id ?? null);
-      } else if (!selectedId && pending[0]) {
-        setSelectedId(pending[0].id);
-      }
+      await reloadList();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -136,54 +398,103 @@ export default function FinancePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applied.from, applied.to]);
 
-  useEffect(() => {
-    if (!selectedId) {
-      setTicket(null);
-      setOrder(null);
-      setRejectNote("");
-      return;
-    }
-    let cancelled = false;
-    setDetailLoading(true);
-    setTicket(null);
-    setOrder(null);
-    setRejectNote("");
-    void (async () => {
-      try {
-        const t = await consoleApi.getSupportTicket(selectedId);
-        if (cancelled) return;
-        setTicket(t);
-        const o = await consoleApi.getOrder(t.order.id);
-        if (cancelled) return;
-        setOrder(o);
-      } catch (e) {
-        if (!cancelled) toast.error((e as Error).message);
-      } finally {
-        if (!cancelled) setDetailLoading(false);
+  async function uploadExpenseBill(file: File) {
+    setBusyKey("bill-upload");
+    try {
+      const presign = await consoleApi.presignMedia({
+        contentType: file.type || "application/octet-stream",
+        folder: "finance/bills",
+        filename: file.name,
+      });
+      if (presign.mock || !presign.uploadUrl) {
+        throw new Error(
+          presign.message ||
+            "Bill upload unavailable — check MEDIA_BUCKET configuration.",
+        );
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+      const put = await fetch(presign.uploadUrl, {
+        method: "PUT",
+        body: file,
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+      });
+      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+      setBillUrl(presign.publicUrl);
+      setBillFileName(file.name);
+      toast.success("Bill uploaded");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function resetExpenseForm() {
+    setExpenseForm({ ...EMPTY_EXPENSE_FORM });
+    setBillUrl(null);
+    setBillFileName(null);
+  }
 
   async function submitExpense() {
-    const rupees = Number(amountRupees);
-    if (!title.trim() || !Number.isFinite(rupees) || rupees <= 0) {
-      toast.error("Enter a title and amount");
+    const taxableR = parseRupees(expenseForm.taxableRupees);
+    const cgstR = parseRupees(expenseForm.cgstRupees) ?? 0;
+    const sgstR = parseRupees(expenseForm.sgstRupees) ?? 0;
+    const igstR = parseRupees(expenseForm.igstRupees) ?? 0;
+    const taxR = cgstR + sgstR + igstR;
+    const itcEligible = expenseForm.itcEligible;
+
+    let amountPaise: number;
+    if (itcEligible) {
+      if (!billUrl) {
+        toast.error("Upload vendor bill before claiming ITC");
+        return;
+      }
+      if (!expenseForm.vendorGstin.trim() || expenseForm.vendorGstin.trim().length !== 15) {
+        toast.error("Enter valid 15-character vendor GSTIN for ITC");
+        return;
+      }
+      if (!expenseForm.billNumber.trim() || !expenseForm.billDate) {
+        toast.error("Bill number and date required for ITC");
+        return;
+      }
+      if (!taxableR || taxableR <= 0 || taxR <= 0) {
+        toast.error("Enter taxable value and tax for ITC");
+        return;
+      }
+      amountPaise = rupeesToPaise(taxableR + taxR);
+    } else {
+      const amountR = parseRupees(expenseForm.amountRupees);
+      if (!expenseForm.title.trim() || !amountR || amountR <= 0) {
+        toast.error("Enter a title and amount");
+        return;
+      }
+      amountPaise = rupeesToPaise(amountR);
+    }
+
+    if (!expenseForm.title.trim()) {
+      toast.error("Enter a title");
       return;
     }
+
     setBusyKey("submit");
     try {
       await consoleApi.submitExpense({
-        title: title.trim(),
-        amountPaise: Math.round(rupees * 100),
-        note: note.trim() || undefined,
+        title: expenseForm.title.trim(),
+        amountPaise,
+        note: expenseForm.note.trim() || undefined,
+        category: expenseForm.category,
+        vendorName: expenseForm.vendorName.trim() || undefined,
+        vendorGstin: expenseForm.vendorGstin.trim() || undefined,
+        billNumber: expenseForm.billNumber.trim() || undefined,
+        billDate: expenseForm.billDate || undefined,
+        taxablePaise:
+          taxableR != null && taxableR > 0 ? rupeesToPaise(taxableR) : undefined,
+        cgstPaise: cgstR > 0 ? rupeesToPaise(cgstR) : undefined,
+        sgstPaise: sgstR > 0 ? rupeesToPaise(sgstR) : undefined,
+        igstPaise: igstR > 0 ? rupeesToPaise(igstR) : undefined,
+        itcEligible,
+        billUrl: billUrl || undefined,
       });
-      setTitle("");
-      setAmountRupees("");
-      setNote("");
+      resetExpenseForm();
       await reloadList();
       toast.success("Expense submitted");
     } catch (e) {
@@ -193,10 +504,59 @@ export default function FinancePage() {
     }
   }
 
-  const amt = ticket?.refundAmountPaise ?? 0;
-  const breakup = ticket?.refundBreakup;
+  async function saveSettlement() {
+    const amtRs = Number(settlementForm.amountRupees);
+    const fees = Number(settlementForm.feesRupees || "0");
+    const taxRs = Number(settlementForm.taxRupees || "0");
+    if (
+      !settlementForm.razorpaySettlementId.trim() ||
+      !Number.isFinite(amtRs) ||
+      amtRs <= 0
+    ) {
+      toast.error("Settlement id and amount required");
+      return;
+    }
+    setBusyKey("settlement");
+    try {
+      await consoleApi.financeUpsertSettlement({
+        razorpaySettlementId: settlementForm.razorpaySettlementId.trim(),
+        amountPaise: Math.round(amtRs * 100),
+        feesPaise: Number.isFinite(fees) ? Math.round(fees * 100) : 0,
+        taxPaise: Number.isFinite(taxRs) ? Math.round(taxRs * 100) : 0,
+        utr: settlementForm.utr.trim() || undefined,
+        match: true,
+        settledAt: new Date().toISOString(),
+      });
+      setSettlementForm({
+        razorpaySettlementId: "",
+        amountRupees: "",
+        feesRupees: "",
+        taxRupees: "",
+        utr: "",
+      });
+      await reloadList();
+      toast.success("Settlement saved");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
   const tax = report?.tax;
+  const itcTaxRupees =
+    (parseRupees(expenseForm.cgstRupees) ?? 0) +
+    (parseRupees(expenseForm.sgstRupees) ?? 0) +
+    (parseRupees(expenseForm.igstRupees) ?? 0);
+  const itcTaxableRupees = parseRupees(expenseForm.taxableRupees) ?? 0;
+  const itcComputedTotal = itcTaxableRupees + itcTaxRupees;
+  const canClaimItc =
+    billUrl &&
+    expenseForm.billNumber.trim() &&
+    expenseForm.billDate &&
+    expenseForm.vendorGstin.trim().length === 15 &&
+    itcTaxableRupees > 0 &&
+    itcTaxRupees > 0;
   const chartData =
     report?.series.map((s) => ({
       date: s.date.slice(5),
@@ -208,17 +568,27 @@ export default function FinancePage() {
   return (
     <RequireRole roles={["OWNER"]}>
       <PageHeader
-        eyebrow="Owner"
-        title="Finance"
-        description="Cash in/out, GST summary for your CA, expenses, and refund payouts. This is not a GSTR filing tool."
+        eyebrow="Owner · Finance"
+        title="Books"
+        info={FINANCE_BOOKS_INFO}
+        actions={
+          <Link
+            href="/finance/refunds"
+            className="text-xs font-medium text-terracotta underline-offset-2 hover:underline"
+          >
+            Open refunds →
+          </Link>
+        }
       />
 
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <SegmentedControl
-          options={[...TABS]}
-          value={tab}
-          onChange={(v) => setTab(v as (typeof TABS)[number]["value"])}
-        />
+      <div className="mb-4 flex flex-col gap-3">
+        <div className="overflow-x-auto pb-0.5">
+          <SegmentedControl
+            options={[...TABS]}
+            value={tab}
+            onChange={(v) => setTab(v as (typeof TABS)[number]["value"])}
+          />
+        </div>
         <DateRangePicker
           from={applied.from}
           to={applied.to}
@@ -232,6 +602,12 @@ export default function FinancePage() {
             setApplied(range);
           }}
         />
+        <p className="flex items-center gap-1.5 text-xs text-muted">
+          <span className="font-medium text-ink/80">
+            {TABS.find((t) => t.value === tab)?.label}
+          </span>
+          <InfoTip content={FINANCE_TAB_INFO[tab]} />
+        </p>
       </div>
 
       {loading ? (
@@ -240,27 +616,53 @@ export default function FinancePage() {
         <div className="space-y-4">
           {tab === "overview" ? (
             <>
-              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                <StatTile label="Cash in" value={formatINR(overview.inPaise / 100)} />
-                <StatTile label="Cash out" value={formatINR(overview.outPaise / 100)} />
-                <StatTile label="Net cash" value={formatINR(overview.netPaise / 100)} />
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
                 <StatTile
-                  label="Paid sales"
-                  value={formatINR((report?.sales.gmvPaise ?? 0) / 100)}
+                  label="GMV"
+                  value={formatINR((mesh?.commerce.gmvPaise ?? 0) / 100)}
+                  info={FINANCE_OVERVIEW_STATS.gmv}
+                />
+                <StatTile
+                  label="Net sales"
+                  value={formatINR((mesh?.commerce.netPaise ?? 0) / 100)}
+                  info={FINANCE_OVERVIEW_STATS.netSales}
                 />
                 <StatTile
                   label="Refunds"
-                  value={formatINR((report?.sales.refundPaise ?? 0) / 100)}
+                  value={formatINR((mesh?.commerce.refundPaise ?? 0) / 100)}
+                  info={FINANCE_OVERVIEW_STATS.refunds}
                 />
                 <StatTile
-                  label="GST collected"
-                  value={formatINR((tax?.taxPaise ?? 0) / 100)}
+                  label="Expenses"
+                  value={formatINR((mesh?.commerce.expensesPaise ?? 0) / 100)}
+                  info={FINANCE_OVERVIEW_STATS.expenses}
+                />
+                <StatTile
+                  label="Bank matched"
+                  value={formatINR(
+                    (mesh?.bank.matchedSettlementPaise ?? 0) / 100,
+                  )}
+                  info={FINANCE_OVERVIEW_STATS.bankMatched}
+                />
+                <StatTile
+                  label="RZP fees+GST"
+                  value={formatINR(
+                    ((mesh?.bank.feesPaise ?? 0) +
+                      (mesh?.bank.taxOnFeesPaise ?? 0)) /
+                      100,
+                  )}
+                  info={FINANCE_OVERVIEW_STATS.rzpFeesGst}
+                />
+                <StatTile
+                  label="Unmatched sett."
+                  value={String(mesh?.bank.unmatchedCount ?? 0)}
+                  info={FINANCE_OVERVIEW_STATS.unmatchedSett}
                 />
               </div>
               <Panel>
                 <PanelHeader
                   title="Cash vs sales"
-                  description="Ledger in/out (₹) against paid order total for the range."
+                  info="Daily ledger IN/OUT (₹) against paid order totals. Spikes show when captures and settlements land on different days."
                 />
                 {chartData.length === 0 ? (
                   <EmptyState title="No movement in this range" />
@@ -310,93 +712,345 @@ export default function FinancePage() {
             </>
           ) : null}
 
+          {tab === "payments" ? (
+            <Panel>
+              <PanelHeader
+                title="Payments"
+                info="Paid orders in the commerce book — customer payment captured, not necessarily settled to your bank yet."
+              />
+              {payments.length === 0 ? (
+                <EmptyState title="No paid orders in list" />
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-line text-xs uppercase tracking-wide text-muted">
+                        <th className="py-2 pr-3">Order</th>
+                        <th className="py-2 pr-3">Paid</th>
+                        <th className="py-2 pr-3">Amount</th>
+                        <th className="py-2 pr-3">RZP</th>
+                        <th className="py-2">Refund</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {payments.map((p) => (
+                        <tr key={p.id} className="border-b border-line/60">
+                          <td className="py-2 pr-3 font-mono text-xs">
+                            {p.orderNumber}
+                          </td>
+                          <td className="py-2 pr-3 text-xs">
+                            {p.paidAt ? formatDate(p.paidAt) : "—"}
+                          </td>
+                          <td className="py-2 pr-3">
+                            {formatINR(p.totalPaise / 100)}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px]">
+                            {p.razorpayPaymentId ?? "—"}
+                          </td>
+                          <td className="py-2 text-xs">
+                            {p.refundStatus}
+                            {p.refundAmountPaise
+                              ? ` · ${formatINR(p.refundAmountPaise / 100)}`
+                              : ""}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          ) : null}
+
+          {tab === "settlements" ? (
+            <div className="space-y-4">
+              <Panel>
+                <PanelHeader
+                  title="Razorpay settlements"
+                  info="Gateway payouts to your bank. Net = credit after fees. Tax column = GST on Razorpay fees (not sales GST). Test mode usually returns none until live T+N payouts."
+                  actions={
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={busyKey === "sync-settlements"}
+                      onClick={() =>
+                        void (async () => {
+                          setBusyKey("sync-settlements");
+                          try {
+                            const sync =
+                              await consoleApi.financeSyncSettlements({
+                                from: applied.from,
+                                to: applied.to,
+                              });
+                            setSettlementSyncHint(sync.emptyHint);
+                            const sett = await consoleApi.financeSettlements({
+                              pageSize: 40,
+                              from: applied.from,
+                              to: applied.to,
+                            });
+                            setSettlements(sett.items);
+                            if (sync.upserted > 0) {
+                              toast.success(
+                                `Synced ${sync.upserted} settlement${sync.upserted === 1 ? "" : "s"}`,
+                              );
+                            } else if (sync.emptyHint) {
+                              toast.info(sync.emptyHint);
+                            } else {
+                              toast.success("Settlements up to date");
+                            }
+                          } catch (e) {
+                            toast.error((e as Error).message);
+                          } finally {
+                            setBusyKey(null);
+                          }
+                        })()
+                      }
+                    >
+                      Sync now
+                    </Button>
+                  }
+                />
+                {settlements.length === 0 ? (
+                  <EmptyState
+                    title="No settlements in this range"
+                    description={
+                      settlementSyncHint ??
+                      "Live Razorpay settles on T+N. Manual entry below if you have a settlement id from the dashboard."
+                    }
+                  />
+                ) : (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-line text-xs uppercase tracking-wide text-muted">
+                          <th className="py-2 pr-3">Id</th>
+                          <th className="py-2 pr-3">Settled</th>
+                          <th className="py-2 pr-3">Net</th>
+                          <th className="py-2 pr-3">Fees</th>
+                          <th className="py-2 pr-3">Tax</th>
+                          <th className="py-2 pr-3">UTR</th>
+                          <th className="py-2">Matched</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {settlements.map((s) => (
+                          <tr key={s.id} className="border-b border-line/60">
+                            <td className="py-2 pr-3 font-mono text-[11px]">
+                              {s.razorpaySettlementId}
+                            </td>
+                            <td className="py-2 pr-3 text-xs">
+                              {s.settledAt ? formatDate(s.settledAt) : "—"}
+                            </td>
+                            <td className="py-2 pr-3">
+                              {formatINR(s.amountPaise / 100)}
+                            </td>
+                            <td className="py-2 pr-3">
+                              {formatINR(s.feesPaise / 100)}
+                            </td>
+                            <td className="py-2 pr-3">
+                              {formatINR(s.taxPaise / 100)}
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-[11px]">
+                              {s.utr ?? "—"}
+                            </td>
+                            <td className="py-2 text-xs">
+                              {s.matchedAt ? "Yes" : "No"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Panel>
+              <Panel>
+                <PanelHeader
+                  title="Manual settlement"
+                  info="Fallback when Razorpay API is empty or you need to record a payout by hand. Save & match posts UTR and marks bank matched."
+                />
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <div>
+                    <FieldLabel info="Razorpay settlement id from dashboard or API response.">
+                      Settlement id
+                    </FieldLabel>
+                    <input
+                      className="mt-1 w-full border border-line px-3 py-2 text-sm"
+                      value={settlementForm.razorpaySettlementId}
+                      onChange={(e) =>
+                        setSettlementForm((s) => ({
+                          ...s,
+                          razorpaySettlementId: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel info="Amount credited to your bank (after Razorpay fees).">
+                      Net amount (₹)
+                    </FieldLabel>
+                    <input
+                      className="mt-1 w-full border border-line px-3 py-2 text-sm"
+                      value={settlementForm.amountRupees}
+                      onChange={(e) =>
+                        setSettlementForm((s) => ({
+                          ...s,
+                          amountRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel info="Razorpay processing fee deducted from captures.">
+                      Fees (₹)
+                    </FieldLabel>
+                    <input
+                      className="mt-1 w-full border border-line px-3 py-2 text-sm"
+                      value={settlementForm.feesRupees}
+                      onChange={(e) =>
+                        setSettlementForm((s) => ({
+                          ...s,
+                          feesRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel info="GST on Razorpay fees (not sales GST).">
+                      Tax (₹)
+                    </FieldLabel>
+                    <input
+                      className="mt-1 w-full border border-line px-3 py-2 text-sm"
+                      value={settlementForm.taxRupees}
+                      onChange={(e) =>
+                        setSettlementForm((s) => ({
+                          ...s,
+                          taxRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel info="Bank UTR / reference. Saving with UTR marks the settlement matched.">
+                      UTR
+                    </FieldLabel>
+                    <input
+                      className="mt-1 w-full border border-line px-3 py-2 text-sm"
+                      value={settlementForm.utr}
+                      onChange={(e) =>
+                        setSettlementForm((s) => ({
+                          ...s,
+                          utr: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+                <Button
+                  className="mt-3"
+                  loading={busyKey === "settlement"}
+                  onClick={() => void saveSettlement()}
+                >
+                  Save & match
+                </Button>
+              </Panel>
+            </div>
+          ) : null}
+
           {tab === "tax" && !tax ? (
             <EmptyState title="No GST data for this range" />
           ) : null}
 
           {tab === "tax" && tax ? (
             <>
-              <p className="text-xs text-muted">
-                GSTIN {tax.gstin || "not set"} · PAN {tax.pan || "not set"} ·
-                seller {tax.sellerState} ({tax.sellerStateCode}). Intra-state{" "}
-                {tax.intraStateCount} · inter-state {tax.interStateCount}. Hand
-                this CSV to your CA — do not file GSTR from here.
-              </p>
+              <Panel quiet className="!p-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted">
+                  <span className="flex items-center gap-1.5 font-medium text-ink/80">
+                    GST context
+                    <InfoTip content={FINANCE_GST_CONTEXT} />
+                  </span>
+                  <span>
+                    GSTIN {tax.gstin || "not set"} · PAN {tax.pan || "not set"} ·
+                    seller {tax.sellerState} ({tax.sellerStateCode})
+                  </span>
+                  <span>
+                    intra {tax.intraStateCount} · inter {tax.interStateCount}
+                  </span>
+                  <Link
+                    href="/settings"
+                    className="font-medium text-terracotta underline-offset-2 hover:underline"
+                  >
+                    GSTIN in Settings →
+                  </Link>
+                </div>
+              </Panel>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <StatTile
                   label="Taxable"
                   value={formatINR(tax.taxablePaise / 100)}
+                  info={FINANCE_GST_STATS.taxable}
                 />
-                <StatTile label="CGST" value={formatINR(tax.cgstPaise / 100)} />
-                <StatTile label="SGST" value={formatINR(tax.sgstPaise / 100)} />
-                <StatTile label="IGST" value={formatINR(tax.igstPaise / 100)} />
+                <StatTile
+                  label="CGST"
+                  value={formatINR(tax.cgstPaise / 100)}
+                  info={FINANCE_GST_STATS.cgst}
+                />
+                <StatTile
+                  label="SGST"
+                  value={formatINR(tax.sgstPaise / 100)}
+                  info={FINANCE_GST_STATS.sgst}
+                />
+                <StatTile
+                  label="IGST"
+                  value={formatINR(tax.igstPaise / 100)}
+                  info={FINANCE_GST_STATS.igst}
+                />
                 <StatTile
                   label="Invoices"
                   value={String(tax.invoiceCount)}
+                  info={FINANCE_GST_STATS.invoices}
                 />
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    downloadCsv(`yyekah-invoices-${applied.from}-${applied.to}.csv`, [
-                      [
-                        "Invoice",
-                        "Order",
-                        "Date",
-                        "Place of supply",
-                        "Type",
-                        "Taxable",
-                        "CGST",
-                        "SGST",
-                        "IGST",
-                        "Total",
-                      ],
-                      ...tax.invoices.map((i) => [
-                        i.invoiceNo,
-                        i.orderNumber,
-                        i.date.slice(0, 10),
-                        i.placeOfSupply,
-                        i.interState ? "IGST" : "CGST+SGST",
-                        (i.taxablePaise / 100).toFixed(2),
-                        (i.cgstPaise / 100).toFixed(2),
-                        (i.sgstPaise / 100).toFixed(2),
-                        (i.igstPaise / 100).toFixed(2),
-                        (i.totalPaise / 100).toFixed(2),
-                      ]),
-                    ])
-                  }
-                >
-                  Download invoice CSV
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    downloadCsv(`yyekah-hsn-${applied.from}-${applied.to}.csv`, [
-                      ["HSN", "GST %", "Qty", "Taxable", "Tax"],
-                      ...tax.byHsn.map((h) => [
-                        h.hsn,
-                        String(h.gstPct),
-                        String(h.lines),
-                        (h.taxablePaise / 100).toFixed(2),
-                        (h.taxPaise / 100).toFixed(2),
-                      ]),
-                    ])
-                  }
-                >
-                  Download HSN CSV
-                </Button>
-                <Link
-                  href="/settings"
-                  className="text-xs font-medium text-terracotta underline-offset-2 hover:underline"
-                >
-                  Legal / GSTIN in Settings →
-                </Link>
-              </div>
               <Panel>
-                <PanelHeader title="HSN summary" />
+                <PanelHeader
+                  title="CA exports"
+                  info="Download CSVs for your CA. Do not file GSTR directly from here — CSV opens in Excel and suits most CA/Tally/GST tools."
+                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {GST_CA_EXPORTS.map((exp) => (
+                    <div
+                      key={exp.id}
+                      className="flex flex-col gap-2 rounded-xl border border-line/70 bg-surface/40 p-3"
+                    >
+                      <p className="flex items-center gap-1 text-sm font-medium text-ink">
+                        {exp.title}
+                        <InfoTip content={exp.info} />
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="self-start"
+                        loading={gstExportBusy === exp.id}
+                        disabled={gstExportBusy !== null}
+                        onClick={() =>
+                          downloadCsvWithLoader(
+                            exp.filename(applied.from, applied.to),
+                            exp.buildRows(tax),
+                            (busy) =>
+                              setGstExportBusy(busy ? exp.id : null),
+                          )
+                        }
+                      >
+                        Download CSV
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+              <Panel>
+                <PanelHeader
+                  title="HSN summary"
+                  info="Rollup by HSN code and GST rate — same totals your CA needs for GSTR-1 Table 12."
+                />
                 {tax.byHsn.length === 0 ? (
                   <EmptyState title="No paid invoices in this range" />
                 ) : (
@@ -433,7 +1087,7 @@ export default function FinancePage() {
               <Panel>
                 <PanelHeader
                   title="Invoice register"
-                  description="Latest 200 paid invoices in range."
+                  info="Latest 200 paid tax invoices in the range — invoice no, place of supply, and tax split."
                 />
                 {tax.invoices.length === 0 ? (
                   <EmptyState title="No invoices yet" />
@@ -480,312 +1134,322 @@ export default function FinancePage() {
             </>
           ) : null}
 
-          {tab === "refunds" ? (
-          <Panel>
-            <PanelHeader
-              title="Pending refunds"
-              description="Select a ticket to review breakup, pack fail reason, and order packs before paying. Type REFUND / REJECT to confirm."
-            />
-            {pendingRefunds.length === 0 ? (
-              <EmptyState
-                title="No refunds waiting"
-                description="Pack-fail and return refunds appear here when Finance needs to pay."
-              />
-            ) : (
-              <div className="console-split mt-2">
-                <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
-                  {pendingRefunds.map((t) => {
-                    const selected = t.id === selectedId;
-                    const rowAmt = t.refundAmountPaise ?? 0;
-                    return (
-                      <li key={t.id}>
-                        <button
-                          type="button"
-                          className={`w-full px-3 py-3 text-left transition ${
-                            selected
-                              ? "bg-[rgba(37,99,235,0.08)]"
-                              : "hover:bg-[rgba(148,163,184,0.08)]"
-                          }`}
-                          onClick={() => setSelectedId(t.id)}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-medium text-ink">
-                              {t.ticketNumber}
-                            </p>
-                            <SoftBadge>{t.status}</SoftBadge>
-                          </div>
-                          <p className="mt-0.5 text-xs text-muted">
-                            {t.order.orderNumber} · {formatINR(rowAmt / 100)}
-                            {t.refundBreakup?.packLabel
-                              ? ` · ${t.refundBreakup.packLabel}`
-                              : ""}
-                          </p>
-                          <p className="mt-1 line-clamp-2 text-[11px] text-muted">
-                            {t.message}
-                          </p>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                <div className="min-w-0 space-y-3">
-                  {detailLoading ? (
-                    <FormSkeleton />
-                  ) : !ticket ? (
-                    <EmptyState
-                      title="Select a refund"
-                      description="Review details on the right before approving payment."
-                    />
-                  ) : (
-                    <>
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted">
-                            Refund request
-                          </p>
-                          <h3 className="mt-1 text-base font-semibold text-ink">
-                            {ticket.ticketNumber}
-                          </h3>
-                          <p className="mt-1 text-xs text-muted">
-                            {ticket.order.orderNumber} · {ticket.order.email} ·{" "}
-                            {formatDate(ticket.createdAt)}
-                          </p>
-                        </div>
-                        <Link
-                          href={`/orders/${ticket.order.id}`}
-                          className="text-xs font-medium text-terracotta underline-offset-2 hover:underline"
-                        >
-                          Open full order →
-                        </Link>
-                      </div>
-
-                      <div className="rounded-lg border border-line bg-cream/40 px-3 py-3">
-                        <p className="text-lg font-semibold tabular-nums text-ink">
-                          {formatINR(amt / 100)}
-                        </p>
-                        {breakup ? (
-                          <ul className="mt-2 space-y-1 text-xs tabular-nums text-muted">
-                            <li className="flex justify-between gap-4">
-                              <span>Items</span>
-                              <span>
-                                {formatINR(
-                                  (breakup.merchandiseGrossPaise ?? 0) / 100,
-                                )}
-                              </span>
-                            </li>
-                            {(breakup.discountSharePaise ?? 0) > 0 ? (
-                              <li className="flex justify-between gap-4">
-                                <span>
-                                  Coupon
-                                  {breakup.couponCode
-                                    ? ` (${breakup.couponCode})`
-                                    : ""}
-                                </span>
-                                <span>
-                                  −
-                                  {formatINR(
-                                    (breakup.discountSharePaise ?? 0) / 100,
-                                  )}
-                                </span>
-                              </li>
-                            ) : null}
-                            {(breakup.shippingPaise ?? 0) > 0 ? (
-                              <li className="flex justify-between gap-4">
-                                <span>Pack delivery</span>
-                                <span>
-                                  {formatINR((breakup.shippingPaise ?? 0) / 100)}
-                                </span>
-                              </li>
-                            ) : null}
-                          </ul>
-                        ) : null}
-                        <p className="mt-2 text-xs text-ink/80">{ticket.message}</p>
-                      </div>
-
-                      {order?.packs && order.packs.length > 0 ? (
-                        <div className="rounded-lg border border-line px-3 py-3">
-                          <OrderFulfillmentPacksPanel
-                            packs={order.packs}
-                            estimatedDeliveryDays={order.estimatedDeliveryDays}
-                          />
-                        </div>
-                      ) : order ? (
-                        <div className="rounded-lg border border-line px-3 py-3 text-xs text-muted">
-                          <p className="font-medium text-ink">Order</p>
-                          <p className="mt-1">
-                            {order.orderNumber} · {order.status} · paid{" "}
-                            {formatINR(order.totalPaise / 100)}
-                            {order.couponCode
-                              ? ` · coupon ${order.couponCode}`
-                              : ""}
-                          </p>
-                          <ul className="mt-2 space-y-1">
-                            {order.items.map((i) => (
-                              <li key={i.id}>
-                                {i.productName} · {i.size} ×{i.quantity}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-
-                      {ticket.messages?.length ? (
-                        <div className="rounded-lg border border-line px-3 py-3">
-                          <p className="text-xs font-semibold text-ink">
-                            Ticket timeline
-                          </p>
-                          <ul className="mt-2 max-h-40 space-y-2 overflow-y-auto">
-                            {ticket.messages.map((m) => (
-                              <li key={m.id} className="text-[11px] text-muted">
-                                <span className="font-medium text-ink/70">
-                                  {m.authorKind}
-                                </span>{" "}
-                                · {formatDate(m.createdAt)}
-                                <p className="mt-0.5 text-ink/80">{m.body}</p>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-
-                      <div className="flex flex-wrap gap-2 border-t border-line pt-3">
-                        <Button
-                          size="sm"
-                          loading={busyKey === "pay"}
-                          disabled={!!busyKey && busyKey !== "pay"}
-                          onClick={() =>
-                            void (async () => {
-                              const ok = await confirm({
-                                title: `Pay refund ${formatINR(amt / 100)}?`,
-                                description: `${ticket.ticketNumber} · ${ticket.order.orderNumber}. Pays via Razorpay to the original method. Ticket moves to processing, then resolved.`,
-                                confirmLabel: "Pay refund",
-                                tone: "danger",
-                                requireText: "REFUND",
-                                requireTextLabel: "Type REFUND to pay",
-                              });
-                              if (ok !== true) return;
-                              setBusyKey("pay");
-                              try {
-                                await consoleApi.approveRefund(ticket.id);
-                                toast.success("Refund paid · ticket resolved");
-                                const pending = await reloadList();
-                                setSelectedId(pending[0]?.id ?? null);
-                              } catch (err) {
-                                toast.error((err as Error).message);
-                              } finally {
-                                setBusyKey(null);
-                              }
-                            })()
-                          }
-                        >
-                          Approve refund (Razorpay)
-                        </Button>
-                        <div className="flex min-w-[12rem] flex-1 flex-wrap items-center gap-2">
-                          <input
-                            className="field min-w-[10rem] flex-1 text-sm"
-                            placeholder="Reject reason (optional)"
-                            value={rejectNote}
-                            onChange={(e) => setRejectNote(e.target.value)}
-                          />
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={busyKey === "reject"}
-                            disabled={!!busyKey && busyKey !== "reject"}
-                            onClick={() =>
-                              void (async () => {
-                                const ok = await confirm({
-                                  title: "Reject this refund?",
-                                  description:
-                                    "Customer is notified. Use for duplicates or wrong amounts — ops pack-fails are normally paid.",
-                                  confirmLabel: "Reject",
-                                  tone: "danger",
-                                  requireText: "REJECT",
-                                  requireTextLabel: "Type REJECT to confirm",
-                                });
-                                if (ok !== true) return;
-                                setBusyKey("reject");
-                                try {
-                                  await consoleApi.rejectSupportTicket(
-                                    ticket.id,
-                                    rejectNote.trim() ||
-                                      "Refund rejected by Finance",
-                                  );
-                                  toast.success("Refund rejected");
-                                  const pending = await reloadList();
-                                  setSelectedId(pending[0]?.id ?? null);
-                                } catch (err) {
-                                  toast.error((err as Error).message);
-                                } finally {
-                                  setBusyKey(null);
-                                }
-                              })()
-                            }
-                          >
-                            Reject refund
-                          </Button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-          </Panel>
-          ) : null}
-
           {tab === "expenses" ? (
           <>
           <Panel>
             <PanelHeader
               title="Submit expense"
-              description="Needs owner approval before it posts as cash out."
+              info="Book a cost with title and amount. To claim ITC, upload the vendor tax invoice and enter GSTIN, bill no, date, and tax split — CA needs the bill on file."
             />
             <div className="grid gap-3 md:grid-cols-3">
-              <label className="block md:col-span-1">
+              <label className="block">
                 <FieldLabel info="Short label shown on the ledger after approval.">
                   Title
                 </FieldLabel>
                 <input
                   className="field"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  value={expenseForm.title}
+                  onChange={(e) =>
+                    setExpenseForm((f) => ({ ...f, title: e.target.value }))
+                  }
                 />
               </label>
               <label className="block">
-                <FieldLabel info="Rupees. Posted as cash out once approved.">
+                <FieldLabel info="Expense category for purchase CSV grouping.">
+                  Category
+                </FieldLabel>
+                <select
+                  className="field"
+                  value={expenseForm.category}
+                  onChange={(e) =>
+                    setExpenseForm((f) => ({ ...f, category: e.target.value }))
+                  }
+                >
+                  {EXPENSE_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <FieldLabel
+                  info={
+                    expenseForm.itcEligible
+                      ? "Computed from taxable + tax when claiming ITC."
+                      : "Total paid — posted as Ledger OUT once approved."
+                  }
+                >
                   Amount (₹)
                 </FieldLabel>
                 <input
                   className="field"
                   inputMode="decimal"
-                  value={amountRupees}
-                  onChange={(e) => setAmountRupees(e.target.value)}
-                />
-              </label>
-              <label className="block md:col-span-3">
-                <FieldLabel>Note</FieldLabel>
-                <input
-                  className="field"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
+                  disabled={expenseForm.itcEligible}
+                  value={
+                    expenseForm.itcEligible
+                      ? itcComputedTotal > 0
+                        ? String(itcComputedTotal)
+                        : ""
+                      : expenseForm.amountRupees
+                  }
+                  onChange={(e) =>
+                    setExpenseForm((f) => ({
+                      ...f,
+                      amountRupees: e.target.value,
+                    }))
+                  }
                 />
               </label>
             </div>
-            <div className="mt-3">
+
+            <div className="mt-4 rounded-xl border border-line/70 bg-surface/30 p-3">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                Vendor bill
+                <InfoTip
+                  content="Upload the supplier tax invoice (PDF or image). Required before ITC can be claimed."
+                />
+              </p>
+              <div className="mt-3 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+                <label className="block">
+                  <FieldLabel info="Supplier name on the tax invoice.">
+                    Vendor
+                  </FieldLabel>
+                  <input
+                    className="field"
+                    value={expenseForm.vendorName}
+                    onChange={(e) =>
+                      setExpenseForm((f) => ({
+                        ...f,
+                        vendorName: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel info="15-character GSTIN from the vendor bill.">
+                    Vendor GSTIN
+                  </FieldLabel>
+                  <input
+                    className="field font-mono text-sm"
+                    value={expenseForm.vendorGstin}
+                    onChange={(e) =>
+                      setExpenseForm((f) => ({
+                        ...f,
+                        vendorGstin: e.target.value.toUpperCase(),
+                      }))
+                    }
+                    maxLength={15}
+                    placeholder="29AAAAA0000A1Z5"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel info="Invoice / bill number from the vendor document.">
+                    Bill no.
+                  </FieldLabel>
+                  <input
+                    className="field"
+                    value={expenseForm.billNumber}
+                    onChange={(e) =>
+                      setExpenseForm((f) => ({
+                        ...f,
+                        billNumber: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel info="Date printed on the vendor tax invoice.">
+                    Bill date
+                  </FieldLabel>
+                  <input
+                    className="field"
+                    type="date"
+                    value={expenseForm.billDate}
+                    onChange={(e) =>
+                      setExpenseForm((f) => ({
+                        ...f,
+                        billDate: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  className="text-xs text-muted"
+                  disabled={busyKey === "bill-upload"}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void uploadExpenseBill(file);
+                    e.target.value = "";
+                  }}
+                />
+                {billFileName ? (
+                  <span className="text-xs text-muted">
+                    {billFileName}
+                    {billUrl ? (
+                      <>
+                        {" · "}
+                        <a
+                          href={billUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-terracotta underline-offset-2 hover:underline"
+                        >
+                          View
+                        </a>
+                      </>
+                    ) : null}
+                  </span>
+                ) : (
+                  <span className="text-xs text-muted">PDF or image</span>
+                )}
+              </div>
+            </div>
+
+            {billUrl ? (
+              <div className="mt-4 rounded-xl border border-line/70 bg-surface/30 p-3">
+                <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                  Tax split
+                  <InfoTip
+                    content="Copy from the vendor bill. Total must equal taxable + CGST + SGST + IGST."
+                  />
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="block">
+                    <FieldLabel info="Taxable value before GST.">
+                      Taxable (₹)
+                    </FieldLabel>
+                    <input
+                      className="field"
+                      inputMode="decimal"
+                      value={expenseForm.taxableRupees}
+                      onChange={(e) =>
+                        setExpenseForm((f) => ({
+                          ...f,
+                          taxableRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="block">
+                    <FieldLabel info="Central GST on intra-state bills.">
+                      CGST (₹)
+                    </FieldLabel>
+                    <input
+                      className="field"
+                      inputMode="decimal"
+                      value={expenseForm.cgstRupees}
+                      onChange={(e) =>
+                        setExpenseForm((f) => ({
+                          ...f,
+                          cgstRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="block">
+                    <FieldLabel info="State GST on intra-state bills.">
+                      SGST (₹)
+                    </FieldLabel>
+                    <input
+                      className="field"
+                      inputMode="decimal"
+                      value={expenseForm.sgstRupees}
+                      onChange={(e) =>
+                        setExpenseForm((f) => ({
+                          ...f,
+                          sgstRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="block">
+                    <FieldLabel info="Integrated GST on inter-state bills.">
+                      IGST (₹)
+                    </FieldLabel>
+                    <input
+                      className="field"
+                      inputMode="decimal"
+                      value={expenseForm.igstRupees}
+                      onChange={(e) =>
+                        setExpenseForm((f) => ({
+                          ...f,
+                          igstRupees: e.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                </div>
+                <label className="mt-3 flex items-center gap-2 text-sm text-ink">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-line"
+                    checked={expenseForm.itcEligible}
+                    disabled={!canClaimItc}
+                    onChange={(e) =>
+                      setExpenseForm((f) => ({
+                        ...f,
+                        itcEligible: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span className="flex items-center gap-1">
+                    Claim ITC on this bill
+                    <InfoTip
+                      content="Only when vendor bill is uploaded, GSTIN and bill details are complete, and tax is entered. Without a bill, expense is P&L only."
+                    />
+                  </span>
+                </label>
+                {!canClaimItc ? (
+                  <p className="mt-2 text-xs text-muted">
+                    Fill vendor GSTIN (15 chars), bill no, date, taxable, and
+                    tax to enable ITC.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <label className="mt-3 block">
+              <FieldLabel info="Optional context for the approver.">
+                Note
+              </FieldLabel>
+              <input
+                className="field"
+                value={expenseForm.note}
+                onChange={(e) =>
+                  setExpenseForm((f) => ({ ...f, note: e.target.value }))
+                }
+              />
+            </label>
+            <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 size="sm"
                 loading={busyKey === "submit"}
+                disabled={busyKey === "bill-upload"}
                 onClick={() => void submitExpense()}
               >
                 Submit for approval
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyKey === "submit" || busyKey === "bill-upload"}
+                onClick={() => resetExpenseForm()}
+              >
+                Clear
               </Button>
             </div>
           </Panel>
 
           <Panel>
-            <PanelHeader title="Expenses" />
+            <PanelHeader
+              title="Expenses"
+              info="Submitted expenses in the date range. Approve to post cash out; reject leaves them off the books."
+            />
             {expenses.length === 0 ? (
               <EmptyState
                 title="No expenses yet"
@@ -798,13 +1462,40 @@ export default function FinancePage() {
                     key={e.id}
                     className="flex flex-wrap items-center justify-between gap-2 py-3"
                   >
-                    <div>
-                      <p className="text-sm font-medium text-ink">{e.title}</p>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-ink">
+                        {e.title}
+                        {e.itcEligible ? (
+                          <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                            ITC
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="text-xs text-muted">
-                        {formatINR(e.amountPaise)} ·{" "}
+                        {formatINR(e.amountPaise / 100)} · {e.category} ·{" "}
                         {e.submittedBy.name || e.submittedBy.email} ·{" "}
                         {formatDate(e.createdAt)}
                       </p>
+                      {e.vendorName || e.billNumber ? (
+                        <p className="mt-0.5 text-[11px] text-muted">
+                          {e.vendorName ?? "Vendor"}
+                          {e.vendorGstin ? ` · ${e.vendorGstin}` : ""}
+                          {e.billNumber ? ` · Bill ${e.billNumber}` : ""}
+                          {e.billDate
+                            ? ` · ${e.billDate.slice(0, 10)}`
+                            : ""}
+                        </p>
+                      ) : null}
+                      {e.billUrl ? (
+                        <a
+                          href={e.billUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-0.5 text-[11px] font-medium text-terracotta underline-offset-2 hover:underline"
+                        >
+                          View bill →
+                        </a>
+                      ) : null}
                     </div>
                     <div className="flex items-center gap-2">
                       <SoftBadge>{e.status}</SoftBadge>
@@ -820,7 +1511,7 @@ export default function FinancePage() {
                               void (async () => {
                                 const ok = await confirm({
                                   title: "Approve expense?",
-                                  description: `${e.title} · ${formatINR(e.amountPaise)}`,
+                                  description: `${e.title} · ${formatINR(e.amountPaise / 100)}`,
                                   confirmLabel: "Approve",
                                   requireText: "APPROVE",
                                   requireTextLabel: "Type APPROVE to confirm",
@@ -886,44 +1577,138 @@ export default function FinancePage() {
           ) : null}
 
           {tab === "ledger" ? (
-          <Panel>
-            {ledger.length === 0 ? (
-              <EmptyState title="No ledger entries yet" />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="console-table min-w-[36rem]">
-                  <thead>
-                    <tr>
-                      <th>When</th>
-                      <th>Dir</th>
-                      <th>Label</th>
-                      <th>Order</th>
-                      <th className="!text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ledger.map((row) => (
-                      <tr key={row.id}>
-                        <td className="text-muted">
-                          {formatDate(row.createdAt)}
-                        </td>
-                        <td>
-                          <SoftBadge>{row.direction}</SoftBadge>
-                        </td>
-                        <td className="text-ink">{row.label}</td>
-                        <td className="text-muted">
-                          {row.orderNumber || "—"}
-                        </td>
-                        <td className="text-right font-medium text-ink">
-                          {formatINR(row.amountPaise)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <StatTile
+                  label="Ledger in"
+                  value={formatINR(overview.inPaise / 100)}
+                  info={FINANCE_LEDGER_STATS.in}
+                />
+                <StatTile
+                  label="Ledger out"
+                  value={formatINR(overview.outPaise / 100)}
+                  info={FINANCE_LEDGER_STATS.out}
+                />
+                <StatTile
+                  label="Ledger net"
+                  value={formatINR(overview.netPaise / 100)}
+                  info={FINANCE_LEDGER_STATS.net}
+                />
               </div>
-            )}
-          </Panel>
+
+              {overview.issues &&
+              (overview.issues.missingLedgerInCount > 0 ||
+                Math.abs(overview.issues.gmvVsLedgerInGapPaise) > 100) ? (
+                <Panel>
+                  <PanelHeader
+                    title="Issues"
+                    info="Paid orders should each have Ledger IN equal to order total. Gaps mean a missed post or date skew (GMV uses paidAt; ledger uses entry time)."
+                  />
+                  <ul className="mt-2 space-y-2 text-sm">
+                    {overview.issues.missingLedgerInCount > 0 ? (
+                      <li className="rounded-lg border border-line bg-cream/40 px-3 py-2">
+                        <p className="font-medium text-ink">
+                          Missing Ledger IN ·{" "}
+                          {overview.issues.missingLedgerInCount} order
+                          {overview.issues.missingLedgerInCount === 1
+                            ? ""
+                            : "s"}{" "}
+                          ·{" "}
+                          {formatINR(
+                            overview.issues.missingLedgerInPaise / 100,
+                          )}
+                        </p>
+                        <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs text-muted">
+                          {overview.issues.missingLedgerIn.map((o) => (
+                            <li key={o.id} className="flex justify-between gap-3">
+                              <Link
+                                href={`/orders/${o.id}`}
+                                className="font-medium text-terracotta underline-offset-2 hover:underline"
+                              >
+                                {o.orderNumber}
+                              </Link>
+                              <span className="tabular-nums">
+                                {formatINR(o.totalPaise / 100)}
+                                {o.paidAt
+                                  ? ` · paid ${formatDate(o.paidAt)}`
+                                  : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    ) : null}
+                    {Math.abs(overview.issues.gmvVsLedgerInGapPaise) > 100 ? (
+                      <li className="rounded-lg border border-line px-3 py-2 text-xs text-muted">
+                        <span className="font-medium text-ink">
+                          GMV vs Ledger IN gap:{" "}
+                          {formatINR(
+                            overview.issues.gmvVsLedgerInGapPaise / 100,
+                          )}
+                        </span>
+                        {" · "}
+                        GMV {formatINR(overview.issues.gmvPaise / 100)} (
+                        {overview.issues.paidOrderCount} paid) vs IN{" "}
+                        {formatINR(overview.inPaise / 100)}. Ideal gap is ~₹0
+                        after backfill.
+                      </li>
+                    ) : null}
+                  </ul>
+                </Panel>
+              ) : (
+                <Panel quiet className="!p-0">
+                  <p className="flex items-center gap-1.5 px-1 text-xs text-muted">
+                    Ledger health
+                    <InfoTip
+                      content="No missing Ledger IN in this range. GMV and Ledger IN should stay close."
+                    />
+                  </p>
+                </Panel>
+              )}
+
+              <Panel>
+                <PanelHeader
+                  title="Cash ledger"
+                  info="Chronological IN/OUT journal entries — payments in, refunds and expenses out. Not your bank statement."
+                />
+                {ledger.length === 0 ? (
+                  <EmptyState title="No ledger entries yet" />
+                ) : (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="console-table min-w-[36rem]">
+                      <thead>
+                        <tr>
+                          <th>When</th>
+                          <th>Dir</th>
+                          <th>Label</th>
+                          <th>Order</th>
+                          <th className="!text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ledger.map((row) => (
+                          <tr key={row.id}>
+                            <td className="text-muted">
+                              {formatDate(row.createdAt)}
+                            </td>
+                            <td>
+                              <SoftBadge>{row.direction}</SoftBadge>
+                            </td>
+                            <td className="text-ink">{row.label}</td>
+                            <td className="text-muted">
+                              {row.orderNumber || "—"}
+                            </td>
+                            <td className="text-right font-medium text-ink">
+                              {formatINR(row.amountPaise / 100)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Panel>
+            </div>
           ) : null}
         </div>
       )}

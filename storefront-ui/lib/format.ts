@@ -1,10 +1,12 @@
+/** Display INR with exact paise (always 2 fraction digits). `value` is rupees. */
 export function formatINR(value: number) {
+  const n = Number.isFinite(value) ? value : 0;
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
-    minimumFractionDigits: 0,
-  }).format(Math.round(value));
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
 }
 
 export const SIZES: { value: string; label: string }[] = [

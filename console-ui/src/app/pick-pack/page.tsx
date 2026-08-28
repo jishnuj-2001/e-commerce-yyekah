@@ -731,7 +731,9 @@ export default function PickPackPage() {
     if (!selected) return;
     setBusy("pickup");
     try {
-      const res = await consoleApi.readyForPickup(selected.id);
+      const res = await consoleApi.readyForPickup(selected.id, {
+        packId: selectedPack?.id,
+      });
       await refreshSelected();
       skipLaneUiRef.current = true;
       if (res.simulation?.started) {
@@ -745,6 +747,22 @@ export default function PickPackPage() {
         );
         setQueue("ready");
       }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function cancelPickup() {
+    if (!selected) return;
+    setBusy("cancel-pickup");
+    try {
+      await consoleApi.cancelPickup(selected.id, {
+        packId: selectedPack?.id,
+      });
+      await refreshSelected();
+      toast.success("Pickup cancelled");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -1446,6 +1464,21 @@ export default function PickPackPage() {
                           ? "Pickup scheduled"
                           : "Ready for pickup"}
                       </Button>
+                      {(selectedPack?.shipment?.pickupScheduledAt ||
+                        selected.shipment?.pickupScheduledAt) &&
+                      !(
+                        selectedPack?.shipment?.status === "SHIPPED" ||
+                        selected.shipment?.status === "SHIPPED"
+                      ) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={busy === "cancel-pickup"}
+                          onClick={() => void cancelPickup()}
+                        >
+                          Cancel pickup
+                        </Button>
+                      ) : null}
                       {(simPickup || simAfterPickup) && displayAwb ? (
                         <Link
                           href={`/shipping/sim?orderId=${selected.id}`}

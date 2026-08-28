@@ -25,6 +25,7 @@ import { useCatalogPage, useCatalogProducts } from "@/lib/use-catalog";
 import { Product } from "@/types";
 import { ProductGridSkeleton, Skeleton } from "@/components/skeletons";
 import ShopPromoStrip from "@/components/shop-promo-strip";
+import { formatINR } from "@/lib/format";
 
 const PAGE_SIZE = 24;
 const DEFAULT_MIN_PRICE = 0;
@@ -428,7 +429,7 @@ function ShopInner() {
       chips.push({
         key: "_price",
         value: `${lo}-${hi}`,
-        label: `₹${lo.toLocaleString("en-IN")} – ₹${hi.toLocaleString("en-IN")}`,
+        label: `${formatINR(lo)} – ${formatINR(hi)}`,
       });
     }
     return chips;
@@ -556,7 +557,7 @@ function ShopInner() {
   );
 
   const priceActive = priceFilterOn
-    ? `₹${sliderMin.toLocaleString("en-IN")} – ₹${sliderMax.toLocaleString("en-IN")}`
+    ? `${formatINR(sliderMin)} – ${formatINR(sliderMax)}`
     : null;
 
   const filters = (

@@ -97,7 +97,11 @@ export function allocatePackRefund(params: {
 }
 
 export function formatRefundBreakupText(b: PackRefundBreakup): string {
-  const inr = (p: number) => `₹${(p / 100).toFixed(0)}`;
+  const inr = (p: number) =>
+    `₹${(p / 100).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   const parts = [
     `Items ${inr(b.merchandiseGrossPaise)}`,
     b.discountSharePaise > 0
@@ -107,4 +111,51 @@ export function formatRefundBreakupText(b: PackRefundBreakup): string {
     `= ${inr(b.totalPaise)}`,
   ].filter(Boolean);
   return parts.join(' · ');
+}
+
+/**
+ * Coupon-aware return refund. Shipping refunded only when returning every unit
+ * on the order (full return); otherwise merchandise net only.
+ */
+export function allocateReturnRefundNamed(params: {
+  couponCode?: string | null;
+  orderDiscountPaise: number;
+  orderMerchandisePaise: number;
+  orderShippingPaise: number;
+  orderItems: {
+    id: string;
+    quantity: number;
+    unitPaise: number;
+    productName: string;
+    size: string;
+  }[];
+  returnLines: { orderItemId: string; quantity: number }[];
+}): PackRefundBreakup {
+  const byId = new Map(params.orderItems.map((l) => [l.id, l]));
+  const lines = params.returnLines
+    .map((r) => {
+      const item = byId.get(r.orderItemId);
+      if (!item) return null;
+      return {
+        productName: item.productName,
+        size: item.size,
+        quantity: r.quantity,
+        unitPaise: item.unitPaise,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x);
+
+  const returningAll = params.orderItems.every((ol) => {
+    const ret = params.returnLines.find((r) => r.orderItemId === ol.id);
+    return !!ret && ret.quantity >= ol.quantity;
+  });
+
+  return allocatePackRefund({
+    packLabel: returningAll ? 'Full return' : 'Partial return',
+    couponCode: params.couponCode,
+    orderDiscountPaise: params.orderDiscountPaise,
+    orderMerchandisePaise: params.orderMerchandisePaise,
+    shippingPaise: returningAll ? Math.max(0, params.orderShippingPaise) : 0,
+    lines,
+  });
 }

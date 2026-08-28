@@ -16,12 +16,23 @@ import {
   TicketMessageAuthor,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RefundOperationException } from '../../common/errors/commerce.exceptions';
 import { InventoryService } from '../inventory/inventory.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PaymentsService } from '../payments/payments.service';
 import { SettingsService } from '../settings/settings.service';
 import { FinanceService } from '../finance/finance.service';
 import { AlertsService } from '../alerts/alerts.service';
+import { ShippingService } from '../shipping/shipping.service';
+import {
+  allocateReturnRefundNamed,
+  formatRefundBreakupText,
+  type PackRefundBreakup,
+} from '../orders/pack-refund.util';
+import {
+  remainingRefundablePaise,
+  sumCompletedRefundPaise,
+} from '../orders/refund-remaining.util';
 
 type TicketItemLine = { orderItemId: string; quantity: number };
 type AttachmentIn = { name: string; contentType: string; dataUrl: string };
@@ -36,6 +47,7 @@ export class SupportService {
     private readonly notifications: NotificationsService,
     private readonly inventory: InventoryService,
     private readonly alerts: AlertsService,
+    private readonly shipping: ShippingService,
   ) {}
 
   private normalizeAttachments(raw?: AttachmentIn[]) {
@@ -121,6 +133,7 @@ export class SupportService {
     refundBreakupJson?: Prisma.JsonValue | null;
     returnLabelAwb: string | null;
     relatedReturnId: string | null;
+    razorpayRefundId: string | null;
     createdAt: Date;
     updatedAt: Date;
     order: {
@@ -176,6 +189,7 @@ export class SupportService {
       refundBreakup: ticket.refundBreakupJson ?? null,
       returnLabelAwb: ticket.returnLabelAwb ?? null,
       relatedReturnId: ticket.relatedReturnId,
+      razorpayRefundId: ticket.razorpayRefundId ?? null,
       createdAt: ticket.createdAt,
       updatedAt: ticket.updatedAt,
       order: ticket.order,
@@ -272,6 +286,34 @@ export class SupportService {
           ? SupportTicketCategory.PAYMENT_ISSUE
           : SupportTicketCategory.DELIVERY_ISSUE);
 
+    const existingTickets = await this.prisma.supportTicket.findMany({
+      where: { orderId: order.id },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        refundAmountPaise: true,
+        razorpayRefundId: true,
+      },
+    });
+    const remaining = remainingRefundablePaise(
+      order.totalPaise,
+      existingTickets,
+    );
+
+    let refundAmountPaise: number | null = null;
+    let refundBreakupJson: Prisma.InputJsonValue | undefined;
+    if (params.type === SupportTicketType.REFUND_REQUEST) {
+      if (remaining <= 0) {
+        throw new BadRequestException('Nothing left to refund on this order');
+      }
+      refundAmountPaise = remaining;
+    } else if (params.type === SupportTicketType.RETURN) {
+      const breakup = this.returnBreakup(order, params.items ?? []);
+      refundAmountPaise = Math.min(breakup.totalPaise, remaining);
+      refundBreakupJson = breakup as unknown as Prisma.InputJsonValue;
+    }
+
     const ticket = await this.prisma.$transaction(async (tx) => {
       const created = await tx.supportTicket.create({
         data: {
@@ -285,12 +327,8 @@ export class SupportService {
           itemsJson: params.items ?? undefined,
           attachmentsJson: attachments.length ? attachments : undefined,
           status: SupportTicketStatus.OPEN,
-          refundAmountPaise:
-            params.type === SupportTicketType.REFUND_REQUEST
-              ? order.totalPaise
-              : params.type === SupportTicketType.RETURN
-                ? this.sumReturnPaise(order.items, params.items ?? [])
-                : null,
+          refundAmountPaise,
+          refundBreakupJson,
         },
       });
       await tx.supportTicketMessage.create({
@@ -410,18 +448,61 @@ export class SupportService {
     }
   }
 
+  private returnBreakup(
+    order: {
+      couponCode: string | null;
+      discountPaise: number;
+      shippingPaise: number;
+      items: {
+        id: string;
+        quantity: number;
+        unitPaise: number;
+        productName: string;
+        size: string;
+      }[];
+    },
+    lines: TicketItemLine[],
+  ): PackRefundBreakup {
+    const orderMerchandisePaise = order.items.reduce(
+      (s, i) => s + i.unitPaise * i.quantity,
+      0,
+    );
+    return allocateReturnRefundNamed({
+      couponCode: order.couponCode,
+      orderDiscountPaise: order.discountPaise,
+      orderMerchandisePaise,
+      orderShippingPaise: order.shippingPaise,
+      orderItems: order.items,
+      returnLines: lines,
+    });
+  }
+
+  /** @deprecated use returnBreakup — kept for callers expecting gross; prefer named. */
   private sumReturnPaise(
-    orderItems: { id: string; quantity: number; unitPaise: number }[],
+    orderItems: {
+      id: string;
+      quantity: number;
+      unitPaise: number;
+      productName?: string;
+      size?: string;
+    }[],
     lines: TicketItemLine[],
   ) {
-    const map = new Map(orderItems.map((i) => [i.id, i]));
-    let total = 0;
-    for (const line of lines) {
-      const item = map.get(line.orderItemId);
-      if (!item) continue;
-      total += item.unitPaise * line.quantity;
-    }
-    return total;
+    return this.returnBreakup(
+      {
+        couponCode: null,
+        discountPaise: 0,
+        shippingPaise: 0,
+        items: orderItems.map((i) => ({
+          id: i.id,
+          quantity: i.quantity,
+          unitPaise: i.unitPaise,
+          productName: i.productName ?? '',
+          size: i.size ?? '',
+        })),
+      },
+      lines,
+    ).totalPaise;
   }
 
   async returnEligibility(userId: string, orderNumber: string) {
@@ -623,6 +704,7 @@ export class SupportService {
   async approveReturn(ticketId: string, staffUserId?: string) {
     const ticket = await this.prisma.supportTicket.findUnique({
       where: { id: ticketId },
+      include: { order: true },
     });
     if (!ticket) throw new NotFoundException('Ticket not found');
     if (ticket.type !== SupportTicketType.RETURN) {
@@ -637,12 +719,19 @@ export class SupportService {
     const store = await this.settings.get();
     const shipByAt = new Date();
     shipByAt.setDate(shipByAt.getDate() + store.returnShipBackDays);
+
+    const rvp = await this.shipping.createReturnRvp({
+      orderId: ticket.orderId,
+      ticketId: ticket.id,
+      ticketNumber: ticket.ticketNumber,
+    });
+
     const exchangeFirst =
       ticket.returnReason === ReturnReason.WANT_EXCHANGE ||
       ticket.returnReason === ReturnReason.SIZE_FIT;
     const body = exchangeFirst
-      ? `Return approved (exchange preferred). Ship by ${shipByAt.toISOString().slice(0, 10)}. We'll arrange a prepaid return label shortly, then send a replacement or size exchange.`
-      : `Return approved. Please ship the item(s) by ${shipByAt.toISOString().slice(0, 10)}. Staff can issue a prepaid simulator return label from the console.`;
+      ? `Return approved (exchange preferred). We arranged reverse pickup AWB ${rvp.awbCode}${rvp.simulated ? ' (sim)' : ''}. Keep the parcel ready. Ship-by ${shipByAt.toISOString().slice(0, 10)}.`
+      : `Return approved. We arranged reverse pickup AWB ${rvp.awbCode}${rvp.simulated ? ' (sim)' : ''}. Keep the parcel ready for courier pickup. Ship-by ${shipByAt.toISOString().slice(0, 10)}.`;
 
     await this.prisma.$transaction(async (tx) => {
       await tx.supportTicket.update({
@@ -651,6 +740,8 @@ export class SupportService {
           status: SupportTicketStatus.AWAITING_SHIPMENT,
           approvedAt: new Date(),
           shipByAt,
+          returnLabelAwb: rvp.awbCode,
+          returnShipmentExternalId: rvp.externalShipmentId,
         },
       });
       await tx.supportTicketMessage.create({
@@ -864,9 +955,30 @@ export class SupportService {
       });
 
       if (params.disposition !== InspectDisposition.REJECTED) {
-        const amount =
-          ticket.refundAmountPaise ??
-          this.sumReturnPaise(ticket.order.items, lines);
+        const breakup = this.returnBreakup(ticket.order, lines);
+        const siblings = await tx.supportTicket.findMany({
+          where: { orderId: ticket.orderId },
+          select: {
+            id: true,
+            type: true,
+            status: true,
+            refundAmountPaise: true,
+            razorpayRefundId: true,
+          },
+        });
+        const remaining = remainingRefundablePaise(
+          ticket.order.totalPaise,
+          siblings,
+        );
+        const amount = Math.min(
+          ticket.refundAmountPaise ?? breakup.totalPaise,
+          remaining,
+        );
+        if (amount <= 0) {
+          throw new BadRequestException(
+            'Nothing left to refund on this order after inspection',
+          );
+        }
         const refundNumber = await this.nextTicketNumber(
           ticket.order.orderNumber,
         );
@@ -880,6 +992,11 @@ export class SupportService {
             message: `Refund after return ${ticket.ticketNumber}`,
             status: SupportTicketStatus.OPEN,
             refundAmountPaise: amount,
+            refundBreakupJson: {
+              ...breakup,
+              totalPaise: amount,
+              note: formatRefundBreakupText(breakup),
+            } as unknown as Prisma.InputJsonValue,
             relatedReturnId: ticket.id,
           },
         });
@@ -887,7 +1004,7 @@ export class SupportService {
           data: {
             ticketId: refundTicket.id,
             authorKind: TicketMessageAuthor.SYSTEM,
-            body: `Refund request opened from return ${ticket.ticketNumber}. Awaiting money approval.`,
+            body: `Refund request opened from return ${ticket.ticketNumber} (${formatRefundBreakupText({ ...breakup, totalPaise: amount })}). Awaiting money approval.`,
           },
         });
         return refundTicket.id;
@@ -922,128 +1039,406 @@ export class SupportService {
       where: { id: params.ticketId },
       include: { order: true },
     });
-    if (!ticket) throw new NotFoundException('Ticket not found');
+    if (!ticket) {
+      throw new RefundOperationException({
+        code: 'REFUND_NOT_FOUND',
+        message: 'Refund ticket not found',
+        retryable: false,
+      });
+    }
     if (ticket.type !== SupportTicketType.REFUND_REQUEST) {
-      throw new BadRequestException('Not a refund ticket');
+      throw new RefundOperationException({
+        code: 'REFUND_NOT_ELIGIBLE',
+        message: 'This ticket is not a refund request',
+        retryable: false,
+      });
     }
+
     if (
-      ticket.status === SupportTicketStatus.RESOLVED ||
-      ticket.status === SupportTicketStatus.CLOSED
+      ticket.razorpayRefundId &&
+      (ticket.status === SupportTicketStatus.RESOLVED ||
+        ticket.status === SupportTicketStatus.CLOSED)
     ) {
-      throw new BadRequestException('Refund already processed');
+      return this.getTicket(ticket.id);
     }
 
-    const amount = ticket.refundAmountPaise ?? ticket.order.totalPaise;
-    const order = ticket.order;
+    const isBooksRetry =
+      ticket.razorpayRefundId &&
+      (ticket.status === SupportTicketStatus.OPEN ||
+        ticket.status === SupportTicketStatus.IN_PROGRESS);
 
-    // Keep cumulative refund total on the order (multi-pack fails).
-    const priorOnOrder = order.refundAmountPaise ?? 0;
-    const cumulative =
-      order.refundStatus === RefundStatus.NONE
-        ? amount
-        : Math.max(priorOnOrder, amount);
+    let amount = 0;
+    let refundId: string | null = null;
 
-    await this.prisma.supportTicket.update({
-      where: { id: ticket.id },
-      data: { status: SupportTicketStatus.IN_PROGRESS },
-    });
-
-    await this.prisma.order.update({
-      where: { id: order.id },
-      data: {
-        refundStatus: RefundStatus.PROCESSING,
-        refundAmountPaise: cumulative,
-      },
-    });
-
-    try {
-      let refundId: string | null = null;
-      if (order.razorpayPaymentId) {
-        const refund = await this.payments.createRefund({
-          paymentId: order.razorpayPaymentId,
-          amountPaise: amount,
-          notes: {
-            orderNumber: order.orderNumber,
-            ticket: ticket.ticketNumber,
+    if (!isBooksRetry) {
+      const claimed = await this.prisma.supportTicket.updateMany({
+        where: {
+          id: params.ticketId,
+          type: SupportTicketType.REFUND_REQUEST,
+          razorpayRefundId: null,
+          status: {
+            in: [SupportTicketStatus.OPEN, SupportTicketStatus.IN_PROGRESS],
           },
+        },
+        data: { status: SupportTicketStatus.IN_PROGRESS },
+      });
+      if (claimed.count === 0) {
+        throw new RefundOperationException({
+          code: 'REFUND_IN_PROGRESS',
+          message:
+            'This refund is already being processed — refresh the page, then retry if it failed',
+          retryable: true,
         });
-        refundId = refund.id;
-      } else {
-        refundId = `manual_${ticket.ticketNumber}`;
       }
 
-      const openSiblings = await this.prisma.supportTicket.count({
-        where: {
-          orderId: order.id,
-          type: SupportTicketType.REFUND_REQUEST,
-          id: { not: ticket.id },
-          status: {
-            in: [
-              SupportTicketStatus.OPEN,
-              SupportTicketStatus.IN_PROGRESS,
-            ],
-          },
+      const siblings = await this.prisma.supportTicket.findMany({
+        where: { orderId: ticket.orderId },
+        select: {
+          id: true,
+          type: true,
+          status: true,
+          refundAmountPaise: true,
+          razorpayRefundId: true,
         },
       });
+      const remaining = remainingRefundablePaise(
+        ticket.order.totalPaise,
+        siblings,
+        ticket.id,
+      );
+      const requested = ticket.refundAmountPaise ?? ticket.order.totalPaise;
+      amount = Math.min(requested, remaining);
+      if (amount <= 0) {
+        await this.prisma.supportTicket.update({
+          where: { id: ticket.id },
+          data: { status: SupportTicketStatus.REJECTED },
+        });
+        throw new RefundOperationException({
+          code: 'REFUND_NOTHING_LEFT',
+          message: 'Nothing left to refund on this order — ticket rejected',
+          retryable: false,
+        });
+      }
 
       await this.prisma.order.update({
-        where: { id: order.id },
+        where: { id: ticket.order.id },
+        data: { refundStatus: RefundStatus.PROCESSING },
+      });
+
+      try {
+        if (ticket.order.razorpayPaymentId) {
+          if (
+            !this.payments.paymentsDisabled() &&
+            !ticket.order.razorpayPaymentId.startsWith('mock_') &&
+            !this.payments.getPublicKeyId()
+          ) {
+            throw new RefundOperationException({
+              code: 'REFUND_RAZORPAY_NOT_CONFIGURED',
+              message:
+                'Razorpay is not configured — set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET, or use PAYMENTS_DISABLED=true for mock refunds',
+              retryable: false,
+            });
+          }
+          const refund = await this.payments.createRefund({
+            paymentId: ticket.order.razorpayPaymentId,
+            amountPaise: amount,
+            notes: {
+              orderNumber: ticket.order.orderNumber,
+              ticket: ticket.ticketNumber,
+            },
+          });
+          refundId = refund.id;
+        } else if (
+          this.payments.paymentsDisabled() ||
+          ticket.order.razorpayPaymentId?.startsWith('mock_')
+        ) {
+          refundId = `manual_${ticket.ticketNumber}`;
+        } else {
+          throw new RefundOperationException({
+            code: 'REFUND_NO_PAYMENT_ID',
+            message:
+              'Order has no Razorpay payment id — cannot refund via gateway. Reject the ticket or record a manual payout.',
+            retryable: false,
+          });
+        }
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Razorpay refund failed';
+        await this.recordRefundFailure(
+          ticket.id,
+          ticket.order.id,
+          `Razorpay: ${detail}`,
+          params.staffUserId,
+        );
+        if (err instanceof RefundOperationException) throw err;
+        throw new RefundOperationException({
+          code: 'REFUND_RAZORPAY_FAILED',
+          message: 'Razorpay could not process this refund',
+          detail,
+          retryable: true,
+        });
+      }
+
+      await this.prisma.supportTicket.update({
+        where: { id: ticket.id },
         data: {
-          refundStatus:
-            openSiblings > 0
-              ? RefundStatus.PENDING
-              : RefundStatus.COMPLETED,
-          razorpayRefundId: refundId,
-          refundedAt: openSiblings > 0 ? order.refundedAt : new Date(),
-          refundAmountPaise: cumulative,
+          razorpayRefundId: refundId ?? undefined,
+          refundAmountPaise: amount,
         },
       });
-
-      await this.finance.postOut({
-        amountPaise: amount,
-        label: `Refund · ${order.orderNumber} · ${ticket.ticketNumber}`,
-        orderId: order.id,
-        razorpayRefundId: refundId ?? undefined,
-        createdBy: params.staffLabel,
+    } else {
+      const claimed = await this.prisma.supportTicket.updateMany({
+        where: {
+          id: params.ticketId,
+          type: SupportTicketType.REFUND_REQUEST,
+          razorpayRefundId: { not: null },
+          status: SupportTicketStatus.IN_PROGRESS,
+        },
+        data: { status: SupportTicketStatus.IN_PROGRESS },
       });
+      if (claimed.count === 0) {
+        throw new RefundOperationException({
+          code: 'REFUND_IN_PROGRESS',
+          message:
+            'Could not retry books completion — refresh and try again, or contact support if Razorpay already paid',
+          retryable: true,
+          razorpayRefundId: ticket.razorpayRefundId ?? undefined,
+        });
+      }
+      refundId = ticket.razorpayRefundId;
+      amount =
+        ticket.refundAmountPaise ??
+        ticket.order.refundAmountPaise ??
+        ticket.order.totalPaise;
+      await this.prisma.order.update({
+        where: { id: ticket.order.id },
+        data: { refundStatus: RefundStatus.PROCESSING },
+      });
+    }
 
-      await this.prisma.$transaction(async (tx) => {
-        await tx.supportTicket.update({
-          where: { id: ticket.id },
-          data: { status: SupportTicketStatus.RESOLVED },
-        });
-        await tx.supportTicketMessage.create({
-          data: {
-            ticketId: ticket.id,
-            authorKind: TicketMessageAuthor.SYSTEM,
-            authorUserId: params.staffUserId,
-            body: `Refund of ₹${(amount / 100).toFixed(2)} completed.`,
-          },
-        });
+    try {
+      await this.finalizeApprovedRefund({
+        ticket,
+        order: ticket.order,
+        amount,
+        refundId: refundId!,
+        staffUserId: params.staffUserId,
+        staffLabel: params.staffLabel,
       });
     } catch (err) {
-      await this.prisma.order.update({
-        where: { id: order.id },
-        data: { refundStatus: RefundStatus.FAILED },
+      const detail =
+        err instanceof Error ? err.message : 'Books completion failed';
+      await this.recordRefundFailure(
+        ticket.id,
+        ticket.order.id,
+        `Books: ${detail}`,
+        params.staffUserId,
+      );
+      throw new RefundOperationException({
+        code: 'REFUND_BOOKS_FAILED',
+        message:
+          'Razorpay refund may have succeeded — books (ledger / credit note) did not complete. Retry approve to finish books only.',
+        detail,
+        razorpayRefundId: refundId ?? undefined,
+        retryable: true,
       });
-      await this.prisma.supportTicketMessage.create({
-        data: {
-          ticketId: ticket.id,
-          authorKind: TicketMessageAuthor.SYSTEM,
-          body: `Refund failed: ${
-            err instanceof Error ? err.message : 'unknown error'
-          }`,
-        },
-      });
-      throw new BadRequestException('Refund payment failed — retry later');
     }
 
     const amountInr = (amount / 100).toFixed(2);
     void this.mailTicketStatus(
       ticket.id,
       'SUPPORT_REFUND_PAID',
-      `Refund of ₹${amountInr} for order ${order.orderNumber} has been completed.`,
+      `Refund of ₹${amountInr} for order ${ticket.order.orderNumber} has been completed.`,
       `Refund paid · ${ticket.ticketNumber}`,
+    );
+
+    return this.getTicket(ticket.id);
+  }
+
+  private async recordRefundFailure(
+    ticketId: string,
+    orderId: string,
+    body: string,
+    staffUserId?: string,
+  ) {
+    await this.prisma.order.update({
+      where: { id: orderId },
+      data: { refundStatus: RefundStatus.FAILED },
+    });
+    await this.prisma.supportTicketMessage.create({
+      data: {
+        ticketId,
+        authorKind: TicketMessageAuthor.SYSTEM,
+        authorUserId: staffUserId,
+        body: `Refund failed: ${body}`,
+      },
+    });
+  }
+
+  private async finalizeApprovedRefund(params: {
+    ticket: {
+      id: string;
+      ticketNumber: string;
+      orderId: string;
+      relatedReturnId: string | null;
+    };
+    order: {
+      id: string;
+      orderNumber: string;
+      totalPaise: number;
+      refundedAt: Date | null;
+    };
+    amount: number;
+    refundId: string;
+    staffUserId?: string;
+    staffLabel?: string;
+  }) {
+    const { ticket, order, amount, refundId } = params;
+
+    const allTickets = await this.prisma.supportTicket.findMany({
+      where: { orderId: order.id },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        refundAmountPaise: true,
+        razorpayRefundId: true,
+      },
+    });
+    const completedPaise =
+      sumCompletedRefundPaise(
+        allTickets.map((t) =>
+          t.id === ticket.id
+            ? {
+                ...t,
+                status: SupportTicketStatus.RESOLVED,
+                razorpayRefundId: refundId ?? undefined,
+                refundAmountPaise: amount,
+              }
+            : t,
+        ),
+      ) || amount;
+
+    const openSiblings = await this.prisma.supportTicket.count({
+      where: {
+        orderId: order.id,
+        type: SupportTicketType.REFUND_REQUEST,
+        id: { not: ticket.id },
+        status: {
+          in: [SupportTicketStatus.OPEN, SupportTicketStatus.IN_PROGRESS],
+        },
+      },
+    });
+
+    await this.prisma.order.update({
+      where: { id: order.id },
+      data: {
+        refundStatus:
+          openSiblings > 0 ? RefundStatus.PENDING : RefundStatus.COMPLETED,
+        razorpayRefundId: refundId ?? undefined,
+        refundedAt: openSiblings > 0 ? order.refundedAt : new Date(),
+        refundAmountPaise: completedPaise,
+      },
+    });
+
+    await this.finance.postOut({
+      amountPaise: amount,
+      label: `Refund · ${order.orderNumber} · ${ticket.ticketNumber}`,
+      orderId: order.id,
+      razorpayRefundId: refundId,
+      createdBy: params.staffLabel,
+    });
+
+    await this.finance.issueCreditNote({
+      orderId: order.id,
+      supportTicketId: ticket.id,
+      amountPaise: amount,
+      razorpayRefundId: refundId,
+      reason: `Refund · ${ticket.ticketNumber}`,
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.supportTicket.update({
+        where: { id: ticket.id },
+        data: { status: SupportTicketStatus.RESOLVED },
+      });
+      await tx.supportTicketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorKind: TicketMessageAuthor.SYSTEM,
+          authorUserId: params.staffUserId,
+          body: `Refund of ₹${(amount / 100).toFixed(2)} completed.`,
+        },
+      });
+      if (ticket.relatedReturnId) {
+        await tx.supportTicket.update({
+          where: { id: ticket.relatedReturnId },
+          data: { status: SupportTicketStatus.RESOLVED },
+        });
+      }
+    });
+  }
+
+  /** Customer cancels a return before reverse pickup / in-transit. */
+  async cancelReturnByCustomer(params: {
+    userId: string;
+    ticketId: string;
+  }) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: params.ticketId },
+      include: { order: true },
+    });
+    if (!ticket || ticket.userId !== params.userId) {
+      throw new NotFoundException('Ticket not found');
+    }
+    if (ticket.type !== SupportTicketType.RETURN) {
+      throw new BadRequestException('Not a return ticket');
+    }
+    const cancellable: SupportTicketStatus[] = [
+      SupportTicketStatus.OPEN,
+      SupportTicketStatus.IN_PROGRESS,
+      SupportTicketStatus.AWAITING_SHIPMENT,
+    ];
+    if (!cancellable.includes(ticket.status)) {
+      throw new BadRequestException(
+        `Cannot cancel return in ${ticket.status.replace(/_/g, ' ').toLowerCase()} status`,
+      );
+    }
+    // Block once RVP AWB exists and we're past approval with label (in-transit sim/live).
+    if (
+      ticket.returnLabelAwb &&
+      ticket.status !== SupportTicketStatus.OPEN &&
+      ticket.status !== SupportTicketStatus.IN_PROGRESS
+    ) {
+      // Allow cancel only if still awaiting pickup (AWAITING_SHIPMENT) and no receivedAt.
+      if (ticket.receivedAt) {
+        throw new BadRequestException('Return already received — cannot cancel');
+      }
+    }
+    if (ticket.receivedAt || ticket.inspectedAt) {
+      throw new BadRequestException('Return already in warehouse QC');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.supportTicket.update({
+        where: { id: ticket.id },
+        data: { status: SupportTicketStatus.CLOSED },
+      });
+      await tx.supportTicketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorKind: TicketMessageAuthor.CUSTOMER,
+          authorUserId: params.userId,
+          body: 'Customer cancelled this return request.',
+        },
+      });
+    });
+
+    void this.mailTicketStatus(
+      ticket.id,
+      'SUPPORT_RESOLVED',
+      'Your return request was cancelled as requested.',
+      `Return cancelled · ${ticket.ticketNumber}`,
     );
 
     return this.getTicket(ticket.id);

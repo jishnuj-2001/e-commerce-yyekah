@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { StaffRole } from '@prisma/client';
+import { EmailSendOutcome, StaffRole } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -16,6 +16,12 @@ import {
 import { formatRefundBreakupText } from '../orders/pack-refund.util';
 import type { PackRefundBreakup } from '../orders/pack-refund.util';
 import { NotificationsService } from '../notifications/notifications.service';
+import { Msg91Service } from '../notifications/msg91.service';
+
+function isTestOtpFlag(raw: string | undefined): boolean {
+  const v = (raw ?? '').trim().toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes';
+}
 
 function formatCustomerRefundDetail(
   refundStatus: string | null | undefined,
@@ -24,7 +30,10 @@ function formatCustomerRefundDetail(
 ): string | null {
   const amt =
     refundAmountPaise != null
-      ? `₹${(refundAmountPaise / 100).toFixed(0)}`
+      ? `₹${(refundAmountPaise / 100).toLocaleString('en-IN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`
       : null;
   const parsed = breakups
     .map((b) => b as PackRefundBreakup)
@@ -101,7 +110,28 @@ export class CustomerAuthService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly notifications: NotificationsService,
+    private readonly msg91: Msg91Service,
   ) {}
+
+  private isTestOtpMode(): boolean {
+    return isTestOtpFlag(this.config.get<string>('TEST_OTP'));
+  }
+
+  private devOtpCode(): string | null {
+    if (!this.isTestOtpMode()) return null;
+    const code = (this.config.get<string>('OTP_DEV_CODE') || '').trim();
+    return code || null;
+  }
+
+  private requireTestOtpCode(): string {
+    const code = this.devOtpCode();
+    if (!code) {
+      throw new BadRequestException(
+        'TEST_OTP=true requires OTP_DEV_CODE in backend .env (fixed dev code, no random OTP)',
+      );
+    }
+    return code;
+  }
 
   private hash(code: string) {
     return crypto.createHash('sha256').update(code).digest('hex');
@@ -169,6 +199,39 @@ export class CustomerAuthService {
     };
   }
 
+  private async assertOtpCode(
+    challenge: {
+      id: string;
+      codeHash: string;
+      provider: string | null;
+      providerReqId: string | null;
+    },
+    code: string,
+  ) {
+    const trimmed = code.trim();
+    if (!trimmed) throw new UnauthorizedException('OTP is required');
+
+    const devCode = this.devOtpCode();
+    if (devCode && trimmed === devCode) return;
+
+    if (
+      challenge.provider?.startsWith('msg91') &&
+      challenge.providerReqId &&
+      !this.isTestOtpMode()
+    ) {
+      await this.msg91.verifyOtp(
+        challenge.provider,
+        challenge.providerReqId,
+        trimmed,
+      );
+      return;
+    }
+
+    if (this.hash(trimmed) !== challenge.codeHash) {
+      throw new UnauthorizedException('Incorrect OTP');
+    }
+  }
+
   async requestOtp(input: { email?: string; phone?: string }) {
     const channel = input.email ? 'email' : input.phone ? 'phone' : null;
     if (!channel) {
@@ -179,35 +242,95 @@ export class CustomerAuthService {
         ? normalizeEmail(input.email!)
         : normalizePhone(input.phone!);
 
-    // Always generate a real 6-digit code (hashed + 10m expiry). OTP_DEV_CODE is
-    // verify-only bypass for smoke scripts — it is never what we email/SMS.
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const testMode = this.isTestOtpMode();
+
+    if (testMode) {
+      const code = this.requireTestOtpCode();
+      const codeHash = this.hash(code);
+      const existing = await this.prisma.otpChallenge.findFirst({
+        where: {
+          destination,
+          channel,
+          codeHash,
+          expiresAt: { gt: new Date() },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (existing) {
+        const expiresInSec = Math.max(
+          1,
+          Math.floor((existing.expiresAt.getTime() - Date.now()) / 1000),
+        );
+        return {
+          ok: true,
+          channel,
+          destination,
+          expiresInSec,
+          testMode: true,
+          devHint: `Dev OTP: ${code}`,
+          delivery: 'mock',
+        };
+      }
+    }
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await this.prisma.otpChallenge.deleteMany({
       where: { destination, channel },
     });
-    await this.prisma.otpChallenge.create({
-      data: {
-        channel,
-        destination,
-        codeHash: this.hash(code),
-        expiresAt,
-      },
-    });
-
-    // Phone OTP stays mock until MSG91. Email OTP uses Resend when enabled.
-    if (this.config.get<string>('NODE_ENV') !== 'production') {
-      this.logger.log(
-        `[OTP] ${channel}=${destination} code=${code} (valid 10m)`,
-      );
-    } else {
-      this.logger.log(`[OTP] ${channel}=${destination} sent (valid 10m)`);
-    }
 
     let emailed: boolean | undefined;
-    let delivery: 'resend' | 'mock' | 'skipped' | undefined;
-    if (channel === 'email') {
+    let delivery: 'resend' | 'msg91' | 'mock' | 'skipped' | undefined;
+    let provider: string | null = null;
+    let providerReqId: string | null = null;
+    let codeHash = '';
+    let devHint: string | undefined;
+
+    if (testMode) {
+      const code = this.requireTestOtpCode();
+      codeHash = this.hash(code);
+      delivery = 'mock';
+      devHint = `Dev OTP: ${code}`;
+      this.logger.log(
+        `[OTP:TEST] ${channel}=${destination} code=${code} (valid 10m, resend reuses same code)`,
+      );
+    } else if (channel === 'phone') {
+      if (!(await this.notifications.isEventEnabled('SMS_OTP'))) {
+        throw new BadRequestException(
+          'SMS OTP is disabled in Console → Messages (AUTH / SMS_OTP). Turn it on to sign in with phone.',
+        );
+      }
+      if (!this.msg91.isConfigured()) {
+        throw new BadRequestException(
+          'SMS OTP not configured — set MSG91_AUTH_KEY plus MSG91_OTP_TEMPLATE_ID (recommended) or MSG91_WIDGET_ID',
+        );
+      }
+      const identifier = Msg91Service.phoneIdentifier(destination);
+      try {
+        const sent = await this.msg91.sendOtp(identifier);
+        provider = sent.provider;
+        providerReqId = sent.reqId;
+        codeHash = this.hash(sent.reqId);
+        delivery = 'msg91';
+        await this.notifications.logSmsSend({
+          event: 'SMS_OTP',
+          to: destination,
+          outcome: EmailSendOutcome.SENT,
+          providerId: sent.reqId,
+        });
+        this.logger.log(`[OTP] phone=${destination} sent via MSG91 (valid 10m)`);
+      } catch (e) {
+        const message = (e as Error).message;
+        await this.notifications.logSmsSend({
+          event: 'SMS_OTP',
+          to: destination,
+          outcome: EmailSendOutcome.FAILED,
+          error: message,
+        });
+        throw e;
+      }
+    } else {
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      codeHash = this.hash(code);
       const result = await this.notifications.sendEmailOtp({
         to: destination,
         code,
@@ -217,17 +340,29 @@ export class CustomerAuthService {
           result.error?.includes('403') || result.error?.includes('domain')
             ? 'Could not email OTP — Resend From domain is not verified. Set EMAIL_FROM to onboarding@resend.dev (account-owner inbox only) or a verified domain, then restart the API.'
             : result.error ||
-                'Could not email OTP via Resend. Check RESEND_API_KEY and Console → Email.',
+                'Could not email OTP via Resend. Check RESEND_API_KEY and Console → Messages.',
         );
       }
       if (result.skipped) {
         throw new BadRequestException(
-          'Email OTP is disabled in Console → Email (AUTH / EMAIL_OTP). Turn it on to verify profile email.',
+          'Email OTP is disabled in Console → Messages (AUTH / EMAIL_OTP). Turn it on to verify profile email.',
         );
       }
       emailed = true;
       delivery = result.mock ? 'mock' : 'resend';
+      this.logger.log(`[OTP] email=${destination} sent via Resend (valid 10m)`);
     }
+
+    await this.prisma.otpChallenge.create({
+      data: {
+        channel,
+        destination,
+        codeHash,
+        expiresAt,
+        provider,
+        providerReqId,
+      },
+    });
 
     return {
       ok: true,
@@ -236,11 +371,8 @@ export class CustomerAuthService {
       expiresInSec: 600,
       emailed,
       delivery,
-      /** Dev convenience only — production never echoes the code */
-      devHint:
-        this.config.get<string>('NODE_ENV') !== 'production'
-          ? `OTP: ${code}`
-          : undefined,
+      testMode: testMode || undefined,
+      devHint,
     };
   }
 
@@ -267,21 +399,18 @@ export class CustomerAuthService {
       throw new UnauthorizedException('Too many attempts — request a new OTP');
     }
 
-    const fixed =
-      this.config.get<string>('NODE_ENV') !== 'production'
-        ? this.config.get<string>('OTP_DEV_CODE')?.trim()
-        : undefined;
-    const ok =
-      this.hash(input.code.trim()) === challenge.codeHash ||
-      Boolean(fixed && input.code.trim() === fixed);
-
     await this.prisma.otpChallenge.update({
       where: { id: challenge.id },
       data: { attempts: { increment: 1 } },
     });
 
-    if (!ok) {
-      throw new UnauthorizedException('Incorrect OTP');
+    try {
+      await this.assertOtpCode(challenge, input.code);
+    } catch (e) {
+      if (e instanceof UnauthorizedException) {
+        throw e;
+      }
+      throw new UnauthorizedException((e as Error).message);
     }
 
     await this.prisma.otpChallenge.deleteMany({
@@ -487,20 +616,19 @@ export class CustomerAuthService {
       throw new UnauthorizedException('Too many attempts — request a new OTP');
     }
 
-    const fixed =
-      this.config.get<string>('NODE_ENV') !== 'production'
-        ? this.config.get<string>('OTP_DEV_CODE')?.trim()
-        : undefined;
-    const ok =
-      this.hash(input.code.trim()) === challenge.codeHash ||
-      Boolean(fixed && input.code.trim() === fixed);
-
     await this.prisma.otpChallenge.update({
       where: { id: challenge.id },
       data: { attempts: { increment: 1 } },
     });
 
-    if (!ok) throw new UnauthorizedException('Incorrect OTP');
+    try {
+      await this.assertOtpCode(challenge, input.code);
+    } catch (e) {
+      if (e instanceof UnauthorizedException) {
+        throw e;
+      }
+      throw new UnauthorizedException((e as Error).message);
+    }
 
     await this.prisma.otpChallenge.deleteMany({
       where: { destination, channel },

@@ -14,6 +14,26 @@ import {
   EmailEvent,
 } from './email.constants';
 import { NotificationsService } from './notifications.service';
+import { Msg91Service } from './msg91.service';
+
+function isTestOtpFlag(raw: string | undefined): boolean {
+  const v = (raw ?? '').trim().toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes';
+}
+
+function maskDestination(to: string, channel: string): string {
+  if (channel === 'sms') {
+    const digits = to.replace(/\D/g, '');
+    if (digits.length >= 4) {
+      return `+${digits.slice(0, 2)}******${digits.slice(-4)}`;
+    }
+    return '***';
+  }
+  if (to.includes('@')) {
+    return to.replace(/^(.).+(@.+)$/, '$1***$2');
+  }
+  return to;
+}
 
 function parseRange(query: {
   range?: string;
@@ -52,6 +72,7 @@ export class EmailAdminService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
+    private readonly msg91: Msg91Service,
   ) {}
 
   async getSettings() {
@@ -93,6 +114,8 @@ export class EmailAdminService {
         })),
       },
       transport: this.notifications.resolveTransport(),
+      smsTransport: this.msg91.isConfigured() ? 'msg91' : 'mock',
+      testOtpMode: isTestOtpFlag(this.config.get<string>('TEST_OTP')),
       resolvedFrom: from,
       usingTestDomain: this.notifications.usingTestDomain(from),
       updatedAt: row.updatedAt,
@@ -160,6 +183,7 @@ export class EmailAdminService {
       select: {
         category: true,
         event: true,
+        channel: true,
         outcome: true,
         createdAt: true,
       },
@@ -176,6 +200,7 @@ export class EmailAdminService {
     const totals = emptyOut();
     const byCategory = new Map<string, ReturnType<typeof emptyOut>>();
     const byEvent = new Map<string, ReturnType<typeof emptyOut> & { category: string }>();
+    const byChannel = new Map<string, ReturnType<typeof emptyOut>>();
     const seriesMap = new Map<string, ReturnType<typeof emptyOut>>();
 
     const bump = (
@@ -200,6 +225,9 @@ export class EmailAdminService {
         });
       }
       bump(byEvent.get(r.event)!, r.outcome);
+      const ch = r.channel || 'email';
+      if (!byChannel.has(ch)) byChannel.set(ch, emptyOut());
+      bump(byChannel.get(ch)!, r.outcome);
       const key =
         range === '24h'
           ? r.createdAt.toISOString().slice(0, 13) + ':00'
@@ -231,12 +259,16 @@ export class EmailAdminService {
           ...stats,
         }))
         .sort((a, b) => b.total - a.total),
+      byChannel: [...byChannel.entries()]
+        .map(([channel, stats]) => ({ channel, ...stats }))
+        .sort((a, b) => b.total - a.total),
       series: [...seriesMap.entries()]
         .map(([bucket, stats]) => ({ bucket, ...stats }))
         .sort((a, b) => a.bucket.localeCompare(b.bucket)),
       todaySent,
       dailySoftCap: settings.dailySoftCap,
       transport: settings.transport,
+      smsTransport: settings.smsTransport,
       usingTestDomain: settings.usingTestDomain,
     };
   }
@@ -246,6 +278,7 @@ export class EmailAdminService {
     category?: string;
     event?: string;
     outcome?: string;
+    channel?: string;
   }) {
     const take = Math.min(Math.max(query.limit ?? 50, 1), 200);
     const where: Prisma.EmailSendLogWhereInput = {};
@@ -257,6 +290,7 @@ export class EmailAdminService {
     ) {
       where.outcome = query.outcome as EmailSendOutcome;
     }
+    if (query.channel) where.channel = query.channel;
     const rows = await this.prisma.emailSendLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -264,7 +298,7 @@ export class EmailAdminService {
     });
     return rows.map((r) => ({
       ...r,
-      toEmailMasked: r.toEmail.replace(/^(.).+(@.+)$/, '$1***$2'),
+      toEmailMasked: maskDestination(r.toEmail, r.channel || 'email'),
     }));
   }
 }

@@ -25,6 +25,7 @@ export const EMAIL_EVENTS = [
   'SUPPORT_RESOLVED',
   'SUPPORT_CLOSED',
   'EMAIL_OTP',
+  'SMS_OTP',
   'ANNOUNCEMENT_SEND',
 ] as const;
 
@@ -51,6 +52,7 @@ export const EMAIL_EVENT_META: Record<
   SUPPORT_RESOLVED: { category: 'SUPPORT', label: 'Ticket resolved' },
   SUPPORT_CLOSED: { category: 'SUPPORT', label: 'Ticket closed' },
   EMAIL_OTP: { category: 'AUTH', label: 'Email OTP' },
+  SMS_OTP: { category: 'AUTH', label: 'SMS OTP' },
   ANNOUNCEMENT_SEND: { category: 'ANNOUNCEMENTS', label: 'Announcement' },
 };
 

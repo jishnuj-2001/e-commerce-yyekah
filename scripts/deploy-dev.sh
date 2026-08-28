@@ -17,6 +17,7 @@
 #                         if set, updates Secrets Manager razorpay JSON
 #   RESEND_API_KEY        if set, updates Secrets Manager resend JSON
 #   DELHIVERY_API_TOKEN   if set, updates Secrets Manager delhivery JSON
+#   MSG91_AUTH_KEY        if set, updates Secrets Manager msg91 JSON (+ optional template/widget)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -105,6 +106,24 @@ PY
     --secret-string "$DELHIVERY_JSON" \
     --region "$AWS_REGION" >/dev/null || \
     echo "WARN: could not update yyekah/${ENV_NAME}/delhivery (create stacks / secret first)"
+fi
+
+if [[ -n "${MSG91_AUTH_KEY:-}" && "${MSG91_AUTH_KEY}" != "replace-me" ]]; then
+  echo "==> Update MSG91 secret"
+  MSG91_JSON=$(python3 - <<'PY'
+import json, os
+print(json.dumps({
+  "MSG91_AUTH_KEY": os.environ["MSG91_AUTH_KEY"],
+  "MSG91_OTP_TEMPLATE_ID": os.environ.get("MSG91_OTP_TEMPLATE_ID", ""),
+  "MSG91_WIDGET_ID": os.environ.get("MSG91_WIDGET_ID", ""),
+}))
+PY
+)
+  aws secretsmanager put-secret-value \
+    --secret-id "yyekah/${ENV_NAME}/msg91" \
+    --secret-string "$MSG91_JSON" \
+    --region "$AWS_REGION" >/dev/null || \
+    echo "WARN: could not update yyekah/${ENV_NAME}/msg91 (create stacks / secret first)"
 fi
 
 echo "==> Prisma db push"
