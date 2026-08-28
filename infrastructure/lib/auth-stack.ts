@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
 
 export interface AuthStackProps extends cdk.StackProps {
@@ -82,6 +83,21 @@ export class AuthStack extends cdk.Stack {
     const customerEmailFrom =
       props.customerPoolEmailFrom?.trim() || 'hello@yyekah.com';
 
+    const customerPreSignUp = new lambda.Function(this, 'CustomerPreSignUp', {
+      functionName: `yyekah-customer-pre-signup-${props.envName}`,
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      description:
+        'Auto-confirm storefront shoppers — email OTP is the verification step',
+      code: lambda.Code.fromInline(
+        `exports.handler = async (event) => {
+  event.response.autoConfirmUser = true;
+  event.response.autoVerifyEmail = true;
+  return event;
+};`,
+      ),
+    });
+
     this.customerUserPool = new cognito.UserPool(this, 'CustomerUserPool', {
       userPoolName: `yyekah-customers-${props.envName}`,
       selfSignUpEnabled: true,
@@ -112,6 +128,11 @@ export class AuthStack extends cdk.Stack {
       }),
       removalPolicy,
     });
+
+    this.customerUserPool.addTrigger(
+      cognito.UserPoolOperation.PRE_SIGN_UP,
+      customerPreSignUp,
+    );
 
     this.storefrontClient = this.customerUserPool.addClient('StorefrontClient', {
       userPoolClientName: `yyekah-storefront-${props.envName}`,

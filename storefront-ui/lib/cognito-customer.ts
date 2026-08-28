@@ -131,12 +131,17 @@ export async function startCognitoEmailOtp(email: string): Promise<{
   try {
     return await initiateEmailOtpChallenge(client, clientId, username);
   } catch (err) {
-    if (cognitoErrorName(err) !== "UserNotFoundException") {
-      throw err;
+    const name = cognitoErrorName(err);
+    if (name === "UserNotFoundException") {
+      await signUpCustomer(client, clientId, username);
+      return await initiateEmailOtpChallenge(client, clientId, username);
     }
-    // First visit — create pool user then request email OTP
-    await signUpCustomer(client, clientId, username);
-    return await initiateEmailOtpChallenge(client, clientId, username);
+    if (name === "UserNotConfirmedException") {
+      throw new Error(
+        "Account pending confirmation — delete this user in Cognito console and try again, or redeploy with latest CDK (auto-confirm).",
+      );
+    }
+    throw err;
   }
 }
 
