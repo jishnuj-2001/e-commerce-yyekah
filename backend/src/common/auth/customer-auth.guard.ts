@@ -75,15 +75,14 @@ export class CustomerAuthGuard implements CanActivate {
   ): Promise<boolean> {
     try {
       const payload = await this.customerCognito.verifyIdToken(token);
-      const user = await this.prisma.user.findFirst({
-        where: {
-          role: StaffRole.CUSTOMER,
-          OR: [
-            { cognitoSub: payload.sub },
-            ...(payload.email ? [{ email: payload.email }] : []),
-          ],
-        },
-      });
+      const or: { customerCognitoSub?: string; cognitoSub?: string; email?: string }[] = [
+        { customerCognitoSub: payload.sub },
+        { cognitoSub: payload.sub, role: StaffRole.CUSTOMER },
+      ];
+      if (payload.email) {
+        or.push({ email: payload.email });
+      }
+      const user = await this.prisma.user.findFirst({ where: { OR: or } });
       if (!user) {
         throw new UnauthorizedException('Sign in required');
       }

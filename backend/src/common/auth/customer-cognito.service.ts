@@ -69,11 +69,16 @@ export class CustomerCognitoService {
     if (!decoded?.header?.kid) {
       throw new UnauthorizedException('Invalid token');
     }
-    const key = await client.getSigningKey(decoded.header.kid);
-    const payload = jwt.verify(token, key.getPublicKey(), {
-      issuer,
-      algorithms: ['RS256'],
-    }) as CognitoIdPayload;
+    let payload: CognitoIdPayload;
+    try {
+      const key = await client.getSigningKey(decoded.header.kid);
+      payload = jwt.verify(token, key.getPublicKey(), {
+        issuer,
+        algorithms: ['RS256'],
+      }) as CognitoIdPayload;
+    } catch {
+      throw new UnauthorizedException('Invalid or expired session');
+    }
 
     if (payload.token_use && payload.token_use !== 'id') {
       throw new UnauthorizedException('ID token required');

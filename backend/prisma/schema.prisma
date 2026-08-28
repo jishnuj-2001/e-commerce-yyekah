@@ -163,8 +163,10 @@ model ConsoleRole {
 
 model User {
   id          String    @id @default(cuid())
-  /// Staff Cognito sub; OTP shoppers use null
+  /// Staff Cognito pool `sub` (console login)
   cognitoSub  String?   @unique
+  /// Customer Cognito pool `sub` (storefront email OTP); staff may shop on same row
+  customerCognitoSub String? @unique
   email       String?   @unique
   phone       String?   @unique
   name        String?

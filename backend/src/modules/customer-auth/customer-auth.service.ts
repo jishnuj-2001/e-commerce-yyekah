@@ -1,11 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { StaffRole } from '@prisma/client';
+import { Prisma, StaffRole } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -395,6 +396,78 @@ export class CustomerAuthService {
     return { ...this.issueTokenPair(user), isNewUser };
   }
 
+  private async resolveCustomerForCognitoLogin(
+    sub: string,
+    email: string | null,
+  ): Promise<{ user: { id: string; email: string | null; phone: string | null; name: string | null }; isNewUser: boolean }> {
+    const byCustomerSub = await this.prisma.user.findFirst({
+      where: { customerCognitoSub: sub },
+    });
+    if (byCustomerSub) {
+      const user = await this.prisma.user.update({
+        where: { id: byCustomerSub.id },
+        data: {
+          emailVerifiedAt: byCustomerSub.emailVerifiedAt ?? new Date(),
+          ...(email && !byCustomerSub.email ? { email } : {}),
+        },
+      });
+      return { user, isNewUser: false };
+    }
+
+    // Legacy rows: customer pool sub stored on cognitoSub before customerCognitoSub existed
+    const legacyCustomer = await this.prisma.user.findFirst({
+      where: { cognitoSub: sub, role: StaffRole.CUSTOMER },
+    });
+    if (legacyCustomer) {
+      const user = await this.prisma.user.update({
+        where: { id: legacyCustomer.id },
+        data: {
+          customerCognitoSub: sub,
+          cognitoSub: null,
+          emailVerifiedAt: legacyCustomer.emailVerifiedAt ?? new Date(),
+          ...(email && !legacyCustomer.email ? { email } : {}),
+        },
+      });
+      return { user, isNewUser: false };
+    }
+
+    if (email) {
+      const byEmail = await this.prisma.user.findUnique({ where: { email } });
+      if (byEmail) {
+        const user = await this.prisma.user.update({
+          where: { id: byEmail.id },
+          data: {
+            customerCognitoSub: sub,
+            emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date(),
+          },
+        });
+        return { user, isNewUser: false };
+      }
+    }
+
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          role: StaffRole.CUSTOMER,
+          customerCognitoSub: sub,
+          email,
+          emailVerifiedAt: email ? new Date() : undefined,
+        },
+      });
+      return { user, isNewUser: true };
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'Could not link this Cognito account — contact support.',
+        );
+      }
+      throw e;
+    }
+  }
+
   async completeCognitoLogin(input: { idToken: string; refreshToken?: string }) {
     if (this.isTestOtpMode()) {
       throw new BadRequestException(
@@ -403,38 +476,10 @@ export class CustomerAuthService {
     }
     const payload = await this.customerCognito.verifyIdToken(input.idToken);
     const email = payload.email ? normalizeEmail(payload.email) : null;
-
-    let existing = await this.prisma.user.findFirst({
-      where: {
-        role: StaffRole.CUSTOMER,
-        OR: [
-          { cognitoSub: payload.sub },
-          ...(email ? [{ email }] : []),
-        ],
-      },
-    });
-
-    const isNewUser = !existing;
-    const user =
-      existing ??
-      (await this.prisma.user.create({
-        data: {
-          role: StaffRole.CUSTOMER,
-          cognitoSub: payload.sub,
-          email,
-          emailVerifiedAt: email ? new Date() : undefined,
-        },
-      }));
-
-    if (existing) {
-      await this.prisma.user.update({
-        where: { id: existing.id },
-        data: {
-          cognitoSub: payload.sub,
-          emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
-        },
-      });
-    }
+    const { user, isNewUser } = await this.resolveCustomerForCognitoLogin(
+      payload.sub,
+      email,
+    );
 
     const refreshToken = input.refreshToken?.trim() || '';
     return {
