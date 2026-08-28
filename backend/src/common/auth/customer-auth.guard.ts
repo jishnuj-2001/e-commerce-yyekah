@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { StaffRole } from '@prisma/client';
+import { StaffRole, Prisma } from '@prisma/client';
 import * as jwt from 'jsonwebtoken';
 import type { Request } from 'express';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -75,7 +75,7 @@ export class CustomerAuthGuard implements CanActivate {
   ): Promise<boolean> {
     try {
       const payload = await this.customerCognito.verifyIdToken(token);
-      const or: { customerCognitoSub?: string; cognitoSub?: string; email?: string }[] = [
+      const or: Prisma.UserWhereInput[] = [
         { customerCognitoSub: payload.sub },
         { cognitoSub: payload.sub, role: StaffRole.CUSTOMER },
       ];
