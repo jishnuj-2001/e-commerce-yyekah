@@ -20,8 +20,8 @@ export class AdminController {
     StaffRole.VIEWER,
   )
   async me(@CurrentUser() user: AuthUser) {
+    const staff = await this.iam.syncStaffFromCognito(user);
     const permissions = await this.iam.resolvePermissions(user);
-    const staff = await this.iam.findStaff(user);
     return {
       sub: user.sub,
       email: user.email,

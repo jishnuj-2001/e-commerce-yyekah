@@ -93,6 +93,52 @@ export class IamService implements OnModuleInit {
     });
   }
 
+  /**
+   * Link Cognito staff login to YYEKAH User (by email or new sub after pool migration).
+   * Keeps customerCognitoSub when the same email shops on the storefront.
+   */
+  async syncStaffFromCognito(user: AuthUser) {
+    if (user.role === StaffRole.CUSTOMER) return null;
+
+    const email = user.email?.trim().toLowerCase() || null;
+
+    if (user.sub) {
+      const bySub = await this.prisma.user.findFirst({
+        where: { cognitoSub: user.sub, role: { not: StaffRole.CUSTOMER } },
+        select: STAFF_SELECT,
+      });
+      if (bySub) return bySub;
+    }
+
+    if (email) {
+      const byEmail = await this.prisma.user.findUnique({
+        where: { email },
+        select: STAFF_SELECT,
+      });
+      if (byEmail && byEmail.role !== StaffRole.CUSTOMER) {
+        return this.prisma.user.update({
+          where: { id: byEmail.id },
+          data: {
+            cognitoSub: user.sub,
+            role: user.role,
+            name: byEmail.name ?? email.split('@')[0],
+          },
+          select: STAFF_SELECT,
+        });
+      }
+    }
+
+    return this.prisma.user.create({
+      data: {
+        cognitoSub: user.sub,
+        email: email ?? `${user.sub}@staff.local`,
+        name: email?.split('@')[0] ?? 'Staff',
+        role: user.role,
+      },
+      select: STAFF_SELECT,
+    });
+  }
+
   listRoles() {
     return this.prisma.consoleRole.findMany({
       orderBy: [{ isSystem: 'desc' }, { name: 'asc' }],
