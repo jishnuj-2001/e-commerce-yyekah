@@ -82,7 +82,7 @@ Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
 if (-not (Test-Path "node_modules")) { npm ci }
 $env:DATABASE_URL = $DbUrl
-npx prisma db push --skip-generate
+npx prisma db push --skip-generate --accept-data-loss
 Set-Location $Root
 
 $ApiPublic = aws cloudformation describe-stacks `

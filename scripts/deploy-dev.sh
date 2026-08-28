@@ -101,7 +101,7 @@ echo "==> Prisma db push"
 cd "$ROOT/backend"
 if [[ ! -d node_modules ]]; then npm ci; fi
 npx prisma generate
-npx prisma db push --skip-generate
+npx prisma db push --skip-generate --accept-data-loss
 cd "$ROOT"
 
 cf_out() {
