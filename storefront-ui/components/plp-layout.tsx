@@ -165,10 +165,10 @@ export default function PlpLayout({
             >
               {filters}
             </div>
-            <div className="shrink-0 border-t border-ink/10 px-5 py-4">
+            <div className="modal-footer-primary shrink-0 border-t border-ink/10 px-5 py-4">
               <button
                 type="button"
-                className="btn-primary w-full"
+                className="btn-modal-primary"
                 onClick={() => setSheetOpen(false)}
               >
                 {resultsLoading

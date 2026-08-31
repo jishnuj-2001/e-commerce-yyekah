@@ -8,7 +8,7 @@ import type { PublicCollection } from "@/lib/collections-api";
 
 const ROTATE_MS = 4000;
 /** Fixed strip height — prevents layout shift while content/loader swaps. */
-const BAR_H = "h-8";
+const BAR_H = "h-6";
 
 function pad(n: number) {
   return String(Math.max(0, n)).padStart(2, "0");
@@ -136,17 +136,20 @@ export default function AnnouncementBar({
     >
       <div className="relative flex h-full items-center justify-center overflow-hidden px-4 sm:px-6">
         {showLoader ? (
-          <Skeleton tone="dark" className="h-2.5 w-52 max-w-[70%] shrink-0" />
+          <Skeleton tone="dark" className="h-2 w-40 max-w-[60%] shrink-0" />
         ) : active ? (
           <p
-            className={`absolute inset-x-4 truncate text-center text-[10px] font-medium uppercase tracking-[0.18em] text-white/90 transition-all duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] sm:inset-x-6 ${
+            className={`absolute inset-x-4 truncate text-center text-[9px] font-medium uppercase tracking-[0.2em] text-white/90 transition-all duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] sm:inset-x-6 ${
               visible
                 ? "translate-y-0 opacity-100"
-                : "translate-y-1 opacity-0"
+                : "translate-y-0.5 opacity-0"
             }`}
             aria-live="polite"
           >
-            <Link href={active.href} className="transition hover:text-white">
+            <Link
+              href={active.href}
+              className="transition hover:text-white"
+            >
               {active.text}
             </Link>
           </p>

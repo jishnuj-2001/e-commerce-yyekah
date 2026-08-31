@@ -794,11 +794,11 @@ export default function OrderActionsPanel({
             </div>
           )}
 
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
             <button
               type="button"
               disabled={pending}
-              className="px-3 py-2 text-xs uppercase tracking-[0.12em] text-muted"
+              className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted transition hover:text-ink disabled:opacity-60"
               onClick={() => setModal(null)}
             >
               Close
@@ -806,7 +806,7 @@ export default function OrderActionsPanel({
             <button
               type="button"
               disabled={pending}
-              className="bg-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.12em] text-white disabled:opacity-60"
+              className="btn-modal-primary"
               onClick={() => {
                 if (modal === "cancel") void submitCancel();
                 else if (modal === "return") void submitReturn();

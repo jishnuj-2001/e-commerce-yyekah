@@ -244,10 +244,18 @@ export default function InlineAddressForm({
         </label>
       ) : null}
       {error ? <p className="text-sm text-ink">{error}</p> : null}
-      <div className="flex flex-wrap gap-3 pt-1">
+      <div
+        className={`flex flex-wrap gap-3 pt-1 ${
+          variant === "plain" ? "justify-center" : ""
+        }`}
+      >
         <button
           type="button"
-          className="btn-primary flex-1 disabled:opacity-70 sm:flex-none"
+          className={
+            variant === "plain"
+              ? "btn-modal-primary"
+              : "btn-primary flex-1 disabled:opacity-70 sm:flex-none"
+          }
           disabled={saving}
           onClick={() => void submit()}
         >

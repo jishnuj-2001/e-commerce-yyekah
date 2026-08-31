@@ -634,16 +634,18 @@ function AccountContent() {
               {formError && nameModalOpen ? (
                 <p className="mt-2 text-sm text-ink">{formError}</p>
               ) : null}
-              <button
-                type="button"
-                className="btn-primary mt-5 w-full disabled:opacity-70"
-                disabled={savingName}
-                onClick={() => void saveName()}
-              >
-                <BusyContent busy={savingName} tone="light">
-                  Save name
-                </BusyContent>
-              </button>
+              <div className="modal-footer-primary mt-5">
+                <button
+                  type="button"
+                  className="btn-modal-primary"
+                  disabled={savingName}
+                  onClick={() => void saveName()}
+                >
+                  <BusyContent busy={savingName} tone="light">
+                    Save name
+                  </BusyContent>
+                </button>
+              </div>
             </div>
           </Modal>
 

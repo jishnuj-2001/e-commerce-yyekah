@@ -122,7 +122,7 @@ export default function BagDrawer() {
               </p>
               <button
                 type="button"
-                className="btn-primary mt-8 !px-8"
+                className="btn-modal-primary mt-8"
                 onClick={(e) => {
                   setRouteBusyTarget(e.currentTarget);
                   router.push("/shop");
@@ -243,16 +243,18 @@ export default function BagDrawer() {
             <p className="mt-1 text-[11px] text-muted">
               Shipping &amp; taxes calculated at checkout
             </p>
-            <button
-              type="button"
-              className="btn-primary mt-4 w-full"
-              disabled={checkoutBusy}
-              onClick={goCheckout}
-            >
-              <BusyContent busy={checkoutBusy} tone="light">
-                {onCheckout ? "Continue checkout" : "Checkout"}
-              </BusyContent>
-            </button>
+            <div className="modal-footer-primary mt-4">
+              <button
+                type="button"
+                className="btn-modal-primary"
+                disabled={checkoutBusy}
+                onClick={goCheckout}
+              >
+                <BusyContent busy={checkoutBusy} tone="light">
+                  {onCheckout ? "Continue checkout" : "Checkout"}
+                </BusyContent>
+              </button>
+            </div>
           </div>
         ) : null}
       </div>

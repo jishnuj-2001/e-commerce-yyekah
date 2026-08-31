@@ -9,8 +9,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  beginStickyChromeReveal,
-  hideStickyChrome,
   lockStickyChromeScroll,
   PANEL_EXIT_MS,
   unlockStickyChromeScroll,
@@ -56,12 +54,10 @@ export default function Modal({
     if (open) {
       setVisible(true);
       setLeaving(false);
-      hideStickyChrome();
       return;
     }
     if (!visible) return;
     setLeaving(true);
-    beginStickyChromeReveal();
     leaveTimer.current = window.setTimeout(() => {
       setVisible(false);
       setLeaving(false);

@@ -14,7 +14,7 @@
   --brass: #525252;
   --line: rgba(0, 0, 0, 0.12);
   --muted: #737373;
-  --announcement-bar-height: 2rem;
+  --announcement-bar-height: 1.5rem;
 }
 
 * {
@@ -25,57 +25,13 @@
 
 html {
   scroll-behavior: smooth;
-  /* Reserve scrollbar lane so modal lock doesn’t jump the layout */
+  /* Reserve scrollbar lane so modal lock doesn’t jump page content */
   scrollbar-gutter: stable;
 }
 
-/* Sticky chrome stays aligned when overflow is locked (legacy pad fallback) */
-html.modal-scroll-lock header.sticky,
-html.modal-scroll-lock [data-sticky-chrome] {
-  padding-right: var(--modal-sbw, 0px);
-}
-
-/* Nav + announcement ease out under overlays, then ease back in on close */
-.site-chrome-bar {
-  transition:
-    opacity 0.38s cubic-bezier(0.2, 0, 0, 1),
-    filter 0.38s cubic-bezier(0.2, 0, 0, 1),
-    transform 0.38s cubic-bezier(0.2, 0, 0, 1);
-  will-change: opacity, filter, transform;
-}
-
-html:not(.modal-scroll-lock) .site-chrome-bar {
-  opacity: 1;
-  filter: none;
-  transform: none;
-  pointer-events: auto;
-}
-
-html.modal-scroll-lock:not(.modal-chrome-reveal) .site-chrome-bar {
-  opacity: 0;
-  filter: blur(4px);
-  transform: translateY(-6px);
-  pointer-events: none;
-}
-
-html.modal-scroll-lock.modal-chrome-reveal .site-chrome-bar {
-  opacity: 1;
-  filter: none;
-  transform: translateY(0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .site-chrome-bar {
-    transition: none;
-    will-change: auto;
-  }
-  html.modal-scroll-lock:not(.modal-chrome-reveal) .site-chrome-bar {
-    filter: none;
-    transform: none;
-  }
-  html.modal-scroll-lock.modal-chrome-reveal .site-chrome-bar {
-    transform: none;
-  }
+/* Sticky chrome (nav + announcement) stays put — overlays cover it, never pad/shift it */
+[data-sticky-chrome] {
+  padding-right: 0 !important;
 }
 
 /* Kill browser autofill yellow/blue flash */
@@ -167,6 +123,36 @@ body {
 
   .btn-primary:hover {
     background: #1a1a1a;
+  }
+
+  .btn-primary > span:only-child,
+  .btn-ink > span:only-child,
+  .btn-outline > span:only-child,
+  .btn-on-photo > span:only-child {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Modal / drawer primary CTA — matches bag “Start shopping” sizing */
+  .btn-modal-primary {
+    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 !px-8 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] disabled:opacity-70 sm:min-h-0 sm:py-3.5 sm:tracking-[0.18em];
+    background: var(--ink);
+    border: 1px solid transparent;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .btn-modal-primary:hover:not(:disabled) {
+    background: #1a1a1a;
+  }
+
+  .btn-modal-primary > span:only-child {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .modal-footer-primary {
+    @apply flex justify-center;
   }
 
   .btn-on-photo {
@@ -754,6 +740,7 @@ body {
   }
 
   .btn-primary.route-busy-active > :not(.route-busy-spinner),
+  .btn-modal-primary.route-busy-active > :not(.route-busy-spinner),
   .btn-ink.route-busy-active > :not(.route-busy-spinner),
   .btn-outline.route-busy-active > :not(.route-busy-spinner),
   .btn-on-photo.route-busy-active > :not(.route-busy-spinner) {
@@ -954,6 +941,22 @@ body {
     }
   }
 
+  .mobile-nav-backdrop-in {
+    animation: fade-in 0.38s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .mobile-nav-backdrop-out {
+    animation: fade-out 0.32s cubic-bezier(0.3, 0, 1, 1) both;
+  }
+
+  .mobile-nav-panel-in {
+    animation: mobile-menu-in 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .mobile-nav-panel-out {
+    animation: mobile-menu-out 0.32s cubic-bezier(0.3, 0, 1, 1) both;
+  }
+
   .transition-smooth {
     @apply transition duration-300 ease-out;
   }
@@ -1005,6 +1008,28 @@ body {
   to {
     opacity: 0;
     transform: translateY(24px);
+  }
+}
+
+@keyframes mobile-menu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes mobile-menu-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-100%);
   }
 }
 
@@ -1694,6 +1719,36 @@ body {
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.14em;
+}
+
+@media (max-width: 639px) {
+  .toast-card {
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    box-shadow:
+      0 10px 28px rgba(10, 10, 10, 0.1),
+      0 1px 4px rgba(10, 10, 10, 0.04);
+  }
+
+  .toast-icon {
+    height: 1.5rem;
+    width: 1.5rem;
+  }
+
+  .toast-icon svg {
+    height: 0.75rem;
+    width: 0.75rem;
+  }
+
+  .toast-message {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+  }
+
+  .toast-card.success .toast-message {
+    font-size: 0.625rem;
+    letter-spacing: 0.12em;
+  }
 }
 
 /* Top announcement — marquee only when content overflows (single copy) */

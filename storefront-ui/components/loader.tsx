@@ -170,6 +170,7 @@ function spinnerToneForElement(el: HTMLElement): "light" | "dark" {
   if (
     el.classList.contains("cta-link-on-dark") ||
     el.classList.contains("btn-primary") ||
+    el.classList.contains("btn-modal-primary") ||
     el.classList.contains("btn-ink") ||
     el.classList.contains("btn-on-photo")
   ) {
@@ -217,6 +218,7 @@ export function setRouteBusyTarget(el: HTMLElement) {
 
   const isButton =
     el.classList.contains("btn-primary") ||
+    el.classList.contains("btn-modal-primary") ||
     el.classList.contains("btn-ink") ||
     el.classList.contains("btn-outline");
   const spinnerSize = isButton ? "h-5 w-5" : "h-4 w-4";

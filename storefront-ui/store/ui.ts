@@ -14,6 +14,8 @@ interface UiStore {
   openBag: () => void;
   closeBag: () => void;
   toggleBag: () => void;
+  openSearch: () => void;
+  closeSearch: () => void;
   setPendingAfterLogin: (fn: PendingAfterLogin) => void;
   /** Close login and run any queued action from before sign-in. */
   completeLogin: () => void;
@@ -34,6 +36,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   openBag: () => set({ bagOpen: true }),
   closeBag: () => set({ bagOpen: false }),
   toggleBag: () => set((s) => ({ bagOpen: !s.bagOpen })),
+  openSearch: () => set({ searchOpen: true }),
+  closeSearch: () => set({ searchOpen: false }),
   setPendingAfterLogin: (pendingAfterLogin) => set({ pendingAfterLogin }),
   completeLogin: () => {
     const action = get().pendingAfterLogin;

@@ -1004,10 +1004,10 @@ function ShopInner() {
           >
             {filtersBody}
           </div>
-          <div className="shrink-0 border-t border-ink/10 px-5 py-4">
+          <div className="modal-footer-primary shrink-0 border-t border-ink/10 px-5 py-4">
             <button
               type="button"
-              className="btn-primary w-full"
+              className="btn-modal-primary"
               disabled={previewLoading || previewTotal === 0}
               onClick={applyDraftFilters}
               aria-live="polite"

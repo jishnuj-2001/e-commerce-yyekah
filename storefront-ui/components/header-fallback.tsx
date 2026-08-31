@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/skeletons";
 
 /**
  * Matches live sticky header chrome while `Header` suspends on useSearchParams.
- * Announcement strip must stay `h-8` to match AnnouncementBar (no layout shift).
+ * Announcement strip must stay `h-6` to match AnnouncementBar (no layout shift).
  */
 export default function HeaderFallback() {
   return (
@@ -13,10 +13,10 @@ export default function HeaderFallback() {
       aria-busy="true"
       aria-label="Loading header"
     >
-      <div className="site-chrome-bar flex h-8 items-center justify-center bg-ink px-4 sm:px-6">
+      <div className="site-chrome-bar flex h-6 items-center justify-center bg-ink px-4 sm:px-6">
         <Skeleton
           tone="dark"
-          className="h-2.5 w-52 max-w-[70%] shrink-0 rounded-none"
+          className="h-2 w-40 max-w-[60%] shrink-0 rounded-none"
         />
       </div>
 
@@ -39,10 +39,7 @@ export default function HeaderFallback() {
             <Skeleton tone="surface" className="h-7 w-28 rounded-none" />
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <Skeleton
-              tone="surface"
-              className="hidden h-9 w-44 rounded-none md:block"
-            />
+            <Skeleton tone="surface" className="h-5 w-5 rounded-none" />
             <Skeleton tone="surface" className="h-5 w-5 rounded-none" />
             <Skeleton tone="surface" className="h-5 w-5 rounded-none" />
           </div>
