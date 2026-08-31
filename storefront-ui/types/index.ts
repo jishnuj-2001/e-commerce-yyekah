@@ -22,6 +22,33 @@ export interface Product {
   stock: { [size: string]: number };
   badge?: string;
   badges?: string[];
+  craftBadges?: { slug: string; label: string; iconUrl: string | null }[];
+  models?: {
+    id: string;
+    name: string;
+    imageUrl: string | null;
+    description: string | null;
+    badgeLabel: string | null;
+    wearingSize: string | null;
+    presentation?: string | null;
+    heightCm?: number | null;
+    profileJson?: {
+      chest?: string;
+      waist?: string;
+      hips?: string;
+      notes?: string;
+      [k: string]: unknown;
+    } | null;
+  }[];
+  metaobjects?: {
+    id: string;
+    handle: string;
+    title: string;
+    type: string;
+    typeLabel: string;
+    imageUrl: string | null;
+    fields: Record<string, unknown>;
+  }[];
   rating: number;
   reviewCount: number;
   fabric: string;
@@ -33,9 +60,12 @@ export interface Product {
     unit?: string;
     kind?: string;
     fitNote?: string;
+    presetName?: string;
     bySize?: Record<string, Record<string, string>>;
     [size: string]: unknown;
   };
+  /** Ordered ids for PDP “Complete the style” */
+  lookProductIds?: string[];
   attributes?: {
     key: string;
     label: string;

@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
-import { usePathname } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 
 function scrollWindowToTop() {
   if (typeof window === "undefined") return;
@@ -16,22 +16,38 @@ function scrollWindowToTop() {
 
 function PageTransitionInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
+  const [phase, setPhase] = useState<"enter" | "idle">("enter");
 
+  // Full page remount animation on pathname only (filters keep DOM, soft scroll)
   useEffect(() => {
     if ("scrollRestoration" in history) {
       history.scrollRestoration = "manual";
     }
     scrollWindowToTop();
+    setPhase("enter");
+    const t = window.setTimeout(() => setPhase("idle"), 620);
+    return () => window.clearTimeout(t);
   }, [pathname]);
 
+  useEffect(() => {
+    // Soft land at top when query changes (shop filters) without remount thrash
+    scrollWindowToTop();
+  }, [search]);
+
   return (
-    <div key={pathname} className="page-shell page-enter">
+    <div
+      key={pathname}
+      className={`page-shell page-enter ${phase === "enter" ? "page-enter-active" : ""}`}
+      data-route={pathname}
+    >
       {children}
     </div>
   );
 }
 
-/** Soft enter animation when the route changes; always land at top of page. */
+/** Android-style page enter; scrolls to top on route and search changes. */
 export default function PageTransition({
   children,
 }: {

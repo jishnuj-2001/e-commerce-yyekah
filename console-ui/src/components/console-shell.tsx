@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { BrandLogo } from "@/components/brand-logo";
 import { BrandLoader } from "@/components/loader";
@@ -32,7 +32,6 @@ import {
   IconSignOut,
   IconStorefront,
   IconSupport,
-  IconWarehouse,
 } from "@/components/icons";
 import { StaffRole, canAccess, canPermission } from "@/lib/auth";
 import { consoleApi } from "@/lib/api";
@@ -49,242 +48,373 @@ type NavItem = {
   icon: React.ComponentType<{ className?: string }>;
 };
 
-type NavGroup = { id: string; label: string; items: NavItem[] };
+type NavGroup = {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  items: NavItem[];
+};
 
-const NAV_GROUPS: NavGroup[] = [
+type NavEntry =
+  | { kind: "link"; item: NavItem }
+  | { kind: "group"; group: NavGroup }
+  | { kind: "divider"; id: string };
+
+const NAV: NavEntry[] = [
   {
-    id: "home",
-    label: "",
-    items: [
-      {
-        href: "/",
-        label: "Home",
-        roles: "staff",
-        permission: "dashboard",
-        icon: IconDashboard,
-      },
-    ],
+    kind: "link",
+    item: {
+      href: "/",
+      label: "Home",
+      roles: "staff",
+      permission: "dashboard",
+      icon: IconDashboard,
+    },
   },
   {
-    id: "orders",
-    label: "Orders",
-    items: [
-      {
-        href: "/orders",
-        label: "Orders",
-        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-        permission: "orders.read",
-        icon: IconOrders,
-      },
-      {
-        href: "/pick-pack",
-        label: "Pick & pack",
-        roles: ["OWNER", "ADMIN", "OPS"],
-        permission: "pick_pack",
-        icon: IconPickPack,
-      },
-      {
-        href: "/shipping/sim",
-        label: "Delivery sim",
-        roles: ["OWNER", "ADMIN", "OPS"],
-        permission: "pick_pack",
-        icon: IconPickPack,
-      },
-    ],
+    kind: "group",
+    group: {
+      id: "orders",
+      label: "Orders",
+      icon: IconOrders,
+      items: [
+        {
+          href: "/orders",
+          label: "All orders",
+          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+          permission: "orders.read",
+          icon: IconOrders,
+        },
+        {
+          href: "/pick-pack",
+          label: "Pick & pack",
+          roles: ["OWNER", "ADMIN", "OPS"],
+          permission: "pick_pack",
+          icon: IconPickPack,
+        },
+        {
+          href: "/shipping/sim",
+          label: "Delivery sim",
+          roles: ["OWNER", "ADMIN", "OPS"],
+          permission: "pick_pack",
+          icon: IconPickPack,
+        },
+      ],
+    },
   },
   {
-    id: "catalog",
-    label: "Catalog",
-    items: [
-      {
-        href: "/catalog",
-        label: "Products",
-        roles: ["OWNER", "ADMIN"],
-        permission: "catalog",
-        icon: IconCatalog,
-      },
-      {
-        href: "/media",
-        label: "Media",
-        roles: ["OWNER", "ADMIN"],
-        permission: "media",
-        icon: IconMedia,
-      },
-      {
-        href: "/master-data",
-        label: "Master data",
-        roles: ["OWNER", "ADMIN"],
-        permission: "master_data",
-        icon: IconMasterData,
-      },
-      {
-        href: "/reviews",
-        label: "Reviews",
-        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-        permission: "reviews",
-        icon: IconReviews,
-      },
-    ],
+    kind: "group",
+    group: {
+      id: "products",
+      label: "Products",
+      icon: IconCatalog,
+      items: [
+        {
+          href: "/catalog",
+          label: "All products",
+          roles: ["OWNER", "ADMIN"],
+          permission: "catalog",
+          icon: IconCatalog,
+        },
+        {
+          href: "/collections",
+          label: "Collections",
+          roles: ["OWNER", "ADMIN"],
+          permission: "catalog",
+          icon: IconStorefront,
+        },
+        {
+          href: "/models",
+          label: "Models",
+          roles: ["OWNER", "ADMIN"],
+          permission: "catalog",
+          icon: IconProfile,
+        },
+        {
+          href: "/metaobjects",
+          label: "Metaobjects",
+          roles: ["OWNER", "ADMIN"],
+          permission: "catalog",
+          icon: IconMasterData,
+        },
+        {
+          href: "/badges",
+          label: "Badges",
+          roles: ["OWNER", "ADMIN"],
+          permission: "catalog",
+          icon: IconAnnounce,
+        },
+        {
+          href: "/demand",
+          label: "Demand",
+          roles: ["OWNER", "ADMIN", "OPS"],
+          permission: "customers",
+          icon: IconBell,
+        },
+        {
+          href: "/inventory",
+          label: "Inventory",
+          roles: ["OWNER", "ADMIN", "OPS"],
+          permission: "inventory",
+          icon: IconInventory,
+        },
+        {
+          href: "/media",
+          label: "Media",
+          roles: ["OWNER", "ADMIN"],
+          permission: "media",
+          icon: IconMedia,
+        },
+        {
+          href: "/master-data?tab=size-charts",
+          label: "Size charts",
+          roles: ["OWNER", "ADMIN"],
+          permission: "master_data",
+          icon: IconMasterData,
+        },
+        {
+          href: "/master-data",
+          label: "Taxonomy",
+          roles: ["OWNER", "ADMIN"],
+          permission: "master_data",
+          icon: IconMasterData,
+        },
+        {
+          href: "/reviews",
+          label: "Reviews",
+          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+          permission: "reviews",
+          icon: IconReviews,
+        },
+      ],
+    },
   },
   {
-    id: "inventory",
-    label: "Inventory",
-    items: [
-      {
-        href: "/inventory",
-        label: "Stock",
-        roles: ["OWNER", "ADMIN", "OPS"],
-        permission: "inventory",
-        icon: IconInventory,
-      },
-      {
-        href: "/warehouses",
-        label: "Warehouses",
-        roles: ["OWNER", "ADMIN", "OPS"],
-        permission: "warehouses",
-        icon: IconWarehouse,
-      },
-    ],
+    kind: "link",
+    item: {
+      href: "/customers",
+      label: "Customers",
+      roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+      permission: "customers",
+      icon: IconCustomers,
+    },
   },
   {
-    id: "marketing",
-    label: "Marketing",
-    items: [
-      {
-        href: "/promotions",
-        label: "Offers",
-        roles: ["OWNER", "ADMIN"],
-        permission: "promotions",
-        icon: IconPromos,
-      },
-      {
-        href: "/announcements",
-        label: "Announcements",
-        roles: ["OWNER", "ADMIN"],
-        permission: "announcements",
-        icon: IconAnnounce,
-      },
-      {
-        href: "/content",
-        label: "Store content",
-        roles: ["OWNER", "ADMIN"],
-        permission: "content",
-        icon: IconStorefront,
-      },
-    ],
+    kind: "group",
+    group: {
+      id: "discounts",
+      label: "Discounts",
+      icon: IconPromos,
+      items: [
+        {
+          href: "/promotions",
+          label: "Coupons & sales",
+          roles: ["OWNER", "ADMIN"],
+          permission: "promotions",
+          icon: IconPromos,
+        },
+        {
+          href: "/announcements",
+          label: "Announcements",
+          roles: ["OWNER", "ADMIN"],
+          permission: "announcements",
+          icon: IconAnnounce,
+        },
+      ],
+    },
   },
   {
-    id: "support",
-    label: "Support",
-    items: [
-      {
-        href: "/support",
-        label: "Tickets",
-        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-        permission: "support",
-        icon: IconSupport,
-      },
-      {
-        href: "/customers",
-        label: "Customers",
-        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-        permission: "customers",
-        icon: IconCustomers,
-      },
-    ],
+    kind: "group",
+    group: {
+      id: "content",
+      label: "Content",
+      icon: IconStorefront,
+      items: [
+        {
+          href: "/content",
+          label: "About & banners",
+          roles: ["OWNER", "ADMIN"],
+          permission: "content",
+          icon: IconStorefront,
+        },
+      ],
+    },
   },
   {
-    id: "finance",
-    label: "Finance",
-    items: [
-      {
-        href: "/finance",
-        label: "Books",
-        roles: ["OWNER"],
-        permission: "finance",
-        icon: IconFinance,
-      },
-      {
-        href: "/finance/refunds",
-        label: "Refunds",
-        roles: ["OWNER"],
-        permission: "finance",
-        icon: IconFinance,
-      },
-    ],
+    kind: "group",
+    group: {
+      id: "support",
+      label: "Support",
+      icon: IconSupport,
+      items: [
+        {
+          href: "/support",
+          label: "Tickets",
+          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+          permission: "support",
+          icon: IconSupport,
+        },
+        {
+          href: "/playbooks",
+          label: "Playbooks",
+          roles: ["OWNER", "ADMIN", "OPS"],
+          permission: "support",
+          icon: IconBell,
+        },
+      ],
+    },
   },
   {
-    id: "admin",
-    label: "Admin",
-    items: [
-      {
-        href: "/providers",
-        label: "Providers",
-        roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-        permission: "email",
-        icon: IconEmail,
-      },
-      {
-        href: "/access",
-        label: "Access",
-        roles: ["OWNER", "ADMIN"],
-        permission: "iam",
-        icon: IconAccess,
-      },
-      {
-        href: "/audit",
-        label: "Audit",
-        roles: ["OWNER", "ADMIN"],
-        permission: "audit",
-        icon: IconAudit,
-      },
-      {
-        href: "/settings",
-        label: "Settings",
-        roles: ["OWNER", "ADMIN"],
-        permission: "settings.store",
-        icon: IconSettings,
-      },
-    ],
+    kind: "group",
+    group: {
+      id: "finance",
+      label: "Finance",
+      icon: IconFinance,
+      items: [
+        {
+          href: "/finance",
+          label: "Books",
+          roles: ["OWNER"],
+          permission: "finance",
+          icon: IconFinance,
+        },
+        {
+          href: "/finance/refunds",
+          label: "Refunds",
+          roles: ["OWNER"],
+          permission: "finance",
+          icon: IconFinance,
+        },
+      ],
+    },
+  },
+  { kind: "divider", id: "admin-footer" },
+  {
+    kind: "link",
+    item: {
+      href: "/providers",
+      label: "Providers",
+      roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+      permission: "email",
+      icon: IconEmail,
+    },
+  },
+  {
+    kind: "link",
+    item: {
+      href: "/access",
+      label: "Access",
+      roles: ["OWNER", "ADMIN"],
+      permission: "iam",
+      icon: IconAccess,
+    },
+  },
+  {
+    kind: "link",
+    item: {
+      href: "/audit",
+      label: "Audit",
+      roles: ["OWNER", "ADMIN"],
+      permission: "audit",
+      icon: IconAudit,
+    },
+  },
+  {
+    kind: "link",
+    item: {
+      href: "/settings",
+      label: "Settings",
+      roles: ["OWNER", "ADMIN"],
+      permission: "settings.store",
+      icon: IconSettings,
+    },
   },
 ];
 
 const COLLAPSE_KEY = "yyekah-console-sidebar-collapsed";
 const GROUPS_KEY = "yyekah-console-sidebar-groups";
 
-/** Longest matching nav href wins so /finance/refunds highlights Refunds, not Books. */
-function bestMatchingNavHref(pathname: string, hrefs: string[]): string | null {
+function hrefPath(href: string) {
+  return href.split("?")[0] || href;
+}
+
+function hrefQuery(href: string) {
+  const q = href.split("?")[1];
+  return q ? new URLSearchParams(q) : null;
+}
+
+/** Longest / most-specific matching nav href wins (query-bearing hrefs beat bare paths). */
+function bestMatchingNavHref(
+  pathname: string,
+  searchParams: URLSearchParams,
+  hrefs: string[],
+): string | null {
   let best: string | null = null;
+  let bestScore = -1;
   for (const href of hrefs) {
+    const path = hrefPath(href);
     const match =
-      href === "/"
+      path === "/"
         ? pathname === "/"
-        : pathname === href || pathname.startsWith(`${href}/`);
+        : pathname === path || pathname.startsWith(`${path}/`);
     if (!match) continue;
-    if (!best || href.length > best.length) best = href;
+    const required = hrefQuery(href);
+    let score = path.length;
+    if (required && [...required.keys()].length > 0) {
+      const ok = [...required.entries()].every(
+        ([k, v]) => searchParams.get(k) === v,
+      );
+      if (!ok) continue;
+      score += 1000 + [...required.keys()].length;
+    } else if (path === "/settings" && pathname.startsWith("/settings/")) {
+      score = path.length + 50;
+    }
+    if (score > bestScore) {
+      best = href;
+      bestScore = score;
+    }
   }
   return best;
 }
 
-function pageTitle(pathname: string, groups: NavGroup[]) {
-  const hrefs = groups.flatMap((g) => g.items.map((i) => i.href));
-  const best = bestMatchingNavHref(pathname, hrefs);
+function allNavItems(entries: NavEntry[]): NavItem[] {
+  const out: NavItem[] = [];
+  for (const e of entries) {
+    if (e.kind === "link") out.push(e.item);
+    if (e.kind === "group") out.push(...e.group.items);
+  }
+  return out;
+}
+
+function pageTitle(pathname: string, searchParams: URLSearchParams, items: NavItem[]) {
+  const hrefs = items.map((i) => i.href);
+  const best = bestMatchingNavHref(pathname, searchParams, hrefs);
   if (best) {
-    for (const g of groups) {
-      for (const item of g.items) {
-        if (item.href === best) return item.label;
-      }
-    }
+    const hit = items.find((i) => i.href === best);
+    if (hit) return hit.label;
   }
   if (pathname.startsWith("/orders/")) return "Order";
+  if (pathname.startsWith("/settings/")) return "Settings";
+  if (pathname.startsWith("/collections")) return "Collections";
+  if (pathname.startsWith("/models")) return "Models";
+  if (pathname.startsWith("/badges")) return "Badges";
+  if (pathname.startsWith("/demand")) return "Demand";
   return "Console";
 }
 
-export function ConsoleShell({ children }: { children: React.ReactNode }) {
+function filterItem(user: NonNullable<ReturnType<typeof useAuth>["user"]>, item: NavItem) {
+  return (
+    canAccess(user.role, item.roles) &&
+    (!item.permission || canPermission(user, item.permission))
+  );
+}
+
+function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   const { user, ready, logout, authMode } = useAuth();
   const confirm = useConfirm();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { isPendingHref, pending } = useNavLoading();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -448,25 +578,62 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     });
   }
 
+  const visibleEntries = useMemo(() => {
+    if (!user) return [] as NavEntry[];
+    const out: NavEntry[] = [];
+    for (const entry of NAV) {
+      if (entry.kind === "divider") {
+        out.push(entry);
+        continue;
+      }
+      if (entry.kind === "link") {
+        if (filterItem(user, entry.item)) out.push(entry);
+        continue;
+      }
+      const items = entry.group.items.filter((item) => filterItem(user, item));
+      if (items.length) {
+        out.push({ kind: "group", group: { ...entry.group, items } });
+      }
+    }
+    // Drop leading/trailing/duplicate dividers
+    const cleaned: NavEntry[] = [];
+    for (const e of out) {
+      if (e.kind === "divider") {
+        if (cleaned.length === 0) continue;
+        if (cleaned[cleaned.length - 1]?.kind === "divider") continue;
+        cleaned.push(e);
+        continue;
+      }
+      cleaned.push(e);
+    }
+    while (cleaned.length && cleaned[cleaned.length - 1]?.kind === "divider") {
+      cleaned.pop();
+    }
+    return cleaned;
+  }, [user]);
+
+  const flatNav = useMemo(() => allNavItems(visibleEntries), [visibleEntries]);
+
+  const navHrefs = useMemo(() => flatNav.map((i) => i.href), [flatNav]);
+  const activeNavHref = bestMatchingNavHref(pathname, searchParams, navHrefs);
+
+  function groupHasActive(items: NavItem[]) {
+    return items.some((item) => item.href === activeNavHref);
+  }
+
   function isGroupOpen(groupId: string, items: NavItem[]) {
-    const hrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));
-    const best = bestMatchingNavHref(pathname, hrefs);
-    const hasActive = items.some((item) => item.href === best);
-    if (hasActive) return true;
+    if (groupHasActive(items)) return true;
     const stored = openGroups[groupId];
     if (typeof stored === "boolean") return stored;
-    return true;
+    return false;
   }
 
   function toggleGroup(groupId: string, items: NavItem[]) {
     setOpenGroups((prev) => {
-      const hrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));
-      const best = bestMatchingNavHref(pathname, hrefs);
-      const hasActive = items.some((item) => item.href === best);
+      const hasActive = groupHasActive(items);
       const stored = prev[groupId];
       const currently =
-        hasActive ||
-        (typeof stored === "boolean" ? stored : true);
+        hasActive || (typeof stored === "boolean" ? stored : false);
       const next = { ...prev, [groupId]: !currently };
       try {
         localStorage.setItem(GROUPS_KEY, JSON.stringify(next));
@@ -488,29 +655,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     router.replace("/login");
     logout();
   }
-
-  const visibleGroups = useMemo(() => {
-    if (!user) return [];
-    return NAV_GROUPS.map((group) => ({
-      ...group,
-      items: group.items.filter(
-        (item) =>
-          canAccess(user.role, item.roles) &&
-          (!item.permission || canPermission(user, item.permission)),
-      ),
-    })).filter((group) => group.items.length > 0);
-  }, [user]);
-
-  const flatNav = useMemo(
-    () => visibleGroups.flatMap((g) => g.items),
-    [visibleGroups],
-  );
-
-  const navHrefs = useMemo(
-    () => flatNav.map((i) => i.href),
-    [flatNav],
-  );
-  const activeNavHref = bestMatchingNavHref(pathname, navHrefs);
 
   const searchHits = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -542,7 +686,61 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  const title = pageTitle(pathname, visibleGroups);
+  const title = pageTitle(pathname, searchParams, flatNav);
+
+  function renderNavLink(item: NavItem, opts?: { child?: boolean; delay?: number }) {
+    const active = item.href === activeNavHref;
+    const Icon = item.icon;
+    const navBusy = isPendingHref(hrefPath(item.href));
+    const child = opts?.child;
+    return (
+      <li
+        key={item.href}
+        className="sidebar-nav-li"
+        style={{
+          transitionDelay: collapsed ? "0ms" : `${40 + (opts?.delay ?? 0) * 28}ms`,
+        }}
+      >
+        <Link
+          href={item.href}
+          title={item.label}
+          aria-busy={navBusy || undefined}
+          onClick={() => setMobileOpen(false)}
+          className={`nav-item group relative flex h-9 w-full items-center rounded-xl text-[13px] font-medium ${
+            collapsed
+              ? "justify-center px-0"
+              : child
+                ? "gap-2.5 px-2.5 pl-9"
+                : "gap-2.5 px-2.5 pl-3"
+          } ${
+            active || navBusy
+              ? "nav-item-active"
+              : "text-ink-soft hover:bg-black/[0.05] hover:text-ink"
+          }`}
+        >
+          <span
+            className={`nav-active-bar absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-terracotta transition-opacity duration-200 ${
+              (active || navBusy) && !collapsed ? "opacity-100" : "opacity-0"
+            }`}
+          />
+          {navBusy ? (
+            <Spinner size="sm" className="relative z-[1] !text-terracotta" />
+          ) : (
+            <Icon
+              className={`relative z-[1] transition-colors duration-200 ${
+                active
+                  ? "text-terracotta"
+                  : "text-muted group-hover:text-ink-soft"
+              } ${child && !collapsed ? "!h-3.5 !w-3.5" : ""}`}
+            />
+          )}
+          <span className="nav-item-label relative z-[1] overflow-hidden whitespace-nowrap">
+            {item.label}
+          </span>
+        </Link>
+      </li>
+    );
+  }
 
   return (
     <div className="h-dvh overflow-hidden text-ink">
@@ -601,99 +799,73 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="sidebar-nav min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-4 pt-1">
-          {visibleGroups.map((group, gi) => {
-            const groupOpen =
-              !group.label || collapsed || isGroupOpen(group.id, group.items);
+          {visibleEntries.map((entry) => {
+            if (entry.kind === "divider") {
+              return collapsed ? (
+                <div
+                  key={entry.id}
+                  className="mx-auto my-2 h-px w-5 bg-[var(--line)]"
+                />
+              ) : (
+                <div
+                  key={entry.id}
+                  className="my-3 border-t border-[var(--line)]"
+                />
+              );
+            }
+
+            if (entry.kind === "link") {
+              return (
+                <ul key={entry.item.href} className="mb-0.5 space-y-0.5">
+                  {renderNavLink(entry.item)}
+                </ul>
+              );
+            }
+
+            const { group } = entry;
+            const GroupIcon = group.icon;
+            const groupOpen = collapsed || isGroupOpen(group.id, group.items);
+            const groupActive = groupHasActive(group.items);
+
             return (
-              <div
-                key={group.id}
-                className={`sidebar-group ${
-                  gi > 0 ? "mt-3 border-t border-[var(--line)] pt-3" : ""
-                }`}
-              >
-                {group.label && !collapsed ? (
+              <div key={group.id} className="mb-0.5">
+                {!collapsed ? (
                   <button
                     type="button"
-                    className="sidebar-group-toggle mb-1"
+                    className={`nav-item group relative mb-0.5 flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 pl-3 text-[13px] font-medium ${
+                      groupActive
+                        ? "text-ink"
+                        : "text-ink-soft hover:bg-black/[0.05] hover:text-ink"
+                    }`}
                     onClick={() => toggleGroup(group.id, group.items)}
                     aria-expanded={groupOpen}
                   >
-                    <span className="text-[10px] font-medium uppercase tracking-[0.14em]">
+                    <GroupIcon
+                      className={`relative z-[1] ${
+                        groupActive ? "text-terracotta" : "text-muted"
+                      }`}
+                    />
+                    <span className="nav-item-label relative z-[1] flex-1 overflow-hidden whitespace-nowrap text-left">
                       {group.label}
                     </span>
                     <IconExpand
-                      className={`!h-3 !w-3 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                      className={`!h-3 !w-3 shrink-0 text-muted transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                         groupOpen ? "rotate-90" : ""
                       }`}
                     />
                   </button>
-                ) : null}
-                {collapsed && gi > 0 ? (
-                  <div className="mx-auto mb-2 h-px w-5 bg-[var(--line)]" />
-                ) : null}
+                ) : (
+                  <div className="mx-auto mb-1 mt-1 h-px w-5 bg-[var(--line)] first:mt-0" />
+                )}
                 <div
                   className={`sidebar-group-body ${
                     collapsed || groupOpen ? "is-open" : ""
                   }`}
                 >
                   <ul className="space-y-0.5">
-                    {group.items.map((item, ii) => {
-                      const active = item.href === activeNavHref;
-                      const Icon = item.icon;
-                      const navBusy = isPendingHref(item.href);
-                      return (
-                        <li
-                          key={item.href}
-                          className="sidebar-nav-li"
-                          style={{
-                            transitionDelay: collapsed
-                              ? "0ms"
-                              : `${40 + ii * 28}ms`,
-                          }}
-                        >
-                          <Link
-                            href={item.href}
-                            title={item.label}
-                            aria-busy={navBusy || undefined}
-                            onClick={() => setMobileOpen(false)}
-                            className={`nav-item group relative flex h-9 w-full items-center rounded-xl text-[13px] font-medium ${
-                              collapsed
-                                ? "justify-center px-0"
-                                : "gap-2.5 px-2.5 pl-3"
-                            } ${
-                              active || navBusy
-                                ? "nav-item-active"
-                                : "text-ink-soft hover:bg-black/[0.04] hover:text-ink"
-                            }`}
-                          >
-                            <span
-                              className={`nav-active-bar absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-terracotta transition-opacity duration-200 ${
-                                (active || navBusy) && !collapsed
-                                  ? "opacity-100"
-                                  : "opacity-0"
-                              }`}
-                            />
-                            {navBusy ? (
-                              <Spinner
-                                size="sm"
-                                className="relative z-[1] !text-terracotta"
-                              />
-                            ) : (
-                              <Icon
-                                className={`relative z-[1] transition-colors duration-200 ${
-                                  active
-                                    ? "text-terracotta"
-                                    : "text-muted group-hover:text-ink-soft"
-                                }`}
-                              />
-                            )}
-                            <span className="nav-item-label relative z-[1] overflow-hidden whitespace-nowrap">
-                              {item.label}
-                            </span>
-                          </Link>
-                        </li>
-                      );
-                    })}
+                    {group.items.map((item, ii) =>
+                      renderNavLink(item, { child: !collapsed, delay: ii }),
+                    )}
                   </ul>
                 </div>
               </div>
@@ -750,23 +922,23 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             {searchHits.length > 0 ? (
               <ul className="user-menu !absolute !left-0 !right-0 !top-[calc(100%+6px)] !min-w-0 p-1">
                 {searchHits.map((hit) => {
-                  const busy = isPendingHref(hit.href);
+                  const busy = isPendingHref(hrefPath(hit.href));
                   return (
-                  <li key={hit.href}>
-                    <Link
-                      href={hit.href}
-                      className="flex items-center gap-2"
-                      aria-busy={busy || undefined}
-                      onClick={() => setNavQuery("")}
-                    >
-                      {busy ? (
-                        <Spinner size="sm" className="!text-terracotta" />
-                      ) : (
-                        <hit.icon className="!h-4 !w-4 text-muted" />
-                      )}
-                      {hit.label}
-                    </Link>
-                  </li>
+                    <li key={hit.href}>
+                      <Link
+                        href={hit.href}
+                        className="flex items-center gap-2"
+                        aria-busy={busy || undefined}
+                        onClick={() => setNavQuery("")}
+                      >
+                        {busy ? (
+                          <Spinner size="sm" className="!text-terracotta" />
+                        ) : (
+                          <hit.icon className="!h-4 !w-4 text-muted" />
+                        )}
+                        {hit.label}
+                      </Link>
+                    </li>
                   );
                 })}
               </ul>
@@ -889,7 +1061,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="console-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-6 xl:p-8">
-          {/* Skip enter anim when this path is not the pending destination (superseded click). */}
           <div
             className={`console-page ${
               !pending || isPendingHref(pathname) ? "page-enter" : ""
@@ -901,5 +1072,19 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
     </div>
+  );
+}
+
+export function ConsoleShell({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-dvh items-center justify-center">
+          <BrandLoader label="Opening console" />
+        </div>
+      }
+    >
+      <ConsoleShellInner>{children}</ConsoleShellInner>
+    </Suspense>
   );
 }

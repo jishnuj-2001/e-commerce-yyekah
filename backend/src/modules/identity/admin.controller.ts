@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, UseGuards } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthUser } from '../../common/auth/current-user.decorator';
@@ -21,6 +21,11 @@ export class AdminController {
   )
   async me(@CurrentUser() user: AuthUser) {
     const staff = await this.iam.syncStaffFromCognito(user);
+    if (!staff) {
+      throw new ForbiddenException(
+        'Not a registered console user. Add this email in Console → Users first.',
+      );
+    }
     const permissions = await this.iam.resolvePermissions(user);
     return {
       sub: user.sub,
@@ -28,8 +33,8 @@ export class AdminController {
       role: user.role,
       groups: user.groups,
       permissions,
-      staffStatus: staff?.staffStatus ?? 'ACTIVE',
-      consoleRole: staff?.consoleRole ?? null,
+      staffStatus: staff.staffStatus,
+      consoleRole: staff.consoleRole ?? null,
     };
   }
 }

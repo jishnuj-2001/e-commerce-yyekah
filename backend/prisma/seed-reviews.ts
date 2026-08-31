@@ -67,7 +67,7 @@ async function main() {
     });
     await prisma.productReview.deleteMany({ where: { productId: product.id } });
 
-    const count = 3 + (pi % 4); // 3–6 reviews
+    const count = 6 + (pi % 5); // 6–10 reviews per product
     let ratingSum = 0;
 
     for (let i = 0; i < count; i++) {

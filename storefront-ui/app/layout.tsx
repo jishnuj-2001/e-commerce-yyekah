@@ -6,11 +6,13 @@ import Header from "@/components/header";
 import HeaderFallback from "@/components/header-fallback";
 import Footer from "@/components/footer";
 import LoginModal from "@/components/login-modal";
+import BagDrawer from "@/components/bag-drawer";
 import AuthProvider from "@/components/auth-provider";
 import RouteProgress from "@/components/route-progress";
 import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
 import AuthUnauthorizedRedirect from "@/components/auth-unauthorized-redirect";
+import MaintenanceGate from "@/components/maintenance-gate";
 
 const display = Cormorant_Garamond({
   subsets: ["latin"],
@@ -66,16 +68,19 @@ export default function RootLayout({
           <RouteProgress />
           <ToastHost />
           <AuthUnauthorizedRedirect />
-          <div className="flex min-h-screen flex-col bg-cream">
+          <div className="flex min-h-screen flex-col bg-paper">
             <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
             <div className="flex-1">
-              <PageTransition>{children}</PageTransition>
+              <MaintenanceGate>
+                <PageTransition>{children}</PageTransition>
+              </MaintenanceGate>
             </div>
             <Footer />
           </div>
           <LoginModal />
+          <BagDrawer />
         </AuthProvider>
       </body>
     </html>

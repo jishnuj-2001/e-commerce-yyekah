@@ -107,7 +107,7 @@ export default function InlineEmailVerify({
       {showVerify && !otpSent ? (
         <button
           type="button"
-          className="btn-primary text-[11px] disabled:opacity-60"
+          className="cta-link text-[11px] disabled:opacity-60"
           disabled={contactPending}
           onClick={() => void sendOtp()}
         >
@@ -117,7 +117,7 @@ export default function InlineEmailVerify({
         </button>
       ) : null}
       {otpSent ? (
-        <div className="border border-line bg-cream-muted/40 p-4">
+        <div className="border border-line bg-paper-muted/40 p-4">
           <p className="text-sm text-ink">
             Enter the code sent to{" "}
             <span className="font-medium">{email.trim()}</span>
@@ -130,7 +130,7 @@ export default function InlineEmailVerify({
             {otpDigits.map((d, i) => (
               <input
                 key={i}
-                className="h-11 w-10 border border-line bg-white text-center text-lg tabular-nums outline-none focus:border-terracotta sm:w-11"
+                className="h-11 w-10 border border-line bg-white text-center text-lg tabular-nums outline-none focus:border-ink sm:w-11"
                 inputMode="numeric"
                 maxLength={1}
                 value={d}
@@ -167,7 +167,7 @@ export default function InlineEmailVerify({
           </div>
           <button
             type="button"
-            className="mt-3 text-[11px] font-medium uppercase tracking-[0.14em] text-terracotta hover:underline disabled:opacity-60"
+            className="mt-3 text-[11px] font-medium uppercase tracking-[0.14em] text-ink hover:underline disabled:opacity-60"
             disabled={contactPending}
             onClick={() => void sendOtp()}
           >
@@ -175,7 +175,7 @@ export default function InlineEmailVerify({
           </button>
         </div>
       ) : null}
-      {error ? <p className="text-sm text-terracotta">{error}</p> : null}
+      {error ? <p className="text-sm text-ink">{error}</p> : null}
     </div>
   );
 }

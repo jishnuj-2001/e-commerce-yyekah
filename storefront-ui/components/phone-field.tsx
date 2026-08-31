@@ -97,12 +97,12 @@ export default function PhoneField({
 
   return (
     <div
-      className={`flex border border-line bg-white focus-within:border-terracotta focus-within:shadow-[0_0_0_3px_rgba(196,92,62,0.12)] ${className}`}
+      className={`flex border border-line bg-white focus-within:border-ink focus-within:shadow-[0_0_0_3px_rgba(10,10,10,0.08)] ${className}`}
     >
       <label className="sr-only" htmlFor={id ? `${id}-cc` : undefined}>
         Country code
       </label>
-      <div className="flex shrink-0 items-center border-r border-line bg-cream-muted px-2.5">
+      <div className="flex shrink-0 items-center border-r border-line bg-paper-muted px-2.5">
         <span className="select-none text-sm text-muted" aria-hidden>
           +
         </span>

@@ -1,66 +1,56 @@
-/** Visual styles for programmatic merch badges (not Originals/Selects). */
+/** Quiet text chips for the two programmatic merch badges only. */
 
 export const MAX_VISIBLE_PROMO_BADGES = 2;
 
-const BASE =
-  "inline-block max-w-full truncate px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-[0.1em]";
+const QUIET_CARD =
+  "inline-block max-w-full truncate text-[9px] font-medium uppercase tracking-[0.14em] text-ink/55";
 
-const BASE_PDP =
-  "inline-block max-w-full truncate px-2.5 py-1 text-[10px] uppercase tracking-widest";
+const QUIET_PDP =
+  "inline-block max-w-full truncate text-[10px] uppercase tracking-[0.16em] text-ink/60";
 
 function keyOf(label: string): string {
   return label.toUpperCase().replace(/[\s-]+/g, "_");
 }
 
-/** Distinct chip styles so badges don’t all look the same terracotta tint. */
-export function promoBadgeClass(
-  label: string,
-  index = 0,
-  size: "card" | "pdp" = "card",
-): string {
-  const base = size === "pdp" ? BASE_PDP : BASE;
+/** Normalize API / legacy badge labels to display copy. */
+export function formatMerchBadge(label: string): string {
   const k = keyOf(label);
-
+  if (k === "NEW" || k === "JUST_IN" || k === "NEW_ARRIVAL") return "New";
   if (
     k === "BESTSELLER" ||
     k === "BEST_SELLER" ||
     k === "BEST_SELLERS" ||
     k.includes("BESTSELL")
   ) {
-    return `${base} bg-ink text-cream`;
+    return "Best seller";
   }
-  if (k === "NEW" || k === "JUST_IN" || k === "ARRIVAL" || k === "NEW_ARRIVAL") {
-    return `${base} border border-gold/70 bg-gold/15 text-ink`;
-  }
-  if (k === "LIMITED" || k === "LIMITED_EDITION" || k === "FEW_LEFT") {
-    return `${base} bg-terracotta text-cream`;
-  }
-  if (
-    k === "SALE" ||
-    k === "OFFER" ||
-    k.includes("OFF") ||
-    k === "CLEARANCE"
-  ) {
-    return `${base} bg-terracotta/15 text-terracotta`;
-  }
-  if (k === "EXCLUSIVE" || k === "ONLINE_ONLY" || k === "YYEKAH_EDIT") {
-    return `${base} border border-ink/20 bg-ink/5 text-ink`;
-  }
-  if (k === "HANDPICKED" || k === "CURATED") {
-    return `${base} bg-gold/90 text-ink`;
-  }
+  return label.replace(/_/g, " ").trim();
+}
 
-  const fallback = [
-    "border border-line bg-cream-muted text-ink/75",
-    "border border-terracotta/30 bg-white text-terracotta",
-    "bg-ink/8 text-ink",
-  ];
-  return `${base} ${fallback[index % fallback.length]}`;
+export function isMerchBadge(label: string): boolean {
+  const k = keyOf(label);
+  return (
+    k === "NEW" ||
+    k === "JUST_IN" ||
+    k === "NEW_ARRIVAL" ||
+    k === "BESTSELLER" ||
+    k === "BEST_SELLER" ||
+    k === "BEST_SELLERS" ||
+    k.includes("BESTSELL")
+  );
+}
+
+/** Quiet B/W text chips — New / Best seller only. */
+export function promoBadgeClass(
+  _label: string,
+  _index = 0,
+  size: "card" | "pdp" = "card",
+): string {
+  return size === "pdp" ? QUIET_PDP : QUIET_CARD;
 }
 
 export function overflowBadgeClass(size: "card" | "pdp" = "card"): string {
-  const base = size === "pdp" ? BASE_PDP : BASE;
-  return `${base} border border-line bg-white text-muted`;
+  return size === "pdp" ? QUIET_PDP : QUIET_CARD;
 }
 
 export function isLineBadge(label: string): boolean {
@@ -74,11 +64,31 @@ export function isLineBadge(label: string): boolean {
   );
 }
 
+/** Keep only New / Best seller for primary merch chips. */
+export function merchBadgesFromProduct(badges?: string[] | null, legacy?: string | null): string[] {
+  const raw = (badges?.length ? badges : legacy ? [legacy] : [])
+    .map((b) => formatMerchBadge(b))
+    .filter(Boolean)
+    .filter((b) => isMerchBadge(b) && !isLineBadge(b));
+  const out: string[] = [];
+  for (const b of raw) {
+    if (!out.some((x) => x.toLowerCase() === b.toLowerCase())) out.push(b);
+  }
+  return out.slice(0, MAX_VISIBLE_PROMO_BADGES);
+}
+
 export function splitPromoBadges(
   labels: string[],
   max = MAX_VISIBLE_PROMO_BADGES,
 ) {
-  const visible = labels.slice(0, max);
-  const overflow = Math.max(0, labels.length - visible.length);
+  const merch = labels
+    .map(formatMerchBadge)
+    .filter((b) => isMerchBadge(b));
+  const unique: string[] = [];
+  for (const b of merch) {
+    if (!unique.some((x) => x.toLowerCase() === b.toLowerCase())) unique.push(b);
+  }
+  const visible = unique.slice(0, max);
+  const overflow = Math.max(0, unique.length - visible.length);
   return { visible, overflow };
 }

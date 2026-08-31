@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import {
   useCallback,
   useEffect,
@@ -23,7 +22,6 @@ import {
 } from "@/lib/cognito-customer";
 import { loginIdentityError } from "@/lib/validation";
 import { toast } from "@/components/toast-host";
-import { IMAGES } from "@/lib/mock-data";
 import Modal from "@/components/modal";
 
 function emptyDigits(len: number): string[] {
@@ -231,174 +229,166 @@ export default function LoginModal() {
     <Modal
       open={loginOpen}
       onClose={closeLogin}
-      variant="center"
-      panelClassName="!max-w-3xl !max-h-[min(94dvh,720px)] grid w-full overflow-hidden bg-white md:grid-cols-2"
+      variant="drawer"
+      panelClassName="bg-white"
+      labelledBy="login-drawer-title"
     >
-      <div className="relative hidden min-h-[420px] md:block">
-        <Image
-          src={IMAGES.embroidery}
-          alt=""
-          fill
-          className="object-cover"
-          sizes="50vw"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/30" />
-        <div className="relative flex h-full flex-col justify-end p-10">
-          <h2 className="font-serif text-4xl text-gold">Your YYEKAH account</h2>
-          <p className="mt-4 font-serif text-sm leading-relaxed text-cream/80">
-            Sign in with email OTP — no password. At checkout you can use any
-            email and delivery details for that order.
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-4">
+          <BrandLogo href={null} variant="modal" className="!h-7" />
+          <button
+            type="button"
+            onClick={closeLogin}
+            className="text-muted transition hover:text-ink"
+            aria-label="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-8 sm:px-8">
+          <h3
+            id="login-drawer-title"
+            className="font-serif text-2xl text-ink sm:text-3xl"
+          >
+            Sign in
+          </h3>
+          <p className="mt-1.5 text-sm text-muted">
+            {step === "identify"
+              ? "Email a one-time code — no password."
+              : testAuthMode
+                ? "Enter the 6-digit code"
+                : "Enter the 8-digit code from your email"}
           </p>
-        </div>
-      </div>
 
-      <div className="relative overflow-y-auto p-6 sm:p-8 md:p-10">
-        <button
-          onClick={closeLogin}
-          className="absolute right-4 top-4 text-muted transition hover:text-ink"
-          aria-label="Close"
-        >
-          ✕
-        </button>
-        <div className="flex justify-center">
-          <BrandLogo href={null} variant="modal" />
-        </div>
-        <h3 className="mt-6 font-serif text-2xl">Welcome to YYEKAH</h3>
-        <p className="mt-1 text-sm text-muted">
-          {step === "identify"
-            ? "We'll email you a one-time code."
-            : testAuthMode
-              ? "Enter the 6-digit code"
-              : "Enter the 8-digit code from your email"}
-        </p>
-
-        {step === "identify" && (
-          <>
-            <div className="mt-6">
-              <input
-                className="input-field"
-                type="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  setError(null);
-                }}
-                autoComplete="email"
-              />
-            </div>
-
-            <button
-              className="btn-primary mt-8 w-full disabled:opacity-70"
-              disabled={pending || !identityValid}
-              onClick={() => void sendOtp()}
-            >
-              <BusyContent busy={pending} tone="light">
-                Send OTP
-              </BusyContent>
-            </button>
-          </>
-        )}
-
-        {step === "otp" && (
-          <>
-            <p className="mt-6 text-sm text-muted">
-              Code sent to{" "}
-              <span className="text-ink">{email}</span>
-              {!testAuthMode ? (
-                <span className="block mt-1 text-xs">
-                  Check spam if you don&apos;t see it in a minute.
-                </span>
-              ) : null}
-            </p>
-
-            {devHint ? (
-              <p className="mt-3 rounded border border-olive/30 bg-olive/5 px-3 py-2 text-xs text-ink/80">
-                {devHint}
-              </p>
-            ) : null}
-
-            {testAuthMode ? (
-              <div
-                className="mt-6 flex justify-between gap-2"
-                role="group"
-                aria-label="One-time password"
-              >
-                {digits.map((d, i) => (
-                  <input
-                    key={i}
-                    ref={(el) => {
-                      inputsRef.current[i] = el;
-                    }}
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete={i === 0 ? "one-time-code" : "off"}
-                    maxLength={1}
-                    value={d}
-                    disabled={pending}
-                    aria-label={`Digit ${i + 1}`}
-                    onChange={(e) => setDigitAt(i, e.target.value)}
-                    onKeyDown={(e) => onKeyDown(i, e)}
-                    onPaste={onPaste}
-                    onFocus={(e) => e.target.select()}
-                    className="h-12 w-10 border border-cream-dark bg-white text-center font-serif text-xl text-ink outline-none transition focus:border-terracotta disabled:opacity-60 sm:h-14 sm:w-11"
-                  />
-                ))}
+          {step === "identify" && (
+            <>
+              <div className="mt-8">
+                <input
+                  className="input-field"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setError(null);
+                  }}
+                  autoComplete="email"
+                />
               </div>
-            ) : (
-              <input
-                className="input-field mt-6 text-center font-serif text-2xl tracking-[0.35em]"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="8-digit code"
-                maxLength={COGNITO_EMAIL_OTP_LEN}
-                value={cognitoCode}
+
+              <button
+                className="btn-primary mt-8 w-full disabled:opacity-70"
+                disabled={pending || !identityValid}
+                onClick={() => void sendOtp()}
+              >
+                <BusyContent busy={pending} tone="light">
+                  Send OTP
+                </BusyContent>
+              </button>
+            </>
+          )}
+
+          {step === "otp" && (
+            <>
+              <p className="mt-8 text-sm text-muted">
+                Code sent to{" "}
+                <span className="text-ink">{email}</span>
+                {!testAuthMode ? (
+                  <span className="mt-1 block text-xs">
+                    Check spam if you don&apos;t see it in a minute.
+                  </span>
+                ) : null}
+              </p>
+
+              {devHint ? (
+                <p className="mt-3 border border-line bg-paper-muted px-3 py-2 text-xs text-ink/80">
+                  {devHint}
+                </p>
+              ) : null}
+
+              {testAuthMode ? (
+                <div
+                  className="mt-6 flex justify-between gap-2"
+                  role="group"
+                  aria-label="One-time password"
+                >
+                  {digits.map((d, i) => (
+                    <input
+                      key={i}
+                      ref={(el) => {
+                        inputsRef.current[i] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete={i === 0 ? "one-time-code" : "off"}
+                      maxLength={1}
+                      value={d}
+                      disabled={pending}
+                      aria-label={`Digit ${i + 1}`}
+                      onChange={(e) => setDigitAt(i, e.target.value)}
+                      onKeyDown={(e) => onKeyDown(i, e)}
+                      onPaste={onPaste}
+                      onFocus={(e) => e.target.select()}
+                      className="h-12 w-10 border border-line bg-white text-center font-serif text-xl text-ink outline-none transition focus:border-ink disabled:opacity-60 sm:h-14 sm:w-11"
+                    />
+                  ))}
+                </div>
+              ) : (
+                <input
+                  className="input-field mt-6 text-center font-serif text-2xl tracking-[0.35em]"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="8-digit code"
+                  maxLength={COGNITO_EMAIL_OTP_LEN}
+                  value={cognitoCode}
+                  disabled={pending}
+                  onChange={(e) => onCognitoCodeChange(e.target.value)}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    onCognitoCodeChange(e.clipboardData.getData("text"));
+                  }}
+                />
+              )}
+
+              <p className="mt-6 flex min-h-[2.5rem] items-center text-[11px] text-muted">
+                <BusyContent busy={pending} spinnerClassName="h-4 w-4">
+                  {testAuthMode
+                    ? "Verifies automatically when all 6 digits are entered"
+                    : "Paste the full code from your email — verifies automatically"}
+                </BusyContent>
+              </p>
+
+              <button
+                type="button"
+                className="mt-5 w-full text-left text-xs text-ink/70 disabled:text-muted"
+                disabled={secs > 0 || pending}
+                onClick={() => void sendOtp()}
+              >
+                {secs > 0
+                  ? `Resend in 00:${String(secs).padStart(2, "0")}`
+                  : "Resend OTP"}
+              </button>
+              <button
+                type="button"
+                className="mt-2 w-full text-left text-xs text-muted"
                 disabled={pending}
-                onChange={(e) => onCognitoCodeChange(e.target.value)}
-                onPaste={(e) => {
-                  e.preventDefault();
-                  onCognitoCodeChange(e.clipboardData.getData("text"));
+                onClick={() => {
+                  setStep("identify");
+                  setDigits(emptyDigits(otpLen));
+                  setCognitoCode("");
                 }}
-              />
-            )}
+              >
+                Change email
+              </button>
+            </>
+          )}
 
-            <p className="mt-6 flex min-h-[2.5rem] items-center justify-center text-center text-[11px] text-muted">
-              <BusyContent busy={pending} spinnerClassName="h-4 w-4">
-                {testAuthMode
-                  ? "Verifies automatically when all 6 digits are entered"
-                  : "Paste the full code from your email — verifies automatically"}
-              </BusyContent>
-            </p>
-
-            <button
-              type="button"
-              className="mt-5 w-full text-center text-xs text-terracotta disabled:text-muted"
-              disabled={secs > 0 || pending}
-              onClick={() => void sendOtp()}
-            >
-              {secs > 0
-                ? `Resend in 00:${String(secs).padStart(2, "0")}`
-                : "Resend OTP"}
-            </button>
-            <button
-              type="button"
-              className="mt-2 w-full text-center text-xs text-muted"
-              disabled={pending}
-              onClick={() => {
-                setStep("identify");
-                setDigits(emptyDigits(otpLen));
-                setCognitoCode("");
-              }}
-            >
-              Change email
-            </button>
-          </>
-        )}
-
-        {error && (
-          <p className="mt-4 text-sm text-terracotta">{error}</p>
-        )}
+          {error && (
+            <p className="mt-4 text-sm text-ink">{error}</p>
+          )}
+        </div>
       </div>
     </Modal>
   );

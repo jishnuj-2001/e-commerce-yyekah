@@ -144,8 +144,8 @@ export function OrderDeliveryPacks({
               key={pack.id || String(pack.sequence)}
               className={`border px-3 py-3 ${
                 pack.status === "EXCEPTION"
-                  ? "border-terracotta/35 bg-terracotta/[0.04]"
-                  : "border-cream-dark bg-cream/30"
+                  ? "border-ink/35 bg-ink/[0.04]"
+                  : "border-line bg-paper/30"
               }`}
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -155,7 +155,7 @@ export function OrderDeliveryPacks({
                     <span
                       className={`ml-2 font-normal normal-case tracking-normal ${
                         pack.status === "EXCEPTION"
-                          ? "text-terracotta"
+                          ? "text-ink"
                           : "text-muted"
                       }`}
                     >
@@ -185,7 +185,7 @@ export function OrderDeliveryPacks({
                     key={line.id || `${line.productName}-${line.size}-${i}`}
                     className="flex items-center gap-2 text-[11px]"
                   >
-                    <span className="relative h-8 w-6 shrink-0 overflow-hidden bg-cream-muted">
+                    <span className="relative h-8 w-6 shrink-0 overflow-hidden bg-paper-muted">
                       {line.imageUrl ? (
                         <Image
                           src={line.imageUrl}
@@ -220,7 +220,7 @@ export function OrderDeliveryPacks({
                       href={courierTrackUrl(trackingNo)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] text-terracotta underline-offset-2 hover:underline"
+                      className="text-[11px] text-ink underline-offset-2 hover:underline"
                       title={TRACK_COPY.trackOpensNewTab}
                     >
                       {TRACK_COPY.trackShipment}
@@ -233,7 +233,7 @@ export function OrderDeliveryPacks({
                 </p>
               ) : null}
               {pack.exceptionNote ? (
-                <p className="mt-1 text-[11px] text-terracotta">
+                <p className="mt-1 text-[11px] text-ink">
                   {customerPackExceptionMessage(pack.exceptionNote)}
                 </p>
               ) : null}

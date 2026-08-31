@@ -16,46 +16,44 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
   }, [current]);
 
   return (
-    <ol className="mx-auto mb-8 flex max-w-xl items-center justify-center gap-2 md:mb-10 md:gap-4">
+    <ol className="mb-8 flex max-w-sm items-center gap-0 sm:mb-10">
       {STEPS.map((label, i) => {
         const n = i + 1;
         const done = n < current;
         const active = n === current;
         return (
-          <li
-            key={label}
-            className="flex items-center gap-2 transition duration-300"
-          >
+          <li key={label} className="flex flex-1 items-center min-w-0">
             {n === 1 ? (
-              <Link href="/cart" className="flex items-center gap-2">
-                <StepDot n={n} done={done} active={active} />
+              <Link href="/cart" className="flex min-w-0 items-center gap-2">
+                <StepMark n={n} done={done} active={active} />
                 <span
-                  className={`text-xs transition duration-300 ${
-                    active ? "text-terracotta" : "text-muted"
+                  className={`truncate text-[10px] font-medium uppercase tracking-[0.16em] ${
+                    active ? "text-ink" : "text-ink/35"
                   }`}
                 >
                   {label}
                 </span>
               </Link>
             ) : (
-              <>
-                <StepDot n={n} done={done} active={active} />
+              <div className="flex min-w-0 items-center gap-2">
+                <StepMark n={n} done={done} active={active} />
                 <span
-                  className={`hidden text-xs transition duration-300 sm:inline ${
-                    active ? "text-terracotta" : "text-muted"
+                  className={`truncate text-[10px] font-medium uppercase tracking-[0.16em] ${
+                    active ? "text-ink" : "text-ink/35"
                   }`}
                 >
                   {label}
                 </span>
-              </>
+              </div>
             )}
-            {n < 3 && (
+            {n < 3 ? (
               <span
-                className={`mx-1 h-px w-6 transition-[background-color,width] duration-500 md:w-10 ${
-                  done ? "bg-sage" : "bg-cream-dark"
+                className={`mx-2 h-px flex-1 min-w-[0.5rem] sm:mx-3 ${
+                  done ? "bg-ink" : "bg-ink/12"
                 }`}
+                aria-hidden
               />
-            )}
+            ) : null}
           </li>
         );
       })}
@@ -76,7 +74,7 @@ export function PostPaymentShell({
   }, [step]);
 
   return (
-    <div className="container-site py-6 md:py-10">
+    <div className="container-site page-enter py-8 md:py-12">
       <div className="confirm-reveal mx-auto max-w-lg">
         <CheckoutStepper current={step} />
         {children}
@@ -85,16 +83,21 @@ export function PostPaymentShell({
   );
 }
 
-function StepDot({ n, done, active }: { n: number; done: boolean; active: boolean }) {
+function StepMark({
+  n,
+  done,
+  active,
+}: {
+  n: number;
+  done: boolean;
+  active: boolean;
+}) {
   return (
     <span
-      className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] transition duration-500 ${
-        done
-          ? "scale-100 bg-sage text-white"
-          : active
-            ? "scale-110 bg-terracotta text-white shadow-[0_0_0_4px_rgba(197,112,78,0.18)]"
-            : "bg-cream-dark text-muted"
+      className={`flex h-5 w-5 items-center justify-center text-[9px] tabular-nums ${
+        done || active ? "bg-ink text-white" : "text-ink/30"
       }`}
+      aria-current={active ? "step" : undefined}
     >
       {done ? "✓" : n}
     </span>

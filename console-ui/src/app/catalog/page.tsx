@@ -24,6 +24,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   consoleApi,
+  type ApiBadgeDef,
+  type ApiModelProfile,
+  type ApiMetaobjectDefinition,
   type ApiProduct,
   type AttributeDef,
   type CatalogOption,
@@ -49,6 +52,7 @@ type MeasureState = {
   unit: "cm" | "in";
   kind: "garment";
   fitNote: string;
+  presetName?: string;
   bySize: Record<string, Record<string, string>>;
 };
 
@@ -73,6 +77,9 @@ type FormState = {
   imageUrls: string[];
   pasteUrl: string;
   attributes: AttrRow[];
+  badgeIds: string[];
+  modelLinks: { modelId: string; wearingSize: string }[];
+  metaobjectIds: string[];
 };
 
 function parseMeasurements(raw: unknown): MeasureState {
@@ -90,6 +97,8 @@ function parseMeasurements(raw: unknown): MeasureState {
       unit: obj.unit === "in" ? "in" : "cm",
       kind: "garment",
       fitNote: typeof obj.fitNote === "string" ? obj.fitNote : "",
+      presetName:
+        typeof obj.presetName === "string" ? obj.presetName : undefined,
       bySize: obj.bySize as Record<string, Record<string, string>>,
     };
   }
@@ -155,6 +164,9 @@ const emptyForm = (): FormState => ({
   imageUrls: [],
   pasteUrl: "",
   attributes: [],
+  badgeIds: [],
+  modelLinks: [],
+  metaobjectIds: [],
 });
 
 function slugify(name: string) {
@@ -213,6 +225,22 @@ function fromProduct(p: ApiProduct): FormState {
         label: a.label,
         values: a.values || [],
       })),
+    badgeIds: (p.badgeLinks || [])
+      .map((l) => l.badgeId || l.badge?.id)
+      .filter((id): id is string => Boolean(id)),
+    modelLinks: (p.modelLinks || [])
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map((l) => ({
+        modelId: l.modelId || l.model?.id || "",
+        wearingSize: l.wearingSize || "",
+      }))
+      .filter((l) => l.modelId),
+    metaobjectIds: (p.metaobjectLinks || [])
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map((l) => l.metaobjectId || l.metaobject?.id || "")
+      .filter(Boolean),
   };
 }
 
@@ -230,10 +258,13 @@ export default function CatalogPage() {
   const formSnapshotRef = useRef<FormState>(emptyForm());
   const [options, setOptions] = useState<CatalogOption[]>([]);
   const [attrDefs, setAttrDefs] = useState<AttributeDef[]>([]);
+  const [metaDefs, setMetaDefs] = useState<ApiMetaobjectDefinition[]>([]);
   const [measureFields, setMeasureFields] = useState<MeasurementFieldDef[]>(
     [],
   );
   const [sizeCharts, setSizeCharts] = useState<SizeChartPreset[]>([]);
+  const [modelProfiles, setModelProfiles] = useState<ApiModelProfile[]>([]);
+  const [badgeDefs, setBadgeDefs] = useState<ApiBadgeDef[]>([]);
   const [taxonomyDraft, setTaxonomyDraft] = useState<
     Partial<Record<"category" | "collection" | "occasion" | "fabric", string>>
   >({});
@@ -301,14 +332,19 @@ export default function CatalogPage() {
   );
 
   async function refreshMeta() {
-    const [opts, defs, fields, charts] = await Promise.all([
-      consoleApi.listCatalogOptions(),
-      consoleApi.listAttributeDefs(),
-      consoleApi.listMeasurementFields(),
-      consoleApi.listSizeCharts(),
-    ]);
+    const [opts, defs, fields, charts, models, badges, meta] =
+      await Promise.all([
+        consoleApi.listCatalogOptions(),
+        consoleApi.listAttributeDefs(),
+        consoleApi.listMeasurementFields(),
+        consoleApi.listSizeCharts(),
+        consoleApi.listModels(),
+        consoleApi.listBadges(),
+        consoleApi.listMetaobjectDefinitions(true),
+      ]);
     setOptions(opts);
     setAttrDefs(defs);
+    setMetaDefs(meta);
     setMeasureFields(fields);
     setSizeCharts(
       charts.map((c) => ({
@@ -319,6 +355,8 @@ export default function CatalogPage() {
             : {},
       })),
     );
+    setModelProfiles(models);
+    setBadgeDefs(badges.filter((b) => b.active !== false));
   }
 
   async function load(silent = false) {
@@ -442,7 +480,7 @@ export default function CatalogPage() {
     if (presign.mock || !presign.uploadUrl) {
       throw new Error(
         presign.message ||
-          "S3 not configured — paste an image URL instead.",
+          "S3 not configured — set MEDIA_BUCKET to upload product images.",
       );
     }
     const put = await fetch(presign.uploadUrl, {
@@ -495,6 +533,7 @@ export default function CatalogPage() {
           unit: "cm",
           kind: "garment",
           fitNote: form.measurements.fitNote.trim() || undefined,
+          presetName: form.measurements.presetName?.trim() || undefined,
           bySize: isFreeSizeProduct
             ? {}
             : syncMeasureRows(
@@ -510,6 +549,13 @@ export default function CatalogPage() {
               !["color", "fabric", "occasion"].includes(a.key),
           )
           .map((a) => ({ key: a.key, values: a.values })),
+        badgeIds: form.badgeIds,
+        modelLinks: form.modelLinks.map((l, i) => ({
+          modelId: l.modelId,
+          wearingSize: l.wearingSize.trim() || null,
+          sortOrder: i,
+        })),
+        metaobjectIds: form.metaobjectIds,
       };
 
       let productId = editingId;
@@ -715,9 +761,10 @@ export default function CatalogPage() {
       return {
         ...f,
         measurements: {
-          unit: "cm",
+          unit: chart.unit === "in" ? "in" : "cm",
           kind: "garment",
           fitNote: f.measurements.fitNote,
+          presetName: chart.name,
           bySize,
         },
       };
@@ -789,6 +836,7 @@ export default function CatalogPage() {
           unit: "cm",
           kind: "garment",
           fitNote: form.measurements.fitNote.trim() || undefined,
+          presetName: form.measurements.presetName?.trim() || undefined,
           bySize: isFreeSizeProduct
             ? {}
             : syncMeasureRows(
@@ -804,6 +852,13 @@ export default function CatalogPage() {
               !["color", "fabric", "occasion"].includes(a.key),
           )
           .map((a) => ({ key: a.key, values: a.values })),
+        badgeIds: form.badgeIds,
+        modelLinks: form.modelLinks.map((l, i) => ({
+          modelId: l.modelId,
+          wearingSize: l.wearingSize.trim() || null,
+          sortOrder: i,
+        })),
+        metaobjectIds: form.metaobjectIds,
         images: form.imageUrls.map((url, i) => ({ url, sortOrder: i })),
         variants: (form.variants.length
           ? form.variants
@@ -1013,6 +1068,90 @@ export default function CatalogPage() {
             </div>
           </Section>
 
+          <Section
+            title="Craft badges & models"
+            hint="Storefront PDP shows craft badges and model profiles (no gender labels)."
+          >
+            <Field
+              label="Craft badges"
+              hint="From Badges master data (handloom, natural dye, …)."
+            >
+              <ScalableOptionPicker
+                options={badgeDefs.map((b) => ({
+                  id: b.id,
+                  value: b.id,
+                  label: b.label,
+                }))}
+                selected={form.badgeIds}
+                onChange={(ids) => setForm((f) => ({ ...f, badgeIds: ids }))}
+              />
+            </Field>
+            <div className="mt-4">
+              <Field
+                label="Models"
+                hint="Select models, then set optional wearing size for each."
+              >
+                <ScalableOptionPicker
+                  options={modelProfiles.map((m) => ({
+                    id: m.id,
+                    value: m.id,
+                    label: m.name,
+                  }))}
+                  selected={form.modelLinks.map((l) => l.modelId)}
+                  onChange={(ids) =>
+                    setForm((f) => {
+                      const prev = new Map(
+                        f.modelLinks.map((l) => [l.modelId, l.wearingSize]),
+                      );
+                      return {
+                        ...f,
+                        modelLinks: ids.map((modelId) => ({
+                          modelId,
+                          wearingSize: prev.get(modelId) || "",
+                        })),
+                      };
+                    })
+                  }
+                />
+              </Field>
+              {form.modelLinks.length > 0 ? (
+                <div className="mt-2 space-y-2">
+                  {form.modelLinks.map((link) => {
+                    const model = modelProfiles.find(
+                      (m) => m.id === link.modelId,
+                    );
+                    return (
+                      <div
+                        key={link.modelId}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <span className="min-w-[7rem] text-xs font-medium text-ink">
+                          {model?.name || link.modelId}
+                        </span>
+                        <input
+                          className="field !h-8 max-w-[12rem] flex-1 text-xs"
+                          placeholder="Wearing size (optional)"
+                          value={link.wearingSize}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((f) => ({
+                              ...f,
+                              modelLinks: f.modelLinks.map((l) =>
+                                l.modelId === link.modelId
+                                  ? { ...l, wearingSize: val }
+                                  : l,
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </Section>
+
           <Section title="Taxonomy" hint="At least one category is required to publish.">
             <div className="grid gap-4 md:grid-cols-2">
               {(
@@ -1110,9 +1249,86 @@ export default function CatalogPage() {
           </Section>
 
           <Section
-            title="Attributes"
-            hint="One value per group. Add groups and values here — they save to master data."
+            title="Metaobjects"
+            hint="Shopify-style entries (audience, fit, fabric family). Replaces flat attributes for product create. Manage types under Metaobjects."
           >
+            <div className="space-y-5">
+              {metaDefs.filter((d) => d.active).length === 0 ? (
+                <p className="text-sm text-neutral-500">
+                  No metaobject types yet.{" "}
+                  <Link href="/metaobjects" className="underline">
+                    Create definitions
+                  </Link>
+                  .
+                </p>
+              ) : (
+                metaDefs
+                  .filter((d) => d.active)
+                  .map((def) => {
+                    const entries = def.entries || [];
+                    return (
+                      <div key={def.id}>
+                        <FieldLabel>
+                          {def.label}
+                          {def.facetKey ? (
+                            <span className="ml-2 font-normal text-neutral-400">
+                              → facet {def.facetKey}
+                            </span>
+                          ) : null}
+                        </FieldLabel>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {entries
+                            .filter((e) => e.active !== false)
+                            .map((e) => {
+                              const on = form.metaobjectIds.includes(e.id);
+                              return (
+                                <button
+                                  key={e.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setForm((f) => ({
+                                      ...f,
+                                      metaobjectIds: on
+                                        ? f.metaobjectIds.filter(
+                                            (id) => id !== e.id,
+                                          )
+                                        : [...f.metaobjectIds, e.id],
+                                    }))
+                                  }
+                                  className={`rounded-full border px-3 py-1.5 text-xs transition ${
+                                    on
+                                      ? "border-neutral-900 bg-neutral-900 text-white"
+                                      : "border-neutral-200 text-neutral-700 hover:border-neutral-400"
+                                  }`}
+                                >
+                                  {e.title}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+              <p className="text-xs text-neutral-500">
+                Legacy attribute editor removed from create — use{" "}
+                <Link href="/metaobjects" className="underline">
+                  Metaobjects
+                </Link>{" "}
+                + models/badges below.
+              </p>
+            </div>
+          </Section>
+
+          <Section
+            title="Attributes (legacy)"
+            hint="Hidden from primary create. Kept for old products until migrated."
+          >
+            <details className="text-sm">
+              <summary className="cursor-pointer text-neutral-500">
+                Show legacy attributes ({form.attributes.length})
+              </summary>
+              <div className="mt-3">
             <AttributeEditor
               attrDefs={attrDefs.filter(
                 (d) =>
@@ -1179,6 +1395,8 @@ export default function CatalogPage() {
                 });
               }}
             />
+              </div>
+            </details>
           </Section>
 
           <Section
@@ -1270,7 +1488,7 @@ export default function CatalogPage() {
             </div>
           </Section>
 
-          <Section title="Images" hint="Cropped 3:4 product photos.">
+          <Section title="Images" hint="Upload & crop 3:4 photos to S3 — no URL paste.">
             <div className="flex flex-wrap gap-2">
               {form.imageUrls.map((url, i) => (
                 <div key={url} className="relative">
@@ -1296,7 +1514,7 @@ export default function CatalogPage() {
               </Button>
             </div>
             <p className="mt-1.5 text-[11px] text-muted">
-              Multi-select images, then crop each 3:4 in the center overlay.
+              Multi-select images, crop each 3:4 — files upload to S3 and are referenced by URL automatically.
             </p>
           </Section>
 

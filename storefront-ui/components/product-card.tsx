@@ -1,218 +1,206 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
+import Link from "next/link";
+import DualImageAuto from "@/components/dual-image-auto";
 import { Product } from "@/types";
 import { formatINR } from "@/lib/format";
-import { useWishlistStore } from "@/store/wishlist";
-import { useCartStore } from "@/store/cart";
-import StarRating from "./star-rating";
-import { BusyContent } from "./loader";
-import { useAction } from "@/lib/use-action";
-import { useRequireAuth } from "@/lib/use-require-auth";
-import { toast } from "./toast-host";
+import { merchBadgesFromProduct, promoBadgeClass } from "@/lib/product-badges";
 import {
-  IconBag,
-  IconHeart,
-  IconOriginals,
-  IconSelects,
-} from "@/components/icons";
-import { FadeImage } from "@/components/fade-image";
-import { isLineBadge, promoBadgeClass, splitPromoBadges, overflowBadgeClass } from "@/lib/product-badges";
+  isFreeOrOneSize,
+  modelNote,
+  pickFirstInStockSize,
+  sizeStory,
+  sortProductSizes,
+} from "@/lib/product-display";
+import { useCartStore } from "@/store/cart";
+import { useUiStore } from "@/store/ui";
+import { useRequireAuth } from "@/lib/use-require-auth";
+import { toast } from "@/components/toast-host";
+import { useAction } from "@/lib/use-action";
+import { BusyContent } from "@/components/loader";
 
-function lineKind(product: Product): "originals" | "selects" | null {
-  if (product.isOriginal === true) return "originals";
-  if (product.isOriginal === false) return "selects";
-  return null;
-}
-
-function promoLabels(product: Product): string[] {
-  return (
-    product.badges?.length
-      ? product.badges
-      : product.badge
-        ? [product.badge]
-        : []
-  )
-    .map((b) => b.replace(/_/g, " ").trim())
-    .filter(Boolean)
-    .filter((b) => !isLineBadge(b));
-}
-
+/** Lookbook tile — one product; multi-size expands to size chips then bag. */
 export default function ProductCard({
   product,
   priority = false,
+  showQuickBag = true,
 }: {
   product: Product;
   cta?: string;
-  /** Eager-load primary image (first tiles above the fold). */
   priority?: boolean;
+  showQuickBag?: boolean;
 }) {
-  const wish = useWishlistStore();
+  const promos = merchBadgesFromProduct(product.badges, product.badge);
   const addItem = useCartStore((s) => s.addItem);
-  const saved = wish.has(product.id);
-  const size = product.sizes.find((s) => (product.stock[s.value] || 0) > 0)
-    ?.value;
-  const addAction = useAction(500);
+  const openBag = useUiStore((s) => s.openBag);
   const requireAuth = useRequireAuth();
-  const [justAdded, setJustAdded] = useState(false);
-  const [showSecond, setShowSecond] = useState(false);
-  const second = product.images[1];
-  const line = lineKind(product);
-  const { visible: promos, overflow: promoOverflow } = splitPromoBadges(
-    promoLabels(product),
-  );
+  const addAction = useAction(500);
+  const [pickingSize, setPickingSize] = useState(false);
 
-  function addToBag() {
+  const sizes = sortProductSizes(product.sizes);
+  const anyStock = sizes.some((s) => (product.stock[s.value] || 0) > 0);
+  const freeOrOne = isFreeOrOneSize(product);
+  const multiSize = !freeOrOne && sizes.length > 1;
+  const story = sizeStory({ ...product, sizes });
+  const model = freeOrOne ? null : modelNote(product);
+
+  function addSize(size: string) {
     requireAuth(() => {
-      if (!size) return;
       addAction.run(async () => {
-        const result = addItem(product, size);
+        const result = addItem(product, size, 1);
         if (!result.ok) {
           toast(
             result.reason === "out_of_stock"
-              ? "This size is out of stock"
+              ? "Out of stock"
               : "Bag already has the maximum for this size",
             "error",
           );
           return;
         }
-        setJustAdded(true);
-        toast("Added to bag", "success");
-        setTimeout(() => setJustAdded(false), 1600);
+        toast(
+          freeOrOne ? "Added to bag" : `Added · size ${size}`,
+          "success",
+        );
+        setPickingSize(false);
+        openBag();
       });
     });
   }
 
-  function toggleWish() {
-    requireAuth(() => {
-      const wasSaved = wish.has(product.id);
-      wish.toggle(product);
-      toast(wasSaved ? "Removed from wishlist" : "Saved to wishlist");
-    });
+  function quickAdd(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!anyStock) return;
+    if (multiSize) {
+      setPickingSize(true);
+      return;
+    }
+    const size = pickFirstInStockSize({ ...product, sizes });
+    if (!size) {
+      toast("This piece is unavailable", "error");
+      return;
+    }
+    addSize(size);
   }
 
   return (
-    <article
-      className="group relative"
-      onMouseEnter={() => {
-        if (second) setShowSecond(true);
-      }}
-    >
-      <div className="relative mb-3 aspect-[3/4] overflow-hidden bg-cream-muted">
-        <Link href={`/product/${product.id}`} className="absolute inset-0 block">
-          <FadeImage
-            src={product.images[0]}
+    <article className="group relative">
+      <Link href={`/product/${product.id}`} className="block">
+        <div className="relative aspect-[3/4] overflow-hidden">
+          <DualImageAuto
+            images={product.images}
             alt={product.name}
-            fill
             priority={priority}
-            loading={priority ? "eager" : "lazy"}
-            className={`object-cover transition duration-700 ease-out group-hover:scale-[1.03] ${
-              second && showSecond ? "group-hover:opacity-0" : ""
-            }`}
-            sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 280px"
+            className="absolute inset-0"
+            sizes="(max-width: 768px) 50vw, (max-width: 1280px) 50vw, 640px"
           />
-          {second && showSecond ? (
-            <FadeImage
-              src={second}
-              alt=""
-              fill
-              loading="lazy"
-              className="object-cover opacity-0 transition duration-700 ease-out group-hover:scale-[1.03] group-hover:opacity-100"
-              sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 280px"
-            />
-          ) : null}
-        </Link>
-
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] bg-gradient-to-t from-ink/35 via-ink/8 to-transparent pt-12 opacity-100 transition duration-300 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-          aria-hidden
-        />
-        <div className="absolute bottom-2 right-2 z-[2] flex gap-1 opacity-100 transition duration-300 [@media(hover:hover)]:translate-y-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:translate-y-0 [@media(hover:hover)]:group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={toggleWish}
-            className="inline-flex h-8 w-8 items-center justify-center border border-white/20 bg-cream/95 text-ink/70 shadow-sm backdrop-blur-sm transition hover:text-terracotta"
-            aria-label={saved ? "Remove from wishlist" : "Save to wishlist"}
-            aria-pressed={saved}
-          >
-            <IconHeart
-              className={`!h-3.5 !w-3.5 ${saved ? "text-terracotta" : ""}`}
-              filled={saved}
-            />
-          </button>
-          <button
-            type="button"
-            disabled={!size || addAction.pending}
-            onClick={addToBag}
-            className="inline-flex h-8 w-8 items-center justify-center border border-white/20 bg-ink/90 text-cream shadow-sm backdrop-blur-sm transition hover:bg-terracotta disabled:opacity-50"
-            aria-label={justAdded ? "Added to bag" : "Add to bag"}
-          >
-            <BusyContent
-              busy={addAction.pending}
-              tone="light"
-              spinnerClassName="h-3.5 w-3.5"
+          {promos[0] ? (
+            <span
+              className={`absolute left-3 top-3 z-[1] ${promoBadgeClass(promos[0], 0, "card")}`}
             >
-              {justAdded ? (
-                <span className="text-[10px] font-medium">✓</span>
-              ) : (
-                <IconBag className="!h-3.5 !w-3.5" />
-              )}
-            </BusyContent>
-          </button>
-        </div>
-      </div>
+              {promos[0]}
+            </span>
+          ) : null}
 
-      <div className="min-w-0">
-        <div className="origin-left scale-90">
-          <StarRating rating={product.rating} count={product.reviewCount} />
+          {showQuickBag ? (
+            <div
+              className={`absolute inset-x-0 bottom-0 z-[2] p-2.5 transition duration-300 ease-[cubic-bezier(0.2,0,0,1)] max-md:translate-y-0 max-md:opacity-100 max-md:p-2 ${
+                pickingSize
+                  ? "translate-y-0 opacity-100"
+                  : "translate-y-full opacity-0 group-hover:translate-y-0 group-hover:opacity-100"
+              }`}
+            >
+              {anyStock && pickingSize && multiSize ? (
+                <div
+                  className="relative mx-auto flex w-full max-w-[14rem] origin-bottom flex-col gap-2 border border-white/45 bg-white/25 p-2 backdrop-blur-md transition duration-200 ease-[cubic-bezier(0.2,0,0,1)]"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                >
+                  {addAction.pending ? (
+                    <p className="text-center">
+                      <span
+                        className="cta-link-on-dark cta-link-chip"
+                        aria-busy="true"
+                        data-busy="true"
+                      >
+                        Adding…
+                      </span>
+                    </p>
+                  ) : null}
+                  <div className="flex flex-wrap justify-center gap-x-3 gap-y-1">
+                    {sizes.map((s) => {
+                      const qty = product.stock[s.value] || 0;
+                      const ok = qty > 0;
+                      return (
+                        <button
+                          key={s.value}
+                          type="button"
+                          disabled={!ok || addAction.pending}
+                          onClick={() => ok && addSize(s.value)}
+                          className={`cta-link-chip cta-link-on-dark disabled:pointer-events-none disabled:opacity-35 ${
+                            ok ? "" : "line-through"
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={addAction.pending}
+                    className="cta-link-on-dark cta-link-chip mx-auto opacity-70"
+                    onClick={() => setPickingSize(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : anyStock ? (
+                <button
+                  type="button"
+                  onClick={quickAdd}
+                  disabled={addAction.pending}
+                  className="cta-link-on-dark cta-link-chip mx-auto"
+                >
+                  <BusyContent busy={addAction.pending} tone="light">
+                    {freeOrOne
+                      ? "Add to bag"
+                      : multiSize
+                        ? "Select size"
+                        : "Add to bag"}
+                  </BusyContent>
+                </button>
+              ) : (
+                <Link
+                  href={`/product/${product.id}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="cta-link-on-dark cta-link-chip mx-auto"
+                >
+                  Show interest
+                </Link>
+              )}
+            </div>
+          ) : null}
         </div>
-        {(line || promos.length > 0 || promoOverflow > 0) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {line === "originals" ? (
-              <span
-                className="inline-flex text-ink/80"
-                title="Originals"
-                aria-label="Originals"
-              >
-                <IconOriginals className="!h-3.5 !w-3.5 text-terracotta" />
-              </span>
-            ) : null}
-            {line === "selects" ? (
-              <span
-                className="inline-flex text-gold"
-                title="Selects"
-                aria-label="Selects"
-              >
-                <IconSelects className="!h-3.5 !w-3.5" />
-              </span>
-            ) : null}
-            {promos.map((label, i) => (
-              <span key={label} className={promoBadgeClass(label, i, "card")}>
-                {label}
-              </span>
-            ))}
-            {promoOverflow > 0 ? (
-              <span
-                className={overflowBadgeClass("card")}
-                title={`${promoOverflow} more`}
-              >
-                +{promoOverflow}
-              </span>
-            ) : null}
-          </div>
-        )}
-        <p className="mt-1.5">
-          <span className="text-sm font-medium tabular-nums text-ink">
-            {formatINR(product.price)}
-          </span>
+        <h3 className="mt-5 font-serif text-base font-normal leading-snug tracking-tight text-ink md:text-lg">
+          {product.name}
+        </h3>
+        <p className="mt-1.5 text-[13px] tabular-nums tracking-wide text-ink/60">
+          {formatINR(product.price)}
           {product.compareAtPrice ? (
-            <span className="ml-1.5 text-[11px] text-muted line-through">
+            <span className="ml-2 text-ink/35 line-through">
               {formatINR(product.compareAtPrice)}
             </span>
           ) : null}
         </p>
-      </div>
+        <p className="mt-1 text-[11px] tracking-wide text-ink/40">
+          {story}
+          {model ? ` · ${model}` : ""}
+        </p>
+      </Link>
     </article>
   );
 }

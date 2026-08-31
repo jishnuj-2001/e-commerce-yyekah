@@ -77,12 +77,11 @@ export default function OffersPage() {
   if (loading) return <OffersPageSkeleton />;
 
   return (
-    <main>
-      <section className="surface-soft border-b border-cream-dark/60">
+    <main className="bg-paper">
+      <section className="border-b border-line">
         <div className="container-site py-14 md:py-20">
           <p className="eyebrow">Promotions</p>
           <h1 className="section-title mt-3">Current offers</h1>
-          <div className="divider-gold mt-5 ml-0" />
           <p className="mt-4 max-w-lg text-sm leading-relaxed text-muted">
             Live sales, coupons, automatic discounts, and featured edits —
             applied when your bag qualifies.
@@ -92,11 +91,11 @@ export default function OffersPage() {
 
       <section className="container-site py-12 md:py-16">
         {empty ? (
-          <p className="border border-dashed border-cream-dark py-20 text-center text-sm text-muted">
+          <p className="border border-dashed border-line py-20 text-center text-sm text-muted">
             No active offers right now.{" "}
             <Link
               href="/shop"
-              className="text-terracotta underline-offset-2 hover:underline"
+              className="text-ink underline-offset-2 hover:underline"
             >
               Browse the shop
             </Link>
@@ -116,9 +115,9 @@ export default function OffersPage() {
                     return (
                       <li
                         key={s.id}
-                        className="border border-cream-dark/80 bg-white/80 p-6"
+                        className="border border-line bg-white/80 p-6"
                       >
-                        <p className="text-[10px] uppercase tracking-[0.18em] text-terracotta">
+                        <p className="text-[10px] uppercase tracking-[0.18em] text-ink">
                           Sale · {s.percentOff}% off
                         </p>
                         <h3 className="mt-3 font-serif text-2xl text-ink">
@@ -132,7 +131,7 @@ export default function OffersPage() {
                         ) : null}
                         <Link
                           href={href}
-                          className="btn-ink mt-6 inline-flex text-[10px]"
+                          className="cta-link mt-6 inline-flex text-[10px]"
                         >
                           Shop sale
                         </Link>
@@ -156,9 +155,9 @@ export default function OffersPage() {
                     return (
                       <li
                         key={`${o.code || "auto"}-${o.label}-${i}`}
-                        className="group relative overflow-hidden border border-cream-dark/80 bg-white/80 p-6 transition duration-300 hover:border-terracotta/40 hover:bg-white"
+                        className="group relative overflow-hidden border border-line bg-white/80 p-6 transition duration-300 hover:border-ink/25 hover:bg-white"
                       >
-                        <p className="text-[10px] uppercase tracking-[0.18em] text-gold">
+                        <p className="text-[10px] uppercase tracking-[0.18em] text-muted">
                           {o.autoApply ? "Auto applied" : "Coupon"} ·{" "}
                           {offerSavings(o)}
                         </p>
@@ -166,7 +165,7 @@ export default function OffersPage() {
                           {o.label}
                         </h3>
                         {!o.autoApply && o.code ? (
-                          <p className="mt-4 inline-block border border-dashed border-terracotta/40 bg-terracotta/5 px-3 py-1.5 font-mono text-sm uppercase tracking-wider text-terracotta">
+                          <p className="mt-4 inline-block border border-dashed border-ink/25 bg-ink/5 px-3 py-1.5 font-mono text-sm uppercase tracking-wider text-ink">
                             {o.code}
                           </p>
                         ) : null}
@@ -184,7 +183,7 @@ export default function OffersPage() {
                         ) : null}
                         <Link
                           href="/shop"
-                          className="btn-ink mt-7 inline-flex text-[10px]"
+                          className="cta-link mt-7 inline-flex text-[10px]"
                         >
                           Shop now
                         </Link>
@@ -207,9 +206,9 @@ export default function OffersPage() {
                     return (
                       <li
                         key={b.id}
-                        className="overflow-hidden border border-cream-dark/80 bg-white/80"
+                        className="overflow-hidden border border-line bg-white/80"
                       >
-                        <div className="relative aspect-[16/10] bg-cream-muted">
+                        <div className="relative aspect-[16/10] bg-paper-muted">
                           <Image
                             src={b.imageUrl}
                             alt=""
@@ -229,7 +228,7 @@ export default function OffersPage() {
                           ) : null}
                           <Link
                             href={href}
-                            className="btn-ink mt-5 inline-flex text-[10px]"
+                            className="cta-link mt-5 inline-flex text-[10px]"
                           >
                             {b.ctaLabel?.trim() || "Explore"}
                           </Link>

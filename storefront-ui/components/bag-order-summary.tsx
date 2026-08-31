@@ -84,21 +84,21 @@ function FreeShipBar({
   );
   if (toFreeShip <= 0) {
     return (
-      <p className="text-xs text-sage">Free delivery on this order</p>
+      <p className="text-[12px] text-ink/70">Free delivery on this order</p>
     );
   }
   return (
-    <div className="border border-cream-dark bg-cream-muted/40 px-3 py-2.5">
-      <p className="text-xs text-ink/80">
+    <div className="border border-ink/10 bg-[#fafafa] px-3 py-2.5">
+      <p className="text-[12px] text-ink/70">
         Add{" "}
-        <span className="font-medium text-terracotta">
+        <span className="font-medium text-ink">
           {formatINR(toFreeShip)}
         </span>{" "}
         for free delivery
       </p>
-      <div className="mt-2 h-1 w-full bg-cream-dark">
+      <div className="mt-2 h-px w-full bg-ink/10">
         <div
-          className="h-full bg-sage transition-all duration-500"
+          className="h-px bg-ink transition-all duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
           style={{ width: `${progress}%` }}
         />
       </div>
@@ -114,20 +114,20 @@ function DeliveryEstimateBlock({
   estimate: DeliveryEstimate;
 }) {
   return (
-    <div className="border border-line bg-cream-muted/30 px-3 py-2.5 text-xs">
-      <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
+    <div className="text-[12px]">
+      <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
         Estimated delivery · PIN {pincode}
       </p>
       {estimate.serviceable === false ? (
-        <p className="mt-1 font-medium text-terracotta">
+        <p className="mt-1 font-medium text-ink">
           {estimate.message || "Not serviceable for this PIN"}
         </p>
       ) : (
         <>
           <p className="mt-1 font-medium text-ink">{estimate.deliveryLabel}</p>
-          <p className="mt-0.5 text-muted">{estimate.dispatchLabel}</p>
+          <p className="mt-0.5 text-ink/50">{estimate.dispatchLabel}</p>
           {estimate.message ? (
-            <p className="mt-0.5 text-muted">{estimate.message}</p>
+            <p className="mt-0.5 text-ink/50">{estimate.message}</p>
           ) : null}
         </>
       )}
@@ -144,14 +144,14 @@ function CheckoutPreview({
 }) {
   if (!delivery && !email) return null;
   return (
-    <div className="space-y-2.5 border-b border-cream-dark px-5 py-4 text-xs">
+    <div className="space-y-2.5 text-[12px]">
       {delivery ? (
         <div>
-          <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
+          <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
             Deliver to
           </p>
           <p className="mt-1 font-medium text-ink">{delivery.fullName}</p>
-          <p className="mt-0.5 text-muted">
+          <p className="mt-0.5 text-ink/50">
             {delivery.city} · PIN {delivery.pincode}
             {delivery.phone ? ` · ${delivery.phone}` : ""}
           </p>
@@ -159,7 +159,7 @@ function CheckoutPreview({
       ) : null}
       {email ? (
         <div>
-          <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
+          <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
             Order updates
           </p>
           <p className="mt-1 text-ink">{email}</p>
@@ -185,85 +185,85 @@ function PriceBreakup({
   const showMrp = productDiscount > 0;
 
   return (
-    <div className="px-5 py-4">
-      <p className="text-[10px] uppercase tracking-[0.16em] text-muted">
+    <div>
+      <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
         Price details
       </p>
       {totalSavings > 0 ? (
-        <p className="mt-2 border border-sage/25 bg-sage/5 px-3 py-2 text-xs font-medium text-sage">
+        <p className="mt-2 text-[12px] font-medium text-ink">
           You save {formatINR(totalSavings)} on this order
         </p>
       ) : null}
-      <dl className="mt-3 space-y-2 text-sm">
+      <dl className="mt-3 space-y-2.5 text-[13px]">
         {showMrp ? (
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">Total MRP</dt>
-            <dd className="tabular-nums text-muted line-through">
+            <dt className="text-ink/50">Total MRP</dt>
+            <dd className="tabular-nums text-ink/40 line-through">
               {formatINR(mrpTotal)}
             </dd>
           </div>
         ) : null}
         {productDiscount > 0 ? (
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">Product discount</dt>
-            <dd className="tabular-nums text-sage">
+            <dt className="text-ink/50">Product discount</dt>
+            <dd className="tabular-nums text-ink">
               −{formatINR(productDiscount)}
             </dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-4">
-          <dt className="text-muted">
+          <dt className="text-ink/50">
             {showMrp ? "Bag total" : "Subtotal"}
           </dt>
-          <dd className="tabular-nums">{formatINR(subtotal)}</dd>
+          <dd className="tabular-nums text-ink">{formatINR(subtotal)}</dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-muted">
+          <dt className="text-ink/50">
             Coupon discount
             {appliedCode && couponDiscount > 0 ? (
-              <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em] text-sage">
+              <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em] text-ink/45">
                 {autoApplied ? "Auto · " : ""}
                 {appliedCode}
               </span>
             ) : null}
           </dt>
           <dd
-            className={`tabular-nums ${couponDiscount ? "text-sage" : "text-muted"}`}
+            className={`tabular-nums ${couponDiscount ? "text-ink" : "text-ink/35"}`}
           >
             {couponDiscount ? `−${formatINR(couponDiscount)}` : "—"}
           </dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-muted">
+          <dt className="text-ink/50">
             Delivery
             {flatShippingFee > 0 && shipping === 0 ? (
-              <span className="mt-0.5 block text-[10px] text-muted line-through">
+              <span className="mt-0.5 block text-[10px] text-ink/35 line-through">
                 {formatINR(flatShippingFee)}
               </span>
             ) : null}
           </dt>
           <dd
-            className={`tabular-nums ${shipping === 0 ? "font-medium text-sage" : ""}`}
+            className={`tabular-nums ${shipping === 0 ? "font-medium text-ink" : "text-ink"}`}
           >
             {shipping === 0 ? "FREE" : formatINR(shipping)}
           </dd>
         </div>
         {deliverySaving > 0 ? (
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">Delivery saving</dt>
-            <dd className="tabular-nums text-sage">
+            <dt className="text-ink/50">Delivery saving</dt>
+            <dd className="tabular-nums text-ink">
               −{formatINR(deliverySaving)}
             </dd>
           </div>
         ) : null}
-        <div className="flex justify-between gap-4 border-t border-cream-dark pt-3">
+        <div className="flex justify-between gap-4 border-t border-ink/10 pt-3">
           <dt className="font-serif text-xl text-ink">{payableLabel}</dt>
-          <dd className="font-serif text-xl tabular-nums text-terracotta">
+          <dd className="font-serif text-xl tabular-nums text-ink">
             {formatINR(total)}
           </dd>
         </div>
       </dl>
-      <p className="mt-2 text-[11px] text-muted">Inclusive of all taxes</p>
+      <p className="mt-2 text-[11px] text-ink/40">Inclusive of all taxes</p>
     </div>
   );
 }
@@ -343,12 +343,17 @@ export default function BagOrderSummary({
   const showItems = showLineItems;
 
   return (
-    <aside className="h-fit border border-cream-dark bg-white lg:sticky lg:top-24">
-      <div className="flex items-baseline justify-between gap-3 border-b border-cream-dark px-5 py-4">
+    <aside className="h-fit lg:sticky lg:top-[calc(6rem+0.5rem)]">
+      <div className="flex items-baseline justify-between gap-3 pb-4">
         <div>
-          <h2 className="font-serif text-xl">{title}</h2>
+          <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/40">
+            Summary
+          </p>
+          <h2 className="mt-1 font-serif text-2xl tracking-tight text-ink">
+            {title}
+          </h2>
           {itemCount != null ? (
-            <p className="mt-0.5 text-xs text-muted">
+            <p className="mt-0.5 text-[12px] text-ink/40">
               {itemCount} {itemCount === 1 ? "item" : "items"}
             </p>
           ) : null}
@@ -356,7 +361,7 @@ export default function BagOrderSummary({
         {editBagHref ? (
           <Link
             href={editBagHref}
-            className="text-[11px] uppercase tracking-[0.12em] text-terracotta hover:underline"
+            className="text-[11px] uppercase tracking-[0.14em] text-ink/45 transition hover:text-ink"
           >
             Edit bag
           </Link>
@@ -364,7 +369,7 @@ export default function BagOrderSummary({
       </div>
 
       {showItems && items.length > 0 ? (
-        <div className="space-y-3 border-b border-cream-dark px-5 py-4">
+        <div className="space-y-3 border-t border-ink/10 py-5">
           {items.map((item) => {
             const lineMrp =
               (item.product.compareAtPrice ?? item.product.price) *
@@ -376,7 +381,7 @@ export default function BagOrderSummary({
                 key={`${item.productId}-${item.size}`}
                 className="flex gap-3"
               >
-                <div className="relative h-16 w-12 shrink-0 overflow-hidden bg-cream-muted">
+                <div className="relative aspect-[3/4] h-16 shrink-0 overflow-hidden bg-[#f0f0f0]">
                   {item.product.images[0] ? (
                     <Image
                       src={item.product.images[0]}
@@ -387,18 +392,20 @@ export default function BagOrderSummary({
                     />
                   ) : null}
                 </div>
-                <div className="min-w-0 flex-1 text-xs">
-                  <p className="font-medium leading-snug">{item.product.name}</p>
-                  <p className="mt-0.5 text-muted">
+                <div className="min-w-0 flex-1 text-[12px]">
+                  <p className="font-medium leading-snug text-ink">
+                    {item.product.name}
+                  </p>
+                  <p className="mt-0.5 text-ink/45">
                     {item.product.color} · Size {item.size} · Qty{" "}
                     {item.quantity}
                   </p>
                   <div className="mt-1 flex flex-wrap items-baseline gap-2">
-                    <p className="tabular-nums text-ink/90">
+                    <p className="tabular-nums text-ink">
                       {formatINR(linePrice)}
                     </p>
                     {hasSale ? (
-                      <p className="tabular-nums text-muted line-through">
+                      <p className="tabular-nums text-ink/35 line-through">
                         {formatINR(lineMrp)}
                       </p>
                     ) : null}
@@ -411,16 +418,18 @@ export default function BagOrderSummary({
       ) : null}
 
       {deliverySummary || orderEmail ? (
-        <CheckoutPreview delivery={deliverySummary} email={orderEmail} />
+        <div className="border-t border-ink/10 py-5">
+          <CheckoutPreview delivery={deliverySummary} email={orderEmail} />
+        </div>
       ) : null}
 
       {freeShipAt != null && afterDiscount != null ? (
-        <div className="border-b border-cream-dark px-5 py-4">
+        <div className="border-t border-ink/10 py-5">
           <FreeShipBar freeShipAt={freeShipAt} afterDiscount={afterDiscount} />
         </div>
       ) : null}
 
-      <div className="border-b border-cream-dark px-5 py-4">
+      <div className="border-t border-ink/10 py-5">
         <CouponPanel
           subtotalPaise={Math.round(subtotal * 100)}
           couponInput={couponInput}
@@ -438,14 +447,16 @@ export default function BagOrderSummary({
       </div>
 
       {fulfillmentPlan || fulfillmentPlanLoading || fulfillmentPlanError ? (
-        <FulfillmentPlanBlocks
-          plan={fulfillmentPlan}
-          loading={fulfillmentPlanLoading}
-          error={fulfillmentPlanError}
-          onRemoveUnavailable={onRemoveUnavailable}
-        />
+        <div className="border-t border-ink/10 py-5">
+          <FulfillmentPlanBlocks
+            plan={fulfillmentPlan}
+            loading={fulfillmentPlanLoading}
+            error={fulfillmentPlanError}
+            onRemoveUnavailable={onRemoveUnavailable}
+          />
+        </div>
       ) : deliveryEstimate ? (
-        <div className="border-b border-cream-dark px-5 py-4">
+        <div className="border-t border-ink/10 py-5">
           <DeliveryEstimateBlock
             pincode={deliveryPincode!}
             estimate={deliveryEstimate}
@@ -453,7 +464,7 @@ export default function BagOrderSummary({
         </div>
       ) : null}
 
-      <div className="border-b border-cream-dark">
+      <div className="border-t border-ink/10 py-5">
         <PriceBreakup
           pricing={pricing}
           appliedCode={appliedCode}
@@ -462,12 +473,10 @@ export default function BagOrderSummary({
         />
       </div>
 
-      {footer ? (
-        <div className="border-t border-cream-dark px-5 py-4">{footer}</div>
-      ) : null}
+      {footer ? <div className="pt-2">{footer}</div> : null}
 
       {showTrustStrip ? (
-        <div className="border-t border-cream-dark px-5 py-4">
+        <div className="border-t border-ink/10 py-5">
           <CheckoutTrustStrip
             returnWindowDays={returnWindowDays}
             paymentMethods={paymentMethods}

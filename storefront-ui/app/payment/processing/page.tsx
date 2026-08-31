@@ -8,7 +8,6 @@ import PaymentBridge, {
 } from "@/components/payment-bridge";
 import { PostPaymentShell } from "@/components/checkout-stepper";
 import { OrderConfirmationDetails } from "@/components/order-confirmation-details";
-import { Spinner } from "@/components/loader";
 import { confirmRazorpayPayment, settleRazorpayPayment } from "@/lib/checkout-api";
 import { fetchMyOrder } from "@/lib/customer-api";
 import {
@@ -69,8 +68,10 @@ export default function PaymentProcessingPage() {
   return (
     <Suspense
       fallback={
-        <main className="container-site flex min-h-[60vh] items-center justify-center py-24">
-          <Spinner className="h-6 w-6" />
+        <main>
+          <PostPaymentShell step={2}>
+            <PaymentBridge stage="pending" subOverride="Loading payment…" />
+          </PostPaymentShell>
         </main>
       }
     >
@@ -234,23 +235,28 @@ function Content() {
 
   if (!orderId) {
     return (
-      <main className="container-site py-24 text-center">
-        <h1 className="font-serif text-3xl">Missing order</h1>
-        <button
-          type="button"
-          className="btn-primary mt-8"
-          onClick={() => router.push("/cart")}
-        >
-          Back to bag
-        </button>
+      <main>
+        <PostPaymentShell step={2}>
+          <PaymentBridge
+            stage="failed"
+            subOverride="We couldn’t find an order to confirm. Return to your bag and try again."
+            onRetry={() => router.push("/cart")}
+          />
+        </PostPaymentShell>
       </main>
     );
   }
 
   if (!ready || !isLoggedIn()) {
     return (
-      <main className="container-site flex min-h-[60vh] items-center justify-center py-24">
-        <Spinner className="h-6 w-6" />
+      <main>
+        <PostPaymentShell step={2}>
+          <PaymentBridge
+            stage="pending"
+            orderId={orderId}
+            subOverride="Sign in to confirm this payment — same account you used at checkout."
+          />
+        </PostPaymentShell>
       </main>
     );
   }
@@ -267,12 +273,12 @@ function Content() {
           <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
             <button
               type="button"
-              className="btn-primary"
+              className="cta-link"
               onClick={() => setAttempt((n) => n + 1)}
             >
               Try again
             </button>
-            <Link href="/cart" className="btn-outline text-center">
+            <Link href="/cart" className="cta-link-muted text-center">
               Back to bag
             </Link>
           </div>

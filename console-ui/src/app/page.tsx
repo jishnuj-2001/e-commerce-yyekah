@@ -21,7 +21,7 @@ import {
 import { DateRangePicker } from "@/components/date-range-picker";
 import { RequireRole } from "@/components/require-role";
 import { Thumb } from "@/components/thumb";
-import { Button, StatusBadge, DashboardSkeleton, Panel } from "@/components/ui-kit";
+import { Button, StatusBadge, DashboardSkeleton, Panel, SoftBadge } from "@/components/ui-kit";
 import { InfoTip } from "@/components/tooltip";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/components/toast";
@@ -237,6 +237,12 @@ export default function DashboardPage() {
     { id: string; title: string; href?: string | null }[]
   >([]);
   const [chartsLoading, setChartsLoading] = useState(true);
+  const [opsStrip, setOpsStrip] = useState<{
+    collectionTitle: string | null;
+    periodCode: string | null;
+    maintenanceMode: boolean;
+    checkoutPaused: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -244,8 +250,10 @@ export default function DashboardPage() {
       consoleApi.dashboard(),
       consoleApi.orderCounts().catch(() => null),
       consoleApi.listAlerts().catch(() => null),
+      consoleApi.getSettings().catch(() => null),
+      consoleApi.listCollections().catch(() => null),
     ])
-      .then(([dash, counts, alertRes]) => {
+      .then(([dash, counts, alertRes, settings, collections]) => {
         if (cancelled) return;
         setOps(dash);
         if (counts && typeof counts.pendingStuck === "number") {
@@ -260,6 +268,17 @@ export default function DashboardPage() {
             })),
           );
         }
+        const featured =
+          collections?.find((c) => c.featuredOnHome && c.status === "LIVE") ||
+          collections?.find((c) => c.status === "LIVE") ||
+          collections?.[0] ||
+          null;
+        setOpsStrip({
+          collectionTitle: featured?.title ?? null,
+          periodCode: featured?.periodCode ?? null,
+          maintenanceMode: Boolean(settings?.maintenanceMode),
+          checkoutPaused: Boolean(settings?.checkoutPaused),
+        });
       })
       .catch((e) => {
         if (!cancelled) toast.error((e as Error).message);
@@ -444,11 +463,51 @@ export default function DashboardPage() {
                         >
                           {a.title}
                         </Link>
-          </li>
+                      </li>
                     ))}
                   </ul>
                 )}
               </div>
+            </div>
+          </Panel>
+
+          <Panel className="!py-3 !px-4">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+              <Link
+                href="/collections"
+                className="interactive text-ink-soft hover:text-terracotta"
+              >
+                <span className="text-muted">Collection</span>
+                <span className="ml-1.5 font-medium text-ink">
+                  {opsStrip?.periodCode
+                    ? `${opsStrip.periodCode} · ${opsStrip.collectionTitle}`
+                    : opsStrip?.collectionTitle || "Manage"}
+                </span>
+              </Link>
+              <span className="hidden text-line sm:inline" aria-hidden>
+                ·
+              </span>
+              <Link
+                href="/demand"
+                className="interactive font-medium text-ink-soft hover:text-terracotta"
+              >
+                Demand
+              </Link>
+              {opsStrip?.maintenanceMode || opsStrip?.checkoutPaused ? (
+                <>
+                  <span className="hidden text-line sm:inline" aria-hidden>
+                    ·
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {opsStrip.maintenanceMode ? (
+                      <SoftBadge tone="danger">Maintenance</SoftBadge>
+                    ) : null}
+                    {opsStrip.checkoutPaused ? (
+                      <SoftBadge tone="gold">Checkout paused</SoftBadge>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
             </div>
           </Panel>
 

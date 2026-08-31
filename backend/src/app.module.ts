@@ -29,6 +29,7 @@ import { ShippingModule } from './modules/shipping/shipping.module';
 import { AnnouncementsModule } from './modules/announcements/announcements.module';
 import { AlertsModule } from './modules/alerts/alerts.module';
 import { ProvidersModule } from './modules/providers/providers.module';
+import { CollectionsModule } from './modules/collections/collections.module';
 import { PermissionsGuard } from './common/auth/permissions.guard';
 import { StaffStatusGuard } from './common/auth/staff-status.guard';
 
@@ -62,6 +63,7 @@ import { StaffStatusGuard } from './common/auth/staff-status.guard';
     AnnouncementsModule,
     AlertsModule,
     ProvidersModule,
+    CollectionsModule,
   ],
   providers: [
     {

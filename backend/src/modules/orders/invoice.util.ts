@@ -13,6 +13,7 @@ type InvoiceLine = {
 
 type InvoiceOrder = {
   orderNumber: string;
+  taxInvoiceNumber?: string | null;
   email: string;
   phone: string | null;
   status: string;
@@ -142,8 +143,9 @@ export function stateCode(state: string | null | undefined) {
   return STATE_CODES[state.trim().toLowerCase()] || '';
 }
 
-/** Short FY-safe invoice no. (≤16 chars) derived from order number. */
-export function invoiceNumber(orderNumber: string) {
+/** Short FY-safe invoice no. (≤16 chars). Prefer allocated sequential when provided. */
+export function invoiceNumber(orderNumber: string, allocated?: string | null) {
+  if (allocated?.trim()) return allocated.trim().slice(0, 16);
   const cleaned = orderNumber.replace(/[^A-Za-z0-9-]/g, '');
   const parts = cleaned.split('-').filter(Boolean);
   const tail = parts[parts.length - 1] || 'X';
@@ -153,6 +155,22 @@ export function invoiceNumber(orderNumber: string) {
     : String(new Date().getFullYear()).slice(2);
   const mmdd = datePart ? datePart.slice(4, 8) : '0000';
   return `Y/${yy}${mmdd}/${tail}`.slice(0, 16);
+}
+
+/** Indian FY label e.g. 2526 for Apr 2025–Mar 2026 */
+export function indianFyLabel(d = new Date()) {
+  const y = d.getFullYear();
+  const m = d.getMonth(); // 0-based
+  const start = m >= 3 ? y : y - 1;
+  const a = String(start).slice(2);
+  const b = String(start + 1).slice(2);
+  return `${a}${b}`;
+}
+
+export function formatSequentialInvoice(seq: number, d = new Date()) {
+  const fy = indianFyLabel(d);
+  const n = String(Math.max(1, seq)).padStart(5, '0');
+  return `Y/${fy}/${n}`.slice(0, 16);
 }
 
 export function sellerStateFromStore(store: StoreBits) {
@@ -290,7 +308,7 @@ export function renderInvoiceHtml(
     order.shippingPaise,
     interState,
   );
-  const invoiceNo = invoiceNumber(order.orderNumber);
+  const invoiceNo = invoiceNumber(order.orderNumber, order.taxInvoiceNumber);
   const invoiceDate = formatDate(order.paidAt || order.createdAt);
 
   const rows = order.items
@@ -416,7 +434,7 @@ export function renderInvoicePdf(
     const seller = sellerBlock(store);
     const pos = placeOfSupply(order);
     const interState = pos.code !== seller.stateCode;
-    const invoiceNo = invoiceNumber(order.orderNumber);
+    const invoiceNo = invoiceNumber(order.orderNumber, order.taxInvoiceNumber);
     const invoiceDate = formatDate(order.paidAt || order.createdAt);
     const paidOn = formatDateTime(order.paidAt || order.createdAt);
 

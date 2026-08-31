@@ -23,7 +23,7 @@ import {
 } from './order-timeline.util';
 import { buildPackTimeline } from './pack-timeline.util';
 import { renderPackingSlipHtml } from './packing-slip.util';
-import { renderInvoicePdf } from './invoice.util';
+import { renderInvoicePdf, formatSequentialInvoice } from './invoice.util';
 import { estimateDeliveryDays } from '../shipping/eta.util';
 import { FulfillmentUnavailableException } from '../../common/errors/commerce.exceptions';
 
@@ -673,6 +673,15 @@ export class OrdersService {
   }) {
     await this.releaseExpiredPending(30);
 
+    const store = await this.settings.get();
+    if (store.maintenanceMode || store.checkoutPaused) {
+      throw new BadRequestException(
+        store.maintenanceMode
+          ? 'The store is temporarily closed. Checkout is unavailable.'
+          : 'Checkout is temporarily paused. Please try again later.',
+      );
+    }
+
     if (!input.items?.length) {
       throw new BadRequestException('Cart is empty');
     }
@@ -1141,6 +1150,7 @@ export class OrdersService {
   private async invoicePayload(
     order: {
       orderNumber: string;
+      taxInvoiceNumber?: string | null;
       email: string;
       phone: string | null;
       status: string;
@@ -1184,6 +1194,7 @@ export class OrdersService {
     const byId = new Map(products.map((p) => [p.id, p]));
     return {
       ...order,
+      taxInvoiceNumber: order.taxInvoiceNumber ?? null,
       items: order.items.map((i) => {
         const p = i.productId ? byId.get(i.productId) : undefined;
         return {
@@ -1212,8 +1223,20 @@ export class OrdersService {
       throw new BadRequestException('Invoice not available for this order');
     }
 
+    let taxInvoiceNumber = order.taxInvoiceNumber;
+    if (!taxInvoiceNumber) {
+      taxInvoiceNumber = await this.allocateTaxInvoiceNumber();
+      await this.prisma.order.update({
+        where: { id: order.id },
+        data: { taxInvoiceNumber },
+      });
+    }
+
     const store = await this.settings.get();
-    const pdf = await renderInvoicePdf(await this.invoicePayload(order), store);
+    const pdf = await renderInvoicePdf(
+      await this.invoicePayload({ ...order, taxInvoiceNumber }),
+      store,
+    );
     const key = `invoices/${order.orderNumber.replace(/[^a-zA-Z0-9-]/g, '')}.pdf`;
     const uploaded = await this.media.uploadObject({
       key,
@@ -1226,6 +1249,7 @@ export class OrdersService {
       data: {
         invoiceKey: key,
         invoiceUrl: uploaded.publicUrl,
+        taxInvoiceNumber,
       },
     });
 
@@ -1234,7 +1258,20 @@ export class OrdersService {
       invoiceUrl: uploaded.publicUrl,
       invoiceKey: key,
       mock: uploaded.mock,
+      taxInvoiceNumber,
     };
+  }
+
+  /** Allocate next FY sequential tax invoice number (idempotent per order via caller). */
+  private async allocateTaxInvoiceNumber(): Promise<string> {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.storeSettings.update({
+        where: { id: 'default' },
+        data: { invoiceNextSeq: { increment: 1 } },
+      });
+      const seq = Math.max(1, (row.invoiceNextSeq || 1) - 1);
+      return formatSequentialInvoice(seq);
+    });
   }
 
   /** Always returns a PDF buffer for direct download (never redirect to HTML). */
@@ -1276,6 +1313,7 @@ export class OrdersService {
   private async buildInvoicePdf(order: {
     id: string;
     orderNumber: string;
+    taxInvoiceNumber?: string | null;
     email: string;
     phone: string | null;
     status: OrderStatus;
@@ -1313,6 +1351,16 @@ export class OrdersService {
       throw new BadRequestException(
         'Invoice is available after payment is confirmed',
       );
+    }
+
+    let taxInvoiceNumber = order.taxInvoiceNumber;
+    if (!taxInvoiceNumber) {
+      taxInvoiceNumber = await this.allocateTaxInvoiceNumber();
+      await this.prisma.order.update({
+        where: { id: order.id },
+        data: { taxInvoiceNumber },
+      });
+      order = { ...order, taxInvoiceNumber };
     }
 
     const store = await this.settings.get();

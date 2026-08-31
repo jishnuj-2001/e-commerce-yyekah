@@ -10,12 +10,14 @@ function SidebarFallback() {
 
 export default function AccountShell({ children }: { children: ReactNode }) {
   return (
-    <div className="container-site page-enter py-6 sm:py-8 md:py-12">
-      <div className="lg:grid lg:grid-cols-[minmax(0,240px)_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)] xl:gap-12">
-        <Suspense fallback={<SidebarFallback />}>
-          <AccountSidebar />
-        </Suspense>
-        <div className="min-w-0">{children}</div>
+    <div className="bg-paper">
+      <div className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 sm:py-10 md:px-10 lg:py-14">
+        <div className="lg:grid lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] lg:gap-16 xl:grid-cols-[minmax(0,13rem)_minmax(0,1fr)] xl:gap-20">
+          <Suspense fallback={<SidebarFallback />}>
+            <AccountSidebar />
+          </Suspense>
+          <div className="min-w-0">{children}</div>
+        </div>
       </div>
     </div>
   );

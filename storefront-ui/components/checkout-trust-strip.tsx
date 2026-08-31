@@ -29,7 +29,7 @@ export default function CheckoutTrustStrip({
           Returns within {returnWindowDays} days of delivery ·{" "}
           <Link
             href="/policies/returns"
-            className="text-terracotta underline-offset-2 hover:underline"
+            className="text-ink underline-offset-2 hover:underline"
           >
             Return policy
           </Link>

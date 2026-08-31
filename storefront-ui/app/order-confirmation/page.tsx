@@ -166,16 +166,16 @@ function Content() {
 
   if (error && !order) {
     return (
-      <main className="container-site py-24 text-center">
-        <h1 className="font-serif text-3xl">Order placed</h1>
-        <p className="mt-3 text-sm text-muted">{error}</p>
-        <button
-          type="button"
-          className="btn-primary mt-8"
-          onClick={() => router.push("/account?tab=orders")}
-        >
-          Your orders
-        </button>
+      <main>
+        <DocumentTitle title="Order · YYEKAH" />
+        <PostPaymentShell step={3}>
+          <PaymentBridge
+            stage="timeout"
+            orderId={orderId}
+            subOverride={error}
+            onAccount={() => router.push("/account?tab=orders")}
+          />
+        </PostPaymentShell>
       </main>
     );
   }
@@ -211,7 +211,7 @@ function Content() {
         <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
           <button
             type="button"
-            className="btn-primary"
+            className="cta-link"
             onClick={() => router.push("/shop")}
           >
             Continue shopping
@@ -219,7 +219,7 @@ function Content() {
           {order?.orderNumber ? (
             <Link
               href={`/account/orders/${encodeURIComponent(order.orderNumber)}`}
-              className="btn-outline text-center"
+              className="cta-link-muted text-center"
             >
               View order
             </Link>

@@ -24,7 +24,8 @@
     "prisma:seed": "prisma db seed",
     "db:setup": "prisma migrate deploy && prisma db seed",
     "db:migrate:dev": "prisma migrate dev",
-    "seed:fresh": "ts-node --transpile-only prisma/seed-fresh.ts",
+    "seed:fresh": "ts-node --transpile-only prisma/seed-bw-fresh.ts",
+    "seed:fresh:legacy": "ts-node --transpile-only prisma/seed-fresh.ts",
     "seed:reviews": "ts-node --transpile-only prisma/seed-reviews.ts",
     "warehouse:sync-delhivery": "ts-node --transpile-only prisma/scripts/sync-delhivery-warehouse.ts"
   },

@@ -141,7 +141,16 @@ export async function establishCognitoSession(input: {
     }),
   });
   if (!res.ok) {
-    throw new Error(`Could not start console session (${res.status})`);
+    let detail = `Could not start console session (${res.status})`;
+    try {
+      const body = (await res.json()) as { message?: string | string[] };
+      const msg = body?.message;
+      if (typeof msg === "string" && msg.trim()) detail = msg;
+      else if (Array.isArray(msg) && msg[0]) detail = String(msg[0]);
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail);
   }
   return fetchAdminMe();
 }
@@ -189,6 +198,11 @@ export async function ensureFreshSession(): Promise<SessionUser | null> {
   } catch (err) {
     if (err instanceof HttpStatusError && err.status === 429) {
       return loadSession();
+    }
+    // Unregistered / suspended staff — clear local session.
+    if (err instanceof HttpStatusError && err.status === 403) {
+      clearSession();
+      return null;
     }
     if (!(err instanceof HttpStatusError) || err.status !== 401) {
       return loadSession();

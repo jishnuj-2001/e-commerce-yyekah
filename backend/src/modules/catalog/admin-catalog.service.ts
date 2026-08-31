@@ -18,7 +18,27 @@ const productInclude = {
     include: { definition: true },
     orderBy: { definition: { sortOrder: 'asc' as const } },
   },
+  modelLinks: {
+    include: { model: true },
+    orderBy: { sortOrder: 'asc' as const },
+  },
+  badgeLinks: {
+    include: { badge: true },
+    orderBy: { badge: { sortOrder: 'asc' as const } },
+  },
+  metaobjectLinks: {
+    include: {
+      metaobject: { include: { definition: true } },
+    },
+    orderBy: { sortOrder: 'asc' as const },
+  },
 } satisfies Prisma.ProductInclude;
+
+type ModelLinkInput = {
+  modelId: string;
+  wearingSize?: string | null;
+  sortOrder?: number;
+};
 
 type AttrInput = { key: string; values: string[] };
 
@@ -30,8 +50,8 @@ const LINE_BADGE_TOKENS = new Set([
   'SELECTS',
 ]);
 
-/** Manual promo chips removed — ribbons are computed on read (NEW / BESTSELLER / SALE). */
-export const PROMO_BADGE_VALUES = ['NEW', 'BESTSELLER', 'SALE'] as const;
+/** Manual promo chips removed — ribbons are computed on read (New / Best seller). */
+export const PROMO_BADGE_VALUES = ['NEW', 'BESTSELLER'] as const;
 
 export function normalizePromoBadges(
   _badges?: string[] | null,
@@ -234,6 +254,108 @@ export class AdminCatalogService {
     return this.uniqueSku(base, excludeVariantId);
   }
 
+  private async syncModelLinks(productId: string, links?: ModelLinkInput[]) {
+    if (links === undefined) return;
+    const cleaned = links
+      .map((l, i) => ({
+        modelId: String(l.modelId || '').trim(),
+        wearingSize: l.wearingSize?.trim() || null,
+        sortOrder: typeof l.sortOrder === 'number' ? l.sortOrder : i,
+      }))
+      .filter((l) => l.modelId);
+    const seen = new Set<string>();
+    const unique = cleaned.filter((l) => {
+      if (seen.has(l.modelId)) return false;
+      seen.add(l.modelId);
+      return true;
+    });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productModel.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.productModel.createMany({
+          data: unique.map((l) => ({
+            productId,
+            modelId: l.modelId,
+            wearingSize: l.wearingSize,
+            sortOrder: l.sortOrder,
+          })),
+        });
+      }
+    });
+  }
+
+  private async syncBadgeLinks(productId: string, badgeIds?: string[]) {
+    if (badgeIds === undefined) return;
+    const unique = [
+      ...new Set(badgeIds.map((id) => String(id || '').trim()).filter(Boolean)),
+    ];
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productBadge.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.productBadge.createMany({
+          data: unique.map((badgeId) => ({ productId, badgeId })),
+        });
+      }
+    });
+  }
+
+  private async syncMetaobjectLinks(
+    productId: string,
+    metaobjectIds?: string[],
+  ) {
+    if (metaobjectIds === undefined) return;
+    const unique = [
+      ...new Set(
+        metaobjectIds.map((id) => String(id || '').trim()).filter(Boolean),
+      ),
+    ];
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productMetaobjectLink.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.productMetaobjectLink.createMany({
+          data: unique.map((metaobjectId, i) => ({
+            productId,
+            metaobjectId,
+            sortOrder: i,
+          })),
+        });
+      }
+    });
+
+    // Derive filterable attributes from metaobject facetKey (e.g. audience → gender)
+    if (!unique.length) return;
+    const entries = await this.prisma.metaobject.findMany({
+      where: { id: { in: unique } },
+      include: { definition: true },
+    });
+    const facetAttrs: AttrInput[] = [];
+    for (const e of entries) {
+      const key = e.definition.facetKey?.trim();
+      if (!key) continue;
+      facetAttrs.push({ key, values: [e.title] });
+    }
+    if (facetAttrs.length) {
+      const existing = await this.prisma.productAttribute.findMany({
+        where: { productId },
+        include: { definition: true },
+      });
+      const merged: AttrInput[] = existing
+        .filter(
+          (a) =>
+            !facetAttrs.some(
+              (f) => f.key.toLowerCase() === a.definition.key.toLowerCase(),
+            ),
+        )
+        .map((a) => ({
+          key: a.definition.key,
+          values: Array.isArray(a.valuesJson)
+            ? (a.valuesJson as string[])
+            : [],
+        }));
+      await this.syncAttributes(productId, [...merged, ...facetAttrs]);
+    }
+  }
+
   private async syncAttributes(productId: string, attrs?: AttrInput[]) {
     if (attrs === undefined) return;
 
@@ -414,6 +536,7 @@ export class AdminCatalogService {
     badges?: string[];
     care?: string;
     measurementsJson?: unknown;
+    lookProductIds?: string[] | null;
     isOriginal?: boolean;
     status?: ProductStatus;
     pricePaise: number;
@@ -429,6 +552,9 @@ export class AdminCatalogService {
       lowStockAt?: number;
     }[];
     attributes?: AttrInput[];
+    modelLinks?: ModelLinkInput[];
+    badgeIds?: string[];
+    metaobjectIds?: string[];
   }) {
     if (!data.name?.trim()) throw new BadRequestException('Name is required');
     const tax = taxonomyBundle(data);
@@ -467,6 +593,12 @@ export class AdminCatalogService {
         measurementsJson: data.measurementsJson as
           | Prisma.InputJsonValue
           | undefined,
+        lookProductIds:
+          data.lookProductIds === undefined
+            ? undefined
+            : data.lookProductIds === null
+              ? Prisma.JsonNull
+              : (data.lookProductIds as Prisma.InputJsonValue),
         isOriginal: data.isOriginal ?? false,
         status: data.status ?? ProductStatus.DRAFT,
         pricePaise: data.pricePaise,
@@ -499,8 +631,11 @@ export class AdminCatalogService {
       });
     }
 
-    // Taxonomy lives on product fields — do not mirror color/fabric/occasion into attrs
+    // Taxonomy lives on product fields — metaobjects drive facets (audience/fit/…)
     await this.syncAttributes(product.id, data.attributes ?? []);
+    await this.syncModelLinks(product.id, data.modelLinks ?? []);
+    await this.syncBadgeLinks(product.id, data.badgeIds ?? []);
+    await this.syncMetaobjectLinks(product.id, data.metaobjectIds ?? []);
     return this.get(product.id);
   }
 
@@ -523,6 +658,7 @@ export class AdminCatalogService {
       badges: string[];
       care: string | null;
       measurementsJson: unknown;
+      lookProductIds: string[] | null;
       isOriginal: boolean;
       status: ProductStatus;
       pricePaise: number;
@@ -531,6 +667,9 @@ export class AdminCatalogService {
       gstRateBps?: number;
       shadesJson: unknown;
       attributes: AttrInput[];
+      modelLinks: ModelLinkInput[];
+      badgeIds: string[];
+      metaobjectIds?: string[];
     }>,
   ) {
     const existing = await this.prisma.product.findUnique({
@@ -548,8 +687,12 @@ export class AdminCatalogService {
 
     const {
       measurementsJson,
+      lookProductIds,
       shadesJson,
       attributes,
+      modelLinks,
+      badgeIds,
+      metaobjectIds,
       badge: _badge,
       badges: _badges,
       categories,
@@ -621,6 +764,12 @@ export class AdminCatalogService {
           measurementsJson === undefined
             ? undefined
             : (measurementsJson as Prisma.InputJsonValue),
+        lookProductIds:
+          lookProductIds === undefined
+            ? undefined
+            : lookProductIds === null
+              ? Prisma.JsonNull
+              : (lookProductIds as Prisma.InputJsonValue),
       },
     });
     if (
@@ -637,6 +786,9 @@ export class AdminCatalogService {
         .catch(() => {});
     }
     await this.syncAttributes(id, attributes);
+    await this.syncModelLinks(id, modelLinks);
+    await this.syncBadgeLinks(id, badgeIds);
+    await this.syncMetaobjectLinks(id, metaobjectIds);
     return this.get(id);
   }
 
@@ -1231,6 +1383,11 @@ export class AdminCatalogService {
         throw new BadRequestException('Color hex must be #RRGGBB');
       }
     }
+    const max = await this.prisma.catalogOption.aggregate({
+      where: { type: data.type },
+      _max: { sortOrder: true },
+    });
+    const nextOrder = (max._max.sortOrder ?? -1) + 1;
     return this.prisma.catalogOption.upsert({
       where: { type_label: { type: data.type, label } },
       create: {
@@ -1238,6 +1395,7 @@ export class AdminCatalogService {
         label,
         hex: data.hex?.trim() || null,
         active: true,
+        sortOrder: nextOrder,
       },
       update: {
         active: true,

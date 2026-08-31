@@ -66,8 +66,8 @@ export function PackProgressBar({ status }: { status?: string }) {
           <li key={step} className="min-w-0 text-center">
             <div
               className={`mx-auto h-1 w-full ${
-                done ? "bg-terracotta" : "bg-cream-dark"
-              } ${active ? "ring-1 ring-terracotta/40" : ""}`}
+                done ? "bg-ink" : "bg-paper-deep"
+              } ${active ? "ring-1 ring-ink/40" : ""}`}
             />
             <p
               className={`mt-1.5 truncate text-[8px] uppercase tracking-wider sm:text-[9px] ${
@@ -96,17 +96,17 @@ function TimelineRail({
     <div className="relative flex w-4 shrink-0 flex-col items-center self-stretch">
       {!isLast ? (
         <span
-          className="absolute left-1/2 top-[0.625rem] bottom-0 w-px -translate-x-1/2 bg-terracotta/45"
+          className="absolute left-1/2 top-[0.625rem] bottom-0 w-px -translate-x-1/2 bg-ink/45"
           aria-hidden
         />
       ) : null}
       <span
         className={`relative z-[1] mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full ${
           current
-            ? "bg-terracotta ring-4 ring-terracotta/20"
+            ? "bg-ink ring-4 ring-ink/20"
             : refund
-              ? "bg-terracotta"
-              : "bg-terracotta"
+              ? "bg-ink"
+              : "bg-ink"
         }`}
       />
     </div>
@@ -165,7 +165,7 @@ export function PackTimelineList({
 
   return (
     <div
-      className={`${compact ? "mt-3" : "mt-4"} border-t border-cream-dark pt-3`}
+      className={`${compact ? "mt-3" : "mt-4"} border-t border-line pt-3`}
     >
       <button
         type="button"
@@ -188,7 +188,7 @@ export function PackTimelineList({
           ) : null}
         </span>
         <span
-          className={`shrink-0 text-[10px] uppercase tracking-wider text-terracotta transition-transform ${
+          className={`shrink-0 text-[10px] uppercase tracking-wider text-ink transition-transform ${
             open ? "rotate-180" : ""
           }`}
           aria-hidden

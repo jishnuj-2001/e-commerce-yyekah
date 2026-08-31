@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
 import { CatalogOptionType, StaffRole } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { Public } from '../../common/auth/public.decorator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -87,6 +87,45 @@ class UpdateSettingsDto {
   @IsOptional()
   @IsString()
   paymentMethods?: string | null;
+
+  @IsOptional()
+  @IsString()
+  storeName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  brandAccent?: string | null;
+
+  @IsOptional()
+  @IsString()
+  brandBackground?: string | null;
+
+  @IsOptional()
+  @IsString()
+  aboutBody?: string | null;
+
+  @IsOptional()
+  navJson?: unknown;
+
+  @IsOptional()
+  @IsBoolean()
+  maintenanceMode?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  checkoutPaused?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  awbPaused?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showInterestEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  cookieBannerEnabled?: boolean;
 }
 
 @Controller()
@@ -100,10 +139,10 @@ export class SettingsController {
   @Public()
   @Get('storefront/bootstrap')
   async bootstrap() {
-    const [s, categoryOpts, collectionOpts] = await Promise.all([
+    const [s, categoryOpts, seasonal] = await Promise.all([
       this.settings.get(),
       this.catalog.listOptions(CatalogOptionType.CATEGORY),
-      this.catalog.listOptions(CatalogOptionType.COLLECTION),
+      this.catalog.listSeasonalFilterOptions(),
     ]);
     const payload = {
       announcement: s.announcement,
@@ -121,14 +160,26 @@ export class SettingsController {
       grievanceOfficerEmail: s.grievanceOfficerEmail,
       grievanceOfficerPhone: s.grievanceOfficerPhone,
       pan: s.pan,
-      paymentMethods: (s as { paymentMethods?: string }).paymentMethods
-        ? String((s as { paymentMethods?: string }).paymentMethods)
-            .split(",")
+      storeName: s.storeName,
+      brandAccent: s.brandAccent,
+      brandBackground: s.brandBackground,
+      aboutBody: s.aboutBody,
+      navJson: s.navJson,
+      maintenanceMode: s.maintenanceMode,
+      checkoutPaused: s.checkoutPaused,
+      showInterestEnabled: s.showInterestEnabled,
+      cookieBannerEnabled: s.cookieBannerEnabled,
+      paymentMethods: s.paymentMethods
+        ? String(s.paymentMethods)
+            .split(',')
             .map((m) => m.trim())
             .filter(Boolean)
-        : ["UPI", "Cards", "Netbanking", "Wallets"],
+        : ['UPI', 'Cards', 'Netbanking', 'Wallets'],
       categories: categoryOpts.map((o) => o.label),
-      collections: collectionOpts.map((o) => o.label),
+      /** Seasonal edition filter values (period codes) */
+      collections: seasonal.map((c) => c.value),
+      /** Labels for shop filter chips */
+      collectionOptions: seasonal,
     };
     return payload;
   }

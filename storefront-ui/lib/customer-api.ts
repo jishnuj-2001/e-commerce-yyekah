@@ -595,36 +595,6 @@ export async function deleteAddress(id: string) {
   return res.json();
 }
 
-export async function fetchMyWishlist(): Promise<{
-  productIds: string[];
-  products: Product[];
-}> {
-  const res = await authedFetch("/me/wishlist");
-  if (!res.ok) await parseError(res);
-  const data = (await res.json()) as {
-    productIds?: string[];
-    products?: Parameters<typeof normalizeCatalogProduct>[0][];
-  };
-  const products = Array.isArray(data.products)
-    ? data.products.map(normalizeCatalogProduct)
-    : [];
-  return {
-    productIds: Array.isArray(data.productIds)
-      ? data.productIds
-      : products.map((p) => p.id),
-    products,
-  };
-}
-
-export async function syncMyWishlist(productIds: string[]) {
-  const res = await authedFetch("/me/wishlist", {
-    method: "PUT",
-    body: JSON.stringify({ productIds }),
-  });
-  if (!res.ok) await parseError(res);
-  return fetchMyWishlistFromPayload(await res.json());
-}
-
 export async function fetchMyCart(): Promise<{
   items: {
     productId: string;
@@ -647,21 +617,6 @@ export async function syncMyCart(
   });
   if (!res.ok) await parseError(res);
   return fetchMyCartFromPayload(await res.json());
-}
-
-function fetchMyWishlistFromPayload(data: {
-  productIds?: string[];
-  products?: Parameters<typeof normalizeCatalogProduct>[0][];
-}) {
-  const products = Array.isArray(data.products)
-    ? data.products.map(normalizeCatalogProduct)
-    : [];
-  return {
-    productIds: Array.isArray(data.productIds)
-      ? data.productIds
-      : products.map((p) => p.id),
-    products,
-  };
 }
 
 function fetchMyCartFromPayload(data: {
@@ -700,8 +655,18 @@ export async function fetchBootstrap() {
     grievanceOfficerEmail?: string | null;
     grievanceOfficerPhone?: string | null;
     paymentMethods?: string[];
+    collectionOptions?: { value: string; label: string }[];
     categories?: string[];
     collections?: string[];
+    aboutBody?: string | null;
+    brandAccent?: string | null;
+    brandBackground?: string | null;
+    storeName?: string | null;
+    maintenanceMode?: boolean;
+    checkoutPaused?: boolean;
+    showInterestEnabled?: boolean;
+    cookieBannerEnabled?: boolean;
+    navJson?: unknown;
   }>(`${API_URL}/storefront/bootstrap`, { cache: "no-store" });
 }
 

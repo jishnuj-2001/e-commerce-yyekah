@@ -14,27 +14,27 @@ const COPY: Record<
   { eyebrow: string; title: string; sub: string }
 > = {
   pending: {
-    eyebrow: "Payment received",
+    eyebrow: "Payment",
     title: "Confirming your order",
     sub: "We're verifying with our payment partner. Please keep this tab open.",
   },
   confirmed: {
-    eyebrow: "Payment received",
+    eyebrow: "Payment",
     title: "Payment confirmed",
     sub: "Your payment went through. We're placing your order now.",
   },
   placed: {
-    eyebrow: "Payment successful",
+    eyebrow: "Order",
     title: "Order confirmed",
     sub: "Thank you — we've received your order and will begin preparing your delivery.",
   },
   failed: {
-    eyebrow: "Payment incomplete",
+    eyebrow: "Payment",
     title: "Payment not completed",
     sub: "This order was cancelled or payment failed. Check your bag and try again.",
   },
   timeout: {
-    eyebrow: "Still processing",
+    eyebrow: "Payment",
     title: "Taking longer than usual",
     sub: "Payment may have gone through — check Order history, or try again.",
   },
@@ -56,74 +56,63 @@ export default function PaymentBridge({
   const copy = COPY[stage];
   const failed = stage === "failed" || stage === "timeout";
   const success = stage === "confirmed" || stage === "placed";
+  const pending = stage === "pending";
 
   return (
-    <div className="pay-bridge mx-auto w-full max-w-lg border border-line bg-white px-6 py-10 text-center md:px-10">
-      <div key={stage} className="pay-bridge-stage">
-        <div className="relative mx-auto h-20 w-20">
-          {stage === "pending" && (
-            <>
-              <span
-                aria-hidden
-                className="pay-bridge-pulse absolute inset-0 rounded-full bg-terracotta/15"
-              />
-              <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-line bg-cream">
-                <Spinner className="h-8 w-8" tone="dark" />
-              </div>
-            </>
-          )}
-          {success && (
-            <>
-              <span
-                aria-hidden
-                className="animate-success-ring absolute inset-0 rounded-full bg-sage/35"
-              />
-              <div className="animate-success-pop relative flex h-20 w-20 items-center justify-center rounded-full bg-sage text-3xl text-white shadow-[0_8px_28px_rgba(107,142,110,0.35)]">
-                ✓
-              </div>
-            </>
-          )}
-          {failed && (
-            <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-line bg-cream text-2xl text-muted">
-              …
-            </div>
-          )}
+    <div className="mx-auto w-full max-w-lg border border-ink/10 bg-white px-6 py-12 text-center md:px-10 md:py-14">
+      <div key={stage} className="confirm-reveal">
+        <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
+          {pending ? (
+            <Spinner className="h-9 w-9" tone="dark" />
+          ) : null}
+          {success ? (
+            <span
+              className="flex h-16 w-16 items-center justify-center border border-ink bg-ink text-2xl text-white"
+              aria-hidden
+            >
+              ✓
+            </span>
+          ) : null}
+          {failed ? (
+            <span
+              className="flex h-16 w-16 items-center justify-center border border-ink/20 text-2xl text-ink/40"
+              aria-hidden
+            >
+              —
+            </span>
+          ) : null}
         </div>
 
-        <p
-          className={`mt-6 text-[11px] font-medium uppercase tracking-[0.18em] ${
-            success
-              ? "text-sage"
-              : stage === "pending"
-                ? "text-terracotta"
-                : "text-muted"
-          }`}
-        >
+        <p className="mt-8 text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
           {copy.eyebrow}
         </p>
-        <h1 className="mt-2 font-serif text-3xl md:text-4xl">{copy.title}</h1>
-        <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-muted">
+        <h1 className="mt-3 font-serif text-3xl tracking-tight text-ink md:text-4xl">
+          {copy.title}
+        </h1>
+        <p className="mx-auto mt-4 max-w-sm text-sm leading-relaxed text-ink/55">
           {subOverride || copy.sub}
         </p>
-        {orderId && stage !== "failed" ? (
-          <p className="mt-4 font-mono text-sm text-terracotta">#{orderId}</p>
+        {orderId ? (
+          <p className="mt-5 font-mono text-[11px] tracking-wide text-ink/40">
+            {orderId}
+          </p>
+        ) : null}
+
+        {(onRetry || onAccount) && failed ? (
+          <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
+            {onRetry ? (
+              <button type="button" className="cta-link" onClick={onRetry}>
+                Try again
+              </button>
+            ) : null}
+            {onAccount ? (
+              <button type="button" className="cta-link-muted" onClick={onAccount}>
+                Your orders
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
-
-      {failed && (onRetry || onAccount) ? (
-        <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
-          {onRetry && (
-            <button type="button" className="btn-primary" onClick={onRetry}>
-              Check again
-            </button>
-          )}
-          {onAccount && (
-            <button type="button" className="btn-outline" onClick={onAccount}>
-              View orders
-            </button>
-          )}
-        </div>
-      ) : null}
     </div>
   );
 }

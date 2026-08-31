@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   OnModuleInit,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { StaffRole, StaffStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -85,7 +87,8 @@ export class IamService implements OnModuleInit {
   findStaff(user: AuthUser) {
     const or: { cognitoSub?: string; email?: string }[] = [];
     if (user.sub) or.push({ cognitoSub: user.sub });
-    if (user.email) or.push({ email: user.email });
+    const email = user.email?.trim().toLowerCase();
+    if (email) or.push({ email });
     if (!or.length) return null;
     return this.prisma.user.findFirst({
       where: { OR: or, role: { not: StaffRole.CUSTOMER } },
@@ -94,8 +97,8 @@ export class IamService implements OnModuleInit {
   }
 
   /**
-   * Link Cognito staff login to YYEKAH User (by email or new sub after pool migration).
-   * Keeps customerCognitoSub when the same email shops on the storefront.
+   * Link Cognito login to an existing console staff User (by sub or email).
+   * Does not auto-create — invite the person in Console → Users first.
    */
   async syncStaffFromCognito(user: AuthUser) {
     if (user.role === StaffRole.CUSTOMER) return null;
@@ -120,7 +123,6 @@ export class IamService implements OnModuleInit {
           where: { id: byEmail.id },
           data: {
             cognitoSub: user.sub,
-            role: user.role,
             name: byEmail.name ?? email.split('@')[0],
           },
           select: STAFF_SELECT,
@@ -128,15 +130,49 @@ export class IamService implements OnModuleInit {
       }
     }
 
-    return this.prisma.user.create({
-      data: {
-        cognitoSub: user.sub,
-        email: email ?? `${user.sub}@staff.local`,
-        name: email?.split('@')[0] ?? 'Staff',
-        role: user.role,
-      },
-      select: STAFF_SELECT,
+    return null;
+  }
+
+  /** Reject Cognito sessions whose email/sub is not an ACTIVE console staff user. */
+  async assertActiveStaffFromIdToken(idToken: string) {
+    const claims = this.decodeJwtPayload(idToken);
+    const sub = typeof claims.sub === 'string' ? claims.sub : '';
+    const email =
+      typeof claims.email === 'string'
+        ? claims.email.trim().toLowerCase()
+        : null;
+    if (!sub && !email) {
+      throw new UnauthorizedException('Invalid staff token');
+    }
+    const staff = await this.findStaff({
+      sub,
+      email: email || undefined,
+      role: StaffRole.VIEWER,
+      groups: [],
     });
+    if (!staff) {
+      throw new ForbiddenException(
+        'Not a registered console user. Add this email in Console → Users first.',
+      );
+    }
+    if (staff.staffStatus === StaffStatus.SUSPENDED) {
+      throw new ForbiddenException('Account suspended');
+    }
+    if (staff.staffStatus !== StaffStatus.ACTIVE) {
+      throw new ForbiddenException('Staff account inactive');
+    }
+    return staff;
+  }
+
+  private decodeJwtPayload(token: string): Record<string, unknown> {
+    const parts = token.split('.');
+    if (parts.length < 2) throw new UnauthorizedException('Invalid token');
+    try {
+      const json = Buffer.from(parts[1], 'base64url').toString('utf8');
+      return JSON.parse(json) as Record<string, unknown>;
+    } catch {
+      throw new UnauthorizedException('Invalid token');
+    }
   }
 
   listRoles() {

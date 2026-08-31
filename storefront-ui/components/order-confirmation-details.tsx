@@ -194,7 +194,7 @@ export function WhatHappensNextSection({
           <li key={step.id} className="flex gap-3">
             <span
               className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                step.done || step.current ? "bg-terracotta" : "bg-cream-dark"
+                step.done || step.current ? "bg-ink" : "bg-paper-deep"
               }`}
               aria-hidden
             />
@@ -243,7 +243,7 @@ export function OrderConfirmationDetails({
             key={`${item.productName}-${item.size}-${i}`}
             className="flex gap-3 px-4 py-3"
           >
-            <div className="relative h-16 w-12 shrink-0 overflow-hidden bg-cream-muted">
+            <div className="relative h-16 w-12 shrink-0 overflow-hidden bg-paper-muted">
               {item.imageUrl ? (
                 <Image
                   src={item.imageUrl}

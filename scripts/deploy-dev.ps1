@@ -4,12 +4,12 @@ param(
   [string]$Region = "ap-south-1",
   [string]$EnvName = "dev",
   [string]$Account = "103731055251",
-  [switch]$SkipCdk
+  [switch]$SkipCdk,
+  [bool]$StorefrontTestAuth = $true
 )
 
-$ErrorActionPreference = "Stop"
-$Root = Split-Path -Parent $PSScriptRoot
-Set-Location $Root
+$StorefrontTestAuthValue = if ($StorefrontTestAuth) { "true" } else { "false" }
+Write-Host "Storefront test auth (mock OTP): $StorefrontTestAuthValue"
 
 function Read-DotEnvValue {
   param([string]$FilePath, [string]$Key)
@@ -171,7 +171,7 @@ $sfEnvPath = Join-Path $Root "storefront-ui\.env.production"
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
   "NEXT_PUBLIC_USE_API_CATALOG=true"
-  "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false"
+  "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=$StorefrontTestAuthValue"
   "NEXT_PUBLIC_COGNITO_REGION=$Region"
   "NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=$CustomerPoolId"
   "NEXT_PUBLIC_COGNITO_CLIENT_ID=$StorefrontClientId"
@@ -218,7 +218,7 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
   "NEXT_PUBLIC_USE_API_CATALOG=true"
-  "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false"
+  "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=$StorefrontTestAuthValue"
   "NEXT_PUBLIC_COGNITO_REGION=$Region"
   "NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=$CustomerPoolId"
   "NEXT_PUBLIC_COGNITO_CLIENT_ID=$StorefrontClientId"
@@ -234,7 +234,7 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 # Shell env as backup (Next.js also reads process.env when already set)
 $env:NEXT_PUBLIC_API_URL = $ApiPublic
 $env:NEXT_PUBLIC_USE_API_CATALOG = "true"
-$env:NEXT_PUBLIC_STOREFRONT_TEST_AUTH = "false"
+$env:NEXT_PUBLIC_STOREFRONT_TEST_AUTH = $StorefrontTestAuthValue
 $env:NEXT_PUBLIC_COGNITO_REGION = $Region
 $env:NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID = $CustomerPoolId
 $env:NEXT_PUBLIC_COGNITO_CLIENT_ID = $StorefrontClientId

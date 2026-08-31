@@ -8,7 +8,7 @@ export type LogoTone = "white" | "ink" | "cream" | "madder" | "brass" | "taupe";
 type BrandLogoProps = {
   href?: string | null;
   variant?: "nav" | "splash" | "footer" | "modal";
-  /** Explicit color mark; defaults by variant (nav/footer/splash → white, modal → ink) */
+  /** Explicit color mark; defaults by variant (nav/modal → ink, footer/splash → white) */
   tone?: LogoTone;
   className?: string;
 };
@@ -27,7 +27,7 @@ const SIZES = {
     width: 148,
     height: 72,
     className: "h-8 w-auto md:h-9",
-    tone: "white" as LogoTone,
+    tone: "ink" as LogoTone,
   },
   splash: {
     width: 280,
@@ -71,7 +71,12 @@ export default function BrandLogo({
 
   if (href === null) return mark;
   return (
-    <Link href={href} className="inline-flex items-center" aria-label="yyekah home">
+    <Link
+      href={href}
+      className="inline-flex items-center"
+      aria-label="yyekah home"
+      data-route-progress-bar-only
+    >
       {mark}
     </Link>
   );

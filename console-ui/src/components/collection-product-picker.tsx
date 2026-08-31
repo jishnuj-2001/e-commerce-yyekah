@@ -1,0 +1,198 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { consoleApi, type ApiProduct } from "@/lib/api";
+import { Button, FieldLabel } from "@/components/ui-kit";
+
+type Row = { id: string; name: string };
+
+/**
+ * Ordered collection product list — feeds magazine carousels & featured pair.
+ * Pick from catalog products instead of pasting raw IDs.
+ */
+export function CollectionProductPicker({
+  productIdsText,
+  onChange,
+}: {
+  productIdsText: string;
+  onChange: (nextIdsText: string) => void;
+}) {
+  const ids = useMemo(
+    () =>
+      productIdsText
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [productIdsText],
+  );
+
+  const [rows, setRows] = useState<Row[]>([]);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<ApiProduct[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!ids.length) {
+      setRows([]);
+      return;
+    }
+    void (async () => {
+      const next: Row[] = [];
+      for (const id of ids) {
+        try {
+          const p = await consoleApi.getProduct(id);
+          if (cancelled) return;
+          next.push({ id: p.id, name: p.name });
+        } catch {
+          next.push({ id, name: "(missing product)" });
+        }
+      }
+      if (!cancelled) setRows(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when id list string changes
+  }, [ids.join("|")]);
+
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) {
+      setHits([]);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const t = window.setTimeout(() => {
+      void consoleApi
+        .listProducts({ q: term, pageSize: 12, status: "PUBLISHED" })
+        .then((page) => {
+          if (cancelled) return;
+          setHits(page.items || []);
+        })
+        .catch(() => {
+          if (!cancelled) setHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [q]);
+
+  function write(next: string[]) {
+    onChange(next.join("\n"));
+  }
+
+  function add(id: string) {
+    if (ids.includes(id)) return;
+    write([...ids, id]);
+    setQ("");
+    setHits([]);
+  }
+
+  function remove(id: string) {
+    write(ids.filter((x) => x !== id));
+  }
+
+  function move(index: number, dir: -1 | 1) {
+    const j = index + dir;
+    if (j < 0 || j >= ids.length) return;
+    const next = [...ids];
+    [next[index], next[j]] = [next[j], next[index]];
+    write(next);
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-[11px] leading-relaxed text-muted">
+        Products in this collection fill magazine carousels and the featured
+        pair. Order is preserved (first = feature).
+      </p>
+
+      <ul className="divide-y divide-line border border-line">
+        {rows.length === 0 ? (
+          <li className="px-3 py-4 text-[12px] text-muted">
+            No products yet — search below to add from the catalog.
+          </li>
+        ) : (
+          rows.map((r, i) => (
+            <li
+              key={r.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+            >
+              <div className="min-w-0">
+                <p className="font-medium text-ink">{r.name}</p>
+                <p className="font-mono text-[10px] text-muted">{r.id}</p>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={i === 0}
+                  onClick={() => move(i, -1)}
+                >
+                  ↑
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={i >= rows.length - 1}
+                  onClick={() => move(i, 1)}
+                >
+                  ↓
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => remove(r.id)}
+                >
+                  Remove
+                </Button>
+              </div>
+            </li>
+          ))
+        )}
+      </ul>
+
+      <label className="block">
+        <FieldLabel>Add from catalog</FieldLabel>
+        <input
+          className="field mt-1"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search published products by name"
+        />
+      </label>
+      {searching ? (
+        <p className="text-[11px] text-muted">Searching…</p>
+      ) : null}
+      {hits.length > 0 ? (
+        <ul className="max-h-48 overflow-y-auto border border-line">
+          {hits.map((p) => {
+            const taken = ids.includes(p.id);
+            return (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  disabled={taken}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-cream disabled:opacity-40"
+                  onClick={() => add(p.id)}
+                >
+                  <span className="min-w-0 truncate font-medium">{p.name}</span>
+                  <span className="shrink-0 text-muted">
+                    {taken ? "Added" : "Add"}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

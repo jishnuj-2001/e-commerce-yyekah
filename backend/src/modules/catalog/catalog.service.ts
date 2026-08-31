@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   AttributeUiType,
   CatalogOptionType,
+  CollectionStatus,
   OrderStatus,
   Prisma,
   ProductStatus,
@@ -23,6 +24,8 @@ export type CatalogProductDto = {
   sizes: { value: string; label: string }[];
   stock: Record<string, number>;
   badges?: string[];
+  /** Craft badges from BadgeDef links (secondary — not primary merch chips) */
+  craftBadges?: { slug: string; label: string; iconUrl: string | null }[];
   /** @deprecated prefer badges + isOriginal */
   badge?: string;
   rating: number;
@@ -32,10 +35,14 @@ export type CatalogProductDto = {
   colorHex?: string;
   shades: { name: string; hex: string }[];
   care?: string;
+  /** Product ids for PDP “Complete the look” */
+  lookProductIds?: string[];
   measurements?: {
     unit?: string;
     kind?: string;
     fitNote?: string;
+    /** Size chart preset name when applied from master data */
+    presetName?: string;
     bySize?: Record<string, Record<string, string>>;
   };
   attributes: {
@@ -48,6 +55,26 @@ export type CatalogProductDto = {
     uiType?: AttributeUiType;
   }[];
   isOriginal: boolean;
+  models?: {
+    id: string;
+    name: string;
+    imageUrl: string | null;
+    description: string | null;
+    badgeLabel: string | null;
+    wearingSize: string | null;
+    presentation?: string | null;
+    heightCm?: number | null;
+    profileJson?: unknown;
+  }[];
+  metaobjects?: {
+    id: string;
+    handle: string;
+    title: string;
+    type: string;
+    typeLabel: string;
+    imageUrl: string | null;
+    fields: Record<string, unknown>;
+  }[];
 };
 
 export type AttributeFacetOption = {
@@ -103,7 +130,39 @@ export class CatalogService {
     private readonly promotions: PromotionsService,
   ) {}
 
+  private readonly publishedProductInclude = {
+    images: { orderBy: { sortOrder: 'asc' as const } },
+    variants: { orderBy: { size: 'asc' as const } },
+    attributes: {
+      include: {
+        definition: {
+          include: {
+            options: { where: { active: true } },
+          },
+        },
+      },
+      orderBy: { definition: { sortOrder: 'asc' as const } },
+    },
+    modelLinks: {
+      include: { model: true },
+      orderBy: { sortOrder: 'asc' as const },
+    },
+    badgeLinks: {
+      include: { badge: true },
+      where: { badge: { active: true } },
+      orderBy: { badge: { sortOrder: 'asc' as const } },
+    },
+    metaobjectLinks: {
+      include: {
+        metaobject: { include: { definition: true } },
+      },
+      where: { metaobject: { active: true } },
+      orderBy: { sortOrder: 'asc' as const },
+    },
+  } satisfies Prisma.ProductInclude;
+
   private bestsellerCache: { at: number; ids: string[] } | null = null;
+  private newIdsCache: { at: number; ids: Set<string> } | null = null;
 
   /** Top sellers by paid order units (90d), cached briefly. */
   private async bestsellerProductIds(limit = 12): Promise<string[]> {
@@ -141,37 +200,88 @@ export class CatalogService {
     return ids;
   }
 
+  /**
+   * Product ids considered “New”: members of featured/latest LIVE collection
+   * or the latest periodCode LIVE drop (via CollectionProduct or taxonomy).
+   */
+  private async newCollectionProductIds(): Promise<Set<string>> {
+    const now = Date.now();
+    if (this.newIdsCache && now - this.newIdsCache.at < 60_000) {
+      return this.newIdsCache.ids;
+    }
+    const ids = new Set<string>();
+    const featured = await this.prisma.collection.findFirst({
+      where: { status: 'LIVE', featuredOnHome: true },
+      select: { id: true, periodCode: true, title: true },
+    });
+    const latest =
+      featured ??
+      (await this.prisma.collection.findFirst({
+        where: { status: 'LIVE' },
+        orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
+        select: { id: true, periodCode: true, title: true },
+      }));
+    if (latest) {
+      const links = await this.prisma.collectionProduct.findMany({
+        where: { collectionId: latest.id },
+        select: { productId: true },
+      });
+      for (const l of links) ids.add(l.productId);
+      const tokens = [latest.periodCode, latest.title]
+        .map((t) => t?.trim())
+        .filter((t): t is string => Boolean(t));
+      if (tokens.length) {
+        const byTax = await this.prisma.product.findMany({
+          where: {
+            status: ProductStatus.PUBLISHED,
+            OR: tokens.flatMap((t) => [
+              { collection: { equals: t, mode: 'insensitive' as const } },
+              { collections: { has: t } },
+            ]),
+          },
+          select: { id: true },
+        });
+        for (const p of byTax) ids.add(p.id);
+      }
+    }
+    this.newIdsCache = { at: now, ids };
+    return ids;
+  }
+
+  /** Only two programmatic merch chips: New / Best seller. */
   private async computeRibbons(product: {
     id: string;
     status?: string;
     createdAt?: Date;
-    category: string;
-    collection?: string | null;
-    occasion?: string | null;
-    categories?: string[];
-    collections?: string[];
-    occasions?: string[];
   }): Promise<string[]> {
     const out: string[] = [];
     const isPublished =
       !product.status || product.status === 'PUBLISHED';
     const created = product.createdAt ? new Date(product.createdAt) : null;
+    let isNew = false;
     if (isPublished && created) {
       const ageMs = Date.now() - created.getTime();
-      if (ageMs <= 30 * 24 * 60 * 60 * 1000) out.push('NEW');
+      if (ageMs <= 30 * 24 * 60 * 60 * 1000) isNew = true;
     }
+    if (!isNew) {
+      const newIds = await this.newCollectionProductIds();
+      if (newIds.has(product.id)) isNew = true;
+    }
+    if (isNew) out.push('New');
     const top = await this.bestsellerProductIds();
-    if (top.includes(product.id)) out.push('BESTSELLER');
-    const pct = await this.promotions.salePercentForProduct({
-      category: product.category,
-      collection: product.collection,
-      occasion: product.occasion,
-      categories: product.categories,
-      collections: product.collections,
-      occasions: product.occasions,
-    });
-    if (pct > 0) out.push('SALE');
+    if (top.includes(product.id)) out.push('Best seller');
     return out;
+  }
+
+  private parseLookProductIds(raw: unknown): string[] {
+    if (!Array.isArray(raw)) return [];
+    return [
+      ...new Set(
+        raw
+          .map((v) => (typeof v === 'string' ? v.trim() : ''))
+          .filter(Boolean),
+      ),
+    ];
   }
 
   private async colorHexMap() {
@@ -259,18 +369,38 @@ export class CatalogService {
     attrs: Record<string, string[]>,
   ): Prisma.ProductWhereInput[] {
     return Object.entries(attrs).map(([key, values]) => ({
-      attributes: {
-        some: {
-          definition: { key },
-          values: {
+      OR: [
+        {
+          attributes: {
             some: {
-              OR: values.map((v) => ({
-                value: { equals: v, mode: 'insensitive' as const },
-              })),
+              definition: { key },
+              values: {
+                some: {
+                  OR: values.map((v) => ({
+                    value: { equals: v, mode: 'insensitive' as const },
+                  })),
+                },
+              },
             },
           },
         },
-      },
+        {
+          metaobjectLinks: {
+            some: {
+              metaobject: {
+                active: true,
+                OR: values.map((v) => ({
+                  title: { equals: v, mode: 'insensitive' as const },
+                })),
+                definition: {
+                  active: true,
+                  OR: [{ facetKey: key }, { type: key }],
+                },
+              },
+            },
+          },
+        },
+      ],
     }));
   }
 
@@ -329,9 +459,30 @@ export class CatalogService {
     }
     if (params?.collection?.trim()) {
       const c = params.collection.trim();
+      const season = await this.prisma.collection.findFirst({
+        where: {
+          OR: [
+            { periodCode: { equals: c, mode: 'insensitive' } },
+            { slug: { equals: c, mode: 'insensitive' } },
+            { title: { equals: c, mode: 'insensitive' } },
+            { navLabel: { equals: c, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, periodCode: true, title: true },
+      });
+      const tokens = new Set<string>([c]);
+      if (season?.periodCode) tokens.add(season.periodCode);
+      if (season?.title) tokens.add(season.title);
+      const or: Prisma.ProductWhereInput[] = [...tokens].flatMap((t) => [
+        { collection: { equals: t, mode: 'insensitive' as const } },
+        { collections: { has: t } },
+      ]);
+      if (season) {
+        or.push({ collectionLinks: { some: { collectionId: season.id } } });
+      }
       where.AND = [
         ...((where.AND as Prisma.ProductWhereInput[]) || []),
-        { OR: [{ collection: c }, { collections: { has: c } }] },
+        { OR: or },
       ];
     }
     if (params?.occasion?.trim()) {
@@ -342,16 +493,27 @@ export class CatalogService {
       ];
     }
     if (params?.badge?.trim()) {
-      const badge = params.badge.trim().toUpperCase();
+      const badge = params.badge.trim().toUpperCase().replace(/[\s-]+/g, '');
       if (badge === 'NEW') {
         const since = new Date();
         since.setDate(since.getDate() - 30);
-        where.createdAt = { gte: since };
+        const newIds = await this.newCollectionProductIds();
+        where.AND = [
+          ...((where.AND as Prisma.ProductWhereInput[]) || []),
+          {
+            OR: [
+              { createdAt: { gte: since } },
+              ...(newIds.size
+                ? [{ id: { in: [...newIds] } }]
+                : []),
+            ],
+          },
+        ];
       } else if (badge === 'BESTSELLER') {
         const topIds = await this.bestsellerProductIds();
         where.id = { in: topIds.length ? topIds : ['__none__'] };
       } else if (badge === 'SALE') {
-        // Matched in memory after load would be expensive; keep soft filter via compareAt or sale windows later
+        // Sale is promo-driven; soft-match via compare-at later if needed
       } else {
         where.badges = { has: badge };
       }
@@ -377,7 +539,6 @@ export class CatalogService {
           variants: {
             some: {
               size: { equals: params.size.trim(), mode: 'insensitive' },
-              onHand: { gte: 1 },
             },
           },
         });
@@ -418,7 +579,7 @@ export class CatalogService {
   private async computeFacets(
     where: Prisma.ProductWhereInput,
   ): Promise<CatalogFacets> {
-    const [rows, defs] = await Promise.all([
+    const [rows, defs, metaDefs] = await Promise.all([
       this.prisma.product.findMany({
         where,
         select: {
@@ -442,18 +603,66 @@ export class CatalogService {
         },
         orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
       }),
+      this.prisma.metaobjectDefinition.findMany({
+        where: { active: true, facetKey: { not: null } },
+        select: { id: true, type: true, label: true, facetKey: true },
+        orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+      }),
     ]);
 
     const productIds = rows.map((r) => r.id);
-    const valueRows =
+    const [valueRows, seasonLinks, metaLinks] = await Promise.all([
       productIds.length === 0
-        ? []
-        : await this.prisma.productAttributeValue.findMany({
+        ? Promise.resolve([])
+        : this.prisma.productAttributeValue.findMany({
             where: { productId: { in: productIds } },
             select: { definitionId: true, value: true, productId: true },
-          });
+          }),
+      productIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.collectionProduct.findMany({
+            where: {
+              productId: { in: productIds },
+              collection: {
+                status: {
+                  in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED],
+                },
+              },
+            },
+            select: {
+              productId: true,
+              collection: {
+                select: { periodCode: true, title: true, slug: true },
+              },
+            },
+          }),
+      productIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.productMetaobjectLink.findMany({
+            where: { productId: { in: productIds } },
+            select: {
+              productId: true,
+              metaobject: {
+                select: {
+                  title: true,
+                  active: true,
+                  definitionId: true,
+                  definition: {
+                    select: {
+                      facetKey: true,
+                      type: true,
+                      label: true,
+                      active: true,
+                    },
+                  },
+                },
+              },
+            },
+          }),
+    ]);
 
     const categories = new Set<string>();
+    /** Seasonal editions only (period code preferred) — not CatalogOption labels */
     const collections = new Set<string>();
     const occasions = new Set<string>();
     const colors = new Set<string>();
@@ -464,15 +673,22 @@ export class CatalogService {
 
     for (const r of rows) {
       if (r.category) categories.add(r.category);
-      if (r.collection) collections.add(r.collection);
       if (r.occasion) occasions.add(r.occasion);
       if (r.color) colors.add(r.color);
       if (r.fabric) fabrics.add(r.fabric);
       if (r.pricePaise < minPaise) minPaise = r.pricePaise;
       if (r.pricePaise > maxPaise) maxPaise = r.pricePaise;
       for (const v of r.variants) {
-        if (v.onHand - v.reserved > 0) sizes.add(v.size);
+        if (v.size) sizes.add(v.size);
       }
+    }
+
+    for (const link of seasonLinks) {
+      const code =
+        link.collection.periodCode?.trim() ||
+        link.collection.slug?.trim() ||
+        link.collection.title?.trim();
+      if (code) collections.add(code);
     }
 
     const countByDefValue = new Map<string, Set<string>>();
@@ -482,62 +698,168 @@ export class CatalogService {
       countByDefValue.get(k)!.add(v.productId);
     }
 
-    const attributes: AttributeFacet[] = defs.map((d) => {
-      const optionCounts = new Map<string, { label: string; hex?: string | null; count: number }>();
-      for (const o of d.options) {
-        const set =
-          countByDefValue.get(`${d.id}::${o.value.toLowerCase()}`) ||
-          countByDefValue.get(`${d.id}::${o.label.toLowerCase()}`);
-        const count = set?.size ?? 0;
-        if (count > 0) {
-          optionCounts.set(o.value, {
-            label: o.label,
-            hex: o.hex,
-            count,
-          });
-        }
+    // Metaobject links → facet buckets (audience/fit/…) when facetKey is set
+    const metaFacetBuckets = new Map<
+      string,
+      {
+        label: string;
+        primary: boolean;
+        values: Map<string, Set<string>>;
       }
-      // Free-text / values without options
-      for (const [k, set] of countByDefValue) {
-        if (!k.startsWith(`${d.id}::`)) continue;
-        const value = k.slice(d.id.length + 2);
-        if (optionCounts.has(value)) continue;
-        const matchOpt = d.options.find(
-          (o) => o.value.toLowerCase() === value || o.label.toLowerCase() === value,
+    >();
+    for (const link of metaLinks) {
+      const mo = link.metaobject;
+      if (!mo?.active || !mo.definition?.active) continue;
+      const key = (mo.definition.facetKey || '').trim();
+      if (!key) continue;
+      const title = mo.title?.trim();
+      if (!title) continue;
+      if (!metaFacetBuckets.has(key)) {
+        const defMeta = metaDefs.find(
+          (d) => (d.facetKey || '').trim() === key,
         );
-        if (matchOpt) continue;
-        optionCounts.set(value, {
-          label: value,
-          hex: null,
-          count: set.size,
+        metaFacetBuckets.set(key, {
+          label: defMeta?.label || mo.definition.label || key,
+          primary: true,
+          values: new Map(),
         });
       }
+      const bucket = metaFacetBuckets.get(key)!;
+      const vk = title.toLowerCase();
+      if (!bucket.values.has(vk)) bucket.values.set(vk, new Set());
+      bucket.values.get(vk)!.add(link.productId);
+      // keep display casing of first title seen
+      if (!bucket.values.has(title)) {
+        /* Map keyed by lower — store canonical via separate pass */
+      }
+    }
 
-      return {
-        key: d.key,
-        label: d.label,
-        uiType: d.uiType,
-        primary: d.primaryFacet,
-        group: d.group,
-        options: [...optionCounts.entries()]
-          .map(([value, meta]) => ({
-            value,
-            label: meta.label,
-            hex: meta.hex,
-            count: meta.count,
-          }))
-          .sort((a, b) => a.label.localeCompare(b.label)),
-      };
-    }).filter((f) => f.options.length > 0);
+    // Canonical title per lower-key for meta facets
+    const metaTitleCase = new Map<string, string>();
+    for (const link of metaLinks) {
+      const key = (link.metaobject?.definition?.facetKey || '').trim();
+      const title = link.metaobject?.title?.trim();
+      if (!key || !title) continue;
+      const lk = `${key}::${title.toLowerCase()}`;
+      if (!metaTitleCase.has(lk)) metaTitleCase.set(lk, title);
+    }
+
+    const attributes: AttributeFacet[] = defs
+      .map((d) => {
+        const optionCounts = new Map<
+          string,
+          { label: string; hex?: string | null; count: number }
+        >();
+        for (const o of d.options) {
+          const set =
+            countByDefValue.get(`${d.id}::${o.value.toLowerCase()}`) ||
+            countByDefValue.get(`${d.id}::${o.label.toLowerCase()}`);
+          const count = set?.size ?? 0;
+          if (count > 0) {
+            optionCounts.set(o.value, {
+              label: o.label,
+              hex: o.hex,
+              count,
+            });
+          }
+        }
+        for (const [k, set] of countByDefValue) {
+          if (!k.startsWith(`${d.id}::`)) continue;
+          const value = k.slice(d.id.length + 2);
+          if (optionCounts.has(value)) continue;
+          const matchOpt = d.options.find(
+            (o) =>
+              o.value.toLowerCase() === value ||
+              o.label.toLowerCase() === value,
+          );
+          if (matchOpt) continue;
+          optionCounts.set(value, {
+            label: value,
+            hex: null,
+            count: set.size,
+          });
+        }
+
+        // Merge metaobject values for same facet key
+        const metaBucket = metaFacetBuckets.get(d.key);
+        if (metaBucket) {
+          for (const [vk, set] of metaBucket.values) {
+            const label =
+              metaTitleCase.get(`${d.key}::${vk}`) || vk;
+            const existing = [...optionCounts.entries()].find(
+              ([val, meta]) =>
+                val.toLowerCase() === vk ||
+                meta.label.toLowerCase() === vk,
+            );
+            if (existing) {
+              optionCounts.set(existing[0], {
+                ...existing[1],
+                count: Math.max(existing[1].count, set.size),
+              });
+            } else {
+              optionCounts.set(label, {
+                label,
+                hex: null,
+                count: set.size,
+              });
+            }
+          }
+          metaFacetBuckets.delete(d.key);
+        }
+
+        return {
+          key: d.key,
+          label: d.label,
+          uiType: d.uiType,
+          primary: d.primaryFacet,
+          group: d.group,
+          options: [...optionCounts.entries()]
+            .map(([value, meta]) => ({
+              value,
+              label: meta.label,
+              hex: meta.hex,
+              count: meta.count,
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label)),
+        };
+      })
+      .filter((f) => f.options.length > 0);
+
+    // Remaining metaobject-only facets (no AttributeDefinition yet)
+    for (const [key, bucket] of metaFacetBuckets) {
+      const options = [...bucket.values.entries()]
+        .map(([vk, set]) => {
+          const label = metaTitleCase.get(`${key}::${vk}`) || vk;
+          return { value: label, label, hex: null as string | null, count: set.size };
+        })
+        .filter((o) => o.count > 0)
+        .sort((a, b) => a.label.localeCompare(b.label));
+      if (!options.length) continue;
+      attributes.push({
+        key,
+        label: bucket.label,
+        uiType: AttributeUiType.MULTI_SELECT,
+        primary: bucket.primary,
+        group: 'metaobject',
+        options,
+      });
+    }
+
+    attributes.sort((a, b) => a.label.localeCompare(b.label));
 
     const sortStr = (a: string, b: string) => a.localeCompare(b);
+    const sizeOrder = await this.sizeOrderMap();
+    const sortedSizes = this.sortSizes(
+      [...sizes].map((value) => ({ value, label: value })),
+      sizeOrder,
+    ).map((s) => s.value);
     return {
       categories: [...categories].sort(sortStr),
       collections: [...collections].sort(sortStr),
       occasions: [...occasions].sort(sortStr),
       colors: [...colors].sort(sortStr),
       fabrics: [...fabrics].sort(sortStr),
-      sizes: [...sizes].sort(sortStr),
+      sizes: sortedSizes,
       price: {
         min: Number.isFinite(minPaise) ? Math.round(minPaise / 100) : 0,
         max: maxPaise > 0 ? Math.round(maxPaise / 100) : 0,
@@ -547,31 +869,94 @@ export class CatalogService {
   }
 
   async facetSchema() {
-    const defs = await this.prisma.attributeDefinition.findMany({
-      where: { active: true, filterable: true },
-      include: {
-        options: {
-          where: { active: true },
-          orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+    const [defs, metaDefs] = await Promise.all([
+      this.prisma.attributeDefinition.findMany({
+        where: { active: true, filterable: true },
+        include: {
+          options: {
+            where: { active: true },
+            orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+          },
         },
-      },
-      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
-    });
-    return {
-      attributes: defs.map((d) => ({
-        key: d.key,
-        label: d.label,
-        uiType: d.uiType,
-        primary: d.primaryFacet,
-        group: d.group,
-        multi: d.multi,
-        options: d.options.map((o) => ({
-          value: o.value,
-          label: o.label,
-          hex: o.hex,
-        })),
+        orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+      }),
+      this.prisma.metaobjectDefinition.findMany({
+        where: { active: true, facetKey: { not: null } },
+        include: {
+          entries: {
+            where: { active: true },
+            orderBy: [{ sortOrder: 'asc' }, { title: 'asc' }],
+            select: { title: true, handle: true },
+          },
+        },
+        orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+      }),
+    ]);
+
+    const attrKeys = new Set(defs.map((d) => d.key));
+    const attributes = defs.map((d) => ({
+      key: d.key,
+      label: d.label,
+      uiType: d.uiType,
+      primary: d.primaryFacet,
+      group: d.group,
+      multi: d.multi,
+      options: d.options.map((o) => ({
+        value: o.value,
+        label: o.label,
+        hex: o.hex,
       })),
-    };
+    }));
+
+    for (const m of metaDefs) {
+      const key = (m.facetKey || '').trim();
+      if (!key || attrKeys.has(key)) continue;
+      attributes.push({
+        key,
+        label: m.label,
+        uiType: AttributeUiType.MULTI_SELECT,
+        primary: true,
+        group: 'metaobject',
+        multi: true,
+        options: m.entries.map((e) => ({
+          value: e.title,
+          label: e.title,
+          hex: null as string | null,
+        })),
+      });
+    }
+
+    return { attributes };
+  }
+
+  /** Seasonal editions for shop filters (not CatalogOption COLLECTION seeds). */
+  async listSeasonalFilterOptions(): Promise<
+    { value: string; label: string }[]
+  > {
+    const rows = await this.prisma.collection.findMany({
+      where: {
+        status: { in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED] },
+      },
+      orderBy: [{ publishAt: 'desc' }, { sortOrder: 'asc' }],
+      select: {
+        periodCode: true,
+        title: true,
+        slug: true,
+        navLabel: true,
+      },
+    });
+    return rows
+      .map((r) => {
+        const value = (r.periodCode || r.slug || '').trim();
+        if (!value) return null;
+        const label =
+          r.navLabel?.trim() ||
+          (r.periodCode
+            ? `${r.title} · ${r.periodCode}`
+            : r.title);
+        return { value, label };
+      })
+      .filter((x): x is { value: string; label: string } => Boolean(x));
   }
 
   /** Storefront slices (merch, carousels) — skips facet aggregation and total count. */
@@ -586,20 +971,7 @@ export class CatalogService {
     const [products, hexMap] = await Promise.all([
       this.prisma.product.findMany({
         where,
-        include: {
-          images: { orderBy: { sortOrder: 'asc' } },
-          variants: { orderBy: { size: 'asc' } },
-          attributes: {
-            include: {
-              definition: {
-                include: {
-                  options: { where: { active: true } },
-                },
-              },
-            },
-            orderBy: { definition: { sortOrder: 'asc' } },
-          },
-        },
+        include: this.publishedProductInclude,
         orderBy,
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -624,27 +996,15 @@ export class CatalogService {
       includeFacetFilters: true,
     });
     const facetWhere = await this.buildBaseWhere(params, {
-      includeFacetFilters: false,
+      // Cascade: only options that still match the current selection.
+      includeFacetFilters: true,
     });
     const orderBy = this.orderBy(params?.sort);
 
     const [products, hexMap, total, facets] = await Promise.all([
       this.prisma.product.findMany({
         where,
-        include: {
-          images: { orderBy: { sortOrder: 'asc' } },
-          variants: { orderBy: { size: 'asc' } },
-          attributes: {
-            include: {
-              definition: {
-                include: {
-                  options: { where: { active: true } },
-                },
-              },
-            },
-            orderBy: { definition: { sortOrder: 'asc' } },
-          },
-        },
+        include: this.publishedProductInclude,
         orderBy,
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -681,20 +1041,7 @@ export class CatalogService {
         status: ProductStatus.PUBLISHED,
         OR: [{ id: { in: unique } }, { slug: { in: unique } }],
       },
-      include: {
-        images: { orderBy: { sortOrder: 'asc' } },
-        variants: { orderBy: { size: 'asc' } },
-        attributes: {
-            include: {
-              definition: {
-                include: {
-                  options: { where: { active: true } },
-                },
-              },
-            },
-          orderBy: { definition: { sortOrder: 'asc' } },
-        },
-      },
+      include: this.publishedProductInclude,
     });
     return Promise.all(products.map((p) => this.toDtoWithSale(p, hexMap)));
   }
@@ -706,20 +1053,7 @@ export class CatalogService {
         status: ProductStatus.PUBLISHED,
         OR: [{ id: idOrSlug }, { slug: idOrSlug }],
       },
-      include: {
-        images: { orderBy: { sortOrder: 'asc' } },
-        variants: { orderBy: { size: 'asc' } },
-        attributes: {
-            include: {
-              definition: {
-                include: {
-                  options: { where: { active: true } },
-                },
-              },
-            },
-          orderBy: { definition: { sortOrder: 'asc' } },
-        },
-      },
+      include: this.publishedProductInclude,
     });
     if (!product) throw new NotFoundException('Product not found');
     return this.toDtoWithSale(product, hexMap);
@@ -731,34 +1065,64 @@ export class CatalogService {
         status: ProductStatus.PUBLISHED,
         OR: [{ id: idOrSlug }, { slug: idOrSlug }],
       },
-      select: { id: true, category: true },
+      select: { id: true, category: true, collection: true, collections: true },
     });
     if (!product) return [];
     const hexMap = await this.colorHexMap();
+    const collectionTokens = [
+      product.collection,
+      ...(product.collections || []),
+    ].filter((t): t is string => Boolean(t?.trim()));
     const related = await this.prisma.product.findMany({
       where: {
         status: ProductStatus.PUBLISHED,
-        category: product.category,
         id: { not: product.id },
+        OR: [
+          { category: product.category },
+          ...collectionTokens.flatMap((t) => [
+            { collection: { equals: t, mode: 'insensitive' as const } },
+            { collections: { has: t } },
+          ]),
+        ],
       },
-      include: {
-        images: { orderBy: { sortOrder: 'asc' } },
-        variants: { orderBy: { size: 'asc' } },
-        attributes: {
-            include: {
-              definition: {
-                include: {
-                  options: { where: { active: true } },
-                },
-              },
-            },
-          orderBy: { definition: { sortOrder: 'asc' } },
-        },
-      },
+      include: this.publishedProductInclude,
       take: limit,
       orderBy: [{ featuredRank: 'desc' }, { createdAt: 'desc' }],
     });
     return Promise.all(related.map((p) => this.toDtoWithSale(p, hexMap)));
+  }
+
+  /** Linked pieces for PDP “Complete the look” (includes accessories). */
+  async completeTheLook(
+    idOrSlug: string,
+    limit = 6,
+  ): Promise<CatalogProductDto[]> {
+    const product = await this.prisma.product.findFirst({
+      where: {
+        status: ProductStatus.PUBLISHED,
+        OR: [{ id: idOrSlug }, { slug: idOrSlug }],
+      },
+      select: { id: true, lookProductIds: true },
+    });
+    if (!product) return [];
+    const ids = this.parseLookProductIds(product.lookProductIds).slice(
+      0,
+      limit,
+    );
+    if (!ids.length) return [];
+    const hexMap = await this.colorHexMap();
+    const rows = await this.prisma.product.findMany({
+      where: {
+        status: ProductStatus.PUBLISHED,
+        id: { in: ids },
+      },
+      include: this.publishedProductInclude,
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const ordered = ids
+      .map((id) => byId.get(id))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+    return Promise.all(ordered.map((p) => this.toDtoWithSale(p, hexMap)));
   }
 
   async listReviews(idOrSlug: string) {
@@ -822,6 +1186,37 @@ export class CatalogService {
     };
   }
 
+  private async sizeOrderMap(): Promise<Map<string, number>> {
+    const rows = await this.prisma.catalogOption.findMany({
+      where: { type: CatalogOptionType.SIZE, active: true },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+      select: { label: true, sortOrder: true },
+    });
+    const map = new Map<string, number>();
+    rows.forEach((r, i) => {
+      map.set(r.label.trim().toLowerCase(), r.sortOrder ?? i);
+    });
+    return map;
+  }
+
+  private sortSizes(
+    sizes: { value: string; label: string }[],
+    order: Map<string, number>,
+  ) {
+    return [...sizes].sort((a, b) => {
+      const ra =
+        order.get(a.value.trim().toLowerCase()) ??
+        order.get(a.label.trim().toLowerCase()) ??
+        500;
+      const rb =
+        order.get(b.value.trim().toLowerCase()) ??
+        order.get(b.label.trim().toLowerCase()) ??
+        500;
+      if (ra !== rb) return ra - rb;
+      return a.value.localeCompare(b.value, undefined, { numeric: true });
+    });
+  }
+
   async listOptions(type?: CatalogOptionType) {
     return this.prisma.catalogOption.findMany({
       where: {
@@ -852,7 +1247,8 @@ export class CatalogService {
       collections: product.collections,
       occasions: product.occasions,
     });
-    const dto = this.toDto(product, hexMap, pricing);
+    const sizeOrder = await this.sizeOrderMap();
+    const dto = this.toDto(product, hexMap, pricing, sizeOrder);
     dto.badges = await this.computeRibbons(product);
     return dto;
   }
@@ -872,6 +1268,7 @@ export class CatalogService {
       badges?: string[];
       care: string | null;
       measurementsJson: unknown;
+      lookProductIds?: unknown;
       isOriginal: boolean;
       pricePaise: number;
       compareAtPaise: number | null;
@@ -896,6 +1293,24 @@ export class CatalogService {
           options?: { value: string; label: string }[];
         };
       }[];
+      modelLinks?: {
+        wearingSize: string | null;
+        model: {
+          id: string;
+          name: string;
+          imageUrl: string | null;
+          description: string | null;
+          badgeLabel: string | null;
+        };
+      }[];
+      badgeLinks?: {
+        badge: {
+          slug: string;
+          label: string;
+          iconUrl: string | null;
+          sortOrder?: number;
+        };
+      }[];
     },
     hexMap: Map<string, string>,
     pricing?: {
@@ -903,13 +1318,17 @@ export class CatalogService {
       compareAtPrice?: number;
       salePercent?: number;
     },
+    sizeOrder?: Map<string, number>,
   ): CatalogProductDto {
     const stock: Record<string, number> = {};
-    const sizes = product.variants.map((v) => {
+    const rawSizes = product.variants.map((v) => {
       const available = Math.max(0, v.onHand - v.reserved);
       stock[v.size] = available;
       return { value: v.size, label: v.size };
     });
+    const sizes = sizeOrder
+      ? this.sortSizes(rawSizes, sizeOrder)
+      : rawSizes;
 
     let shades: { name: string; hex: string }[] = [];
     if (Array.isArray(product.shadesJson)) {
@@ -921,6 +1340,9 @@ export class CatalogService {
     let measurements:
       | {
           unit?: string;
+          kind?: string;
+          fitNote?: string;
+          presetName?: string;
           bySize?: Record<string, Record<string, string>>;
         }
       | undefined;
@@ -930,6 +1352,9 @@ export class CatalogService {
     ) {
       measurements = product.measurementsJson as {
         unit?: string;
+        kind?: string;
+        fitNote?: string;
+        presetName?: string;
         bySize?: Record<string, Record<string, string>>;
       };
     }
@@ -961,6 +1386,8 @@ export class CatalogService {
         };
       }) ?? [];
 
+    const lookProductIds = this.parseLookProductIds(product.lookProductIds);
+
     return {
       id: product.id,
       slug: product.slug,
@@ -978,40 +1405,9 @@ export class CatalogService {
       occasion: product.occasion ?? undefined,
       sizes,
       stock,
-      badges: (() => {
-        const fromArr = Array.isArray(product.badges) ? product.badges : [];
-        if (fromArr.length) return fromArr;
-        // Legacy single badge (ignore line fakes)
-        const legacy = product.badge?.trim();
-        if (!legacy) return [];
-        const u = legacy.toUpperCase();
-        if (
-          u === 'ORIGINAL' ||
-          u === 'ORIGINALS' ||
-          u === 'SELECT' ||
-          u === 'SELECTS'
-        ) {
-          return [];
-        }
-        return [u === 'HANDPICKED' ? 'HANDPICKED' : legacy];
-      })(),
+      badges: [],
       /** @deprecated prefer badges + isOriginal */
-      badge: (() => {
-        const fromArr = Array.isArray(product.badges) ? product.badges : [];
-        if (fromArr[0]) return fromArr[0];
-        const legacy = product.badge?.trim();
-        if (!legacy) return undefined;
-        const u = legacy.toUpperCase();
-        if (
-          u === 'ORIGINAL' ||
-          u === 'ORIGINALS' ||
-          u === 'SELECT' ||
-          u === 'SELECTS'
-        ) {
-          return undefined;
-        }
-        return legacy;
-      })(),
+      badge: undefined,
       rating: product.rating,
       reviewCount: product.reviewCount,
       fabric: product.fabric ?? '',
@@ -1019,9 +1415,57 @@ export class CatalogService {
       colorHex,
       shades,
       care: product.care ?? undefined,
+      lookProductIds: lookProductIds.length ? lookProductIds : undefined,
       measurements,
       attributes,
       isOriginal: product.isOriginal,
+      models: (product.modelLinks ?? []).map((link) => ({
+        id: link.model.id,
+        name: link.model.name,
+        imageUrl: link.model.imageUrl,
+        description: link.model.description,
+        badgeLabel: link.model.badgeLabel,
+        wearingSize: link.wearingSize,
+        presentation: (link.model as { presentation?: string | null })
+          .presentation,
+        heightCm: (link.model as { heightCm?: number | null }).heightCm,
+        profileJson: (link.model as { profileJson?: unknown }).profileJson,
+      })),
+      craftBadges: [...(product.badgeLinks ?? [])]
+        .sort(
+          (a, b) => (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
+        )
+        .map((link) => ({
+          slug: link.badge.slug,
+          label: link.badge.label,
+          iconUrl: link.badge.iconUrl,
+        })),
+      metaobjects: (
+        (product as {
+          metaobjectLinks?: {
+            metaobject: {
+              id: string;
+              handle: string;
+              title: string;
+              imageUrl: string | null;
+              fieldsJson: unknown;
+              definition: { type: string; label: string };
+            };
+          }[];
+        }).metaobjectLinks ?? []
+      ).map((link) => ({
+        id: link.metaobject.id,
+        handle: link.metaobject.handle,
+        title: link.metaobject.title,
+        type: link.metaobject.definition.type,
+        typeLabel: link.metaobject.definition.label,
+        imageUrl: link.metaobject.imageUrl,
+        fields:
+          link.metaobject.fieldsJson &&
+          typeof link.metaobject.fieldsJson === 'object'
+            ? (link.metaobject.fieldsJson as Record<string, unknown>)
+            : {},
+      })),
     };
   }
 }

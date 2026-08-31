@@ -26,7 +26,7 @@ export default function SectionHeader({
       <div className={centered ? "mx-auto max-w-2xl" : "min-w-0 flex-1"}>
         {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
         <h2 className={`section-title ${eyebrow ? "mt-2" : ""}`}>{title}</h2>
-        {centered ? <div className="divider-gold mt-4" /> : null}
+        {centered ? <div className="mx-auto mt-4 h-px w-16 bg-line" /> : null}
         {subtitle ? (
           <div
             className={`mt-3 text-sm leading-relaxed text-muted md:text-base ${

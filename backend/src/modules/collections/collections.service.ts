@@ -1,0 +1,802 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  CollectionStatus,
+  Prisma,
+  ProductStatus,
+} from '@prisma/client';
+import { randomBytes } from 'crypto';
+import { PrismaService } from '../../common/prisma/prisma.service';
+
+export type CollectionDraftPayload = {
+  title?: string;
+  subtitle?: string | null;
+  periodCode?: string | null;
+  navLabel?: string | null;
+  coverImageUrl?: string | null;
+  heroImageUrl?: string | null;
+  mobileHeroImageUrl?: string | null;
+  featuredOnHome?: boolean;
+  sectionsJson?: Prisma.InputJsonValue;
+  lookJson?: Prisma.InputJsonValue;
+  productIds?: string[];
+  publishAt?: string | null;
+  status?: CollectionStatus;
+};
+
+@Injectable()
+export class CollectionsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  listAdmin() {
+    return this.prisma.collection.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+      include: {
+        products: {
+          orderBy: { sortOrder: 'asc' },
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                status: true,
+                pricePaise: true,
+                images: { orderBy: { sortOrder: 'asc' }, take: 1 },
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async getAdmin(id: string) {
+    const row = await this.prisma.collection.findUnique({
+      where: { id },
+      include: {
+        products: {
+          orderBy: { sortOrder: 'asc' },
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                status: true,
+                pricePaise: true,
+                images: { orderBy: { sortOrder: 'asc' }, take: 1 },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!row) throw new NotFoundException('Collection not found');
+    return row;
+  }
+
+  async getPreviewPublic(id: string) {
+    const row = await this.prisma.collection.findUnique({
+      where: { id },
+      include: this.publicInclude(),
+    });
+    if (!row) throw new NotFoundException('Collection not found');
+    return this.toPublic(await this.maybePromoteScheduled(row), {
+      includeUnpublished: true,
+      useDraft: Boolean(row.draftJson),
+    });
+  }
+
+  private normalizePreviewPath(raw?: string | null) {
+    if (raw === undefined || raw === null) return null;
+    const path = raw
+      .trim()
+      .toLowerCase()
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+    if (!path) return null;
+    if (path === 'collections' || path.startsWith('collections-')) {
+      throw new BadRequestException(
+        'Preview path cannot collide with the public collections store URL',
+      );
+    }
+    return path;
+  }
+
+  private newEditToken() {
+    return randomBytes(12).toString('hex');
+  }
+
+  async beginEditSession(id: string) {
+    await this.getAdmin(id);
+    const editToken = this.newEditToken();
+    const row = await this.prisma.collection.update({
+      where: { id },
+      data: { editToken, editTokenAt: new Date() },
+    });
+    return {
+      id: row.id,
+      editToken: row.editToken,
+      editTokenAt: row.editTokenAt,
+      hasPendingDraft: row.draftJson != null,
+    };
+  }
+
+  async saveDraft(id: string, draft: CollectionDraftPayload) {
+    const existing = await this.getAdmin(id);
+    const editToken = existing.editToken || this.newEditToken();
+    const draftJson: Prisma.InputJsonValue = {
+      title: draft.title?.trim() || existing.title,
+      subtitle:
+        draft.subtitle !== undefined
+          ? draft.subtitle?.trim() || null
+          : existing.subtitle,
+      periodCode:
+        draft.periodCode !== undefined
+          ? this.normalizePeriodCode(draft.periodCode)
+          : existing.periodCode,
+      navLabel:
+        draft.navLabel !== undefined
+          ? draft.navLabel?.trim() || null
+          : existing.navLabel,
+      coverImageUrl:
+        draft.coverImageUrl !== undefined
+          ? draft.coverImageUrl || null
+          : existing.coverImageUrl,
+      heroImageUrl:
+        draft.heroImageUrl !== undefined
+          ? draft.heroImageUrl || null
+          : existing.heroImageUrl,
+      mobileHeroImageUrl:
+        draft.mobileHeroImageUrl !== undefined
+          ? draft.mobileHeroImageUrl || null
+          : existing.mobileHeroImageUrl,
+      featuredOnHome:
+        draft.featuredOnHome !== undefined
+          ? Boolean(draft.featuredOnHome)
+          : existing.featuredOnHome,
+      sectionsJson: draft.sectionsJson ?? existing.sectionsJson ?? [],
+      lookJson: draft.lookJson ?? existing.lookJson ?? {},
+      productIds: draft.productIds ?? undefined,
+      publishAt:
+        draft.publishAt !== undefined
+          ? draft.publishAt
+          : (existing.publishAt?.toISOString() ?? null),
+      status: draft.status ?? existing.status,
+    };
+
+    if (
+      existing.status === CollectionStatus.DRAFT ||
+      existing.status === CollectionStatus.ARCHIVED
+    ) {
+      if (draft.featuredOnHome) {
+        await this.prisma.collection.updateMany({
+          where: { featuredOnHome: true, NOT: { id } },
+          data: { featuredOnHome: false },
+        });
+      }
+      await this.prisma.collection.update({
+        where: { id },
+        data: {
+          title: String(draftJson.title),
+          subtitle: (draftJson.subtitle as string | null) ?? null,
+          periodCode: (draftJson.periodCode as string | null) ?? null,
+          navLabel: (draftJson.navLabel as string | null) ?? null,
+          coverImageUrl: (draftJson.coverImageUrl as string | null) ?? null,
+          heroImageUrl: (draftJson.heroImageUrl as string | null) ?? null,
+          mobileHeroImageUrl:
+            (draftJson.mobileHeroImageUrl as string | null) ?? null,
+          featuredOnHome: Boolean(draftJson.featuredOnHome),
+          sectionsJson: draftJson.sectionsJson as Prisma.InputJsonValue,
+          lookJson: draftJson.lookJson as Prisma.InputJsonValue,
+          publishAt: draft.publishAt
+            ? new Date(draft.publishAt)
+            : draft.publishAt === null
+              ? null
+              : undefined,
+          status:
+            draft.status &&
+            draft.status !== CollectionStatus.LIVE &&
+            draft.status !== CollectionStatus.SCHEDULED
+              ? draft.status
+              : existing.status,
+          draftJson,
+          editToken,
+          editTokenAt: new Date(),
+        },
+      });
+      if (draft.productIds) {
+        await this.setProducts(id, draft.productIds);
+      }
+      if (
+        draft.status === CollectionStatus.LIVE ||
+        draft.status === CollectionStatus.SCHEDULED
+      ) {
+        return this.republish(id, { status: draft.status });
+      }
+      return this.getAdmin(id);
+    }
+
+    await this.prisma.collection.update({
+      where: { id },
+      data: {
+        draftJson,
+        editToken,
+        editTokenAt: new Date(),
+      },
+    });
+    return this.getAdmin(id);
+  }
+
+  async republish(
+    id: string,
+    opts?: { status?: CollectionStatus; publishAt?: string | null },
+  ) {
+    const existing = await this.getAdmin(id);
+    const draft = (existing.draftJson || null) as CollectionDraftPayload | null;
+
+    const nextStatus =
+      opts?.status ||
+      draft?.status ||
+      (existing.status === CollectionStatus.DRAFT
+        ? CollectionStatus.LIVE
+        : existing.status);
+
+    const publishAtRaw =
+      opts?.publishAt !== undefined
+        ? opts.publishAt
+        : draft?.publishAt !== undefined
+          ? draft.publishAt
+          : (existing.publishAt?.toISOString() ?? null);
+
+    const publishAt = publishAtRaw ? new Date(publishAtRaw) : null;
+    const resolvedStatus =
+      nextStatus === CollectionStatus.ARCHIVED
+        ? CollectionStatus.ARCHIVED
+        : publishAt && publishAt.getTime() > Date.now()
+          ? CollectionStatus.SCHEDULED
+          : nextStatus === CollectionStatus.SCHEDULED &&
+              (!publishAt || publishAt.getTime() <= Date.now())
+            ? CollectionStatus.LIVE
+            : nextStatus === CollectionStatus.DRAFT
+              ? CollectionStatus.LIVE
+              : nextStatus;
+
+    if (draft?.featuredOnHome || existing.featuredOnHome) {
+      await this.prisma.collection.updateMany({
+        where: { featuredOnHome: true, NOT: { id } },
+        data: { featuredOnHome: false },
+      });
+    }
+
+    const productIds =
+      draft?.productIds || existing.products.map((p) => p.productId);
+
+    await this.prisma.collection.update({
+      where: { id },
+      data: {
+        title: draft?.title?.trim() || existing.title,
+        subtitle:
+          draft?.subtitle !== undefined
+            ? draft.subtitle?.trim() || null
+            : existing.subtitle,
+        periodCode:
+          draft?.periodCode !== undefined
+            ? this.normalizePeriodCode(draft.periodCode)
+            : existing.periodCode,
+        navLabel:
+          draft?.navLabel !== undefined
+            ? draft.navLabel?.trim() || null
+            : existing.navLabel,
+        coverImageUrl:
+          draft?.coverImageUrl !== undefined
+            ? draft.coverImageUrl || null
+            : existing.coverImageUrl,
+        heroImageUrl:
+          draft?.heroImageUrl !== undefined
+            ? draft.heroImageUrl || null
+            : existing.heroImageUrl,
+        mobileHeroImageUrl:
+          draft?.mobileHeroImageUrl !== undefined
+            ? draft.mobileHeroImageUrl || null
+            : existing.mobileHeroImageUrl,
+        featuredOnHome:
+          draft?.featuredOnHome !== undefined
+            ? Boolean(draft.featuredOnHome)
+            : existing.featuredOnHome,
+        sectionsJson:
+          (draft?.sectionsJson as Prisma.InputJsonValue) ??
+          existing.sectionsJson ??
+          [],
+        lookJson:
+          (draft?.lookJson as Prisma.InputJsonValue) ??
+          existing.lookJson ??
+          {},
+        publishAt,
+        status: resolvedStatus,
+        draftJson: Prisma.DbNull,
+        editToken: null,
+        editTokenAt: null,
+      },
+    });
+
+    if (draft?.productIds) {
+      await this.setProducts(id, draft.productIds);
+    }
+
+    if (
+      resolvedStatus === CollectionStatus.LIVE ||
+      resolvedStatus === CollectionStatus.SCHEDULED
+    ) {
+      await this.publishCollectionProducts(id, productIds);
+    }
+
+    return this.getAdmin(id);
+  }
+
+  async clearEditSession(id: string) {
+    await this.getAdmin(id);
+    await this.prisma.collection.update({
+      where: { id },
+      data: {
+        editToken: null,
+        editTokenAt: null,
+        draftJson: Prisma.DbNull,
+      },
+    });
+    return this.getAdmin(id);
+  }
+
+  private async publishCollectionProducts(
+    collectionId: string,
+    productIds?: string[],
+  ) {
+    const ids =
+      productIds ||
+      (
+        await this.prisma.collectionProduct.findMany({
+          where: { collectionId },
+          select: { productId: true },
+        })
+      ).map((r) => r.productId);
+    if (!ids.length) return;
+    await this.prisma.product.updateMany({
+      where: {
+        id: { in: ids },
+        status: { not: ProductStatus.ARCHIVED },
+      },
+      data: { status: ProductStatus.PUBLISHED },
+    });
+  }
+
+  async create(data: {
+    title: string;
+    slug?: string;
+    subtitle?: string | null;
+    status?: CollectionStatus;
+    periodCode?: string | null;
+    previewPath?: string | null;
+    publishAt?: string | null;
+    featuredOnHome?: boolean;
+    coverImageUrl?: string | null;
+    heroImageUrl?: string | null;
+    mobileHeroImageUrl?: string | null;
+    sectionsJson?: Prisma.InputJsonValue;
+    lookJson?: Prisma.InputJsonValue;
+    navLabel?: string | null;
+    sortOrder?: number;
+    productIds?: string[];
+  }) {
+    const title = data.title.trim();
+    if (!title) throw new BadRequestException('Title required');
+    const slug =
+      (data.slug?.trim() ||
+        title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')) || 'collection';
+    const periodCode = this.normalizePeriodCode(data.periodCode);
+    const previewPath =
+      data.previewPath !== undefined
+        ? this.normalizePreviewPath(data.previewPath)
+        : null;
+    const editToken = this.newEditToken();
+
+    let status = data.status ?? CollectionStatus.DRAFT;
+    const publishAt = data.publishAt ? new Date(data.publishAt) : null;
+    if (
+      status === CollectionStatus.LIVE &&
+      publishAt &&
+      publishAt.getTime() > Date.now()
+    ) {
+      status = CollectionStatus.SCHEDULED;
+    }
+
+    if (data.featuredOnHome) {
+      await this.prisma.collection.updateMany({
+        where: { featuredOnHome: true },
+        data: { featuredOnHome: false },
+      });
+    }
+
+    const collection = await this.prisma.collection.create({
+      data: {
+        title,
+        slug,
+        subtitle: data.subtitle?.trim() || null,
+        status,
+        periodCode,
+        previewPath,
+        editToken,
+        editTokenAt: new Date(),
+        publishAt,
+        featuredOnHome: Boolean(data.featuredOnHome),
+        coverImageUrl: data.coverImageUrl || null,
+        heroImageUrl: data.heroImageUrl || null,
+        mobileHeroImageUrl: data.mobileHeroImageUrl || null,
+        sectionsJson: data.sectionsJson ?? [],
+        lookJson: data.lookJson ?? {},
+        navLabel: data.navLabel?.trim() || null,
+        sortOrder: data.sortOrder ?? 0,
+      },
+    });
+
+    if (data.productIds?.length) {
+      await this.setProducts(collection.id, data.productIds);
+    }
+
+    if (
+      status === CollectionStatus.LIVE ||
+      status === CollectionStatus.SCHEDULED
+    ) {
+      await this.publishCollectionProducts(collection.id, data.productIds);
+    }
+
+    return this.getAdmin(collection.id);
+  }
+
+  async update(
+    id: string,
+    data: {
+      title?: string;
+      slug?: string;
+      subtitle?: string | null;
+      status?: CollectionStatus;
+      periodCode?: string | null;
+      previewPath?: string | null;
+      publishAt?: string | null;
+      featuredOnHome?: boolean;
+      coverImageUrl?: string | null;
+      heroImageUrl?: string | null;
+      mobileHeroImageUrl?: string | null;
+      sectionsJson?: Prisma.InputJsonValue;
+      lookJson?: Prisma.InputJsonValue;
+      navLabel?: string | null;
+      sortOrder?: number;
+      productIds?: string[];
+    },
+  ) {
+    const existing = await this.getAdmin(id);
+    if (data.featuredOnHome) {
+      await this.prisma.collection.updateMany({
+        where: { featuredOnHome: true, NOT: { id } },
+        data: { featuredOnHome: false },
+      });
+    }
+
+    let nextStatus = data.status;
+    const publishAt =
+      data.publishAt !== undefined
+        ? data.publishAt
+          ? new Date(data.publishAt)
+          : null
+        : undefined;
+    if (
+      nextStatus === CollectionStatus.LIVE &&
+      ((publishAt && publishAt.getTime() > Date.now()) ||
+        (publishAt === undefined &&
+          existing.publishAt &&
+          existing.publishAt.getTime() > Date.now()))
+    ) {
+      nextStatus = CollectionStatus.SCHEDULED;
+    }
+
+    await this.prisma.collection.update({
+      where: { id },
+      data: {
+        ...(data.title !== undefined ? { title: data.title.trim() } : {}),
+        ...(data.slug !== undefined ? { slug: data.slug.trim() } : {}),
+        ...(data.subtitle !== undefined
+          ? { subtitle: data.subtitle?.trim() || null }
+          : {}),
+        ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+        ...(data.periodCode !== undefined
+          ? { periodCode: this.normalizePeriodCode(data.periodCode) }
+          : {}),
+        ...(data.previewPath !== undefined
+          ? { previewPath: this.normalizePreviewPath(data.previewPath) }
+          : {}),
+        ...(publishAt !== undefined ? { publishAt } : {}),
+        ...(data.featuredOnHome !== undefined
+          ? { featuredOnHome: Boolean(data.featuredOnHome) }
+          : {}),
+        ...(data.coverImageUrl !== undefined
+          ? { coverImageUrl: data.coverImageUrl || null }
+          : {}),
+        ...(data.heroImageUrl !== undefined
+          ? { heroImageUrl: data.heroImageUrl || null }
+          : {}),
+        ...(data.mobileHeroImageUrl !== undefined
+          ? { mobileHeroImageUrl: data.mobileHeroImageUrl || null }
+          : {}),
+        ...(data.sectionsJson !== undefined
+          ? { sectionsJson: data.sectionsJson }
+          : {}),
+        ...(data.lookJson !== undefined ? { lookJson: data.lookJson } : {}),
+        ...(data.navLabel !== undefined
+          ? { navLabel: data.navLabel?.trim() || null }
+          : {}),
+        ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+      },
+    });
+    if (data.productIds) {
+      await this.setProducts(id, data.productIds);
+    }
+
+    const statusAfter = nextStatus ?? existing.status;
+    if (
+      statusAfter === CollectionStatus.LIVE ||
+      statusAfter === CollectionStatus.SCHEDULED
+    ) {
+      await this.publishCollectionProducts(id, data.productIds);
+    }
+
+    return this.getAdmin(id);
+  }
+
+  private normalizePeriodCode(raw?: string | null) {
+    if (raw === undefined || raw === null) return null;
+    const code = raw.trim().toUpperCase();
+    return code || null;
+  }
+
+  private async setProducts(collectionId: string, productIds: string[]) {
+    await this.prisma.collectionProduct.deleteMany({ where: { collectionId } });
+    if (!productIds.length) return;
+    await this.prisma.collectionProduct.createMany({
+      data: productIds.map((productId, i) => ({
+        collectionId,
+        productId,
+        sortOrder: i,
+      })),
+    });
+  }
+
+  async remove(id: string) {
+    await this.getAdmin(id);
+    await this.prisma.collection.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  private async maybePromoteScheduled<
+    T extends { id: string; status: string; publishAt: Date | null },
+  >(row: T): Promise<T> {
+    if (
+      row.status === CollectionStatus.SCHEDULED &&
+      row.publishAt &&
+      row.publishAt.getTime() <= Date.now()
+    ) {
+      await this.prisma.collection.update({
+        where: { id: row.id },
+        data: { status: CollectionStatus.LIVE },
+      });
+      await this.publishCollectionProducts(row.id);
+      return { ...row, status: CollectionStatus.LIVE };
+    }
+    return row;
+  }
+
+  async getFeaturedPublic() {
+    await this.promoteDueScheduled();
+    const featured = await this.prisma.collection.findFirst({
+      where: { status: CollectionStatus.LIVE, featuredOnHome: true },
+      include: this.publicInclude(),
+    });
+    if (featured) return this.toPublic(featured);
+    const latest = await this.prisma.collection.findFirst({
+      where: { status: CollectionStatus.LIVE },
+      orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
+      include: this.publicInclude(),
+    });
+    return latest ? this.toPublic(latest) : null;
+  }
+
+  listPublic() {
+    return this.promoteDueScheduled().then(() =>
+      this.prisma.collection
+        .findMany({
+          where: {
+            status: {
+              in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED],
+            },
+          },
+          orderBy: [{ publishAt: 'desc' }, { sortOrder: 'asc' }],
+          include: this.publicInclude(),
+        })
+        .then((rows) => rows.map((r) => this.toPublic(r))),
+    );
+  }
+
+  async getBySlugPublic(slug: string) {
+    await this.promoteDueScheduled();
+    const row = await this.prisma.collection.findFirst({
+      where: {
+        slug,
+        status: { in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED] },
+      },
+      include: this.publicInclude(),
+    });
+    if (!row) throw new NotFoundException('Collection not found');
+    return this.toPublic(row);
+  }
+
+  private async promoteDueScheduled() {
+    const due = await this.prisma.collection.findMany({
+      where: {
+        status: CollectionStatus.SCHEDULED,
+        publishAt: { lte: new Date() },
+      },
+      select: { id: true },
+    });
+    for (const row of due) {
+      await this.prisma.collection.update({
+        where: { id: row.id },
+        data: { status: CollectionStatus.LIVE },
+      });
+      await this.publishCollectionProducts(row.id);
+    }
+  }
+
+  private publicInclude() {
+    return {
+      products: {
+        orderBy: { sortOrder: 'asc' as const },
+        include: {
+          product: {
+            include: {
+              images: { orderBy: { sortOrder: 'asc' as const } },
+              variants: true,
+              badgeLinks: { include: { badge: true } },
+            },
+          },
+        },
+      },
+    };
+  }
+
+  private toPublic(
+    row: {
+      id: string;
+      slug: string;
+      title: string;
+      subtitle: string | null;
+      status: string;
+      periodCode: string | null;
+      publishAt: Date | null;
+      featuredOnHome: boolean;
+      coverImageUrl: string | null;
+      heroImageUrl: string | null;
+      mobileHeroImageUrl: string | null;
+      sectionsJson: unknown;
+      lookJson: unknown;
+      draftJson?: unknown;
+      navLabel: string | null;
+      products: Array<{
+        product: {
+          id: string;
+          name: string;
+          slug: string;
+          status: string;
+          pricePaise: number;
+          compareAtPaise: number | null;
+          images: { url: string }[];
+          variants?: { size: string; onHand: number; reserved: number }[];
+          badgeLinks?: {
+            badge: { slug: string; label: string; iconUrl: string | null };
+          }[];
+        };
+      }>;
+    },
+    opts?: { includeUnpublished?: boolean; useDraft?: boolean },
+  ) {
+    const draft =
+      opts?.useDraft && row.draftJson && typeof row.draftJson === 'object'
+        ? (row.draftJson as CollectionDraftPayload)
+        : null;
+
+    const title = draft?.title?.trim() || row.title;
+    const subtitle =
+      draft?.subtitle !== undefined ? draft.subtitle : row.subtitle;
+    const periodCode =
+      draft?.periodCode !== undefined ? draft.periodCode : row.periodCode;
+    const navLabel =
+      draft?.navLabel !== undefined ? draft.navLabel : row.navLabel;
+    const coverImageUrl =
+      draft?.coverImageUrl !== undefined
+        ? draft.coverImageUrl
+        : row.coverImageUrl;
+    const heroImageUrl =
+      draft?.heroImageUrl !== undefined
+        ? draft.heroImageUrl
+        : row.heroImageUrl;
+    const mobileHeroImageUrl =
+      draft?.mobileHeroImageUrl !== undefined
+        ? draft.mobileHeroImageUrl
+        : row.mobileHeroImageUrl;
+    const sections = draft?.sectionsJson ?? row.sectionsJson ?? [];
+    const look = draft?.lookJson ?? row.lookJson ?? {};
+
+    const productsRaw = opts?.includeUnpublished
+      ? row.products
+      : row.products.filter((p) => p.product.status === 'PUBLISHED');
+
+    let products = productsRaw;
+    if (draft?.productIds?.length) {
+      const byId = new Map(
+        productsRaw.map((p) => [p.product.id, p] as const),
+      );
+      const ordered = draft.productIds
+        .map((id) => byId.get(id))
+        .filter(Boolean) as typeof productsRaw;
+      const rest = productsRaw.filter(
+        (p) => !draft.productIds!.includes(p.product.id),
+      );
+      products = [...ordered, ...rest];
+    }
+
+    return {
+      id: row.id,
+      slug: row.slug,
+      title,
+      subtitle,
+      status: row.status,
+      periodCode,
+      publishAt: row.publishAt,
+      featuredOnHome: row.featuredOnHome,
+      coverImageUrl,
+      heroImageUrl,
+      mobileHeroImageUrl,
+      sections,
+      look,
+      navLabel: navLabel || title,
+      products: products.map((p) => ({
+        id: p.product.id,
+        name: p.product.name,
+        slug: p.product.slug,
+        price: p.product.pricePaise / 100,
+        compareAt: p.product.compareAtPaise
+          ? p.product.compareAtPaise / 100
+          : null,
+        images: p.product.images.map((i) => i.url),
+        sizes: (p.product.variants ?? []).map((v) => v.size),
+        stock: Object.fromEntries(
+          (p.product.variants ?? []).map((v) => [
+            v.size,
+            Math.max(0, v.onHand - v.reserved),
+          ]),
+        ),
+        badges: (p.product.badgeLinks ?? []).map((b) => ({
+          slug: b.badge.slug,
+          label: b.badge.label,
+          iconUrl: b.badge.iconUrl,
+        })),
+      })),
+    };
+  }
+}

@@ -26,7 +26,7 @@ function eddLabel(days: number) {
 function FulfillmentPlanSkeleton() {
   return (
     <div
-      className="space-y-3 border-b border-cream-dark px-5 py-4"
+      className="space-y-3 border-b border-ink/10 px-5 py-4"
       aria-busy="true"
       aria-label="Loading delivery plan"
     >
@@ -34,7 +34,7 @@ function FulfillmentPlanSkeleton() {
       {[0, 1].map((i) => (
         <div
           key={i}
-          className="border border-cream-dark bg-cream/30 px-3 py-3"
+          className="border border-ink/10 bg-[#fafafa] px-3 py-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Skeleton tone="surface" className="h-3 w-16 rounded-none" />
@@ -79,7 +79,7 @@ export function FulfillmentPlanBlocks({
   }
   if (error) {
     return (
-      <div className="border-b border-cream-dark px-5 py-4 text-xs text-terracotta">
+      <div className="border-b border-ink/10 px-5 py-4 text-xs text-ink">
         {error}
       </div>
     );
@@ -87,21 +87,21 @@ export function FulfillmentPlanBlocks({
   if (!plan) return null;
 
   return (
-    <div className="space-y-3 border-b border-cream-dark px-5 py-4">
+    <div className="space-y-3 border-b border-ink/10 px-5 py-4">
       {plan.message ? (
-        <p className="text-[11px] text-muted">{plan.message}</p>
+        <p className="text-[11px] text-ink/50">{plan.message}</p>
       ) : null}
 
       {plan.packs.map((pack) => (
         <div
           key={pack.sequence}
-          className="border border-cream-dark bg-cream/30 px-3 py-3"
+          className="border border-ink/10 bg-[#fafafa] px-3 py-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-[0.08em]">
               {pack.label}
             </p>
-            <p className="text-[11px] text-muted">
+            <p className="text-[11px] text-ink/50">
               From {pack.warehouseCity} · Arrives by{" "}
               <span className="font-medium text-ink">
                 {eddLabel(pack.estimatedDays)}
@@ -114,7 +114,7 @@ export function FulfillmentPlanBlocks({
                 key={line.key}
                 className="flex items-center gap-2 text-[11px]"
               >
-                <span className="relative h-8 w-6 shrink-0 overflow-hidden bg-cream-muted">
+                <span className="relative h-8 w-6 shrink-0 overflow-hidden bg-[#f0f0f0]">
                   {line.imageUrl ? (
                     <Image
                       src={line.imageUrl}
@@ -131,7 +131,7 @@ export function FulfillmentPlanBlocks({
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-[11px] tabular-nums text-muted">
+          <p className="mt-2 text-[11px] tabular-nums text-ink/50">
             Delivery{" "}
             {pack.shippingPaise === 0
               ? "FREE"
@@ -141,7 +141,7 @@ export function FulfillmentPlanBlocks({
       ))}
 
       {plan.unavailable.length > 0 ? (
-        <div className="border border-terracotta/40 bg-terracotta/5 px-3 py-3">
+        <div className="border border-ink/40 bg-ink/5 px-3 py-3">
           {(() => {
             const codes = plan.unavailable.map((l) => l.code);
             const stockOnly = codes.every(
@@ -160,8 +160,8 @@ export function FulfillmentPlanBlocks({
                 : "Remove these items, change address, or adjust quantities.";
             return (
               <>
-                <p className="text-xs font-semibold text-terracotta">{title}</p>
-                <p className="mt-1 text-[11px] text-muted">{hint}</p>
+                <p className="text-xs font-semibold text-ink">{title}</p>
+                <p className="mt-1 text-[11px] text-ink/50">{hint}</p>
               </>
             );
           })()}
@@ -176,12 +176,12 @@ export function FulfillmentPlanBlocks({
                     {line.productName} · {line.size}
                     {line.quantity > 1 ? ` ×${line.quantity}` : ""}
                   </span>
-                  <span className="mt-0.5 block text-muted">{line.message}</span>
+                  <span className="mt-0.5 block text-ink/50">{line.message}</span>
                 </span>
                 {onRemoveUnavailable ? (
                   <button
                     type="button"
-                    className="shrink-0 text-terracotta underline"
+                    className="shrink-0 text-ink underline"
                     onClick={() => onRemoveUnavailable(line)}
                   >
                     Remove

@@ -1143,13 +1143,13 @@ body {
 /* Pick & pack desk: narrow queue, wide action panel */
 @media (min-width: 1024px) {
   .console-split--action-wide {
-    grid-template-columns: minmax(240px, 20rem) minmax(0, 1fr);
+    grid-template-columns: minmax(200px, 17rem) minmax(0, 1fr);
   }
 }
 
 @media (min-width: 1440px) {
   .console-split--action-wide {
-    grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr);
+    grid-template-columns: minmax(220px, 18.5rem) minmax(0, 1fr);
   }
 }
 

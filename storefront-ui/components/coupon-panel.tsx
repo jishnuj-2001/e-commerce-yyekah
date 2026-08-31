@@ -47,35 +47,35 @@ function CouponRow({
     <li
       className={`flex items-center gap-3 border px-3 py-2.5 ${
         state === "applied"
-          ? "border-sage/35 bg-sage/5"
+          ? "border-ink bg-ink/[0.03]"
           : state === "locked"
-            ? "border-line/80 bg-cream-muted/30"
-            : "border-line bg-white"
+            ? "border-ink/10 bg-[#fafafa]"
+            : "border-ink/15 bg-paper"
       }`}
     >
       <div className="min-w-0 flex-1">
         <p
           className={`truncate font-mono text-[11px] uppercase tracking-[0.14em] ${
-            state === "locked" ? "text-muted" : "text-terracotta"
+            state === "locked" ? "text-ink/40" : "text-ink"
           }`}
           title={code}
         >
           {code}
         </p>
-        <p className="mt-0.5 truncate text-[11px] leading-snug text-muted">
+        <p className="mt-0.5 truncate text-[11px] leading-snug text-ink/50">
           {title}
           {hint ? ` · ${hint}` : ""}
         </p>
       </div>
       {state === "applied" ? (
         <div className="shrink-0 text-right">
-          <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-sage">
+          <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-ink">
             Applied
           </p>
           {onRemove ? (
             <button
               type="button"
-              className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-terracotta hover:underline"
+              className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-ink/50 transition hover:text-ink"
               onClick={onRemove}
             >
               Remove
@@ -83,14 +83,14 @@ function CouponRow({
           ) : null}
         </div>
       ) : state === "locked" ? (
-        <span className="shrink-0 text-[10px] uppercase tracking-[0.12em] text-muted">
+        <span className="shrink-0 text-[10px] uppercase tracking-[0.12em] text-ink/35">
           Locked
         </span>
       ) : (
         <button
           type="button"
           disabled={pending}
-          className="shrink-0 border border-ink px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-ink transition hover:bg-ink hover:text-white disabled:opacity-50"
+          className="shrink-0 cta-link text-[10px] tracking-[0.14em] disabled:opacity-50"
           onClick={onApply}
         >
           Apply
@@ -141,12 +141,12 @@ export default function CouponPanel({
   return (
     <div className="space-y-3">
       <div className="flex items-baseline justify-between gap-2">
-        <p className="text-[10px] uppercase tracking-widest text-muted">
+        <p className="text-[10px] uppercase tracking-[0.16em] text-ink/45">
           Offers
         </p>
         <Link
           href="/offers"
-          className="text-[10px] uppercase tracking-[0.12em] text-terracotta hover:underline"
+          className="text-[10px] uppercase tracking-[0.12em] text-ink/55 transition hover:text-ink"
         >
           All offers
         </Link>
@@ -169,13 +169,13 @@ export default function CouponPanel({
           />
           <button
             type="button"
-            className="shrink-0 bg-ink px-4 text-[10px] uppercase tracking-widest text-white transition hover:bg-terracotta disabled:opacity-70"
+            className="cta-link shrink-0 self-center px-2 disabled:opacity-70"
             disabled={pending || !couponInput.trim()}
             onClick={() => void onApply(couponInput.trim())}
           >
             <BusyContent
               busy={pending}
-              tone="light"
+              tone="dark"
               spinnerClassName="h-3.5 w-3.5"
             >
               Apply
@@ -185,7 +185,7 @@ export default function CouponPanel({
       ) : null}
 
       {couponError ? (
-        <p className="text-xs text-terracotta">{couponError}</p>
+        <p className="text-xs text-ink">{couponError}</p>
       ) : null}
 
       {rows.length > 0 ? (
@@ -228,7 +228,7 @@ export default function CouponPanel({
       ) : null}
 
       {listed.auto.length > 0 && !appliedCode ? (
-        <p className="text-[11px] text-muted">
+        <p className="text-[11px] text-ink/45">
           {listed.auto.map((o) => o.label).join(" · ")} applies automatically
           when eligible.
         </p>

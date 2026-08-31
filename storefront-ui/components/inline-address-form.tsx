@@ -35,6 +35,10 @@ type Props = {
   /** First address should default to shipping default */
   makeDefault?: boolean;
   submitLabel?: string;
+  /** Edit existing address */
+  initial?: Partial<CustomerAddress> & { id?: string };
+  /** plain = no outer card chrome (for modals) */
+  variant?: "card" | "plain";
 };
 
 export default function InlineAddressForm({
@@ -43,21 +47,43 @@ export default function InlineAddressForm({
   accountPhone,
   makeDefault = false,
   submitLabel = "Save and use this address",
+  initial,
+  variant = "card",
 }: Props) {
   const refresh = useAuthStore((s) => s.refresh);
-  const [addrForm, setAddrForm] = useState(emptyAddress());
-  const [addrPhoneDial, setAddrPhoneDial] = useState(
-    DEFAULT_PHONE_COUNTRY.dial,
-  );
+  const [addrForm, setAddrForm] = useState(() => {
+    if (!initial) return emptyAddress();
+    return {
+      fullName: initial.fullName || "",
+      phone: "",
+      addressLine1: initial.addressLine1 || "",
+      addressLine2: initial.addressLine2 || "",
+      city: initial.city || "",
+      state: initial.state || "",
+      pincode: initial.pincode || "",
+      type: initial.type || "Home",
+      isDefault: Boolean(initial.isDefault),
+    } satisfies Omit<CustomerAddress, "id">;
+  });
+  const [addrPhoneDial, setAddrPhoneDial] = useState(() => {
+    if (initial?.phone) return splitPhoneE164(initial.phone).dial;
+    return DEFAULT_PHONE_COUNTRY.dial;
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initial?.phone) {
+      const split = splitPhoneE164(initial.phone);
+      setAddrPhoneDial(split.dial);
+      setAddrForm((f) => ({ ...f, phone: split.national }));
+      return;
+    }
     if (!accountPhone || addrForm.phone) return;
     const split = splitPhoneE164(accountPhone);
     setAddrPhoneDial(split.dial);
     setAddrForm((f) => ({ ...f, phone: split.national }));
-  }, [accountPhone, addrForm.phone]);
+  }, [accountPhone, initial?.phone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (makeDefault) {
@@ -80,6 +106,7 @@ export default function InlineAddressForm({
     try {
       const saved = await saveAddress({
         ...addrForm,
+        id: initial?.id,
         fullName: addrForm.fullName.trim(),
         phone: normalizeMobileE164(addrPhoneDial, addrForm.phone),
         addressLine1: addrForm.addressLine1.trim(),
@@ -102,7 +129,13 @@ export default function InlineAddressForm({
   }
 
   return (
-    <div className="space-y-3 border border-line bg-cream-muted/20 p-4 md:p-5">
+    <div
+      className={
+        variant === "plain"
+          ? "space-y-3"
+          : "space-y-3 border border-line bg-paper-muted/20 p-4 md:p-5"
+      }
+    >
       <label className="block">
         <span className="field-label">Full name</span>
         <input
@@ -210,7 +243,7 @@ export default function InlineAddressForm({
           Save as default shipping address
         </label>
       ) : null}
-      {error ? <p className="text-sm text-terracotta">{error}</p> : null}
+      {error ? <p className="text-sm text-ink">{error}</p> : null}
       <div className="flex flex-wrap gap-3 pt-1">
         <button
           type="button"

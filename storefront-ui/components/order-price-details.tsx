@@ -147,9 +147,9 @@ export function OrderPriceDetails({
             </dd>
           </div>
         ) : null}
-        <div className="flex justify-between gap-4 border-t border-cream-dark pt-3">
+        <div className="flex justify-between gap-4 border-t border-line pt-3">
           <dt className="font-serif text-xl text-ink">{paidLabel}</dt>
-          <dd className="font-serif text-xl tabular-nums text-terracotta">
+          <dd className="font-serif text-xl tabular-nums text-ink">
             {formatINR(order.totalPaise / 100)}
           </dd>
         </div>

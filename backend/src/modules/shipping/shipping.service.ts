@@ -115,6 +115,13 @@ export class ShippingService {
       packId?: string;
     },
   ) {
+    const storeBits = await this.settings.get();
+    if (storeBits.awbPaused) {
+      throw new BadRequestException(
+        'AWB creation is paused in Settings. Resume shipping before generating waybills.',
+      );
+    }
+
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],

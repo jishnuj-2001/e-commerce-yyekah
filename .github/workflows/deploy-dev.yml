@@ -1,7 +1,8 @@
 # YYEKAH · Deploy · Dev
 # Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
 # Source of truth: branch Release_Dev
-# Storefront login: Cognito customer-pool EMAIL_OTP (NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false on deploy)
+# Storefront: workflow input storefront_test_auth (mock OTP vs Cognito email OTP)
+# Console: always Cognito staff pool login
 name: YYEKAH · Deploy · Dev
 
 on:
@@ -21,6 +22,10 @@ on:
         default: true
       deploy_web:
         description: "Build & sync storefront + console (Cognito env from stack outputs)"
+        type: boolean
+        default: true
+      storefront_test_auth:
+        description: "Dev shop — mock OTP 123456 on storefront + API (console stays Cognito)"
         type: boolean
         default: true
 
@@ -47,6 +52,7 @@ jobs:
       RUN_CDK: ${{ inputs.run_cdk }}
       DEPLOY_API: ${{ inputs.deploy_api }}
       DEPLOY_WEB: ${{ inputs.deploy_web }}
+      STOREFRONT_TEST_AUTH: ${{ inputs.storefront_test_auth == true && 'true' || 'false' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
       RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
@@ -135,8 +141,15 @@ jobs:
               echo "| Console | ${CONSOLE_URL} |"
               echo "| API | ${API_PUBLIC} |"
               echo ""
-              echo "Storefront uses **Cognito email OTP** (not mock 123456)."
-              echo "SES sandbox: verify login email as identity + recipient before testing."
+              echo "Storefront auth: **${{ inputs.storefront_test_auth == true && 'mock OTP 123456 (test)' || 'Cognito email OTP' }}**"
+              echo "Console auth: **Cognito staff pool** (real login)"
+              if [ "${{ inputs.storefront_test_auth }}" = "true" ]; then
+                echo ""
+                echo "Shop test login: any email + OTP \`123456\` (no SES recipient verify needed)."
+              else
+                echo ""
+                echo "SES sandbox: verify storefront login email as identity + recipient before testing."
+              fi
               echo ""
               echo "Branch: \`Release_Dev\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
             } >> "$GITHUB_STEP_SUMMARY"

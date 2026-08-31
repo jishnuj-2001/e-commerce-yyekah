@@ -1,97 +1,83 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import SectionHeader from "@/components/section-header";
-import EmptyState from "@/components/empty-state";
-import { SectionHeaderSkeleton, Skeleton } from "@/components/skeletons";
-import { useCatalogProducts } from "@/lib/use-catalog";
-import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
+import { useEffect, useState } from "react";
+import { listCollectionsClient, type PublicCollection } from "@/lib/collections-api";
+import SectionReveal from "@/components/section-reveal";
+import { ProductGridSkeleton } from "@/components/skeletons";
 
-function collectionSlug(name: string) {
-  return encodeURIComponent(name.trim());
-}
-
-export default function CollectionsPage() {
-  const { products, loading } = useCatalogProducts();
-  const [intro, setIntro] = useState<string | null>(null);
-  const [introReady, setIntroReady] = useState(false);
-  const [bootstrapCollections, setBootstrapCollections] = useState<string[]>(
-    [],
+export default function CollectionsIndexPage() {
+  const [collections, setCollections] = useState<PublicCollection[] | null>(
+    null,
   );
 
   useEffect(() => {
-    void fetchContentMap()
-      .then((map) => {
-        setIntro(
-          map.collections_intro?.trim() ||
-            "Stories on the loom — explore each collection.",
-        );
+    let cancelled = false;
+    void listCollectionsClient()
+      .then((rows) => {
+        if (!cancelled) setCollections(rows);
       })
       .catch(() => {
-        setIntro("Stories on the loom — explore each collection.");
-      })
-      .finally(() => setIntroReady(true));
-    void fetchBootstrap().then((b) => {
-      if (b?.collections?.length) setBootstrapCollections(b.collections);
-    });
+        if (!cancelled) setCollections([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const collections = useMemo(() => {
-    if (bootstrapCollections.length) return [...bootstrapCollections].sort();
-    const set = new Set(
-      products.map((p) => p.collection).filter((c): c is string => Boolean(c)),
-    );
-    return Array.from(set).sort();
-  }, [products, bootstrapCollections]);
-
-  const pageReady =
-    introReady && !(loading && collections.length === 0);
-
   return (
-    <main className="container-site page-enter py-10 md:py-14">
-      {!pageReady ? (
-        <>
-          <SectionHeaderSkeleton withAction={false} />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-hidden>
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-24 w-full rounded-none" />
-            ))}
-          </div>
-        </>
-      ) : (
-        <>
-          <SectionHeader
-            eyebrow="Browse"
-            title="Collections"
-            subtitle={intro ?? undefined}
-          />
+    <main className="bg-paper pb-24">
+      <header className="animate-panel-in px-6 pb-6 pt-16 text-center md:pt-24">
+        <h1 className="font-serif text-4xl font-normal tracking-tight text-ink md:text-6xl">
+          Collections
+        </h1>
+        <p className="mx-auto mt-5 max-w-lg text-sm leading-relaxed text-ink/45">
+          Every edition stays open — shop what is in stock, show interest on
+          sold-through pieces. Earlier seasons remain here.
+        </p>
+      </header>
 
-          {collections.length === 0 ? (
-            <EmptyState
-              title="No collections yet."
-              action={{ href: "/shop", label: "Browse shop" }}
-            />
-          ) : (
-            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {collections.map((c) => (
-                <li key={c}>
-                  <Link
-                    href={`/collections/${collectionSlug(c)}`}
-                    className="group block border border-cream-dark px-5 py-6 transition hover:border-terracotta"
-                  >
-                    <p className="font-serif text-2xl text-ink transition group-hover:text-terracotta">
-                      {c}
-                    </p>
-                    <p className="mt-2 text-xs uppercase tracking-[0.14em] text-muted">
-                      View collection →
-                    </p>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
+      {collections === null ? (
+        <div className="mx-auto max-w-[1400px] px-4 pt-10 md:px-8">
+          <ProductGridSkeleton
+            count={3}
+            className="grid grid-cols-1 gap-10 sm:grid-cols-2 md:gap-8 lg:grid-cols-3"
+          />
+        </div>
+      ) : collections.length === 0 ? (
+        <p className="py-20 text-center text-sm text-ink/40">
+          No editions published yet.
+        </p>
+      ) : (
+        <ul className="mx-auto grid max-w-[1400px] grid-cols-1 gap-10 px-4 pt-10 sm:grid-cols-2 sm:gap-6 md:gap-8 md:px-8 lg:grid-cols-3">
+          {collections.map((c, i) => (
+            <SectionReveal as="li" key={c.id} delay={i * 50}>
+              <Link href={`/collections/${c.slug}`} className="group block">
+                <div className="relative aspect-[4/5] overflow-hidden bg-[#f0f0f0] sm:aspect-[3/4]">
+                  {c.heroImageUrl || c.coverImageUrl ? (
+                    <Image
+                      src={c.heroImageUrl || c.coverImageUrl || ""}
+                      alt=""
+                      fill
+                      unoptimized
+                      className="object-cover object-[center_38%] transition duration-[800ms] ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-[1.03] sm:object-[center_32%]"
+                      sizes="(max-width:768px) 100vw, 33vw"
+                    />
+                  ) : null}
+                </div>
+                <h2 className="mt-2 font-serif text-2xl tracking-tight text-ink md:text-3xl">
+                  {c.title}
+                </h2>
+                {c.periodCode ? (
+                  <p className="mt-1 text-[11px] uppercase tracking-[0.2em] text-ink/40">
+                    {c.periodCode}
+                  </p>
+                ) : null}
+              </Link>
+            </SectionReveal>
+          ))}
+        </ul>
       )}
     </main>
   );

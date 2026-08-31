@@ -103,10 +103,10 @@ export default function OrderView() {
   if (error || !order) {
     return (
       <div className="py-16 text-center">
-        <p className="text-terracotta">{error || "Not found"}</p>
+        <p className="text-ink">{error || "Not found"}</p>
         <button
           type="button"
-          className="btn-primary mt-6"
+          className="cta-link mt-6"
           onClick={() => router.push("/account?tab=orders")}
         >
           Back to orders
@@ -189,7 +189,7 @@ export default function OrderView() {
     <div className="tab-panel">
       <Link
         href="/account?tab=orders"
-        className="text-xs uppercase tracking-[0.14em] text-muted transition hover:text-terracotta"
+        className="text-xs uppercase tracking-[0.14em] text-muted transition hover:text-ink"
       >
         ← Order history
       </Link>
@@ -218,7 +218,7 @@ export default function OrderView() {
               cancelled
                 ? "bg-ink/10 text-muted"
                 : awaitingPay
-                  ? "bg-terracotta/10 text-terracotta"
+                  ? "bg-ink/10 text-ink"
                   : "bg-ink text-cream"
             }`}
           >
@@ -229,7 +229,7 @@ export default function OrderView() {
               className={`inline-flex px-2.5 py-1 text-[9px] uppercase tracking-widest ${
                 refundCopy.tone === "done"
                   ? "bg-sage/15 text-sage"
-                  : "bg-terracotta/10 text-terracotta"
+                  : "bg-ink/10 text-ink"
               }`}
             >
               {refundCopy.label}
@@ -253,7 +253,7 @@ export default function OrderView() {
               </div>
               <button
                 type="button"
-                className="btn-outline !min-h-10"
+                className="cta-link-muted !min-h-10"
                 disabled={invoiceBusy}
                 onClick={async () => {
                   setInvoiceBusy(true);
@@ -290,7 +290,7 @@ export default function OrderView() {
           </p>
           <h2
             className={`mt-2 font-serif text-2xl ${
-              cancelled ? "text-muted" : "text-terracotta"
+              cancelled ? "text-muted" : "text-ink"
             }`}
           >
             {copy.label}
@@ -329,7 +329,7 @@ export default function OrderView() {
                       }
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-terracotta underline-offset-2 hover:underline"
+                      className="text-ink underline-offset-2 hover:underline"
                       title={TRACK_COPY.trackOpensNewTab}
                     >
                       {TRACK_COPY.trackShipment}
@@ -373,8 +373,8 @@ export default function OrderView() {
                     <li key={step} className="min-w-0 text-center">
                       <div
                         className={`mx-auto h-1.5 w-full ${
-                          done ? "bg-terracotta" : "bg-cream-dark"
-                        } ${active ? "ring-1 ring-terracotta/40" : ""}`}
+                          done ? "bg-ink" : "bg-paper-deep"
+                        } ${active ? "ring-1 ring-ink/30" : ""}`}
                       />
                       <p
                         className={`mt-2 truncate text-[9px] uppercase tracking-wider sm:text-[10px] ${
@@ -414,7 +414,7 @@ export default function OrderView() {
                   return (
                     <li
                       key={r.id}
-                      className="border border-cream-dark bg-cream/30 px-3 py-3 text-sm"
+                      className="border border-line bg-paper-muted/80 px-3 py-3 text-sm"
                     >
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <p className="text-xs font-semibold uppercase tracking-[0.08em]">
@@ -471,7 +471,7 @@ export default function OrderView() {
                 })}
               </ul>
             ) : order.refundAmountPaise != null ? (
-              <p className="mt-3 font-serif text-lg text-terracotta">
+              <p className="mt-3 font-serif text-lg text-ink">
                 {formatINR(order.refundAmountPaise / 100)}
               </p>
             ) : null}
@@ -494,7 +494,7 @@ export default function OrderView() {
         {/* Order-level payment/refund timeline — per-pack steps live on each pack above. */}
         {showOrderTimelineSection ? (
         <section className="border border-line bg-white">
-          <div className="border-b border-cream-dark px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
             <h2 className="font-serif text-xl">Order updates</h2>
             <p className="mt-1 text-xs text-muted">
               {multiPack
@@ -507,7 +507,7 @@ export default function OrderView() {
             </p>
           </div>
           {!multiPack && hasTracking && scans.length > 0 ? (
-            <div className="border-b border-cream-dark px-4 py-4 sm:px-5">
+            <div className="border-b border-line px-4 py-4 sm:px-5">
               <p className="text-sm text-ink/80">
                 {friendlyCourierStatus(latestScan!.status)}
                 {latestScan!.location ? ` · ${latestScan!.location}` : ""}
@@ -520,7 +520,7 @@ export default function OrderView() {
                   href={order.trackingUrl || courierTrackUrl(trackingNo)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-3 inline-block text-sm text-terracotta underline-offset-2 hover:underline"
+                  className="mt-3 inline-block text-sm text-ink underline-offset-2 hover:underline"
                 >
                   {TRACK_COPY.trackShipment}
                 </a>
@@ -542,7 +542,7 @@ export default function OrderView() {
                   {i < orderOnlyTimeline.length - 1 && (
                     <span
                       className={`absolute left-[0.55rem] top-4 h-[calc(100%-0.5rem)] w-px ${
-                        event.done ? "bg-terracotta/50" : "bg-cream-dark"
+                        event.done ? "bg-ink/50" : "bg-paper-deep"
                       }`}
                       aria-hidden
                     />
@@ -550,10 +550,10 @@ export default function OrderView() {
                   <span
                     className={`relative z-[1] mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
                       event.current
-                        ? "bg-terracotta ring-4 ring-terracotta/20"
+                        ? "bg-ink ring-4 ring-ink/15"
                         : event.done
-                          ? "bg-terracotta"
-                          : "bg-cream-dark"
+                          ? "bg-ink"
+                          : "bg-paper-deep"
                     }`}
                   />
                   <div className="min-w-0 flex-1">
@@ -590,7 +590,7 @@ export default function OrderView() {
         ) : null}
 
         <section className="border border-line bg-white">
-          <div className="border-b border-cream-dark px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
             <h2 className="font-serif text-xl">Items</h2>
           </div>
           <ul className="divide-y divide-cream-dark">
@@ -599,7 +599,7 @@ export default function OrderView() {
                 key={i}
                 className="flex gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4"
               >
-                <div className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-cream-muted sm:h-28 sm:w-20">
+                <div className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted sm:h-28 sm:w-20">
                   {item.imageUrl ? (
                     <Image
                       src={item.imageUrl}
@@ -618,7 +618,7 @@ export default function OrderView() {
                   {item.productId ? (
                     <Link
                       href={`/product/${item.productId}`}
-                      className="font-serif text-lg leading-snug transition hover:text-terracotta"
+                      className="font-serif text-lg leading-snug transition hover:text-ink"
                     >
                       {item.productName}
                     </Link>
@@ -630,7 +630,7 @@ export default function OrderView() {
                   <p className="mt-1 text-xs text-muted">
                     Size {item.size} · Qty {item.quantity}
                   </p>
-                  <p className="mt-auto pt-2 text-sm tabular-nums text-terracotta">
+                  <p className="mt-auto pt-2 text-sm tabular-nums text-ink">
                     {formatINR((item.unitPaise * item.quantity) / 100)}
                   </p>
                 </div>

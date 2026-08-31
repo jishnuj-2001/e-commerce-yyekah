@@ -82,9 +82,9 @@ export default function PriceRangeSlider({
   return (
     <div className="pt-1">
       <div className="relative h-9 touch-none select-none">
-        <div className="absolute left-0 right-0 top-1/2 h-1.5 -translate-y-1/2 bg-cream-dark" />
+        <div className="absolute left-0 right-0 top-1/2 h-1.5 -translate-y-1/2 bg-paper-deep" />
         <div
-          className="absolute top-1/2 h-1.5 -translate-y-1/2 bg-terracotta"
+          className="absolute top-1/2 h-1.5 -translate-y-1/2 bg-ink"
           style={{
             left: `${leftPct}%`,
             width: `${Math.max(0, rightPct - leftPct)}%`,
@@ -153,7 +153,7 @@ export default function PriceRangeSlider({
               setDraftMax(b);
             }}
             onBlur={() => commit(draftMin, draftMax)}
-            className="w-[5.5rem] border border-line bg-white px-2 py-1.5 text-ink tabular-nums outline-none focus:border-terracotta"
+            className="w-[5.5rem] border border-line bg-white px-2 py-1.5 text-ink tabular-nums outline-none focus:border-ink"
           />
         </label>
         <span className="pt-4 text-ink/40">—</span>
@@ -174,7 +174,7 @@ export default function PriceRangeSlider({
               setDraftMax(b);
             }}
             onBlur={() => commit(draftMin, draftMax)}
-            className="w-[5.5rem] border border-line bg-white px-2 py-1.5 text-right text-ink tabular-nums outline-none focus:border-terracotta"
+            className="w-[5.5rem] border border-line bg-white px-2 py-1.5 text-right text-ink tabular-nums outline-none focus:border-ink"
           />
         </label>
       </div>

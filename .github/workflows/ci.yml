@@ -81,6 +81,7 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: https://example.invalid/api
           NEXT_PUBLIC_USE_API_CATALOG: "true"
+          # CI uses mock shop auth; deploy-dev toggles per environment
           NEXT_PUBLIC_STOREFRONT_TEST_AUTH: "true"
 
   console:

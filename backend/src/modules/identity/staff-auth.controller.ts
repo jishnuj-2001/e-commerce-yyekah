@@ -17,6 +17,7 @@ import {
   setStaffAuthCookies,
 } from '../../common/auth/session-cookies';
 import { StaffAuthService } from '../../common/auth/staff-auth.service';
+import { IamService } from './iam.service';
 
 class MockLoginDto {
   @IsString()
@@ -38,6 +39,7 @@ export class StaffAuthController {
   constructor(
     private readonly auth: StaffAuthService,
     private readonly config: ConfigService,
+    private readonly iam: IamService,
   ) {}
 
   @Public()
@@ -56,11 +58,12 @@ export class StaffAuthController {
 
   @Public()
   @Post('session')
-  cognitoSession(
+  async cognitoSession(
     @Body() body: CognitoSessionDto,
     @Res({ passthrough: true }) res: Response,
   ) {
     const session = this.auth.acceptCognitoSession(body);
+    await this.iam.assertActiveStaffFromIdToken(session.accessToken);
     setStaffAuthCookies(res, this.config, session, {
       accessMaxAgeMs: 3_600_000,
       refreshMaxAgeMs: 30 * 86_400_000,
@@ -91,6 +94,7 @@ export class StaffAuthController {
       throw new UnauthorizedException('Session expired');
     }
     const next = await this.auth.refreshCognitoSession(refresh);
+    await this.iam.assertActiveStaffFromIdToken(next.accessToken);
     setStaffAuthCookies(res, this.config, next, {
       accessMaxAgeMs: 3_600_000,
       refreshMaxAgeMs: 30 * 86_400_000,

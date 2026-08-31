@@ -15,12 +15,15 @@ type ApiProduct = Product & {
   slug?: string;
   isOriginal?: boolean;
   badges?: string[];
+  craftBadges?: Product["craftBadges"];
+  models?: Product["models"];
   collection?: string;
   occasion?: string;
   care?: string;
   colorHex?: string;
   attributes?: Product["attributes"];
   measurements?: Product["measurements"];
+  lookProductIds?: string[];
 };
 
 export type AttributeFacetOption = {
@@ -102,6 +105,8 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     stock: p.stock ?? {},
     badge: p.badge,
     badges: p.badges ?? (p.badge ? [p.badge] : []),
+    craftBadges: p.craftBadges ?? [],
+    models: p.models ?? [],
     rating: p.rating ?? 0,
     reviewCount: p.reviewCount ?? 0,
     fabric: p.fabric ?? "",
@@ -110,6 +115,7 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     shades: p.shades ?? [],
     care: p.care,
     measurements: p.measurements,
+    lookProductIds: p.lookProductIds,
     attributes: (p.attributes ?? []).map((a) => ({
       key: a.key,
       label: a.label,
@@ -418,6 +424,31 @@ export async function getRelatedProducts(
   try {
     const res = await fetch(
       `${API_URL}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as ApiProduct[];
+    return Array.isArray(data) ? data.map(normalizeCatalogProduct) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getCompleteTheLookProducts(
+  id: string,
+  limit = 6,
+): Promise<Product[]> {
+  if (!USE_API) {
+    const product = MOCK_PRODUCTS.find((p) => p.id === id);
+    if (!product?.lookProductIds?.length) return [];
+    return MOCK_PRODUCTS.filter((p) =>
+      product.lookProductIds!.includes(p.id),
+    ).slice(0, limit);
+  }
+
+  try {
+    const res = await fetch(
+      `${API_URL}/catalog/products/${encodeURIComponent(id)}/look?limit=${limit}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];

@@ -21,7 +21,7 @@ import { toast } from "@/components/toast-host";
 import PaymentHandoff from "@/components/payment-handoff";
 import { BusyContent } from "@/components/loader";
 import { useCatalogProducts } from "@/lib/use-catalog";
-import InlineAddressForm from "@/components/inline-address-form";
+import AddressFormModal from "@/components/address-form-modal";
 import BagOrderSummary from "@/components/bag-order-summary";
 import { BagLinesSkeleton } from "@/components/skeletons";
 import {
@@ -98,9 +98,7 @@ export default function CheckoutPage() {
   const { ready, user, isLoggedIn, refresh } = useAuthStore();
   const [couponInput, setCouponInput] = useState(coupon || "");
   const [addressId, setAddressId] = useState<string | null>(null);
-  const [showAddressForm, setShowAddressForm] = useState(false);
-  /** True only when shopper clicked "Add new" — don't auto-close on profile refresh. */
-  const addressFormIntentRef = useRef(false);
+  const [addressModalOpen, setAddressModalOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [freeShipMin, setFreeShipMin] = useState(1000);
   const [flatShip, setFlatShip] = useState(99);
@@ -122,6 +120,7 @@ export default function CheckoutPage() {
   const [handoffOrder, setHandoffOrder] = useState<string | null>(null);
   const [returnWindowDays, setReturnWindowDays] = useState(7);
   const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
+  const [checkoutPaused, setCheckoutPaused] = useState(false);
   const [highlightMissing, setHighlightMissing] = useState<
     null | "email" | "address"
   >(null);
@@ -169,12 +168,6 @@ export default function CheckoutPage() {
     const list = user?.addresses || [];
     const def = list.find((a) => a.isDefault) || list[0];
     if (def) setAddressId((prev) => prev || def.id);
-    if (list.length === 0) {
-      setShowAddressForm(true);
-    } else if (!addressFormIntentRef.current) {
-      // Saved addresses exist — show picker, not the empty create form.
-      setShowAddressForm(false);
-    }
     void fetchBootstrap().then((b) => {
       if (!b) return;
       setFreeShipMin(b.freeShippingMinPaise / 100);
@@ -183,6 +176,7 @@ export default function CheckoutPage() {
       if (Array.isArray(b.paymentMethods) && b.paymentMethods.length) {
         setPaymentMethods(b.paymentMethods);
       }
+      setCheckoutPaused(Boolean(b.checkoutPaused));
     });
   }, [ready, user, isLoggedIn]);
 
@@ -362,14 +356,25 @@ export default function CheckoutPage() {
 
   if (!ready || !user) {
     return (
-      <main className="container-site py-24 text-center">
-        <h1 className="font-serif text-3xl">Sign in to checkout</h1>
-        <p className="mt-2 text-sm text-muted">
-          Your bag is saved — sign in to continue.
-        </p>
-        <button type="button" className="btn-primary mt-6" onClick={openLogin}>
-          Sign in
-        </button>
+      <main className="container-site page-enter py-16 md:py-24">
+        <div className="mx-auto max-w-md border border-ink/10 bg-white px-6 py-12 text-center md:px-10 md:py-14">
+          <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+            Checkout
+          </p>
+          <h1 className="mt-3 font-serif text-3xl tracking-tight text-ink">
+            Sign in to continue
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-ink/55">
+            Your bag is saved — sign in to place your order.
+          </p>
+          <button
+            type="button"
+            className="cta-link mt-8"
+            onClick={openLogin}
+          >
+            Sign in
+          </button>
+        </div>
       </main>
     );
   }
@@ -379,13 +384,8 @@ export default function CheckoutPage() {
   const itemCount = items.reduce((n, i) => n + i.quantity, 0);
 
   function scrollToDelivery() {
-    // Highlight saved addresses — do not force the empty "create address" form.
     if (addresses.length === 0) {
-      addressFormIntentRef.current = false;
-      setShowAddressForm(true);
-    } else {
-      addressFormIntentRef.current = false;
-      setShowAddressForm(false);
+      setAddressModalOpen(true);
     }
     window.setTimeout(() => {
       deliveryAddressRef.current?.scrollIntoView({
@@ -615,23 +615,31 @@ export default function CheckoutPage() {
 
   return (
     <>
-      <main className="container-site py-8 md:py-12">
+      <main className="mx-auto max-w-[1100px] page-enter px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
       <div className="stagger-children">
       <CheckoutStepper current={1} />
-      <h1 className="mb-2 font-serif text-3xl md:text-4xl">Your bag</h1>
-      <p className="mb-8 text-sm text-muted">
-        Review items, apply an offer, confirm delivery — then pay once.
+      <h1 className="font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem] md:text-[2.75rem]">
+        Checkout
+      </h1>
+      <p className="mt-2 mb-8 max-w-md text-[13px] leading-relaxed text-ink/50 sm:mb-12 sm:text-[14px]">
+        Review, confirm delivery, pay once.
       </p>
-      <div className="grid gap-8 lg:grid-cols-3 lg:gap-10">
-        <div className="space-y-8 lg:col-span-2">
-          <section className="border border-line bg-white p-5 md:p-6">
-            <div className="mb-4 flex items-baseline justify-between gap-3">
-              <h2 className="font-serif text-2xl">Items</h2>
-              <p className="text-xs text-muted">
+      {checkoutPaused ? (
+        <div className="mb-8 text-[13px] text-ink/70">
+          Checkout is temporarily paused. You can review your bag, but payment is
+          unavailable until we reopen.
+        </div>
+      ) : null}
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:gap-16 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:gap-20">
+        <div className="space-y-10 sm:space-y-12">
+          <section>
+            <div className="mb-5 flex items-baseline justify-between gap-3">
+              <h2 className="font-serif text-xl text-ink sm:text-2xl">Items</h2>
+              <p className="text-[11px] uppercase tracking-[0.14em] text-ink/40">
                 {itemCount} {itemCount === 1 ? "item" : "items"}
               </p>
             </div>
-            <ul className="divide-y divide-cream-dark">
+            <ul className="divide-y divide-ink/10">
               {items.map((item) => {
                 const available =
                   item.product.stock?.[item.size] ?? Number.POSITIVE_INFINITY;
@@ -640,11 +648,11 @@ export default function CheckoutPage() {
                 return (
                   <li
                     key={`${item.productId}-${item.size}`}
-                    className="flex gap-3 py-4 first:pt-0 last:pb-0"
+                    className="flex gap-4 py-5 first:pt-0 last:pb-0 sm:gap-5 sm:py-6"
                   >
                     <Link
                       href={`/product/${item.productId}`}
-                      className="relative h-20 w-14 shrink-0 overflow-hidden bg-cream-muted"
+                      className="relative aspect-[3/4] h-24 shrink-0 overflow-hidden bg-[#f0f0f0] sm:h-28"
                     >
                       {item.product.images[0] ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -660,17 +668,17 @@ export default function CheckoutPage() {
                         <div className="min-w-0">
                           <Link
                             href={`/product/${item.productId}`}
-                            className="font-medium leading-snug hover:text-terracotta"
+                            className="font-serif text-[15px] leading-snug text-ink transition hover:opacity-70 sm:text-base"
                           >
                             {item.product.name}
                           </Link>
-                          <p className="mt-0.5 text-xs text-muted">
+                          <p className="mt-1 text-[12px] text-ink/45">
                             {item.product.color} · Size {item.size}
                           </p>
                         </div>
                         <button
                           type="button"
-                          className="text-muted hover:text-terracotta"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center text-ink/30 transition hover:text-ink"
                           aria-label="Remove"
                           onClick={() => {
                             removeItem(item.productId, item.size);
@@ -680,11 +688,11 @@ export default function CheckoutPage() {
                           ×
                         </button>
                       </div>
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                        <div className="inline-flex items-center border border-line">
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <div className="inline-flex items-center gap-3 text-sm">
                           <button
                             type="button"
-                            className="px-2.5 py-1 text-sm disabled:opacity-40"
+                            className="text-ink disabled:opacity-30"
                             disabled={item.quantity <= 1}
                             onClick={() =>
                               updateQuantity(
@@ -696,12 +704,12 @@ export default function CheckoutPage() {
                           >
                             −
                           </button>
-                          <span className="min-w-[1.5rem] text-center text-sm tabular-nums">
+                          <span className="min-w-[1.25rem] text-center tabular-nums text-ink">
                             {item.quantity}
                           </span>
                           <button
                             type="button"
-                            className="px-2.5 py-1 text-sm disabled:opacity-40"
+                            className="text-ink disabled:opacity-30"
                             disabled={atMax}
                             onClick={() =>
                               updateQuantity(
@@ -714,7 +722,7 @@ export default function CheckoutPage() {
                             +
                           </button>
                         </div>
-                        <p className="font-serif text-terracotta">
+                        <p className="font-serif text-base tabular-nums text-ink">
                           {formatINR(item.product.price * item.quantity)}
                         </p>
                       </div>
@@ -726,17 +734,16 @@ export default function CheckoutPage() {
           </section>
 
           <section
-            className={`border border-line bg-white p-5 md:p-6 ${
-              highlightMissing === "email" ? "ring-2 ring-terracotta/30" : ""
-            }`}
+            className={
+              highlightMissing === "email" ? "ring-1 ring-ink/20 ring-offset-8" : ""
+            }
           >
-            <h2 className="font-serif text-2xl">Contact</h2>
-            <p className="mt-1 text-xs text-muted">
-              Receipt and order updates go to this email — not necessarily your
-              sign-in email. Change it if you are ordering for someone else.
+            <h2 className="font-serif text-xl text-ink sm:text-2xl">Contact</h2>
+            <p className="mt-1.5 max-w-md text-[13px] text-ink/45">
+              Receipt and updates for this order.
             </p>
-            <label className="mt-4 block">
-              <span className="field-label">Email for this order</span>
+            <label className="mt-5 block max-w-md">
+              <span className="field-label">Email</span>
               <input
                 type="email"
                 value={email}
@@ -755,91 +762,101 @@ export default function CheckoutPage() {
 
           <section
             ref={deliveryAddressRef}
-            className={`border border-line bg-white p-5 md:p-6 ${
-              highlightMissing === "address" ? "ring-2 ring-terracotta/30" : ""
-            }`}
+            className={
+              highlightMissing === "address"
+                ? "ring-1 ring-ink/20 ring-offset-8"
+                : ""
+            }
           >
-            <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="font-serif text-2xl">Delivery address</h2>
-                <p className="mt-1 text-xs text-muted">Where we ship this order.</p>
+                <h2 className="font-serif text-xl text-ink sm:text-2xl">
+                  Delivery
+                </h2>
+                <p className="mt-1.5 text-[13px] text-ink/45">
+                  Where we ship this order.
+                </p>
               </div>
-              {addresses.length > 0 && !showAddressForm ? (
+              {addresses.length > 0 ? (
                 <button
                   type="button"
-                  className="text-xs font-medium text-terracotta hover:underline"
-                  onClick={() => {
-                    addressFormIntentRef.current = true;
-                    setShowAddressForm(true);
-                  }}
+                  className="nav-link self-start shrink-0 text-[11px] font-medium uppercase tracking-[0.14em] text-ink/50"
+                  onClick={() => setAddressModalOpen(true)}
                 >
-                  Add new
+                  + New address
                 </button>
               ) : null}
             </div>
-            {addresses.length > 0 && !showAddressForm ? (
-              <div className="space-y-3">
+            {addresses.length > 0 ? (
+              <div className="space-y-1">
                 {addresses.map((a) => (
                   <button
                     key={a.id}
                     type="button"
                     onClick={() => setAddressId(a.id)}
-                    className={`w-full border p-4 text-left transition md:p-5 ${
-                      addressId === a.id
-                        ? "border-terracotta bg-terracotta/[0.03]"
-                        : "border-line hover:border-ink/25"
+                    className={`w-full border-b border-ink/10 py-4 text-left transition last:border-b-0 ${
+                      addressId === a.id ? "opacity-100" : "opacity-55 hover:opacity-90"
                     }`}
                   >
-                    <p className="font-medium">{a.fullName}</p>
-                    <p className="mt-1 text-sm text-muted">
-                      {a.addressLine1}
-                      {a.addressLine2 ? `, ${a.addressLine2}` : ""}, {a.city}{" "}
-                      {a.pincode}
-                    </p>
-                    <p className="mt-1 text-sm text-muted">{a.phone}</p>
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                          addressId === a.id ? "bg-ink" : "bg-ink/20"
+                        }`}
+                        aria-hidden
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-medium text-ink">
+                          {a.fullName}
+                        </p>
+                        <p className="mt-1 text-[13px] leading-relaxed text-ink/55">
+                          {a.addressLine1}
+                          {a.addressLine2 ? `, ${a.addressLine2}` : ""}, {a.city}{" "}
+                          {a.pincode}
+                        </p>
+                        <p className="mt-0.5 text-[12px] text-ink/40">{a.phone}</p>
+                      </div>
+                    </div>
                   </button>
                 ))}
               </div>
-            ) : null}
-            {showAddressForm ? (
-              <InlineAddressForm
-                accountPhone={user.phone}
-                makeDefault={addresses.length === 0}
-                onSaved={(saved) => {
-                  addressFormIntentRef.current = false;
-                  setAddressId(saved.id);
-                  setShowAddressForm(false);
-                  setHighlightMissing(null);
-                }}
-                onCancel={
-                  addresses.length > 0
-                    ? () => {
-                        addressFormIntentRef.current = false;
-                        setShowAddressForm(false);
-                        setHighlightMissing(null);
-                      }
-                    : undefined
-                }
-              />
-            ) : null}
-            {addresses.length > 0 ? (
-              <p className="mt-4 text-[11px] text-muted">
-                Manage all saved addresses in{" "}
-                <Link
-                  href="/account?tab=addresses"
-                  className="text-terracotta underline-offset-2 hover:underline"
+            ) : (
+              <div className="py-10 text-center">
+                <p className="text-sm text-ink/50">No saved address yet.</p>
+                <button
+                  type="button"
+                  className="cta-link mt-5 w-full sm:w-auto"
+                  onClick={() => setAddressModalOpen(true)}
                 >
+                  Add address
+                </button>
+              </div>
+            )}
+            {addresses.length > 0 ? (
+              <p className="mt-4 text-[11px] text-ink/35">
+                Manage in{" "}
+                <Link href="/account?tab=profile" className="nav-link text-ink">
                   your account
                 </Link>
                 .
               </p>
             ) : null}
+            <AddressFormModal
+              open={addressModalOpen}
+              onClose={() => setAddressModalOpen(false)}
+              accountPhone={user.phone}
+              makeDefault={addresses.length === 0}
+              onSaved={(saved) => {
+                setAddressId(saved.id);
+                setHighlightMissing(null);
+              }}
+            />
           </section>
         </div>
 
         <BagOrderSummary
           mode="bag"
-          title="Order summary"
+          title="Total"
           itemCount={itemCount}
           items={items}
           subtotal={subtotal}
@@ -881,29 +898,26 @@ export default function CheckoutPage() {
           couponError={couponError}
           showTrustStrip
           footer={
-            <>
+            <div className="hidden lg:block">
               {error === "stock" ? (
-                <div className="mb-4 border border-terracotta/30 bg-terracotta/5 px-4 py-3">
-                  <p className="text-sm text-ink">
-                    Stock changed while you were checking out.
-                  </p>
+                <div className="mb-4 text-[13px] text-ink">
+                  <p>Stock changed while you were checking out.</p>
                   <button
                     type="button"
-                    className="mt-2 text-[11px] uppercase tracking-[0.16em] text-terracotta underline-offset-2 hover:underline"
+                    className="mt-2 text-[11px] uppercase tracking-[0.16em] text-ink/50 underline-offset-2 hover:text-ink hover:underline"
                     onClick={() => setError(null)}
                   >
                     Review items above
                   </button>
                 </div>
               ) : error ? (
-                <p className="mb-4 border border-terracotta/40 bg-terracotta/5 p-3 text-xs text-terracotta">
-                  {error}
-                </p>
+                <p className="mb-4 text-[12px] text-ink/70">{error}</p>
               ) : null}
               <button
                 type="button"
                 disabled={
                   loading ||
+                  checkoutPaused ||
                   planLoading ||
                   !emailReady ||
                   !address ||
@@ -911,30 +925,32 @@ export default function CheckoutPage() {
                   !fulfillmentPlan ||
                   !fulfillmentPlan.canCheckout
                 }
-                className="btn-primary w-full disabled:opacity-70"
+                className="cta-link cta-link-block w-full disabled:opacity-70"
                 onClick={() => void placeOrder()}
               >
                 <BusyContent busy={loading} tone="light">
-                  {`Pay ${formatINR(total)} securely`}
+                  {`Pay ${formatINR(total)}`}
                 </BusyContent>
               </button>
-              <p className="mt-3 text-center text-[11px] text-muted">
-                Opens secure Razorpay checkout
+              <p className="mt-3 text-center text-[11px] text-ink/35">
+                Secure Razorpay checkout
               </p>
-            </>
+            </div>
           }
         />
       </div>
       </div>
 
-      {/* Sticky mobile pay */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-cream/95 px-4 py-3 backdrop-blur-sm lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-paper/95 px-4 py-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
+        {error && error !== "stock" ? (
+          <p className="mb-2 line-clamp-2 text-[11px] text-ink/65">{error}</p>
+        ) : null}
         <div className="mx-auto flex max-w-lg items-center gap-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] uppercase tracking-widest text-muted">
-              Payable
+            <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
+              Total
             </p>
-            <p className="font-serif text-lg text-terracotta">
+            <p className="font-serif text-xl tabular-nums text-ink">
               {formatINR(total)}
             </p>
           </div>
@@ -942,6 +958,7 @@ export default function CheckoutPage() {
             type="button"
             disabled={
               loading ||
+              checkoutPaused ||
               planLoading ||
               !emailReady ||
               !address ||
@@ -949,16 +966,16 @@ export default function CheckoutPage() {
               !fulfillmentPlan ||
               !fulfillmentPlan.canCheckout
             }
-            className="btn-primary !px-5 !py-3 disabled:opacity-70"
+            className="btn-primary min-w-[9rem] !px-5 !py-3.5 disabled:opacity-70"
             onClick={() => void placeOrder()}
           >
             <BusyContent busy={loading} tone="light">
-              Pay securely
+              Pay
             </BusyContent>
           </button>
         </div>
       </div>
-      <div className="h-20 lg:hidden" aria-hidden />
+      <div className="h-24 lg:hidden" aria-hidden />
     </main>
     </>
   );

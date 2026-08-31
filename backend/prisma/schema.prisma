@@ -276,6 +276,8 @@ model Product {
   badges           String[]      @default([])
   care             String?
   measurementsJson Json?
+  /// Ordered product ids for PDP “Complete the look” (string[] JSON)
+  lookProductIds   Json?
   isOriginal       Boolean       @default(false)
   featuredRank     Int           @default(0)
   status           ProductStatus @default(DRAFT)
@@ -296,11 +298,146 @@ model Product {
   wishlistItems    WishlistItem[]
   savedCartItems   SavedCartItem[]
   reviews          ProductReview[]
+  collectionLinks  CollectionProduct[]
+  modelLinks       ProductModel[]
+  badgeLinks       ProductBadge[]
+  interests         ProductInterest[]
+  metaobjectLinks  ProductMetaobjectLink[]
 
   @@index([collection])
   @@index([occasion])
   @@index([category])
   @@index([featuredRank])
+}
+
+enum CollectionStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  ARCHIVED
+}
+
+/// Seasonal drop / magazine collection (first-class merchandising)
+model Collection {
+  id              String           @id @default(cuid())
+  slug            String           @unique
+  title           String
+  subtitle        String?
+  status          CollectionStatus @default(DRAFT)
+  /// Seasonal code e.g. AW26, SS25
+  periodCode      String?          @unique
+  /// Staff-only storefront preview path (legacy; prefer editToken)
+  previewPath     String?          @unique
+  /// Ephemeral edit-session preview code (valid while editing)
+  editToken       String?          @unique
+  editTokenAt     DateTime?
+  /// Working copy while editing a LIVE magazine (public still serves sectionsJson)
+  draftJson       Json?
+  publishAt       DateTime?
+  /// Inclusive season window (storefront past-season labels) — deprecated, prefer publishAt
+  startsAt        DateTime?
+  endsAt          DateTime?
+  featuredOnHome  Boolean          @default(false)
+  coverImageUrl   String?
+  heroImageUrl    String?
+  /// Phone full-screen hero (portrait / model crop); desktop uses heroImageUrl
+  mobileHeroImageUrl String?
+  /// Ordered magazine sections [{type, ...fields}]
+  sectionsJson    Json?
+  /// Look tokens: { accent, background, typography, ctaLabel, badgeStrip }
+  lookJson        Json?
+  navLabel        String?
+  sortOrder       Int              @default(0)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  products        CollectionProduct[]
+
+  @@index([status, featuredOnHome])
+  @@index([publishAt])
+  @@index([startsAt])
+}
+
+model CollectionProduct {
+  id           String     @id @default(cuid())
+  collectionId String
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sortOrder    Int        @default(0)
+
+  @@unique([collectionId, productId])
+  @@index([productId])
+}
+
+/// Reusable storefront model (profile for PDP fit confidence)
+model ModelProfile {
+  id             String   @id @default(cuid())
+  name           String
+  imageUrl       String?
+  description    String?
+  badgeLabel     String?
+  /// Presentation for lookbook pairing: male | female | unisex
+  presentation   String?
+  heightCm       Int?
+  /// Extra profile: { chest, waist, hips, shoes, notes }
+  profileJson    Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  products       ProductModel[]
+}
+
+model ProductModel {
+  id          String       @id @default(cuid())
+  productId   String
+  product     Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  modelId     String
+  model       ModelProfile @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  sortOrder   Int          @default(0)
+  wearingSize String?
+
+  @@unique([productId, modelId])
+  @@index([modelId])
+}
+
+/// Craft badges (handloom, natural dye, …)
+model BadgeDef {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  label     String
+  iconUrl   String?
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  products  ProductBadge[]
+}
+
+model ProductBadge {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  badgeId   String
+  badge     BadgeDef @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, badgeId])
+  @@index([badgeId])
+}
+
+/// Demand signal for OOS / future collections (replaces wishlist intent)
+model ProductInterest {
+  id           String   @id @default(cuid())
+  email        String
+  userId       String?
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId    String?
+  size         String?
+  collectionId String?
+  note         String?
+  createdAt    DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@index([email])
+  @@index([collectionId])
 }
 
 model ProductReview {
@@ -402,6 +539,52 @@ model AttributeOption {
 
   @@unique([definitionId, value])
   @@index([definitionId, active])
+}
+
+/// Shopify-style metaobject type (audience, fabric_family, fit, …)
+model MetaobjectDefinition {
+  id          String       @id @default(cuid())
+  /// Stable type key e.g. audience | fabric_family | fit
+  type        String       @unique
+  label       String
+  /// [{ key, label, fieldType: text|url|boolean|number }]
+  fieldSchema Json?
+  sortOrder   Int          @default(0)
+  active      Boolean      @default(true)
+  /// When set, selected entry title syncs to ProductAttribute with this key (facets)
+  facetKey    String?
+  createdAt   DateTime     @default(now())
+  entries     Metaobject[]
+}
+
+model Metaobject {
+  id           String              @id @default(cuid())
+  definitionId String
+  definition   MetaobjectDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+  handle       String
+  title        String
+  fieldsJson   Json?
+  imageUrl     String?
+  sortOrder    Int                 @default(0)
+  active       Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  products     ProductMetaobjectLink[]
+
+  @@unique([definitionId, handle])
+  @@index([definitionId, active])
+}
+
+model ProductMetaobjectLink {
+  id            String     @id @default(cuid())
+  productId     String
+  product       Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  metaobjectId  String
+  metaobject    Metaobject @relation(fields: [metaobjectId], references: [id], onDelete: Cascade)
+  sortOrder     Int        @default(0)
+
+  @@unique([productId, metaobjectId])
+  @@index([metaobjectId])
 }
 
 model ProductAttribute {
@@ -709,6 +892,8 @@ model Order {
   couponCode        String?
   invoiceUrl        String?
   invoiceKey        String?
+  /// Sequential tax invoice no. (e.g. Y/2526/00042) allocated on first invoice
+  taxInvoiceNumber  String?     @unique
   refundStatus      RefundStatus @default(NONE)
   refundAmountPaise Int?
   refundedAt        DateTime?
@@ -1100,6 +1285,7 @@ model SiteContent {
 
 model StoreSettings {
   id                    String   @id @default("default")
+  storeName             String?  @default("YYEKAH")
   supportEmail          String?
   supportPhone          String?
   gstin                 String?
@@ -1120,6 +1306,19 @@ model StoreSettings {
   grievanceOfficerPhone String?
   /// Comma-separated payment method labels shown on storefront (checkout + PDP)
   paymentMethods        String   @default("UPI,Cards,Netbanking,Wallets")
+  /// Brand accent hex (default ink black)
+  brandAccent           String   @default("#0A0A0A")
+  brandBackground       String   @default("#FFFFFF")
+  aboutBody             String?
+  /// JSON nav: [{href,label,enabled}]
+  navJson               Json?
+  maintenanceMode       Boolean  @default(false)
+  checkoutPaused        Boolean  @default(false)
+  awbPaused             Boolean  @default(false)
+  showInterestEnabled   Boolean  @default(true)
+  cookieBannerEnabled   Boolean  @default(false)
+  /// Next sequential tax invoice counter (FY-scoped display in util)
+  invoiceNextSeq        Int      @default(1)
   updatedAt             DateTime @updatedAt
 }
 

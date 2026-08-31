@@ -105,6 +105,18 @@ export class CatalogController {
   }
 
   @Public()
+  @Get('products/:idOrSlug/look')
+  look(
+    @Param('idOrSlug') idOrSlug: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.catalog.completeTheLook(
+      idOrSlug,
+      limit ? Number(limit) : 6,
+    );
+  }
+
+  @Public()
   @Get('products/:idOrSlug')
   one(@Param('idOrSlug') idOrSlug: string) {
     return this.catalog.getByIdOrSlug(idOrSlug);

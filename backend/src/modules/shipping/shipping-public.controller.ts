@@ -7,6 +7,26 @@ import { DelhiveryApiService } from './delhivery-api.service';
 import { estimateDeliveryDays } from './eta.util';
 import { ShippingService } from './shipping.service';
 
+function serviceabilityMessage(remark?: string): string {
+  switch ((remark || '').toLowerCase()) {
+    case 'not_serviceable':
+      return 'We cannot deliver to this PIN yet';
+    case 'invalid_pin':
+      return 'Enter a valid 6-digit PIN';
+    case '':
+      return 'We cannot deliver to this PIN yet';
+    default: {
+      const human = (remark || '')
+        .replace(/_/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return human
+        ? human.charAt(0).toUpperCase() + human.slice(1)
+        : 'We cannot deliver to this PIN yet';
+    }
+  }
+}
+
 @Controller('shipping')
 export class ShippingPublicController {
   constructor(
@@ -48,9 +68,7 @@ export class ShippingPublicController {
             : null,
           message: lane.serviceable
             ? `Deliverable in ~${estimateDeliveryDays(origin, pincode)} working days`
-            : lane.remark
-              ? `Not serviceable (${lane.remark})`
-              : 'Not serviceable by Delhivery for this PIN',
+            : serviceabilityMessage(lane.remark),
           stagingHint:
             this.delhiveryApi.baseUrl().includes('staging') &&
             !lane.serviceable

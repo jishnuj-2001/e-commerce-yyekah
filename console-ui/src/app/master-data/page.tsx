@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import {
   Button,
@@ -33,9 +34,27 @@ const OPTION_TYPES: CatalogOption["type"][] = [
   "SIZE",
 ];
 
+function tabFromSearch(raw: string | null): Tab {
+  if (
+    raw === "taxonomy" ||
+    raw === "attributes" ||
+    raw === "measure-fields" ||
+    raw === "size-charts"
+  ) {
+    return raw;
+  }
+  if (raw === "charts" || raw === "sizeCharts") return "size-charts";
+  if (raw === "measurements") return "measure-fields";
+  return "taxonomy";
+}
+
 export default function MasterDataPage() {
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>("taxonomy");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() =>
+    tabFromSearch(searchParams.get("tab")),
+  );
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -123,6 +142,16 @@ export default function MasterDataPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    setTab(tabFromSearch(searchParams.get("tab")));
+  }, [searchParams]);
+
+  function selectTab(next: Tab) {
+    setTab(next);
+    const qs = next === "taxonomy" ? "" : `?tab=${next}`;
+    router.replace(`/master-data${qs}`, { scroll: false });
+  }
+
   async function run(key: string, fn: () => Promise<void>, okMsg = "Saved") {
     setBusyKey(key);
     try {
@@ -137,7 +166,14 @@ export default function MasterDataPage() {
   }
 
   const filteredOptions = useMemo(
-    () => options.filter((o) => o.type === optType),
+    () =>
+      options
+        .filter((o) => o.type === optType)
+        .sort(
+          (a, b) =>
+            (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+            a.label.localeCompare(b.label),
+        ),
     [options, optType],
   );
 
@@ -159,7 +195,7 @@ export default function MasterDataPage() {
       <Tabs
         className="mb-4"
         value={tab}
-        onChange={(v) => setTab(v as Tab)}
+        onChange={(v) => selectTab(v as Tab)}
         options={[
           { value: "taxonomy", label: "Taxonomy" },
           { value: "attributes", label: "Attributes" },
@@ -186,6 +222,10 @@ export default function MasterDataPage() {
                   </button>
                 ))}
               </div>
+              <p className="mb-3 text-[11px] text-muted">
+                Order matters for SIZE — storefront lists small → large using this
+                order. Use ↑ ↓ to reorder.
+              </p>
               <div className="mt-4 flex flex-wrap items-end gap-2">
                 <label className="block min-w-[160px] flex-1">
                   <span className="text-xs font-medium text-muted">
@@ -236,7 +276,7 @@ export default function MasterDataPage() {
                 </Button>
               </div>
               <ul className="mt-4 divide-y divide-line border border-line">
-                {filteredOptions.map((o) => (
+                {filteredOptions.map((o, idx) => (
                   <li
                     key={o.id}
                     className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
@@ -253,20 +293,69 @@ export default function MasterDataPage() {
                         {o.active ? "On" : "Off"}
                       </SoftBadge>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      loading={busyKey === `opt-${o.id}`}
-                      onClick={() =>
-                        void run(`opt-${o.id}`, async () => {
-                          await consoleApi.updateCatalogOption(o.id, {
-                            active: !o.active,
-                          });
-                        })
-                      }
-                    >
-                      {o.active ? "Disable" : "Enable"}
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={idx === 0 || busyKey === `opt-up-${o.id}`}
+                        loading={busyKey === `opt-up-${o.id}`}
+                        onClick={() => {
+                          const prev = filteredOptions[idx - 1];
+                          if (!prev) return;
+                          void run(`opt-up-${o.id}`, async () => {
+                            const a = o.sortOrder ?? idx;
+                            const b = prev.sortOrder ?? idx - 1;
+                            await consoleApi.updateCatalogOption(o.id, {
+                              sortOrder: b,
+                            });
+                            await consoleApi.updateCatalogOption(prev.id, {
+                              sortOrder: a,
+                            });
+                          }, "Order updated");
+                        }}
+                      >
+                        ↑
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={
+                          idx >= filteredOptions.length - 1 ||
+                          busyKey === `opt-down-${o.id}`
+                        }
+                        loading={busyKey === `opt-down-${o.id}`}
+                        onClick={() => {
+                          const next = filteredOptions[idx + 1];
+                          if (!next) return;
+                          void run(`opt-down-${o.id}`, async () => {
+                            const a = o.sortOrder ?? idx;
+                            const b = next.sortOrder ?? idx + 1;
+                            await consoleApi.updateCatalogOption(o.id, {
+                              sortOrder: b,
+                            });
+                            await consoleApi.updateCatalogOption(next.id, {
+                              sortOrder: a,
+                            });
+                          }, "Order updated");
+                        }}
+                      >
+                        ↓
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={busyKey === `opt-${o.id}`}
+                        onClick={() =>
+                          void run(`opt-${o.id}`, async () => {
+                            await consoleApi.updateCatalogOption(o.id, {
+                              active: !o.active,
+                            });
+                          })
+                        }
+                      >
+                        {o.active ? "Disable" : "Enable"}
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>

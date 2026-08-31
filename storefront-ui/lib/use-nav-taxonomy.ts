@@ -3,9 +3,13 @@
 import { useEffect, useState } from "react";
 import { fetchBootstrap } from "@/lib/customer-api";
 
+export type CollectionFilterOption = { value: string; label: string };
+
 type TaxonomyData = {
   categories: string[];
+  /** Seasonal period codes (filter values) */
   collections: string[];
+  collectionOptions: CollectionFilterOption[];
   announcement: string | null;
   freeShippingMinPaise: number;
   flatShippingPaise: number;
@@ -23,9 +27,20 @@ async function loadTaxonomy(): Promise<TaxonomyData> {
   inflight = (async () => {
     try {
       const b = await fetchBootstrap();
+      const collectionOptions: CollectionFilterOption[] = Array.isArray(
+        b?.collectionOptions,
+      )
+        ? b!.collectionOptions!
+            .map((o) => ({
+              value: String(o.value || "").trim(),
+              label: String(o.label || o.value || "").trim(),
+            }))
+            .filter((o) => o.value)
+        : (b?.collections || []).map((c) => ({ value: c, label: c }));
       cached = {
         categories: b?.categories?.length ? b.categories : [],
-        collections: b?.collections?.length ? b.collections : [],
+        collections: collectionOptions.map((o) => o.value),
+        collectionOptions,
         announcement: b?.announcement ?? null,
         freeShippingMinPaise: b?.freeShippingMinPaise ?? 100000,
         flatShippingPaise: b?.flatShippingPaise ?? 9900,
@@ -34,6 +49,7 @@ async function loadTaxonomy(): Promise<TaxonomyData> {
       cached = {
         categories: [],
         collections: [],
+        collectionOptions: [],
         announcement: null,
         freeShippingMinPaise: 100000,
         flatShippingPaise: 9900,
@@ -47,11 +63,12 @@ async function loadTaxonomy(): Promise<TaxonomyData> {
   return inflight;
 }
 
-/** Active CATEGORY / COLLECTION labels from Master Data (via bootstrap API). */
+/** Categories from Master Data; collections from seasonal Collection editions. */
 export function useNavTaxonomy(): NavTaxonomy {
   const [state, setState] = useState<NavTaxonomy>({
     categories: cached?.categories ?? [],
     collections: cached?.collections ?? [],
+    collectionOptions: cached?.collectionOptions ?? [],
     announcement: cached?.announcement ?? null,
     freeShippingMinPaise: cached?.freeShippingMinPaise ?? 100000,
     flatShippingPaise: cached?.flatShippingPaise ?? 9900,
@@ -65,6 +82,7 @@ export function useNavTaxonomy(): NavTaxonomy {
       setState({
         categories: data.categories,
         collections: data.collections,
+        collectionOptions: data.collectionOptions,
         announcement: data.announcement,
         freeShippingMinPaise: data.freeShippingMinPaise,
         flatShippingPaise: data.flatShippingPaise,
@@ -79,7 +97,6 @@ export function useNavTaxonomy(): NavTaxonomy {
   return state;
 }
 
-/** Clear cache after console Master Data edits (optional; next full reload also refreshes). */
 export function invalidateNavTaxonomyCache() {
   cached = null;
 }

@@ -4,7 +4,7 @@ import { ProductGridSkeleton } from "@/components/skeletons";
 import type { Product } from "@/types";
 
 const DEFAULT_COLUMNS =
-  "grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 sm:gap-y-10 md:grid-cols-3 lg:grid-cols-4";
+  "grid-cols-2 gap-x-4 gap-y-10 sm:gap-x-6 sm:gap-y-14 md:grid-cols-3 lg:grid-cols-3";
 
 type ProductGridProps = {
   products: Product[];
@@ -44,7 +44,7 @@ export default function ProductGrid({
   }
 
   return (
-    <div className={`stagger-children grid ${columns}`}>
+    <div className={`stagger-rise grid ${columns}`}>
       {products.map((p, i) => (
         <ProductCard key={p.id} product={p} priority={i < 4} />
       ))}

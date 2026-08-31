@@ -28,13 +28,14 @@ AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-103731055251}"
 RUN_CDK="${RUN_CDK:-false}"
 DEPLOY_API="${DEPLOY_API:-true}"
 DEPLOY_WEB="${DEPLOY_WEB:-true}"
+STOREFRONT_TEST_AUTH="${STOREFRONT_TEST_AUTH:-true}"
 
 if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "ERROR: DATABASE_URL is required" >&2
   exit 1
 fi
 
-echo "==> YYEKAH deploy · env=${ENV_NAME} · region=${AWS_REGION}"
+echo "==> YYEKAH deploy · env=${ENV_NAME} · region=${AWS_REGION} · storefront_test_auth=${STOREFRONT_TEST_AUTH}"
 aws sts get-caller-identity --region "$AWS_REGION"
 
 SECRET_NAME="yyekah/${ENV_NAME}/neon-database-url"
@@ -143,7 +144,72 @@ cat > "$ROOT/.deploy-out/urls.env" <<EOF
 API_PUBLIC=${API_PUBLIC}
 STOREFRONT_URL=${SF_URL}
 CONSOLE_URL=${CO_URL}
+STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
 EOF
+
+sync_api_storefront_test_auth() {
+  local cluster="yyekah-api-${ENV_NAME}"
+  local service_arn
+  service_arn="$(aws ecs list-services --cluster "$cluster" --region "$AWS_REGION" --query 'serviceArns[0]' --output text)"
+  if [[ -z "$service_arn" || "$service_arn" == "None" ]]; then
+    return 0
+  fi
+  local service_name="${service_arn##*/}"
+  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}"
+  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH"
+import json, subprocess, sys
+
+cluster, service, region, value = sys.argv[1:5]
+
+def aws_json(args):
+    return json.loads(subprocess.check_output(["aws", *args, "--region", region], text=True))
+
+td_arn = subprocess.check_output(
+    [
+        "aws", "ecs", "describe-services",
+        "--cluster", cluster,
+        "--services", service,
+        "--query", "services[0].taskDefinition",
+        "--output", "text",
+        "--region", region,
+    ],
+    text=True,
+).strip()
+if not td_arn or td_arn == "None":
+    sys.exit(0)
+
+td = aws_json(["ecs", "describe-task-definition", "--task-definition", td_arn])["taskDefinition"]
+for key in [
+    "taskDefinitionArn", "revision", "status", "requiresAttributes",
+    "compatibilities", "registeredAt", "registeredBy",
+]:
+    td.pop(key, None)
+
+for container in td.get("containerDefinitions", []):
+    env = container.get("environment") or []
+    updated = False
+    for item in env:
+        if item.get("name") == "STOREFRONT_TEST_AUTH":
+            item["value"] = value
+            updated = True
+            break
+    if not updated:
+        env.append({"name": "STOREFRONT_TEST_AUTH", "value": value})
+    container["environment"] = env
+
+new_td = aws_json(["ecs", "register-task-definition", "--cli-input-json", json.dumps(td)])
+new_arn = new_td["taskDefinition"]["taskDefinitionArn"]
+subprocess.check_call([
+    "aws", "ecs", "update-service",
+    "--cluster", cluster,
+    "--service", service,
+    "--task-definition", new_arn,
+    "--force-new-deployment",
+    "--region", region,
+])
+print(f"Registered {new_arn}")
+PY
+}
 
 if [[ "$DEPLOY_API" == "true" ]]; then
   echo "==> Build and push API image"
@@ -155,11 +221,12 @@ if [[ "$DEPLOY_API" == "true" ]]; then
   docker push "${ECR_URI}:latest"
   cd "$ROOT"
 
+  sync_api_storefront_test_auth
+
   CLUSTER="yyekah-api-${ENV_NAME}"
   SERVICE_ARN="$(aws ecs list-services --cluster "$CLUSTER" --region "$AWS_REGION" --query 'serviceArns[0]' --output text)"
   if [[ -n "$SERVICE_ARN" && "$SERVICE_ARN" != "None" ]]; then
     SERVICE_NAME="${SERVICE_ARN##*/}"
-    aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE_NAME" --force-new-deployment --region "$AWS_REGION" >/dev/null
     echo "Waiting for ECS service stable..."
     aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE_NAME" --region "$AWS_REGION"
   fi
@@ -169,14 +236,14 @@ if [[ "$DEPLOY_WEB" == "true" ]]; then
   echo "==> Build and sync storefront"
   export NEXT_PUBLIC_API_URL="$API_PUBLIC"
   export NEXT_PUBLIC_USE_API_CATALOG=true
-  export NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false
+  export NEXT_PUBLIC_STOREFRONT_TEST_AUTH="$STOREFRONT_TEST_AUTH"
   export NEXT_PUBLIC_COGNITO_REGION="$AWS_REGION"
   export NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID="$CUSTOMER_POOL_ID"
   export NEXT_PUBLIC_COGNITO_CLIENT_ID="$STOREFRONT_CLIENT_ID"
   cat > "$ROOT/storefront-ui/.env.production.local" <<EOF
 NEXT_PUBLIC_API_URL=${API_PUBLIC}
 NEXT_PUBLIC_USE_API_CATALOG=true
-NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false
+NEXT_PUBLIC_STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
 NEXT_PUBLIC_COGNITO_REGION=${AWS_REGION}
 NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=${CUSTOMER_POOL_ID}
 NEXT_PUBLIC_COGNITO_CLIENT_ID=${STOREFRONT_CLIENT_ID}
@@ -224,7 +291,11 @@ echo "Console HTTP $CO_CODE"
 
 echo ""
 echo "Done."
-echo "  Storefront: $SF_URL  (Cognito email OTP — verify recipient in SES sandbox)"
-echo "  Console:    $CO_URL  (staff pool $POOL_ID)"
+if [[ "$STOREFRONT_TEST_AUTH" == "true" ]]; then
+  echo "  Storefront: $SF_URL  (mock OTP 123456 — test shop login)"
+else
+  echo "  Storefront: $SF_URL  (Cognito email OTP — verify recipient in SES sandbox)"
+fi
+echo "  Console:    $CO_URL  (Cognito staff login · pool $POOL_ID)"
 echo "  API:        $API_PUBLIC"
 echo "  Customer pool: $CUSTOMER_POOL_ID · storefront client: $STOREFRONT_CLIENT_ID"

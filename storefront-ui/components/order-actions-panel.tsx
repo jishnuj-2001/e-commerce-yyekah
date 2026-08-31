@@ -77,8 +77,8 @@ function ActionChip({
     tone === "done"
       ? "bg-sage/15 text-sage"
       : tone === "warn"
-        ? "bg-terracotta/10 text-terracotta"
-        : "bg-cream-muted text-ink/70";
+        ? "bg-ink/10 text-ink"
+        : "bg-paper-muted text-ink/70";
   return (
     <span
       className={`inline-flex px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.14em] ${cls}`}
@@ -427,7 +427,7 @@ export default function OrderActionsPanel({
       )}
 
       {!hasVerifiedEmail(authUser) ? (
-        <div className="mb-4 border border-terracotta/25 bg-terracotta/[0.04] p-3">
+        <div className="mb-4 border border-ink/25 bg-ink/[0.04] p-3">
           <p className="text-xs leading-relaxed text-ink/80">
             Support and returns need a verified email on your account. Status
             updates are emailed there (not the checkout email).
@@ -436,7 +436,7 @@ export default function OrderActionsPanel({
             href={profileAddEmailHref({
               next: `/account/orders/${order.orderNumber}`,
             })}
-            className="mt-2 inline-block text-[11px] font-medium uppercase tracking-[0.12em] text-terracotta hover:underline"
+            className="mt-2 inline-block text-[11px] font-medium uppercase tracking-[0.12em] text-ink hover:underline"
           >
             Add email in Profile →
           </Link>
@@ -472,7 +472,7 @@ export default function OrderActionsPanel({
         {showCancel ? (
           <button
             type="button"
-            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
+            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={() => setModal("cancel")}
           >
             Cancel order
@@ -481,7 +481,7 @@ export default function OrderActionsPanel({
         {showReturn ? (
           <button
             type="button"
-            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
+            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={openReturn}
           >
             Request return
@@ -499,7 +499,7 @@ export default function OrderActionsPanel({
             <button
               key={`cancel-${t.id}`}
               type="button"
-              className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
+              className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
               disabled={pending}
               onClick={() => void cancelReturn(t.id)}
             >
@@ -509,7 +509,7 @@ export default function OrderActionsPanel({
         {showReview ? (
           <button
             type="button"
-            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
+            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={() => setModal("review")}
           >
             Leave review
@@ -517,7 +517,7 @@ export default function OrderActionsPanel({
         ) : null}
         <button
           type="button"
-          className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-terracotta hover:text-terracotta"
+          className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
           onClick={() => {
             if (!guardEmail()) return;
             setSupportCategory("DELIVERY_ISSUE");
@@ -535,7 +535,7 @@ export default function OrderActionsPanel({
       ) : null}
 
       {tickets.some((t) => t.shipByAt && t.status === "AWAITING_SHIPMENT") ? (
-        <p className="mt-3 text-xs text-terracotta">
+        <p className="mt-3 text-xs text-ink">
           Keep the parcel ready — we arrange reverse pickup
           {tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb
             ? ` (AWB ${tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb})`
@@ -641,7 +641,7 @@ export default function OrderActionsPanel({
                   })}
                 </ul>
                 {!order.items.some((i) => i.id) ? (
-                  <p className="mt-2 text-xs text-terracotta">
+                  <p className="mt-2 text-xs text-ink">
                     Item ids unavailable — open the order detail and try again,
                     or contact support.
                   </p>
@@ -722,7 +722,7 @@ export default function OrderActionsPanel({
                 {pickedFiles.map((f, i) => (
                   <div
                     key={`${f.name}-${f.size}-${f.lastModified}`}
-                    className="relative h-20 w-20 shrink-0 overflow-hidden border border-line bg-cream-muted"
+                    className="relative h-20 w-20 shrink-0 overflow-hidden border border-line bg-paper-muted"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -734,7 +734,7 @@ export default function OrderActionsPanel({
                       type="button"
                       aria-label={`Remove ${f.name}`}
                       disabled={pending}
-                      className="absolute right-0.5 top-0.5 z-[1] flex h-5 w-5 items-center justify-center bg-ink/75 text-[11px] leading-none text-cream transition hover:bg-ink"
+                      className="absolute right-0.5 top-0.5 z-[1] flex h-5 w-5 items-center justify-center bg-ink/75 text-[11px] leading-none text-white transition hover:bg-ink"
                       onClick={() =>
                         setPickedFiles((prev) =>
                           prev.filter((_, idx) => idx !== i),
@@ -747,7 +747,7 @@ export default function OrderActionsPanel({
                 ))}
                 {pickedFiles.length < MAX_TICKET_PHOTOS ? (
                   <label
-                    className={`relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border border-dashed border-line bg-white text-muted transition hover:border-terracotta hover:text-terracotta ${
+                    className={`relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border border-dashed border-line bg-white text-muted transition hover:border-ink hover:text-ink ${
                       pending ? "pointer-events-none opacity-50" : ""
                     }`}
                   >
@@ -806,7 +806,7 @@ export default function OrderActionsPanel({
             <button
               type="button"
               disabled={pending}
-              className="bg-terracotta px-4 py-2 text-xs font-medium uppercase tracking-[0.12em] text-cream disabled:opacity-60"
+              className="bg-ink px-4 py-2 text-xs font-medium uppercase tracking-[0.12em] text-white disabled:opacity-60"
               onClick={() => {
                 if (modal === "cancel") void submitCancel();
                 else if (modal === "return") void submitReturn();

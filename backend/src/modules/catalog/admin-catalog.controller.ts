@@ -76,6 +76,20 @@ class AttributeDto {
   values!: string[];
 }
 
+class ModelLinkDto {
+  @IsString()
+  modelId!: string;
+
+  @IsOptional()
+  @IsString()
+  wearingSize?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  sortOrder?: number;
+}
+
 class CreateProductDto {
   @IsString()
   slug!: string;
@@ -143,6 +157,11 @@ class CreateProductDto {
   measurementsJson?: unknown;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  lookProductIds?: string[];
+
+  @IsOptional()
   @IsBoolean()
   isOriginal?: boolean;
 
@@ -190,6 +209,22 @@ class CreateProductDto {
   @ValidateNested({ each: true })
   @Type(() => AttributeDto)
   attributes?: AttributeDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ModelLinkDto)
+  modelLinks?: ModelLinkDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  badgeIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  metaobjectIds?: string[];
 }
 
 class UpdateProductDto {
@@ -262,6 +297,11 @@ class UpdateProductDto {
   measurementsJson?: unknown;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  lookProductIds?: string[] | null;
+
+  @IsOptional()
   @IsBoolean()
   isOriginal?: boolean;
 
@@ -298,6 +338,22 @@ class UpdateProductDto {
   @ValidateNested({ each: true })
   @Type(() => AttributeDto)
   attributes?: AttributeDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ModelLinkDto)
+  modelLinks?: ModelLinkDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  badgeIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  metaobjectIds?: string[];
 }
 
 class SetImagesDto {

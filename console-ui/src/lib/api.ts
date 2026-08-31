@@ -470,6 +470,24 @@ export type ApiProduct = {
     multi: boolean;
     values: string[];
   }[];
+  modelLinks?: {
+    id: string;
+    modelId: string;
+    wearingSize: string | null;
+    sortOrder: number;
+    model: ApiModelProfile;
+  }[];
+  badgeLinks?: {
+    id: string;
+    badgeId: string;
+    badge: ApiBadgeDef;
+  }[];
+  metaobjectLinks?: {
+    id: string;
+    metaobjectId: string;
+    sortOrder: number;
+    metaobject: ApiMetaobject;
+  }[];
 };
 
 export type CatalogOption = {
@@ -1723,9 +1741,178 @@ export const consoleApi = {
   upsertContent: (key: string, value: string) =>
     api("/admin/content", { method: "PUT", json: { key, value } }),
 
+  listCollections: () => api<ApiCollection[]>("/admin/collections"),
+  getCollection: (id: string) =>
+    api<ApiCollection>(`/admin/collections/${id}`),
+  createCollection: (body: CollectionWriteBody) =>
+    api<ApiCollection>("/admin/collections", { method: "POST", json: body }),
+  updateCollection: (id: string, body: Partial<CollectionWriteBody>) =>
+    api<ApiCollection>(`/admin/collections/${id}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteCollection: (id: string) =>
+    api<{ ok: boolean }>(`/admin/collections/${id}`, { method: "DELETE" }),
+
+  beginCollectionEditSession: (id: string) =>
+    api<{
+      id: string;
+      editToken: string | null;
+      editTokenAt: string | null;
+      hasPendingDraft: boolean;
+    }>(`/admin/collections/${id}/edit-session`, { method: "POST" }),
+  saveCollectionDraft: (id: string, body: Record<string, unknown>) =>
+    api<ApiCollection>(`/admin/collections/${id}/draft`, {
+      method: "POST",
+      json: body,
+    }),
+  republishCollection: (
+    id: string,
+    body?: { status?: CollectionStatus; publishAt?: string | null },
+  ) =>
+    api<ApiCollection>(`/admin/collections/${id}/republish`, {
+      method: "POST",
+      json: body || {},
+    }),
+  clearCollectionEdit: (id: string) =>
+    api<ApiCollection>(`/admin/collections/${id}/clear-edit`, {
+      method: "POST",
+    }),
+
+  listModels: () => api<ApiModelProfile[]>("/admin/models"),
+  createModel: (body: {
+    name: string;
+    imageUrl?: string | null;
+    description?: string | null;
+    badgeLabel?: string | null;
+    presentation?: string | null;
+    heightCm?: number | null;
+    profileJson?: Record<string, unknown> | null;
+  }) => api<ApiModelProfile>("/admin/models", { method: "POST", json: body }),
+  updateModel: (
+    id: string,
+    body: {
+      name?: string;
+      imageUrl?: string | null;
+      description?: string | null;
+      badgeLabel?: string | null;
+      presentation?: string | null;
+      heightCm?: number | null;
+      profileJson?: Record<string, unknown> | null;
+    },
+  ) =>
+    api<ApiModelProfile>(`/admin/models/${id}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteModel: (id: string) =>
+    api<{ ok: boolean }>(`/admin/models/${id}`, { method: "DELETE" }),
+
+  listMetaobjectDefinitions: (all?: boolean) =>
+    api<ApiMetaobjectDefinition[]>(
+      `/admin/catalog/metaobject-definitions${all ? "?all=1" : ""}`,
+    ),
+  createMetaobjectDefinition: (body: {
+    type: string;
+    label: string;
+    fieldSchema?: unknown;
+    sortOrder?: number;
+    active?: boolean;
+    facetKey?: string | null;
+  }) =>
+    api<ApiMetaobjectDefinition>("/admin/catalog/metaobject-definitions", {
+      method: "POST",
+      json: body,
+    }),
+  updateMetaobjectDefinition: (
+    id: string,
+    body: Partial<{
+      label: string;
+      fieldSchema: unknown;
+      sortOrder: number;
+      active: boolean;
+      facetKey: string | null;
+    }>,
+  ) =>
+    api<ApiMetaobjectDefinition>(
+      `/admin/catalog/metaobject-definitions/${id}`,
+      { method: "PATCH", json: body },
+    ),
+  listMetaobjects: (opts?: {
+    definitionId?: string;
+    type?: string;
+    all?: boolean;
+  }) => {
+    const sp = new URLSearchParams();
+    if (opts?.definitionId) sp.set("definitionId", opts.definitionId);
+    if (opts?.type) sp.set("type", opts.type);
+    if (opts?.all) sp.set("all", "1");
+    const q = sp.toString();
+    return api<ApiMetaobject[]>(
+      `/admin/catalog/metaobjects${q ? `?${q}` : ""}`,
+    );
+  },
+  createMetaobject: (body: {
+    definitionId: string;
+    handle: string;
+    title: string;
+    fieldsJson?: unknown;
+    imageUrl?: string | null;
+    sortOrder?: number;
+    active?: boolean;
+  }) =>
+    api<ApiMetaobject>("/admin/catalog/metaobjects", {
+      method: "POST",
+      json: body,
+    }),
+  updateMetaobject: (
+    id: string,
+    body: Partial<{
+      handle: string;
+      title: string;
+      fieldsJson: unknown;
+      imageUrl: string | null;
+      sortOrder: number;
+      active: boolean;
+    }>,
+  ) =>
+    api<ApiMetaobject>(`/admin/catalog/metaobjects/${id}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteMetaobject: (id: string) =>
+    api<{ ok: boolean }>(`/admin/catalog/metaobjects/${id}`, {
+      method: "DELETE",
+    }),
+
+  listBadges: () => api<ApiBadgeDef[]>("/admin/badges"),
+  createBadge: (body: {
+    label: string;
+    slug?: string;
+    iconUrl?: string | null;
+    sortOrder?: number;
+    active?: boolean;
+  }) => api<ApiBadgeDef>("/admin/badges", { method: "POST", json: body }),
+  updateBadge: (
+    id: string,
+    body: {
+      label?: string;
+      slug?: string;
+      iconUrl?: string | null;
+      sortOrder?: number;
+      active?: boolean;
+    },
+  ) =>
+    api<ApiBadgeDef>(`/admin/badges/${id}`, { method: "PATCH", json: body }),
+  deleteBadge: (id: string) =>
+    api<{ ok: boolean }>(`/admin/badges/${id}`, { method: "DELETE" }),
+
+  listDemand: () => api<ApiProductInterest[]>("/admin/demand"),
+
   getSettings: () =>
     api<{
       id: string;
+      storeName?: string | null;
       supportEmail: string | null;
       supportPhone: string | null;
       gstin: string | null;
@@ -1743,6 +1930,15 @@ export const consoleApi = {
       grievanceOfficerEmail: string | null;
       grievanceOfficerPhone: string | null;
       paymentMethods?: string | null;
+      brandAccent?: string | null;
+      brandBackground?: string | null;
+      aboutBody?: string | null;
+      navJson?: unknown;
+      maintenanceMode?: boolean;
+      checkoutPaused?: boolean;
+      awbPaused?: boolean;
+      showInterestEnabled?: boolean;
+      cookieBannerEnabled?: boolean;
     }>("/admin/settings"),
   updateSettings: (body: Record<string, unknown>) =>
     api("/admin/settings", { method: "PATCH", json: body }),
@@ -2198,6 +2394,171 @@ export const consoleApi = {
         createdAt: string;
       }[]
     >("/admin/audit"),
+};
+
+export type CollectionStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ARCHIVED";
+
+export type CollectionSectionType =
+  | "hero"
+  | "editorial"
+  | "lookbook_grid"
+  | "craft_story"
+  | "product_rail"
+  | "quote"
+  | "video"
+  | "divider"
+  | "values";
+
+export type CollectionSection = {
+  type: CollectionSectionType | string;
+  title?: string;
+  body?: string;
+  imageUrl?: string;
+  /** Layout — Shopify-like light controls */
+  height?: "full" | "tall" | "medium" | "short" | "auto";
+  aspect?: "full" | "21/9" | "16/9" | "4/5" | "3/4" | "1/1" | "auto";
+  orientation?: "image-left" | "image-right" | "stack" | "overlay";
+  /** Named layout preset — aspect/orientation/align come from the preset. */
+  preset?: string;
+  width?: "full" | "contained" | "narrow";
+  align?: "left" | "center" | "right";
+  titleMode?: "text" | "image" | "none";
+  titleImageUrl?: string;
+  titleInImage?: boolean;
+  ctaLabel?: string;
+  ctaHref?: string;
+  [key: string]: unknown;
+};
+
+export type CollectionLook = {
+  accent?: string;
+  background?: string;
+  typography?: string;
+  ctaLabel?: string;
+  badgeStrip?: string;
+  [key: string]: unknown;
+};
+
+export type ApiCollection = {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  status: CollectionStatus;
+  periodCode: string | null;
+  previewPath: string | null;
+  editToken: string | null;
+  editTokenAt: string | null;
+  draftJson: Record<string, unknown> | null;
+  publishAt: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  featuredOnHome: boolean;
+  coverImageUrl: string | null;
+  heroImageUrl: string | null;
+  sectionsJson: CollectionSection[] | unknown;
+  lookJson: CollectionLook | unknown;
+  navLabel: string | null;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  products: {
+    id: string;
+    productId: string;
+    sortOrder: number;
+    product: {
+      id: string;
+      name: string;
+      slug: string;
+      status: string;
+      pricePaise: number;
+      images: { url: string }[];
+    };
+  }[];
+};
+
+export type CollectionWriteBody = {
+  title: string;
+  slug?: string;
+  subtitle?: string | null;
+  status?: CollectionStatus;
+  periodCode?: string | null;
+  previewPath?: string | null;
+  publishAt?: string | null;
+  featuredOnHome?: boolean;
+  coverImageUrl?: string | null;
+  heroImageUrl?: string | null;
+  sectionsJson?: CollectionSection[] | unknown;
+  lookJson?: CollectionLook | unknown;
+  navLabel?: string | null;
+  sortOrder?: number;
+  productIds?: string[];
+};
+
+export type ApiModelProfile = {
+  id: string;
+  name: string;
+  imageUrl: string | null;
+  description: string | null;
+  badgeLabel: string | null;
+  presentation?: string | null;
+  heightCm?: number | null;
+  profileJson?: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  _count?: { products: number };
+};
+
+export type ApiMetaobjectDefinition = {
+  id: string;
+  type: string;
+  label: string;
+  fieldSchema?: { key: string; label: string; fieldType?: string }[] | null;
+  sortOrder: number;
+  active: boolean;
+  facetKey?: string | null;
+  entries?: ApiMetaobject[];
+  _count?: { entries: number };
+};
+
+export type ApiMetaobject = {
+  id: string;
+  definitionId: string;
+  handle: string;
+  title: string;
+  fieldsJson?: Record<string, unknown> | null;
+  imageUrl?: string | null;
+  sortOrder: number;
+  active: boolean;
+  definition?: ApiMetaobjectDefinition;
+};
+
+export type ApiBadgeDef = {
+  id: string;
+  slug: string;
+  label: string;
+  iconUrl: string | null;
+  sortOrder: number;
+  active: boolean;
+  createdAt: string;
+};
+
+export type ApiProductInterest = {
+  id: string;
+  email: string;
+  userId: string | null;
+  productId: string;
+  variantId: string | null;
+  size: string | null;
+  collectionId: string | null;
+  note: string | null;
+  createdAt: string;
+  product: {
+    id: string;
+    name: string;
+    slug: string;
+    images: { url: string }[];
+  };
 };
 
 export type SupportTicketAdmin = {
