@@ -63,7 +63,6 @@ export function FadeImage({
       decoding="async"
       unoptimized
       onLoad={markReady}
-      onLoadingComplete={markReady}
       className={`${className} android-img-load ${
         ready ? "android-img-ready" : "android-img-pending"
       } ${ready ? "" : "opacity-0"}`}

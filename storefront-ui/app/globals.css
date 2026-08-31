@@ -36,7 +36,7 @@ html.modal-scroll-lock [data-sticky-chrome] {
 }
 
 /* Nav + announcement ease out under overlays, then ease back in on close */
-[data-sticky-chrome] {
+.site-chrome-bar {
   transition:
     opacity 0.38s cubic-bezier(0.2, 0, 0, 1),
     filter 0.38s cubic-bezier(0.2, 0, 0, 1),
@@ -44,30 +44,36 @@ html.modal-scroll-lock [data-sticky-chrome] {
   will-change: opacity, filter, transform;
 }
 
-html.modal-scroll-lock:not(.modal-chrome-reveal) [data-sticky-chrome] {
+html:not(.modal-scroll-lock) .site-chrome-bar {
+  opacity: 1;
+  filter: none;
+  transform: none;
+  pointer-events: auto;
+}
+
+html.modal-scroll-lock:not(.modal-chrome-reveal) .site-chrome-bar {
   opacity: 0;
   filter: blur(4px);
   transform: translateY(-6px);
   pointer-events: none;
 }
 
-html.modal-scroll-lock.modal-chrome-reveal [data-sticky-chrome] {
+html.modal-scroll-lock.modal-chrome-reveal .site-chrome-bar {
   opacity: 1;
   filter: none;
   transform: translateY(0);
-  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-sticky-chrome] {
+  .site-chrome-bar {
     transition: none;
     will-change: auto;
   }
-  html.modal-scroll-lock:not(.modal-chrome-reveal) [data-sticky-chrome] {
+  html.modal-scroll-lock:not(.modal-chrome-reveal) .site-chrome-bar {
     filter: none;
     transform: none;
   }
-  html.modal-scroll-lock.modal-chrome-reveal [data-sticky-chrome] {
+  html.modal-scroll-lock.modal-chrome-reveal .site-chrome-bar {
     transform: none;
   }
 }
@@ -1038,17 +1044,9 @@ body {
 @keyframes page-rise {
   0% {
     opacity: 0;
-    transform: translateY(22px) scale(0.985);
-    filter: saturate(0.92);
-  }
-  60% {
-    opacity: 1;
-    filter: saturate(1);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
-    filter: saturate(1);
   }
 }
 
@@ -1111,6 +1109,8 @@ body {
 
 .page-shell {
   min-height: 40vh;
+  position: relative;
+  z-index: 0;
 }
 
 /* Fixed overlay — sits below dark announcement strip, on paper nav */

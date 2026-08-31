@@ -45,6 +45,17 @@ function finishUnlock() {
   revealUnlockTimer = null;
 }
 
+/** Clear stale html classes after HMR or aborted overlay close (lockCount must be 0). */
+export function resetStaleStickyChromeDom() {
+  if (typeof document === "undefined") return;
+  if (lockCount > 0) return;
+  if (revealUnlockTimer) {
+    window.clearTimeout(revealUnlockTimer);
+    revealUnlockTimer = null;
+  }
+  finishUnlock();
+}
+
 export function unlockStickyChromeScroll() {
   if (typeof document === "undefined") return;
   lockCount = Math.max(0, lockCount - 1);

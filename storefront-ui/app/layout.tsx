@@ -72,7 +72,7 @@ export default function RootLayout({
             <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
-            <div className="flex-1">
+            <div className="relative z-0 flex-1">
               <MaintenanceGate>
                 <PageTransition>{children}</PageTransition>
               </MaintenanceGate>

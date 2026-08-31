@@ -131,7 +131,7 @@ export default function AnnouncementBar({
 
   return (
     <div
-      className={`bg-ink text-white ${BAR_H}`}
+      className={`site-chrome-bar bg-ink text-white ${BAR_H}`}
       data-announcement-bar
     >
       <div className="relative flex h-full items-center justify-center overflow-hidden px-4 sm:px-6">

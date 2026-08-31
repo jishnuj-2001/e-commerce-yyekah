@@ -9,18 +9,18 @@ import { Skeleton } from "@/components/skeletons";
 export default function HeaderFallback() {
   return (
     <header
-      className="sticky top-0 z-50"
+      className="sticky top-0 z-[100] isolate bg-paper"
       aria-busy="true"
       aria-label="Loading header"
     >
-      <div className="flex h-8 items-center justify-center bg-ink px-4 sm:px-6">
+      <div className="site-chrome-bar flex h-8 items-center justify-center bg-ink px-4 sm:px-6">
         <Skeleton
           tone="dark"
           className="h-2.5 w-52 max-w-[70%] shrink-0 rounded-none"
         />
       </div>
 
-      <div className="relative border-b border-ink/10 bg-paper">
+      <div className="site-chrome-bar relative border-b border-ink/10 bg-paper">
         <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 md:px-8 lg:px-10">
           <Skeleton
             tone="surface"

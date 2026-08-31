@@ -26,6 +26,7 @@ import {
   hideStickyChrome,
   lockStickyChromeScroll,
   PANEL_EXIT_MS,
+  resetStaleStickyChromeDom,
   unlockStickyChromeScroll,
 } from "@/lib/sticky-chrome-lock";
 import type { Product } from "@/types";
@@ -178,10 +179,17 @@ export default function Header() {
   }, [bootAnnouncement, taxonomyLoading]);
 
   useEffect(() => {
+    resetStaleStickyChromeDom();
+  }, []);
+
+  useEffect(() => {
     setMobileNav(false);
     setMobileSearch(false);
     setFocused(false);
     setAccountOpen(false);
+    setMobileNavVisible(false);
+    setMobileNavLeaving(false);
+    resetStaleStickyChromeDom();
   }, [pathname, setMobileNav]);
 
   useEffect(() => {
@@ -322,20 +330,24 @@ export default function Header() {
   );
 
   return (
-    <header className="sticky top-0 z-50" data-sticky-chrome>
-      <AnnouncementBar
-        announcement={announcement}
-        loading={taxonomyLoading}
-      />
+    <>
+      <header
+        className="sticky top-0 z-[100] isolate bg-paper"
+        data-sticky-chrome
+      >
+        <AnnouncementBar
+          announcement={announcement}
+          loading={taxonomyLoading}
+        />
 
-      <div className="relative border-b border-ink/10 bg-paper">
-        <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 md:px-8 lg:px-10">
-          <IconBtn
-            className="lg:hidden"
-            onClick={() => setMobileNav(!mobileNav)}
-            aria-label="Menu"
-            aria-expanded={mobileNavVisible && !mobileNavLeaving}
-          >
+        <div className="site-chrome-bar relative border-b border-ink/10 bg-paper">
+          <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 md:px-8 lg:px-10">
+            <IconBtn
+              className="relative z-20 shrink-0 lg:hidden"
+              onClick={() => setMobileNav(!mobileNav)}
+              aria-label="Menu"
+              aria-expanded={mobileNavVisible && !mobileNavLeaving}
+            >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               {mobileNavVisible && !mobileNavLeaving ? (
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -366,7 +378,7 @@ export default function Header() {
             <BrandLogo href="/" tone="ink" className="pointer-events-auto shrink-0" />
           </div>
 
-          <div className="relative z-10 ml-auto flex items-center gap-0.5 md:gap-1">
+          <div className="relative z-20 ml-auto flex items-center gap-0.5 md:gap-1">
             <form
               className="relative mr-1 hidden md:block"
               onSubmit={(e) => {
@@ -492,69 +504,70 @@ export default function Header() {
             </form>
           </div>
         ) : null}
-      </div>
+        </div>
+      </header>
 
-      <div
-        className={`fixed inset-0 z-[80] lg:hidden ${
-          mobileNavVisible ? "pointer-events-auto" : "pointer-events-none"
-        }`}
-        aria-hidden={!mobileNavVisible}
-      >
-        <button
-          type="button"
-          tabIndex={mobileNavVisible ? 0 : -1}
-          className={`absolute inset-0 bg-ink/40 transition-opacity duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
-            mobileNav && !mobileNavLeaving ? "opacity-100" : "opacity-0"
-          }`}
-          aria-label="Close menu"
-          onClick={() => setMobileNav(false)}
-        />
-        <nav
-          className={`absolute inset-y-0 left-0 flex w-[min(100%,19rem)] flex-col bg-paper shadow-card transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
-            mobileNav && !mobileNavLeaving ? "translate-x-0" : "-translate-x-full"
-          }`}
-          aria-label="Mobile menu"
+      {mobileNavVisible ? (
+        <div
+          className="fixed inset-0 z-[110] lg:hidden"
+          aria-hidden={!mobileNavVisible}
         >
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
-            <span className="font-serif text-lg text-ink">Menu</span>
-            <IconBtn onClick={() => setMobileNav(false)} aria-label="Close menu">
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </IconBtn>
-          </div>
-          <div className="flex-1 overflow-y-auto px-2 py-2">
-            {NAV.map((item) => {
-              const active = isActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileNav(false)}
-                  className="flex min-h-11 items-center border-b border-ink/10 px-3 py-3.5"
-                >
-                  <span className={active ? "cta-link" : "cta-link-muted"}>
-                    {item.label}
-                  </span>
-                </Link>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileNav(false);
-                if (loggedIn) setAccountOpen(true);
-                else openLogin();
-              }}
-              className="flex min-h-11 w-full items-center border-b border-ink/10 px-3 py-3.5 text-left"
-            >
-              <span className="cta-link-muted">{accountLabel}</span>
-            </button>
-          </div>
-        </nav>
-      </div>
+          <button
+            type="button"
+            tabIndex={mobileNavVisible ? 0 : -1}
+            className={`absolute inset-0 bg-ink/40 transition-opacity duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
+              mobileNav && !mobileNavLeaving ? "opacity-100" : "opacity-0"
+            }`}
+            aria-label="Close menu"
+            onClick={() => setMobileNav(false)}
+          />
+          <nav
+            className={`absolute inset-y-0 left-0 flex w-[min(100%,19rem)] flex-col bg-paper shadow-card transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
+              mobileNav && !mobileNavLeaving ? "translate-x-0" : "-translate-x-full"
+            }`}
+            aria-label="Mobile menu"
+          >
+            <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
+              <span className="font-serif text-lg text-ink">Menu</span>
+              <IconBtn onClick={() => setMobileNav(false)} aria-label="Close menu">
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </IconBtn>
+            </div>
+            <div className="flex-1 overflow-y-auto px-2 py-2">
+              {NAV.map((item) => {
+                const active = isActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileNav(false)}
+                    className="flex min-h-11 items-center border-b border-ink/10 px-3 py-3.5"
+                  >
+                    <span className={active ? "cta-link" : "cta-link-muted"}>
+                      {item.label}
+                    </span>
+                  </Link>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNav(false);
+                  if (loggedIn) setAccountOpen(true);
+                  else openLogin();
+                }}
+                className="flex min-h-11 w-full items-center border-b border-ink/10 px-3 py-3.5 text-left"
+              >
+                <span className="cta-link-muted">{accountLabel}</span>
+              </button>
+            </div>
+          </nav>
+        </div>
+      ) : null}
 
       <AccountDrawer open={accountOpen} onClose={() => setAccountOpen(false)} />
-    </header>
+    </>
   );
 }
