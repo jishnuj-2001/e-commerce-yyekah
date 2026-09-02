@@ -103,7 +103,7 @@ export default function PdpDeliveryPolicies({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [ok, setOk] = useState<boolean | null>(null);
-  const [openId, setOpenId] = useState<string | null>("ship");
+  const [openId, setOpenId] = useState<string | null>(null);
   const [returnWindowDays, setReturnWindowDays] = useState<number | null>(
     returnWindowDaysProp ?? null,
   );

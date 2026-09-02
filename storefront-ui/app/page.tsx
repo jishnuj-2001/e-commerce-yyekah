@@ -1,20 +1,44 @@
+"use client";
+
 import Link from "next/link";
-import dynamic from "next/dynamic";
-import { getFeaturedCollection } from "@/lib/collections-api";
-import { getServerMarketHandle } from "@/lib/markets-server";
+import { useEffect, useState } from "react";
+import CollectionMagazine from "@/components/collection-magazine";
 import { CollectionMagazineSkeleton } from "@/components/skeletons";
+import {
+  getFeaturedCollectionClient,
+  type PublicCollection,
+} from "@/lib/collections-api";
+import { isMarketsEnabled } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
 
-const CollectionMagazine = dynamic(
-  () => import("@/components/collection-magazine"),
-  { loading: () => <CollectionMagazineSkeleton /> },
-);
+export default function HomePage() {
+  const [featured, setFeatured] = useState<PublicCollection | null | undefined>(
+    undefined,
+  );
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
-export default async function HomePage() {
-  let featured: Awaited<ReturnType<typeof getFeaturedCollection>> = null;
-  try {
-    featured = await getFeaturedCollection(await getServerMarketHandle());
-  } catch {
-    featured = null;
+  useEffect(() => {
+    if (isMarketsEnabled() && !marketReady) {
+      setFeatured(undefined);
+      return;
+    }
+    let cancelled = false;
+    setFeatured(undefined);
+    void getFeaturedCollectionClient(marketHandle || undefined)
+      .then((row) => {
+        if (!cancelled) setFeatured(row);
+      })
+      .catch(() => {
+        if (!cancelled) setFeatured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [marketReady, marketHandle]);
+
+  if (featured === undefined) {
+    return <CollectionMagazineSkeleton />;
   }
 
   if (featured) {
