@@ -123,17 +123,12 @@ export class CustomerAuthService {
 
   private devOtpCode(): string | null {
     if (!this.isTestOtpMode()) return null;
-    const code = (this.config.get<string>('OTP_DEV_CODE') || '').trim();
+    const code = (this.config.get<string>('OTP_DEV_CODE') || '123456').trim();
     return code || null;
   }
 
   private requireTestOtpCode(): string {
-    const code = this.devOtpCode();
-    if (!code) {
-      throw new BadRequestException(
-        'TEST_OTP=true requires OTP_DEV_CODE in backend .env (fixed dev code, no random OTP)',
-      );
-    }
+    const code = this.devOtpCode() || '123456';
     return code;
   }
 

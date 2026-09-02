@@ -236,7 +236,9 @@ export class ApiStack extends cdk.Stack {
         EMAIL_OTP_MAX_PER_HOUR: '3',
         EMAIL_OTP_MAX_PER_DAY: '10',
         EMAIL_LOGO_URL: emailLogoUrl,
-        STOREFRONT_TEST_AUTH: 'false',
+        // Deploy · Dev can override STOREFRONT_TEST_AUTH; keep OTP_DEV_CODE on non-prod.
+        STOREFRONT_TEST_AUTH: isProd ? 'false' : 'true',
+        ...(isProd ? {} : { OTP_DEV_CODE: '123456' }),
         ECS_CLUSTER: `yyekah-api-${props.envName}`,
         ECS_SERVICE: apiServiceName,
         ECS_TASK_CPU: '256',

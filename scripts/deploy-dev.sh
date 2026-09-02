@@ -165,11 +165,15 @@ sync_api_storefront_test_auth() {
     return 0
   fi
   local service_name="${service_arn##*/}"
-  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}"
-  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH"
+  local otp_code="123456"
+  if [[ "$STOREFRONT_TEST_AUTH" != "true" ]]; then
+    otp_code=""
+  fi
+  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} OTP_DEV_CODE=${otp_code:-<cleared>}"
+  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH" "$otp_code"
 import json, subprocess, sys
 
-cluster, service, region, value = sys.argv[1:5]
+cluster, service, region, auth_value, otp_code = sys.argv[1:6]
 
 def aws_json(args):
     return json.loads(subprocess.check_output(["aws", *args, "--region", region], text=True))
@@ -195,16 +199,22 @@ for key in [
 ]:
     td.pop(key, None)
 
-for container in td.get("containerDefinitions", []):
-    env = container.get("environment") or []
-    updated = False
+def upsert_env(env, name, value):
     for item in env:
-        if item.get("name") == "STOREFRONT_TEST_AUTH":
-            item["value"] = value
-            updated = True
-            break
-    if not updated:
-        env.append({"name": "STOREFRONT_TEST_AUTH", "value": value})
+        if item.get("name") == name:
+            if value == "":
+                env.remove(item)
+            else:
+                item["value"] = value
+            return env
+    if value != "":
+        env.append({"name": name, "value": value})
+    return env
+
+for container in td.get("containerDefinitions", []):
+    env = list(container.get("environment") or [])
+    env = upsert_env(env, "STOREFRONT_TEST_AUTH", auth_value)
+    env = upsert_env(env, "OTP_DEV_CODE", otp_code)
     container["environment"] = env
 
 new_td = aws_json(["ecs", "register-task-definition", "--cli-input-json", json.dumps(td)])
@@ -221,6 +231,9 @@ print(f"Registered {new_arn}")
 PY
 }
 
+# Always sync mock-OTP flags onto the running task (no image rebuild required).
+sync_api_storefront_test_auth
+
 if [[ "$DEPLOY_API" == "true" ]]; then
   echo "==> Build and push API image"
   aws ecr get-login-password --region "$AWS_REGION" \
@@ -231,6 +244,7 @@ if [[ "$DEPLOY_API" == "true" ]]; then
   docker push "${ECR_URI}:latest"
   cd "$ROOT"
 
+  # Re-sync after image push so the new task definition keeps the flags.
   sync_api_storefront_test_auth
 
   CLUSTER="yyekah-api-${ENV_NAME}"
