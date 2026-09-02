@@ -84,6 +84,7 @@ export function FitRefsPanel() {
       folder: "models",
       filename: `fit-ref-${Date.now()}.jpg`,
     });
+    if (!presign.uploadUrl) throw new Error("Upload URL missing");
     const put = await fetch(presign.uploadUrl, {
       method: "PUT",
       headers: { "Content-Type": "image/jpeg" },
@@ -135,9 +136,9 @@ export function FitRefsPanel() {
   async function remove(m: ApiModelProfile) {
     const ok = await confirm({
       title: "Delete fit ref?",
-      message: `Remove “${m.name}”? This is ops-only and not shown on the storefront.`,
+      description: `Remove “${m.name}”? This is ops-only and not shown on the storefront.`,
       confirmLabel: "Delete",
-      danger: true,
+      tone: "danger",
     });
     if (!ok) return;
     setBusy(true);
@@ -159,7 +160,7 @@ export function FitRefsPanel() {
         <PanelHeader
           title="Fit refs"
           info="Ops-only reference people for sizing. Not shown on the storefront."
-          action={
+          actions={
             <Button size="sm" variant="ghost" onClick={startCreate}>
               New
             </Button>

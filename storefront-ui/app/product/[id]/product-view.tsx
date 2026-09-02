@@ -36,9 +36,8 @@ import { ProductGallery } from "@/components/product-gallery";
 import PdpDeliveryPolicies from "@/components/pdp-delivery-policies";
 import PdpQuestions from "@/components/pdp-questions";
 import SectionReveal from "@/components/section-reveal";
-import {
+import PdpSizeGuideDrawer, {
   hasSizeGuideMeasurements,
-  PdpSizeGuideDrawer,
 } from "@/components/pdp-size-guide-drawer";
 import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
 
