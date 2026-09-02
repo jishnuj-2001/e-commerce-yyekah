@@ -1,23 +1,29 @@
-import { redirect } from "next/navigation";
+"use client";
 
-type Sp = Record<string, string | string[] | undefined>;
+import { Suspense, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
-function first(v: string | string[] | undefined): string | undefined {
-  if (Array.isArray(v)) return v[0];
-  return v;
+function LegacySupportRedirect() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    const ticket = searchParams.get("ticket");
+    const queue = searchParams.get("queue");
+    if (ticket) qs.set("ticket", ticket);
+    if (queue) qs.set("queue", queue);
+    const q = qs.toString();
+    router.replace(q ? `/experience/support?${q}` : "/experience/support");
+  }, [router, searchParams]);
+
+  return null;
 }
 
-export default async function LegacySupportPage({
-  searchParams,
-}: {
-  searchParams: Promise<Sp>;
-}) {
-  const sp = await searchParams;
-  const qs = new URLSearchParams();
-  const ticket = first(sp.ticket);
-  const queue = first(sp.queue);
-  if (ticket) qs.set("ticket", ticket);
-  if (queue) qs.set("queue", queue);
-  const q = qs.toString();
-  redirect(q ? `/experience/support?${q}` : "/experience/support");
+export default function LegacySupportPage() {
+  return (
+    <Suspense fallback={null}>
+      <LegacySupportRedirect />
+    </Suspense>
+  );
 }
