@@ -29,6 +29,13 @@ function maskDestination(to: string, channel: string): string {
   return to;
 }
 
+function jsonBoolMap(val: unknown): Record<string, boolean> {
+  if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
+    return val as Record<string, boolean>;
+  }
+  return {};
+}
+
 function parseRange(query: {
   range?: string;
   from?: string;
@@ -86,9 +93,20 @@ export class EmailAdminService {
       row.logoUrl?.trim() ||
       (this.config.get<string>('EMAIL_LOGO_URL') || '').trim() ||
       DEFAULT_EMAIL_LOGO_URL;
+    const primaryFrom =
+      row.fromAddress?.trim() ||
+      String(fromAddresses.ORDERS || "").trim() ||
+      null;
+
     return {
+      categoryEnabled: jsonBoolMap(row.categoryEnabled),
+      eventEnabled: jsonBoolMap(row.eventEnabled),
       outboundPaused: row.outboundPaused,
+      fromName: row.fromName,
+      fromAddress: primaryFrom,
       supportReplyEmailDefault: row.supportReplyEmailDefault,
+      requireTrackingForShipped: row.requireTrackingForShipped,
+      dailySoftCap: row.dailySoftCap,
       fromAddresses,
       logoUrl,
       catalog: {
@@ -110,6 +128,14 @@ export class EmailAdminService {
   async updateSettings(body: {
     outboundPaused?: boolean;
     supportReplyEmailDefault?: boolean;
+    categoryEnabled?: Record<string, boolean>;
+    eventEnabled?: Record<string, boolean>;
+    fromName?: string | null;
+    fromAddress?: string | null;
+    fromAddresses?: Record<string, string>;
+    logoUrl?: string | null;
+    requireTrackingForShipped?: boolean;
+    dailySoftCap?: number;
   }) {
     await this.notifications.getOrCreateSettings();
     const data: Prisma.EmailSettingsUpdateInput = {};
@@ -118,6 +144,30 @@ export class EmailAdminService {
     }
     if (typeof body.supportReplyEmailDefault === 'boolean') {
       data.supportReplyEmailDefault = body.supportReplyEmailDefault;
+    }
+    if (body.categoryEnabled !== undefined) {
+      data.categoryEnabled = body.categoryEnabled as Prisma.InputJsonValue;
+    }
+    if (body.eventEnabled !== undefined) {
+      data.eventEnabled = body.eventEnabled as Prisma.InputJsonValue;
+    }
+    if (body.fromName !== undefined) {
+      data.fromName = body.fromName?.trim() || null;
+    }
+    if (body.fromAddress !== undefined) {
+      data.fromAddress = body.fromAddress?.trim() || null;
+    }
+    if (body.fromAddresses !== undefined) {
+      data.fromAddresses = body.fromAddresses as Prisma.InputJsonValue;
+    }
+    if (body.logoUrl !== undefined) {
+      data.logoUrl = body.logoUrl?.trim() || null;
+    }
+    if (typeof body.requireTrackingForShipped === 'boolean') {
+      data.requireTrackingForShipped = body.requireTrackingForShipped;
+    }
+    if (typeof body.dailySoftCap === 'number') {
+      data.dailySoftCap = body.dailySoftCap;
     }
     await this.prisma.emailSettings.update({
       where: { id: 'default' },

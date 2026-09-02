@@ -10,6 +10,7 @@ import {
 } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { MarketResolutionService } from '../markets/market-resolution.service';
 
 export type CollectionDraftPayload = {
   title?: string;
@@ -29,7 +30,10 @@ export type CollectionDraftPayload = {
 
 @Injectable()
 export class CollectionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly markets: MarketResolutionService,
+  ) {}
 
   listAdmin() {
     return this.prisma.collection.findMany({
@@ -79,7 +83,7 @@ export class CollectionsService {
     return row;
   }
 
-  async getPreviewPublic(id: string) {
+  async getPreviewPublic(id: string, marketHandle?: string) {
     const row = await this.prisma.collection.findUnique({
       where: { id },
       include: this.publicInclude(),
@@ -88,6 +92,7 @@ export class CollectionsService {
     return this.toPublic(await this.maybePromoteScheduled(row), {
       includeUnpublished: true,
       useDraft: Boolean(row.draftJson),
+      marketHandle,
     });
   }
 
@@ -602,22 +607,22 @@ export class CollectionsService {
     return row;
   }
 
-  async getFeaturedPublic() {
+  async getFeaturedPublic(marketHandle?: string) {
     await this.promoteDueScheduled();
     const featured = await this.prisma.collection.findFirst({
       where: { status: CollectionStatus.LIVE, featuredOnHome: true },
       include: this.publicInclude(),
     });
-    if (featured) return this.toPublic(featured);
+    if (featured) return this.toPublic(featured, { marketHandle });
     const latest = await this.prisma.collection.findFirst({
       where: { status: CollectionStatus.LIVE },
       orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
       include: this.publicInclude(),
     });
-    return latest ? this.toPublic(latest) : null;
+    return latest ? this.toPublic(latest, { marketHandle }) : null;
   }
 
-  listPublic() {
+  listPublic(marketHandle?: string) {
     return this.promoteDueScheduled().then(() =>
       this.prisma.collection
         .findMany({
@@ -629,11 +634,13 @@ export class CollectionsService {
           orderBy: [{ publishAt: 'desc' }, { sortOrder: 'asc' }],
           include: this.publicInclude(),
         })
-        .then((rows) => rows.map((r) => this.toPublic(r))),
+        .then((rows) =>
+          Promise.all(rows.map((r) => this.toPublic(r, { marketHandle }))),
+        ),
     );
   }
 
-  async getBySlugPublic(slug: string) {
+  async getBySlugPublic(slug: string, marketHandle?: string) {
     await this.promoteDueScheduled();
     const row = await this.prisma.collection.findFirst({
       where: {
@@ -643,7 +650,7 @@ export class CollectionsService {
       include: this.publicInclude(),
     });
     if (!row) throw new NotFoundException('Collection not found');
-    return this.toPublic(row);
+    return this.toPublic(row, { marketHandle });
   }
 
   private async promoteDueScheduled() {
@@ -680,7 +687,7 @@ export class CollectionsService {
     };
   }
 
-  private toPublic(
+  private async toPublic(
     row: {
       id: string;
       slug: string;
@@ -713,7 +720,11 @@ export class CollectionsService {
         };
       }>;
     },
-    opts?: { includeUnpublished?: boolean; useDraft?: boolean },
+    opts?: {
+      includeUnpublished?: boolean;
+      useDraft?: boolean;
+      marketHandle?: string;
+    },
   ) {
     const draft =
       opts?.useDraft && row.draftJson && typeof row.draftJson === 'object'
@@ -760,6 +771,34 @@ export class CollectionsService {
       products = [...ordered, ...rest];
     }
 
+    const presentment = new Map<
+      string,
+      { pricePaise: number; compareAtPaise: number | null }
+    >();
+    let presentmentCurrency: string | undefined;
+    if (opts?.marketHandle) {
+      const market = await this.markets.resolve(opts.marketHandle);
+      if (market) {
+        presentmentCurrency = market.currencyCode?.toUpperCase();
+        const overrides = await this.markets.productPriceMap(
+          products.map((p) => p.product.id),
+          market.id,
+        );
+        for (const p of products) {
+          const resolved = this.markets.resolveProductPrice({
+            basePricePaise: p.product.pricePaise,
+            baseCompareAtPaise: p.product.compareAtPaise,
+            market,
+            manualOverride: overrides.get(p.product.id) ?? null,
+          });
+          presentment.set(p.product.id, {
+            pricePaise: resolved.pricePaise,
+            compareAtPaise: resolved.compareAtPaise,
+          });
+        }
+      }
+    }
+
     return {
       id: row.id,
       slug: row.slug,
@@ -775,14 +814,18 @@ export class CollectionsService {
       sections,
       look,
       navLabel: navLabel || title,
-      products: products.map((p) => ({
+      products: products.map((p) => {
+        const priced = presentment.get(p.product.id);
+        const pricePaise = priced?.pricePaise ?? p.product.pricePaise;
+        const compareAtPaise =
+          priced?.compareAtPaise ?? p.product.compareAtPaise;
+        return {
         id: p.product.id,
         name: p.product.name,
         slug: p.product.slug,
-        price: p.product.pricePaise / 100,
-        compareAt: p.product.compareAtPaise
-          ? p.product.compareAtPaise / 100
-          : null,
+        price: pricePaise / 100,
+        compareAt: compareAtPaise ? compareAtPaise / 100 : null,
+        currencyCode: presentmentCurrency,
         images: p.product.images.map((i) => i.url),
         sizes: (p.product.variants ?? []).map((v) => v.size),
         stock: Object.fromEntries(
@@ -796,7 +839,8 @@ export class CollectionsService {
           label: b.badge.label,
           iconUrl: b.badge.iconUrl,
         })),
-      })),
+      };
+      }),
     };
   }
 }

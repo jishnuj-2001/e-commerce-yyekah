@@ -20,6 +20,10 @@ import {
   stateCode,
   taxBreakup,
 } from '../orders/invoice.util';
+import {
+  DEFAULT_GST_BREAKUP_OPTS,
+  resolveDefaultGstRateBps,
+} from '../orders/gst-settings.util';
 
 @Injectable()
 export class FinanceService {
@@ -169,6 +173,11 @@ export class FinanceService {
 
     const store = await this.settings.get();
     const seller = sellerStateFromStore(store);
+    const defaultGstRateBps = await resolveDefaultGstRateBps(this.prisma);
+    const gstOpts = {
+      ...DEFAULT_GST_BREAKUP_OPTS,
+      defaultGstRateBps,
+    };
     const posCode =
       stateCode(order.shippingState?.trim() || seller.state) || seller.stateCode;
     const interState = posCode !== seller.stateCode;
@@ -194,7 +203,7 @@ export class FinanceService {
         quantity: i.quantity,
         unitPaise: i.unitPaise,
         hsnCode: p?.hsnCode ?? DEFAULT_HSN,
-        gstRateBps: p?.gstRateBps ?? 500,
+        gstRateBps: p?.gstRateBps,
       };
     });
     const fullTax = taxBreakup(
@@ -202,6 +211,7 @@ export class FinanceService {
       order.discountPaise,
       order.shippingPaise,
       interState,
+      gstOpts,
     );
     const share =
       order.totalPaise > 0 ? params.amountPaise / order.totalPaise : 0;
@@ -498,6 +508,11 @@ export class FinanceService {
 
     const store = await this.settings.get();
     const seller = sellerStateFromStore(store);
+    const defaultGstRateBps = await resolveDefaultGstRateBps(this.prisma);
+    const gstOpts = {
+      ...DEFAULT_GST_BREAKUP_OPTS,
+      defaultGstRateBps,
+    };
     const productIds = [
       ...new Set(
         orders.flatMap((o) =>
@@ -564,7 +579,7 @@ export class FinanceService {
           quantity: i.quantity,
           unitPaise: i.unitPaise,
           hsnCode: p?.hsnCode ?? DEFAULT_HSN,
-          gstRateBps: p?.gstRateBps ?? 500,
+          gstRateBps: p?.gstRateBps,
         };
       });
       const tax = taxBreakup(
@@ -572,6 +587,7 @@ export class FinanceService {
         order.discountPaise,
         order.shippingPaise,
         interState,
+        gstOpts,
       );
       taxablePaise += tax.taxable;
       cgstPaise += tax.cgst;
@@ -579,7 +595,7 @@ export class FinanceService {
       igstPaise += tax.igst;
 
       for (const line of lines) {
-        const lineTax = taxBreakup([line], 0, 0, interState);
+        const lineTax = taxBreakup([line], 0, 0, interState, gstOpts);
         const hsn = line.hsnCode?.trim() || DEFAULT_HSN;
         const gstPct = (line.gstRateBps ?? 500) / 100;
         const key = `${hsn}|${gstPct}`;

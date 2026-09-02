@@ -8,44 +8,33 @@ import { BrandLogo } from "@/components/brand-logo";
 import { BrandLoader } from "@/components/loader";
 import { useConfirm } from "@/components/confirm-dialog";
 import {
-  IconAccess,
-  IconAnnounce,
-  IconAudit,
   IconBell,
   IconCatalog,
   IconCollapse,
   IconCustomers,
   IconDashboard,
-  IconEmail,
   IconExpand,
   IconFinance,
-  IconInventory,
-  IconMasterData,
-  IconMedia,
   IconOrders,
-  IconPickPack,
-  IconProfile,
-  IconPromos,
-  IconReviews,
   IconSearch,
   IconSettings,
-  IconSignOut,
-  IconStorefront,
-  IconSupport,
 } from "@/components/icons";
-import { StaffRole, canAccess, canPermission } from "@/lib/auth";
+import { StaffRole, canAccess, canPermission, logoutConsoleSession } from "@/lib/auth";
 import { consoleApi } from "@/lib/api";
+import { ROUTES } from "@/lib/routes";
 import { Tooltip } from "@/components/tooltip";
 import { useToast } from "@/components/toast";
 import { useNavLoading } from "@/components/navigation-loading";
 import { Spinner } from "@/components/loader";
+import { SETTINGS_SECTIONS } from "@/app/settings/settings-config";
 
 type NavItem = {
   href: string;
   label: string;
   roles: StaffRole[] | "staff";
   permission?: string;
-  icon: React.ComponentType<{ className?: string }>;
+  /** Only used for top-level category links; group children are text-only when expanded. */
+  icon?: React.ComponentType<{ className?: string }>;
 };
 
 type NavGroup = {
@@ -79,25 +68,16 @@ const NAV: NavEntry[] = [
       icon: IconOrders,
       items: [
         {
-          href: "/orders",
-          label: "All orders",
+          href: ROUTES.orders,
+          label: "Orders",
           roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "orders.read",
-          icon: IconOrders,
         },
         {
-          href: "/pick-pack",
+          href: ROUTES.pickPack,
           label: "Pick & pack",
           roles: ["OWNER", "ADMIN", "OPS"],
           permission: "pick_pack",
-          icon: IconPickPack,
-        },
-        {
-          href: "/shipping/sim",
-          label: "Delivery sim",
-          roles: ["OWNER", "ADMIN", "OPS"],
-          permission: "pick_pack",
-          icon: IconPickPack,
         },
       ],
     },
@@ -105,161 +85,103 @@ const NAV: NavEntry[] = [
   {
     kind: "group",
     group: {
-      id: "products",
-      label: "Products",
+      id: "catalog",
+      label: "Catalog",
       icon: IconCatalog,
       items: [
         {
-          href: "/catalog",
+          href: ROUTES.catalog,
           label: "All products",
           roles: ["OWNER", "ADMIN"],
           permission: "catalog",
-          icon: IconCatalog,
         },
         {
-          href: "/collections",
+          href: ROUTES.collections,
           label: "Collections",
           roles: ["OWNER", "ADMIN"],
           permission: "catalog",
-          icon: IconStorefront,
         },
         {
-          href: "/models",
-          label: "Models",
+          href: ROUTES.fitRefs,
+          label: "Fit refs",
           roles: ["OWNER", "ADMIN"],
           permission: "catalog",
-          icon: IconProfile,
         },
         {
-          href: "/metaobjects",
-          label: "Metaobjects",
-          roles: ["OWNER", "ADMIN"],
-          permission: "catalog",
-          icon: IconMasterData,
-        },
-        {
-          href: "/badges",
-          label: "Badges",
-          roles: ["OWNER", "ADMIN"],
-          permission: "catalog",
-          icon: IconAnnounce,
-        },
-        {
-          href: "/demand",
-          label: "Demand",
-          roles: ["OWNER", "ADMIN", "OPS"],
-          permission: "customers",
-          icon: IconBell,
-        },
-        {
-          href: "/inventory",
+          href: ROUTES.inventory,
           label: "Inventory",
           roles: ["OWNER", "ADMIN", "OPS"],
           permission: "inventory",
-          icon: IconInventory,
         },
         {
-          href: "/media",
+          href: ROUTES.demand,
+          label: "Demand",
+          roles: ["OWNER", "ADMIN", "OPS"],
+          permission: "catalog",
+        },
+        {
+          href: ROUTES.media,
           label: "Media",
           roles: ["OWNER", "ADMIN"],
           permission: "media",
-          icon: IconMedia,
         },
         {
-          href: "/master-data?tab=size-charts",
-          label: "Size charts",
-          roles: ["OWNER", "ADMIN"],
-          permission: "master_data",
-          icon: IconMasterData,
-        },
-        {
-          href: "/master-data",
-          label: "Taxonomy",
-          roles: ["OWNER", "ADMIN"],
-          permission: "master_data",
-          icon: IconMasterData,
-        },
-        {
-          href: "/reviews",
+          href: ROUTES.reviews,
           label: "Reviews",
-          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-          permission: "reviews",
-          icon: IconReviews,
+          roles: ["OWNER", "ADMIN"],
+          permission: "catalog",
         },
       ],
     },
   },
   {
-    kind: "link",
-    item: {
-      href: "/customers",
-      label: "Customers",
-      roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-      permission: "customers",
-      icon: IconCustomers,
-    },
-  },
-  {
     kind: "group",
     group: {
-      id: "discounts",
-      label: "Discounts",
-      icon: IconPromos,
+      id: "experience",
+      label: "Experience",
+      icon: IconCustomers,
       items: [
         {
-          href: "/promotions",
-          label: "Coupons & sales",
-          roles: ["OWNER", "ADMIN"],
-          permission: "promotions",
-          icon: IconPromos,
+          href: "/experience/customers",
+          label: "Customers",
+          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+          permission: "customers",
         },
         {
-          href: "/announcements",
+          href: "/experience/offers",
+          label: "Offers",
+          roles: ["OWNER", "ADMIN"],
+          permission: "promotions",
+        },
+        {
+          href: "/experience/campaigns",
+          label: "Campaigns",
+          roles: ["OWNER", "ADMIN"],
+          permission: "announcements",
+        },
+        {
+          href: "/experience/announcements",
           label: "Announcements",
           roles: ["OWNER", "ADMIN"],
           permission: "announcements",
-          icon: IconAnnounce,
         },
-      ],
-    },
-  },
-  {
-    kind: "group",
-    group: {
-      id: "content",
-      label: "Content",
-      icon: IconStorefront,
-      items: [
         {
-          href: "/content",
-          label: "About & banners",
-          roles: ["OWNER", "ADMIN"],
-          permission: "content",
-          icon: IconStorefront,
-        },
-      ],
-    },
-  },
-  {
-    kind: "group",
-    group: {
-      id: "support",
-      label: "Support",
-      icon: IconSupport,
-      items: [
-        {
-          href: "/support",
-          label: "Tickets",
+          href: "/experience/support",
+          label: "Support",
           roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "support",
-          icon: IconSupport,
         },
         {
-          href: "/playbooks",
-          label: "Playbooks",
-          roles: ["OWNER", "ADMIN", "OPS"],
+          href: "/experience/support?queue=returns",
+          label: "Returns",
+          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "support",
-          icon: IconBell,
+        },
+        {
+          href: "/experience/product-questions",
+          label: "Product Q&A",
+          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
+          permission: "catalog",
         },
       ],
     },
@@ -276,14 +198,12 @@ const NAV: NavEntry[] = [
           label: "Books",
           roles: ["OWNER"],
           permission: "finance",
-          icon: IconFinance,
         },
         {
           href: "/finance/refunds",
           label: "Refunds",
           roles: ["OWNER"],
           permission: "finance",
-          icon: IconFinance,
         },
       ],
     },
@@ -292,37 +212,7 @@ const NAV: NavEntry[] = [
   {
     kind: "link",
     item: {
-      href: "/providers",
-      label: "Providers",
-      roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-      permission: "email",
-      icon: IconEmail,
-    },
-  },
-  {
-    kind: "link",
-    item: {
-      href: "/access",
-      label: "Access",
-      roles: ["OWNER", "ADMIN"],
-      permission: "iam",
-      icon: IconAccess,
-    },
-  },
-  {
-    kind: "link",
-    item: {
-      href: "/audit",
-      label: "Audit",
-      roles: ["OWNER", "ADMIN"],
-      permission: "audit",
-      icon: IconAudit,
-    },
-  },
-  {
-    kind: "link",
-    item: {
-      href: "/settings",
+      href: ROUTES.settingsGeneral,
       label: "Settings",
       roles: ["OWNER", "ADMIN"],
       permission: "settings.store",
@@ -393,12 +283,27 @@ function pageTitle(pathname: string, searchParams: URLSearchParams, items: NavIt
     const hit = items.find((i) => i.href === best);
     if (hit) return hit.label;
   }
-  if (pathname.startsWith("/orders/")) return "Order";
-  if (pathname.startsWith("/settings/")) return "Settings";
+  if (pathname.startsWith("/orders/")) {
+    if (pathname === ROUTES.ordersCreate) return "Create order";
+    return "Order detail";
+  }
+  if (pathname.startsWith("/experience/customers/")) return "Customer";
+  if (pathname.startsWith("/markets/")) return "Market";
+  if (pathname === "/markets") return "Markets";
+  if (pathname === "/warehouses") return "Locations";
+  if (pathname === "/access") return "Users and permissions";
+  if (pathname.startsWith("/settings/")) {
+    const seg = pathname.split("/")[2];
+    const hit = SETTINGS_SECTIONS.find((s) => s.id === seg);
+    if (hit) return hit.title;
+    return "Settings";
+  }
   if (pathname.startsWith("/collections")) return "Collections";
-  if (pathname.startsWith("/models")) return "Models";
+  if (pathname.startsWith("/fit-refs") || pathname.startsWith("/models"))
+    return "Fit refs";
   if (pathname.startsWith("/badges")) return "Badges";
   if (pathname.startsWith("/demand")) return "Demand";
+  if (pathname.startsWith("/reviews")) return "Reviews";
   return "Console";
 }
 
@@ -420,6 +325,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [navQuery, setNavQuery] = useState("");
   const toast = useToast();
@@ -505,7 +411,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
         if (dash?.toPack) {
           next.push({
             id: "live-to-pack",
-            href: "/pick-pack",
+            href: ROUTES.pickPack,
             label: `${dash.toPack} orders to pack`,
             detail: "Paid + confirmed waiting on the desk",
           });
@@ -533,7 +439,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
         ) {
           next.push({
             id: "live-stuck",
-            href: "/orders?status=PENDING_PAYMENT",
+            href: `${ROUTES.orders}?view=payment`,
             label: `${counts.pendingStuck} stuck payments`,
             detail: "PENDING_PAYMENT longer than 30 minutes",
           });
@@ -652,8 +558,13 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
       tone: "danger",
     });
     if (!ok) return;
-    router.replace("/login");
-    logout();
+    setSigningOut(true);
+    try {
+      await logoutConsoleSession();
+      logout();
+    } finally {
+      window.location.assign(ROUTES.login);
+    }
   }
 
   const searchHits = useMemo(() => {
@@ -671,34 +582,49 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   }
 
   if (!user) {
-    if (pathname !== "/login") {
+    if (pathname !== ROUTES.login) {
       return (
         <div className="login-shell">
           <div className="login-shell-bg" aria-hidden />
-          <BrandLoader label="Signing out" compact />
+          <BrandLoader label={signingOut ? "Signing out" : "Opening console"} compact />
         </div>
       );
     }
     return <>{children}</>;
   }
 
-  if (pathname === "/login") {
+  if (pathname === ROUTES.login) {
     return <>{children}</>;
   }
 
   const title = pageTitle(pathname, searchParams, flatNav);
 
-  function renderNavLink(item: NavItem, opts?: { child?: boolean; delay?: number }) {
+  function renderNavLink(
+    item: NavItem,
+    opts?: {
+      groupChild?: boolean;
+      delay?: number;
+      groupIcon?: React.ComponentType<{ className?: string }>;
+    },
+  ) {
     const active = item.href === activeNavHref;
     const Icon = item.icon;
     const navBusy = isPendingHref(hrefPath(item.href));
-    const child = opts?.child;
+    const groupChild = opts?.groupChild;
+    const indented = Boolean(groupChild && !collapsed);
+    const GroupIcon = opts?.groupIcon;
+    /** Collapsed rail: group icon for children; top-level links keep their icon. */
+    const showGroupIcon = Boolean(groupChild && collapsed && GroupIcon);
+    const showIcon = Boolean(Icon) && !groupChild;
+    const letter = item.label.trim().charAt(0).toUpperCase() || "·";
     return (
       <li
         key={item.href}
         className="sidebar-nav-li"
         style={{
-          transitionDelay: collapsed ? "0ms" : `${40 + (opts?.delay ?? 0) * 28}ms`,
+          transitionDelay: collapsed
+            ? "0ms"
+            : `${40 + (opts?.delay ?? 0) * 28}ms`,
         }}
       >
         <Link
@@ -709,31 +635,35 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
           className={`nav-item group relative flex h-9 w-full items-center rounded-xl text-[13px] font-medium ${
             collapsed
               ? "justify-center px-0"
-              : child
+              : indented
                 ? "gap-2.5 px-2.5 pl-9"
                 : "gap-2.5 px-2.5 pl-3"
-          } ${
-            active || navBusy
-              ? "nav-item-active"
-              : "text-ink-soft hover:bg-black/[0.05] hover:text-ink"
+          } ${active || navBusy ? "nav-item-active" : ""} ${
+            indented ? "nav-item-child" : ""
           }`}
         >
           <span
-            className={`nav-active-bar absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-terracotta transition-opacity duration-200 ${
+            className={`nav-active-bar absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-[var(--accent)] transition-opacity duration-200 ${
               (active || navBusy) && !collapsed ? "opacity-100" : "opacity-0"
             }`}
           />
           {navBusy ? (
-            <Spinner size="sm" className="relative z-[1] !text-terracotta" />
-          ) : (
-            <Icon
-              className={`relative z-[1] transition-colors duration-200 ${
-                active
-                  ? "text-terracotta"
-                  : "text-muted group-hover:text-ink-soft"
-              } ${child && !collapsed ? "!h-3.5 !w-3.5" : ""}`}
+            <Spinner
+              size="sm"
+              className="nav-icon relative z-[1] !text-[var(--sidebar-icon-active)]"
             />
-          )}
+          ) : showGroupIcon && GroupIcon ? (
+            <GroupIcon className="nav-icon relative z-[1]" />
+          ) : showIcon && Icon ? (
+            <Icon className="nav-icon relative z-[1]" />
+          ) : groupChild && collapsed ? (
+            <span
+              className="nav-icon relative z-[1] flex h-5 w-5 items-center justify-center text-[11px] font-semibold tracking-wide"
+              aria-hidden
+            >
+              {letter}
+            </span>
+          ) : null}
           <span className="nav-item-label relative z-[1] overflow-hidden whitespace-nowrap">
             {item.label}
           </span>
@@ -761,41 +691,50 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
         } ${mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}
       >
         <div
-          className={`relative flex w-full shrink-0 items-center px-3 transition-all duration-300 ${
-            collapsed ? "h-12 justify-center" : "h-[4.75rem] justify-center"
+          className={`relative flex h-[var(--topbar-h)] w-full shrink-0 items-center border-b border-[var(--sidebar-line)] px-2 transition-all duration-300 ${
+            collapsed ? "justify-center" : "justify-between gap-2.5"
           }`}
         >
           {!collapsed ? (
-            <>
-              <div className="sidebar-brand-link flex min-w-0 flex-1 items-center justify-start pl-1 pr-8">
-                <BrandLogo href="/" variant="sidebar" className="max-w-[11.5rem]" />
-              </div>
-              <button
-                type="button"
-                onClick={toggleCollapsed}
-                className="interactive pressable absolute right-2 top-1/2 hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-ink-soft hover:bg-black/[0.05] hover:text-ink lg:inline-flex"
-                title="Collapse sidebar"
-                aria-label="Collapse sidebar"
-              >
-                <IconCollapse className="!h-4 !w-4" />
-              </button>
-            </>
+            <BrandLogo
+              href="/"
+              variant="sidebar"
+              className="min-w-0 flex-1 pl-3"
+            />
           ) : (
-            <div className="flex flex-col items-center gap-2">
-              <BrandLogo href="/" variant="mark" className="h-8 w-8" />
-              <button
-                type="button"
-                onClick={toggleCollapsed}
-                className="interactive pressable hidden h-8 w-8 items-center justify-center rounded-xl text-ink-soft hover:bg-black/[0.05] hover:text-ink lg:inline-flex"
-                title="Expand sidebar"
-                aria-label="Expand sidebar"
-              >
-                <span className="inline-flex rotate-180">
-                  <IconCollapse className="!h-3.5 !w-3.5" />
-                </span>
-              </button>
-            </div>
+            <Link
+              href="/"
+              className="sidebar-brand-link interactive flex h-8 w-8 items-center justify-center rounded-lg"
+              title="Console home"
+              aria-label="Console home"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/brand/logo-monogram-clear.png"
+                alt=""
+                width={28}
+                height={28}
+                className="h-7 w-7 object-contain"
+              />
+            </Link>
           )}
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className={`sidebar-icon-btn interactive pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+              collapsed ? "lg:inline-flex" : "hidden lg:inline-flex"
+            }`}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? (
+              <span className="inline-flex rotate-180">
+                <IconCollapse className="!h-3.5 !w-3.5" />
+              </span>
+            ) : (
+              <IconCollapse className="!h-4 !w-4" />
+            )}
+          </button>
         </div>
 
         <nav className="sidebar-nav min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-4 pt-1">
@@ -804,12 +743,12 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
               return collapsed ? (
                 <div
                   key={entry.id}
-                  className="mx-auto my-2 h-px w-5 bg-[var(--line)]"
+                  className="sidebar-divider mx-auto my-2 h-px w-5"
                 />
               ) : (
                 <div
                   key={entry.id}
-                  className="my-3 border-t border-[var(--line)]"
+                  className="sidebar-divider my-3 border-t"
                 />
               );
             }
@@ -832,30 +771,24 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
                 {!collapsed ? (
                   <button
                     type="button"
-                    className={`nav-item group relative mb-0.5 flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 pl-3 text-[13px] font-medium ${
-                      groupActive
-                        ? "text-ink"
-                        : "text-ink-soft hover:bg-black/[0.05] hover:text-ink"
+                    className={`sidebar-group-header nav-item group relative mb-0.5 flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 pl-3 text-[13px] font-medium ${
+                      groupActive ? "is-active" : ""
                     }`}
                     onClick={() => toggleGroup(group.id, group.items)}
                     aria-expanded={groupOpen}
                   >
-                    <GroupIcon
-                      className={`relative z-[1] ${
-                        groupActive ? "text-terracotta" : "text-muted"
-                      }`}
-                    />
+                    <GroupIcon className="nav-icon relative z-[1]" />
                     <span className="nav-item-label relative z-[1] flex-1 overflow-hidden whitespace-nowrap text-left">
                       {group.label}
                     </span>
                     <IconExpand
-                      className={`!h-3 !w-3 shrink-0 text-muted transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                      className={`nav-chevron !h-3 !w-3 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                         groupOpen ? "rotate-90" : ""
                       }`}
                     />
                   </button>
                 ) : (
-                  <div className="mx-auto mb-1 mt-1 h-px w-5 bg-[var(--line)] first:mt-0" />
+                  <div className="sidebar-divider mx-auto mb-1 mt-1 h-px w-5 first:mt-0" />
                 )}
                 <div
                   className={`sidebar-group-body ${
@@ -864,7 +797,11 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
                 >
                   <ul className="space-y-0.5">
                     {group.items.map((item, ii) =>
-                      renderNavLink(item, { child: !collapsed, delay: ii }),
+                      renderNavLink(item, {
+                        groupChild: true,
+                        delay: ii,
+                        groupIcon: GroupIcon,
+                      }),
                     )}
                   </ul>
                 </div>
@@ -885,7 +822,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <button
               type="button"
-              className="interactive pressable inline-flex items-center gap-1.5 rounded-xl bg-[rgba(148,163,184,0.16)] px-2.5 py-1.5 text-xs font-medium text-ink-soft shadow-sm backdrop-blur-md transition hover:text-ink lg:hidden"
+              className="interactive pressable inline-flex items-center gap-1.5 rounded-[8px] border border-line bg-surface-solid px-2.5 py-1.5 text-xs font-medium text-ink-soft transition hover:bg-paper-deep hover:text-ink lg:hidden"
               onClick={() => setMobileOpen(true)}
             >
               Menu
@@ -932,9 +869,13 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
                         onClick={() => setNavQuery("")}
                       >
                         {busy ? (
-                          <Spinner size="sm" className="!text-terracotta" />
-                        ) : (
+                          <Spinner size="sm" className="!text-[var(--accent)]" />
+                        ) : hit.icon ? (
                           <hit.icon className="!h-4 !w-4 text-muted" />
+                        ) : (
+                          <span className="inline-flex h-4 w-4 items-center justify-center text-[10px] font-semibold text-muted">
+                            {hit.label.charAt(0)}
+                          </span>
                         )}
                         {hit.label}
                       </Link>
@@ -964,7 +905,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
               <Tooltip content="Notifications">
                 <button
                   type="button"
-                  className="interactive pressable relative inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[rgba(148,163,184,0.16)] text-ink-soft shadow-sm backdrop-blur-md hover:text-ink"
+                  className="interactive pressable relative inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-line bg-surface-solid text-ink-soft hover:bg-paper-deep hover:text-ink"
                   aria-label="Notifications"
                   aria-expanded={notifyOpen}
                   onClick={() => {
@@ -1012,7 +953,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
             <div className="relative" ref={userMenuRef}>
               <button
                 type="button"
-                className="interactive pressable inline-flex h-9 items-center gap-2 rounded-xl bg-[rgba(148,163,184,0.16)] pl-1.5 pr-2.5 text-left shadow-sm backdrop-blur-md"
+                className="interactive pressable inline-flex h-9 items-center gap-2 rounded-[8px] border border-line bg-surface-solid pl-1.5 pr-2.5 text-left hover:bg-paper-deep"
                 onClick={() => {
                   setUserMenuOpen((v) => !v);
                   setNotifyOpen(false);
@@ -1020,8 +961,8 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
                 aria-expanded={userMenuOpen}
                 aria-haspopup="menu"
               >
-                <span className="avatar-chip h-6 w-6">
-                  <IconProfile className="!h-3.5 !w-3.5" />
+                <span className="avatar-chip h-6 w-6 text-[10px] font-semibold uppercase">
+                  {(user.name || user.email || "?").trim().charAt(0)}
                 </span>
                 <span className="hidden max-w-[7rem] truncate text-xs font-medium text-ink md:inline">
                   {user.name}
@@ -1029,29 +970,26 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
               </button>
               {userMenuOpen ? (
                 <div className="user-menu" role="menu">
-                  <div className="border-b border-line px-2.5 py-2">
+                  <div className="border-b border-line px-2.5 py-2.5">
                     <p className="truncate text-xs font-medium text-ink">
                       {user.name}
                     </p>
                     <p className="truncate text-[11px] text-muted">
                       {user.email}
                     </p>
-                    <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-terracotta">
+                    <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--accent)]">
                       {user.role}
                     </p>
                   </div>
-                  <Link href="/profile" role="menuitem">
-                    <IconProfile className="!h-4 !w-4" />
+                  <Link href="/profile" role="menuitem" className="!gap-0">
                     Profile
                   </Link>
                   {canAccess(user.role, ["OWNER", "ADMIN"]) ? (
-                    <Link href="/settings" role="menuitem">
-                      <IconSettings className="!h-4 !w-4" />
+                    <Link href={ROUTES.settingsGeneral} role="menuitem" className="!gap-0">
                       Settings
                     </Link>
                   ) : null}
-                  <button type="button" role="menuitem" onClick={() => void onSignOut()}>
-                    <IconSignOut className="!h-4 !w-4" />
+                  <button type="button" role="menuitem" className="!gap-0" onClick={() => void onSignOut()}>
                     Sign out
                   </button>
                 </div>
@@ -1060,7 +998,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="console-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-6 xl:p-8">
+        <main className="console-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 lg:p-6">
           <div
             className={`console-page ${
               !pending || isPendingHref(pathname) ? "page-enter" : ""

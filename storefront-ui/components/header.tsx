@@ -15,6 +15,8 @@ import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
 import BrandLogo from "@/components/brand-logo";
 import AnnouncementBar from "@/components/announcement-bar";
 import AccountDrawer from "@/components/account-drawer";
+import MarketGeoHint from "@/components/market-geo-hint";
+import RouteProgress from "@/components/route-progress";
 import {
   lockStickyChromeScroll,
   PANEL_EXIT_MS,
@@ -22,6 +24,7 @@ import {
   unlockStickyChromeScroll,
 } from "@/lib/sticky-chrome-lock";
 import { IconAccount, IconBag, IconSearch } from "@/components/icons";
+import MarketSelector from "@/components/market-selector";
 
 const NAV = [
   { href: "/", label: "Latest" },
@@ -146,44 +149,51 @@ export default function Header() {
   return (
     <>
       <header
-        className="sticky top-0 z-[100] isolate bg-paper"
+        className="sticky top-0 z-[100] isolate overflow-x-clip bg-paper"
         data-sticky-chrome
       >
+        <MarketGeoHint />
         <AnnouncementBar
           announcement={announcement}
           loading={taxonomyLoading}
         />
+        <div className="route-progress-anchor">
+          <RouteProgress />
+        </div>
 
         <div className="site-chrome-bar relative border-b border-ink/10 bg-paper">
-          <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 md:px-8 lg:px-10">
-            <IconBtn
-              className="relative z-20 shrink-0 lg:hidden"
-              onClick={() => setMobileNav(!mobileNav)}
-              aria-label="Menu"
-              aria-expanded={mobileNavVisible && !mobileNavLeaving}
-            >
-              <svg
-                className="h-5 w-5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={1.5}
+          <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 lg:px-8 xl:px-10">
+            <div className="flex min-w-0 items-center gap-2 lg:hidden">
+              <IconBtn
+                className="relative z-20 shrink-0"
+                onClick={() => setMobileNav(!mobileNav)}
+                aria-label="Menu"
+                aria-expanded={mobileNavVisible && !mobileNavLeaving}
               >
-                {mobileNavVisible && !mobileNavLeaving ? (
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M6 18L18 6M6 6l12 12"
-                  />
-                ) : (
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4 7h16M4 12h16M4 17h16"
-                  />
-                )}
-              </svg>
-            </IconBtn>
+                <svg
+                  className="h-5 w-5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                >
+                  {mobileNavVisible && !mobileNavLeaving ? (
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M6 18L18 6M6 6l12 12"
+                    />
+                  ) : (
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4 7h16M4 12h16M4 17h16"
+                    />
+                  )}
+                </svg>
+              </IconBtn>
+              <BrandLogo href="/" tone="ink" className="shrink-0 [&_img]:!h-7" />
+            </div>
 
             <nav className="hidden items-center gap-8 lg:flex">
               {NAV.map((item) => {
@@ -202,7 +212,7 @@ export default function Header() {
               })}
             </nav>
 
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+            <div className="pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 lg:block">
               <BrandLogo
                 href="/"
                 tone="ink"
@@ -210,7 +220,8 @@ export default function Header() {
               />
             </div>
 
-            <div className="relative z-20 ml-auto flex items-center gap-0.5 md:gap-1">
+            <div className="relative z-20 ml-auto flex items-center justify-end gap-0 sm:gap-0.5 md:gap-1">
+              <MarketSelector />
               <IconBtn aria-label="Search" onClick={() => openSearch()}>
                 <IconSearch />
               </IconBtn>

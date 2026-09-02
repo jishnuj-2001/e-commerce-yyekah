@@ -11,7 +11,9 @@ import {
   deleteAddress,
   fetchMyOrders,
   fetchMySupportTickets,
+  replySupportTicket,
   requestContactOtp,
+  submitSelfShipTracking,
   updateMe,
   verifyContactOtp,
   type CustomerAddress,
@@ -32,6 +34,7 @@ import { toast } from "@/components/toast-host";
 import OrderActionsPanel from "@/components/order-actions-panel";
 import AddressFormModal from "@/components/address-form-modal";
 import Modal from "@/components/modal";
+import { OrderStatusPill } from "@/components/order-ui";
 import { useRequireAccount } from "@/lib/use-require-account";
 
 type Tab = "orders" | "profile" | "support";
@@ -64,14 +67,14 @@ function OrderCard({
       : null;
 
   return (
-    <article className="group border-b border-ink/10 py-6 first:pt-0 last:border-b-0 sm:py-8">
-      <Link href={`/account/orders/${order.orderNumber}`} className="block">
-        <div className="flex gap-4 sm:gap-6">
-          <div className="flex shrink-0 -space-x-3">
+    <article className="group border border-ink/10 bg-white transition duration-300 hover:border-ink/20">
+      <Link href={`/account/orders/${order.orderNumber}`} className="block p-4 sm:p-5">
+        <div className="flex gap-4 sm:gap-5">
+          <div className="flex shrink-0 -space-x-2.5">
             {order.items.slice(0, 3).map((item, i) => (
               <div
                 key={`${item.productName}-${i}`}
-                className="relative h-[4.75rem] w-14 overflow-hidden bg-[#f0f0f0] ring-2 ring-paper transition duration-300 sm:h-24 sm:w-[4.5rem]"
+                className="relative h-[4.5rem] w-12 overflow-hidden bg-[#f0f0f0] ring-2 ring-white sm:h-20 sm:w-14"
                 style={{ zIndex: 3 - i }}
               >
                 {item.imageUrl ? (
@@ -87,7 +90,7 @@ function OrderCard({
             ))}
             {order.items.length > 3 ? (
               <div
-                className="relative flex h-[4.75rem] w-14 items-center justify-center bg-ink/[0.04] text-[10px] text-ink/50 ring-2 ring-paper sm:h-24 sm:w-[4.5rem]"
+                className="relative flex h-[4.5rem] w-12 items-center justify-center bg-ink/[0.04] text-[10px] text-ink/50 ring-2 ring-white sm:h-20 sm:w-14"
                 style={{ zIndex: 0 }}
               >
                 +{order.items.length - 3}
@@ -101,56 +104,63 @@ function OrderCard({
                 <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
                   {placed ? placed : "Order"}
                 </p>
-                <p className="mt-1 truncate font-serif text-xl tracking-tight text-ink sm:text-2xl">
-                  #{order.orderNumber}
+                <p className="mt-1 truncate font-serif text-lg tracking-tight text-ink sm:text-xl">
+                  {order.orderNumber}
                 </p>
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-1.5">
-                <span
-                  className={`inline-flex shrink-0 text-[10px] font-medium uppercase tracking-[0.16em] ${
-                    copy.tone === "progress"
-                      ? "text-ink"
-                      : copy.tone === "done"
-                        ? "text-ink/70"
-                        : "text-ink/45"
-                  }`}
-                >
-                  {copy.label}
-                </span>
-                {refund ? (
-                  <span className="text-[10px] uppercase tracking-[0.12em] text-ink/40">
-                    {refund.label}
-                    {refundAmt ? ` · ${refundAmt}` : ""}
-                  </span>
-                ) : null}
-              </div>
+              <OrderStatusPill
+                label={copy.label}
+                tone={
+                  copy.tone === "progress"
+                    ? "active"
+                    : copy.tone === "done"
+                      ? "done"
+                      : "muted"
+                }
+              />
             </div>
-            <p className="mt-2 line-clamp-1 text-sm text-ink/55 sm:line-clamp-2">
+            {order.status === "CANCEL_REQUESTED" ? (
+              <p className="mt-1.5 text-[11px] text-ink/40">
+                Support confirms · Finance refunds
+              </p>
+            ) : order.status.startsWith("RETURN_") ||
+              order.status.startsWith("RVP_") ? (
+              <p className="mt-1.5 text-[11px] text-ink/40">
+                Return in progress · we’ll update this ticket
+              </p>
+            ) : null}
+            <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-ink/50">
               {order.items.map((i) => i.productName).join(" · ")}
             </p>
             {(order.packs?.length ?? 0) > 1 ? (
-              <p className="mt-1.5 text-xs text-ink/40">
-                Ships in {order.packs!.length} packs
+              <p className="mt-1.5 text-[11px] text-ink/40">
+                {order.packs!.length} packs
                 {failedPacks > 0 ? ` · ${failedPacks} couldn’t ship` : ""}
               </p>
             ) : (order.trackingNumber || order.courier) && showTrack ? (
-              <p className="mt-1.5 text-xs text-ink/40">
+              <p className="mt-1.5 text-[11px] text-ink/40">
                 {order.courier ? `${order.courier}` : "Tracking"}
                 {order.trackingNumber ? ` · ${order.trackingNumber}` : ""}
               </p>
             ) : null}
+            {refund ? (
+              <p className="mt-1.5 text-[11px] text-ink/40">
+                {refund.label}
+                {refundAmt ? ` · ${refundAmt}` : ""}
+              </p>
+            ) : null}
             <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2">
-              <p className="font-serif text-xl tabular-nums text-ink">
+              <p className="font-serif text-lg tabular-nums text-ink sm:text-xl">
                 {formatINR(order.totalPaise / 100)}
               </p>
-              <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-ink/40 transition group-hover:text-ink">
-                {showTrack ? "Track →" : "Details →"}
+              <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/35 transition group-hover:text-ink">
+                {showTrack ? "Track →" : "View →"}
               </span>
             </div>
           </div>
         </div>
       </Link>
-      <div className="mt-4 pl-[4.5rem] sm:pl-[6.25rem]">
+      <div className="border-t border-ink/10 px-4 py-3 sm:px-5">
         <OrderActionsPanel order={order} compact onAction={onAction} />
       </div>
     </article>
@@ -192,12 +202,24 @@ function AccountContent() {
   const [contactPending, setContactPending] = useState(false);
   const [announceOptIn, setAnnounceOptIn] = useState(true);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [replyPending, setReplyPending] = useState(false);
+  const [selfShipTracking, setSelfShipTracking] = useState("");
+  const [selfShipPending, setSelfShipPending] = useState(false);
+  const ticketParam = searchParams.get("ticket");
 
   useEffect(() => {
     if (rawTab === "addresses") {
       router.replace("/account?tab=profile");
     }
   }, [rawTab, router]);
+
+  useEffect(() => {
+    if (!ticketParam || tab === "support") return;
+    router.replace(
+      `/account?tab=support&ticket=${encodeURIComponent(ticketParam)}`,
+    );
+  }, [ticketParam, tab, router]);
 
   useEffect(() => {
     if (!ready) return;
@@ -237,17 +259,28 @@ function AccountContent() {
     fetchMySupportTickets()
       .then((rows) => {
         setTickets(rows);
-        setSelectedTicketId((prev) =>
-          prev && rows.some((t) => t.id === prev) ? prev : null,
-        );
+        setSelectedTicketId((prev) => {
+          if (ticketParam && rows.some((t) => t.id === ticketParam)) {
+            return ticketParam;
+          }
+          return prev && rows.some((t) => t.id === prev) ? prev : null;
+        });
       })
       .catch(() => toast("Could not load support tickets", "error"))
       .finally(() => setLoadingTickets(false));
-  }, [ready, tab, requireAccount]);
+  }, [ready, tab, requireAccount, ticketParam]);
 
   useEffect(() => {
-    if (tab !== "support") setSelectedTicketId(null);
+    if (tab !== "support") {
+      setSelectedTicketId(null);
+      setReplyDraft("");
+    }
   }, [tab]);
+
+  useEffect(() => {
+    setReplyDraft("");
+    setSelfShipTracking("");
+  }, [selectedTicketId]);
 
   function reloadOrders() {
     fetchMyOrders()
@@ -406,7 +439,7 @@ function AccountContent() {
               </Link>
             </div>
           ) : (
-            <div className="stagger-children">
+            <div className="grid gap-4 sm:gap-5">
               {orders.map((o) => (
                 <OrderCard key={o.id} order={o} onAction={reloadOrders} />
               ))}
@@ -508,7 +541,7 @@ function AccountContent() {
               >
                 + Add
               </button>
-            </div>
+                </div>
 
             {(user.addresses || []).length === 0 ? (
               <div className="py-12 text-center sm:py-16">
@@ -516,7 +549,7 @@ function AccountContent() {
                 <p className="mt-2 text-sm text-ink/50">
                   Save one for faster checkout.
                 </p>
-                <button
+                  <button
                   type="button"
                   className="cta-link mt-6 inline-flex"
                   onClick={() => {
@@ -548,6 +581,7 @@ function AccountContent() {
                         {a.addressLine2 ? `, ${a.addressLine2}` : ""}
                         <br />
                         {a.city}, {a.state} {a.pincode}
+                        {a.countryCode ? ` · ${a.countryCode}` : ""}
                         <br />
                         {a.phone}
                       </p>
@@ -616,7 +650,7 @@ function AccountContent() {
                   aria-label="Close"
                 >
                   ×
-                </button>
+                  </button>
               </div>
               <label className="mt-5 block">
                 <span className="field-label">Name</span>
@@ -635,7 +669,7 @@ function AccountContent() {
                 <p className="mt-2 text-sm text-ink">{formError}</p>
               ) : null}
               <div className="modal-footer-primary mt-5">
-                <button
+                  <button
                   type="button"
                   className="btn-modal-primary"
                   disabled={savingName}
@@ -644,7 +678,7 @@ function AccountContent() {
                   <BusyContent busy={savingName} tone="light">
                     Save name
                   </BusyContent>
-                </button>
+                  </button>
               </div>
             </div>
           </Modal>
@@ -658,7 +692,7 @@ function AccountContent() {
           >
             <div className="px-5 py-5">
               <div className="flex items-start justify-between gap-3">
-                <div>
+                    <div>
                   <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-ink/45">
                     Profile
                   </p>
@@ -677,12 +711,12 @@ function AccountContent() {
                 >
                   ×
                 </button>
-              </div>
+                    </div>
               <label className="mt-5 block">
                 <span className="field-label">Email</span>
-                <input
+                      <input
                   className="input-field"
-                  type="email"
+                        type="email"
                   placeholder="you@example.com"
                   value={emailDraft}
                   onChange={(e) => {
@@ -817,13 +851,13 @@ function AccountContent() {
               <p className="mt-2 text-sm text-ink/50">
                 Request a return or raise a ticket from an order.
               </p>
-              <Link
+                    <Link
                 href="/account?tab=orders"
                 className="cta-link mt-8 inline-flex"
-              >
+                    >
                 View orders
-              </Link>
-            </div>
+                    </Link>
+                  </div>
           ) : (
             (() => {
               const selected =
@@ -867,7 +901,7 @@ function AccountContent() {
                                   ? ` · ${t.order.orderNumber}`
                                   : ""}
                               </span>
-                            </button>
+                    </button>
                           </li>
                         );
                       })}
@@ -916,7 +950,9 @@ function AccountContent() {
                         {selected.shipByAt &&
                         selected.status === "AWAITING_SHIPMENT" ? (
                           <p className="mt-3 text-xs text-ink/70">
-                            Keep parcel ready for reverse pickup
+                            {selected.returnLabelAwb?.startsWith("SELF-")
+                              ? "Ship the parcel back yourself"
+                              : "Keep parcel ready for reverse pickup"}
                             {selected.returnLabelAwb
                               ? ` · AWB ${selected.returnLabelAwb}`
                               : ""}{" "}
@@ -930,6 +966,73 @@ function AccountContent() {
                               },
                             )}
                           </p>
+                        ) : null}
+                        {selected.type === "RETURN" &&
+                        selected.status === "AWAITING_SHIPMENT" &&
+                        selected.returnLabelAwb?.startsWith("SELF-") ? (
+                          <div className="mt-4 space-y-2 border border-ink/10 bg-paper-muted/40 px-3 py-3">
+                            <label className="block">
+                              <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-ink/40">
+                                Courier tracking number
+                              </span>
+                              <input
+                                type="text"
+                                value={selfShipTracking}
+                                onChange={(e) =>
+                                  setSelfShipTracking(e.target.value)
+                                }
+                                disabled={selfShipPending}
+                                placeholder="e.g. courier AWB"
+                                className="mt-2 w-full border border-ink/15 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-ink disabled:opacity-60"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={
+                                selfShipPending ||
+                                selfShipTracking.trim().length < 4
+                              }
+                              className="cta-link-muted !min-h-9 disabled:opacity-50"
+                              onClick={() => {
+                                void (async () => {
+                                  const trackingNumber =
+                                    selfShipTracking.trim();
+                                  if (trackingNumber.length < 4) return;
+                                  setSelfShipPending(true);
+                                  try {
+                                    const updated =
+                                      await submitSelfShipTracking(
+                                        selected.id,
+                                        trackingNumber,
+                                      );
+                                    setTickets((prev) =>
+                                      prev.map((t) =>
+                                        t.id === updated.id ? updated : t,
+                                      ),
+                                    );
+                                    setSelfShipTracking("");
+                                    toast("Tracking submitted", "success");
+                                  } catch (e) {
+                                    toast(
+                                      e instanceof Error
+                                        ? e.message
+                                        : "Could not submit tracking",
+                                      "error",
+                                    );
+                                  } finally {
+                                    setSelfShipPending(false);
+                                  }
+                                })();
+                              }}
+                            >
+                              <BusyContent
+                                busy={selfShipPending}
+                                spinnerClassName="h-3.5 w-3.5"
+                              >
+                                Submit courier tracking
+                              </BusyContent>
+                            </button>
+                          </div>
                         ) : null}
                         {selected.type === "RETURN" &&
                         ["OPEN", "IN_PROGRESS", "AWAITING_SHIPMENT"].includes(
@@ -1007,6 +1110,71 @@ function AccountContent() {
                             </div>
                           ))}
                         </div>
+
+                        {!["CLOSED", "RESOLVED", "CANCELLED"].includes(
+                          selected.status,
+                        ) ? (
+                          <div className="mt-6 border-t border-ink/10 pt-4">
+                            <label className="block">
+                              <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-ink/40">
+                                Reply
+                              </span>
+                              <textarea
+                                value={replyDraft}
+                                onChange={(e) => setReplyDraft(e.target.value)}
+                                rows={3}
+                                disabled={replyPending}
+                                placeholder="Write a reply…"
+                                className="mt-2 w-full resize-y border border-ink/15 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-ink disabled:opacity-60"
+                              />
+                            </label>
+                            <div className="mt-3 flex justify-end">
+                              <button
+                                type="button"
+                                disabled={
+                                  replyPending || replyDraft.trim().length < 2
+                                }
+                                className="cta-link-muted !min-h-9 disabled:opacity-50"
+                                onClick={() => {
+                                  void (async () => {
+                                    const body = replyDraft.trim();
+                                    if (body.length < 2) return;
+                                    setReplyPending(true);
+                                    try {
+                                      const updated = await replySupportTicket(
+                                        selected.id,
+                                        body,
+                                      );
+                                      setTickets((prev) =>
+                                        prev.map((t) =>
+                                          t.id === updated.id ? updated : t,
+                                        ),
+                                      );
+                                      setReplyDraft("");
+                                      toast("Reply sent", "success");
+                                    } catch (e) {
+                                      toast(
+                                        e instanceof Error
+                                          ? e.message
+                                          : "Could not send reply",
+                                        "error",
+                                      );
+                                    } finally {
+                                      setReplyPending(false);
+                                    }
+                                  })();
+                                }}
+                              >
+                                <BusyContent
+                                  busy={replyPending}
+                                  spinnerClassName="h-3.5 w-3.5"
+                                >
+                                  Send reply
+                                </BusyContent>
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
                       </div>
                     )}
                   </div>

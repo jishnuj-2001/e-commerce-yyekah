@@ -209,10 +209,10 @@ export function GuidedLinesPanel({
                   : fullyPicked
                     ? "border-sage/50 bg-sage/10"
                     : notPicked
-                      ? "border-line bg-cream/30 opacity-80"
+                      ? "border-line bg-[var(--paper-deep)] opacity-80"
                       : isActive
-                        ? "border-terracotta bg-cream/60"
-                        : "border-line hover:bg-cream/40"
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                        : "border-line hover:bg-[var(--paper-deep)]"
           }`}
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -346,7 +346,7 @@ export function GuidedLinesPanel({
             : "Tap a line when it is in the box. Only picked lines can be packed."}
       </p>
       {blocked ? (
-        <div className="mt-3 border border-line bg-cream/50 px-3 py-3 text-xs text-muted">
+        <div className="mt-3 border border-line bg-[var(--paper-deep)] px-3 py-3 text-xs text-muted">
           {blockedReason ||
             "Assign a fulfillment warehouse above before continuing."}
         </div>

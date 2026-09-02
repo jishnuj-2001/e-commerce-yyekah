@@ -11,11 +11,12 @@ import { InventoryService } from '../inventory/inventory.service';
 import { MediaService } from '../media/media.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PaymentsService } from '../payments/payments.service';
-import { PromotionsService } from '../promotions/promotions.service';
+import { PromotionsService, type CheckoutDiscountContext } from '../promotions/promotions.service';
 import { SettingsService } from '../settings/settings.service';
 import { DelhiveryApiService } from '../shipping/delhivery-api.service';
 import { AllocationService } from '../shipping/allocation.service';
 import { SupportService } from '../support/support.service';
+import { CancelWorkflowService } from '../support/cancel-workflow.service';
 import { AlertsService } from '../alerts/alerts.service';
 import {
   buildOrderTimeline,
@@ -24,13 +25,33 @@ import {
 import { buildPackTimeline } from './pack-timeline.util';
 import { renderPackingSlipHtml } from './packing-slip.util';
 import { renderInvoicePdf, formatSequentialInvoice } from './invoice.util';
+import {
+  DEFAULT_GST_BREAKUP_OPTS,
+  resolveDefaultGstRateBps,
+} from './gst-settings.util';
 import { estimateDeliveryDays } from '../shipping/eta.util';
 import { FulfillmentUnavailableException } from '../../common/errors/commerce.exceptions';
+import {
+  MarketResolutionService,
+  type ResolvedMarket,
+} from '../markets/market-resolution.service';
+import { MarketDeliveryService } from '../markets/market-delivery.service';
+import { MarketShippingService } from '../markets/market-shipping.service';
+import type { FulfillmentPlanResult, PlanLineInput } from '../shipping/allocation.service';
+import {
+  assertMarketCountryMatch,
+  isIndiaCountry,
+  normalizeCheckoutPhoneForCountry,
+  normalizeCountryCode,
+  normalizePostalCode,
+} from './checkout-market.util';
 
 export type CheckoutItemInput = {
   productId: string;
   size: string;
   quantity: number;
+  /** Staff create only — override catalog unit price (paise). */
+  unitPaise?: number;
 };
 
 export type ShippingInput = {
@@ -40,6 +61,7 @@ export type ShippingInput = {
   city: string;
   state: string;
   pincode: string;
+  countryCode?: string;
 };
 
 @Injectable()
@@ -56,8 +78,28 @@ export class OrdersService {
     private readonly media: MediaService,
     private readonly finance: FinanceService,
     private readonly support: SupportService,
+    private readonly cancelWorkflow: CancelWorkflowService,
     private readonly alerts: AlertsService,
+    private readonly markets: MarketResolutionService,
+    private readonly marketShipping: MarketShippingService,
+    private readonly marketDelivery: MarketDeliveryService,
   ) {}
+
+  private discountContext(
+    resolved: PlanLineInput[],
+    subtotalPaise: number,
+    market?: ResolvedMarket,
+    opts?: { email?: string; userId?: string; couponCode?: string },
+  ): CheckoutDiscountContext {
+    return {
+      subtotalPaise,
+      productIds: [...new Set(resolved.map((l) => l.productId))],
+      marketId: market?.id,
+      customerEmail: opts?.email,
+      customerUserId: opts?.userId,
+      couponCode: opts?.couponCode,
+    };
+  }
 
   private nextOrderNumber(): string {
     const d = new Date();
@@ -179,6 +221,9 @@ export class OrdersService {
         },
       },
     },
+    market: {
+      select: { id: true, name: true, handle: true, currencyCode: true },
+    },
   } satisfies Prisma.OrderInclude;
 
   private async recordStatusEvent(
@@ -224,6 +269,8 @@ export class OrdersService {
       couponCode: order.couponCode,
       paymentMethod: order.paymentMethod,
       paymentLabel: formatPaymentMethod(order.paymentMethod, order.status),
+      razorpayPaymentId: order.razorpayPaymentId ?? null,
+      razorpayOrderId: order.razorpayOrderId ?? null,
       shipping: {
         name: order.shippingName,
         line1: order.shippingLine1,
@@ -477,12 +524,21 @@ export class OrdersService {
           return { ...packRow, timeline };
         }) ?? [],
       notes: order.notes,
+      paymentLinkUrl: (order as { paymentLinkUrl?: string | null }).paymentLinkUrl ?? null,
       paidAt: order.paidAt,
       deliveredAt: order.deliveredAt,
       invoiceUrl: order.invoiceUrl,
       refundStatus: order.refundStatus,
       refundAmountPaise: order.refundAmountPaise,
       refundedAt: order.refundedAt,
+      marketId: order.marketId ?? null,
+      marketName:
+        (
+          order as typeof order & {
+            market?: { name: string } | null;
+          }
+        ).market?.name ?? null,
+      presentmentCurrency: order.presentmentCurrency ?? order.currency,
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,
       timeline: buildOrderTimeline(order),
@@ -523,7 +579,19 @@ export class OrdersService {
     return `${productId}::${size}`;
   }
 
-  async resolveCheckoutLines(items: CheckoutItemInput[]) {
+  async resolveCheckoutLines(
+    items: CheckoutItemInput[],
+    marketHandle?: string | null,
+  ) {
+    const market = await this.markets.resolve(marketHandle);
+    const overrides =
+      market != null
+        ? await this.markets.productPriceMap(
+            items.map((i) => i.productId),
+            market.id,
+          )
+        : new Map();
+
     const resolved: {
       key: string;
       variantId: string;
@@ -556,16 +624,40 @@ export class OrdersService {
         );
       }
       const variant = product.variants[0];
-      const unitPaise = await this.promotions.effectivePricePaise({
+      const catalogInr = await this.promotions.effectivePricePaise({
         pricePaise: product.pricePaise,
         compareAtPaise: product.compareAtPaise,
         category: product.category,
         collection: product.collection,
       });
-      const compareAtPaise = Math.max(
+      let unitPaise =
+        line.unitPaise != null && line.unitPaise > 0
+          ? Math.round(line.unitPaise)
+          : catalogInr;
+      let compareBase = Math.max(
         product.compareAtPaise ?? product.pricePaise,
         unitPaise,
+        catalogInr,
       );
+
+      if (market && !(line.unitPaise != null && line.unitPaise > 0)) {
+        const priced = this.markets.resolveProductPrice({
+          basePricePaise: catalogInr,
+          baseCompareAtPaise: product.compareAtPaise,
+          market,
+          manualOverride: overrides.get(product.id) ?? null,
+        });
+        unitPaise = priced.pricePaise;
+        compareBase =
+          priced.compareAtPaise ??
+          this.markets.resolveProductPrice({
+            basePricePaise: compareBase,
+            baseCompareAtPaise: null,
+            market,
+            manualOverride: overrides.get(product.id) ?? null,
+          }).pricePaise;
+      }
+
       resolved.push({
         key: this.lineKey(product.id, variant.size),
         variantId: variant.id,
@@ -575,25 +667,199 @@ export class OrdersService {
         size: variant.size,
         quantity: line.quantity,
         unitPaise,
-        compareAtPaise,
+        compareAtPaise: Math.max(compareBase, unitPaise),
       });
     }
     return resolved;
   }
 
+  private async resolveCheckoutMarket(params: {
+    marketHandle?: string | null;
+    countryCode: string;
+  }): Promise<ResolvedMarket> {
+    const market = await this.markets.resolveRequired(params.marketHandle);
+    assertMarketCountryMatch(market, params.countryCode);
+    return market;
+  }
+
+  private async buildInternationalPlan(params: {
+    lines: PlanLineInput[];
+    destPostal: string;
+    countryCode: string;
+    market: ResolvedMarket;
+    discountPaise: number;
+  }): Promise<FulfillmentPlanResult> {
+    const quote = await this.marketShipping.quoteStandard({
+      marketId: params.market.id,
+      countryCode: params.countryCode,
+    });
+    const subtotalPaise = params.lines.reduce(
+      (s, l) => s + l.unitPaise * l.quantity,
+      0,
+    );
+    const discountPaise = Math.max(0, params.discountPaise);
+    const afterDiscountPaise = Math.max(0, subtotalPaise - discountPaise);
+
+    if (!quote) {
+      return {
+        destPin: params.destPostal,
+        canCheckout: false,
+        packs: [],
+        unavailable: params.lines.map((l) => ({
+          key: l.key,
+          variantId: l.variantId,
+          productId: l.productId,
+          productName: l.productName,
+          imageUrl: l.imageUrl,
+          size: l.size,
+          quantity: l.quantity,
+          code: 'UNSERVICEABLE',
+          message: `International shipping is not configured for ${params.countryCode}`,
+        })),
+        subtotalPaise,
+        discountPaise,
+        afterDiscountPaise,
+        shippingListPaise: 0,
+        shippingPaise: 0,
+        shippingDiscountPaise: 0,
+        totalPaise: afterDiscountPaise,
+        freeShipping: false,
+        packCount: 0,
+        message: 'Shipping unavailable for this destination',
+      };
+    }
+
+    const warehouse =
+      (await this.prisma.warehouse.findFirst({
+        where: { isActive: true, isPrimary: true },
+      })) ??
+      (await this.prisma.warehouse.findFirst({
+        where: { isActive: true },
+        orderBy: { code: 'asc' },
+      }));
+
+    if (!warehouse) {
+      throw new BadRequestException('No active warehouse configured');
+    }
+
+    const unavailable: FulfillmentPlanResult['unavailable'] = [];
+    const availableLines: PlanLineInput[] = [];
+
+    for (const line of params.lines) {
+      const level = await this.prisma.stockLevel.findUnique({
+        where: {
+          warehouseId_variantId: {
+            warehouseId: warehouse.id,
+            variantId: line.variantId,
+          },
+        },
+      });
+      const atp = level ? Math.max(0, level.onHand - level.reserved) : 0;
+      if (atp < line.quantity) {
+        unavailable.push({
+          key: line.key,
+          variantId: line.variantId,
+          productId: line.productId,
+          productName: line.productName,
+          imageUrl: line.imageUrl,
+          size: line.size,
+          quantity: line.quantity,
+          code: atp <= 0 ? 'OOS' : 'QTY_EXCEEDS_ATP',
+          message:
+            atp <= 0
+              ? 'Sold out'
+              : atp === 1
+                ? `Only 1 left — bag has ${line.quantity}`
+                : `Only ${atp} left — bag has ${line.quantity}`,
+          available: atp,
+        });
+        continue;
+      }
+      availableLines.push(line);
+    }
+
+    if (!availableLines.length) {
+      return {
+        destPin: params.destPostal,
+        canCheckout: false,
+        packs: [],
+        unavailable,
+        subtotalPaise,
+        discountPaise,
+        afterDiscountPaise,
+        shippingListPaise: 0,
+        shippingPaise: 0,
+        shippingDiscountPaise: 0,
+        totalPaise: afterDiscountPaise,
+        freeShipping: false,
+        packCount: 0,
+        message: 'Some items cannot ship internationally',
+      };
+    }
+
+    const shippingListPaise = quote.priceMinor;
+    const shippingPaise = quote.priceMinor;
+    const shippingDiscountPaise = 0;
+
+    const totalPaise = afterDiscountPaise + shippingPaise;
+    const weightG = availableLines.reduce(
+      (s, l) => s + Math.max(250, l.quantity * 250),
+      0,
+    );
+
+    return {
+      destPin: params.destPostal,
+      canCheckout: unavailable.length === 0,
+      packs: [
+        {
+          sequence: 1,
+          label: 'Pack A',
+          warehouseId: warehouse.id,
+          warehouseCode: warehouse.code,
+          warehouseName: warehouse.name,
+          warehouseCity: warehouse.city,
+          fromPin: warehouse.pincode,
+          estimatedDays: quote.estimatedDays,
+          shippingListPaise,
+          shippingPaise,
+          weightG,
+          lines: availableLines.map((l) => ({ ...l })),
+        },
+      ],
+      unavailable,
+      subtotalPaise,
+      discountPaise,
+      afterDiscountPaise,
+      shippingListPaise,
+      shippingPaise,
+      shippingDiscountPaise,
+      totalPaise,
+      freeShipping: false,
+      packCount: 1,
+      message:
+        unavailable.length > 0
+          ? 'Some items cannot ship internationally'
+          : null,
+    };
+  }
+
   async previewFulfillmentPlan(input: {
     items: CheckoutItemInput[];
     pincode: string;
+    countryCode?: string;
+    market?: string;
     couponCode?: string;
   }) {
     if (!input.items?.length) {
       throw new BadRequestException('Cart is empty');
     }
-    const pin = (input.pincode ?? '').replace(/\D/g, '');
-    if (!/^[1-9]\d{5}$/.test(pin)) {
-      throw new BadRequestException('Valid 6-digit PIN code required');
-    }
-    const resolved = await this.resolveCheckoutLines(input.items);
+    const countryCode = normalizeCountryCode(input.countryCode);
+    const postal = normalizePostalCode(input.pincode, countryCode);
+    const market = await this.resolveCheckoutMarket({
+      marketHandle: input.market,
+      countryCode,
+    });
+    const resolved = await this.resolveCheckoutLines(input.items, market.handle);
     const subtotalPaise = resolved.reduce(
       (s, l) => s + l.unitPaise * l.quantity,
       0,
@@ -601,27 +867,40 @@ export class OrdersService {
     let discountPaise = 0;
     let appliedCode: string | null = null;
     const quoted = await this.promotions.resolveCheckoutDiscount(
-      subtotalPaise,
-      input.couponCode,
+      this.discountContext(resolved, subtotalPaise, market, {
+        couponCode: input.couponCode,
+      }),
     );
     if (quoted) {
       discountPaise = quoted.discountPaise;
       appliedCode = quoted.coupon.code;
     }
-    const plan = await this.allocation.buildPlan({
-      lines: resolved,
-      destPin: pin,
-      discountPaise,
-    });
+
+    const plan = isIndiaCountry(countryCode)
+      ? await this.allocation.buildPlan({
+          lines: resolved,
+          destPin: postal.replace(/\D/g, '').slice(0, 6),
+          discountPaise,
+          marketId: market.id,
+        })
+      : await this.buildInternationalPlan({
+          lines: resolved,
+          destPostal: postal,
+          countryCode,
+          market,
+          discountPaise,
+        });
+
     return { ...plan, couponCode: appliedCode };
   }
 
-  private assertShipping(shipping: ShippingInput) {
+  private assertShipping(shipping: ShippingInput, countryCode: string) {
     const name = shipping.name?.trim() ?? '';
     const line1 = shipping.line1?.trim() ?? '';
     const city = shipping.city?.trim() ?? '';
     const state = shipping.state?.trim() ?? '';
-    const pin = (shipping.pincode ?? '').replace(/\D/g, '');
+    const cc = normalizeCountryCode(countryCode);
+    const pin = normalizePostalCode(shipping.pincode ?? '', cc);
     if (name.length < 2) {
       throw new BadRequestException('Shipping name is required');
     }
@@ -634,9 +913,6 @@ export class OrdersService {
     if (state.length < 2) {
       throw new BadRequestException('State is required');
     }
-    if (!/^[1-9]\d{5}$/.test(pin)) {
-      throw new BadRequestException('Valid 6-digit PIN code required');
-    }
     return {
       ...shipping,
       name,
@@ -645,22 +921,23 @@ export class OrdersService {
       city,
       state,
       pincode: pin,
+      countryCode: cc,
     };
   }
 
-  private assertCheckoutPhone(phone?: string) {
+  private assertCheckoutPhone(phone?: string, countryCode?: string) {
     if (!phone?.trim()) return undefined;
-    const d = phone.replace(/\D/g, '');
-    const national =
-      d.length === 12 && d.startsWith('91')
-        ? d.slice(2)
-        : d.length === 10
-          ? d
-          : '';
-    if (!/^[6-9]\d{9}$/.test(national)) {
-      throw new BadRequestException('Valid 10-digit mobile required');
+    return normalizeCheckoutPhoneForCountry(phone, countryCode);
+  }
+
+  /** Staff create: accept E.164 (+91… / +1… / etc.) or Indian 10-digit. */
+  private assertStaffPhone(phone?: string) {
+    if (!phone?.trim()) return undefined;
+    const compact = phone.trim().replace(/[\s()-]/g, '');
+    if (/^\+[1-9]\d{7,14}$/.test(compact)) {
+      return compact;
     }
-    return `+91${national}`;
+    return this.assertCheckoutPhone(phone);
   }
 
   async createCheckoutSession(input: {
@@ -670,6 +947,8 @@ export class OrdersService {
     shipping: ShippingInput;
     couponCode?: string;
     userId?: string;
+    market?: string;
+    currencyCode?: string;
   }) {
     await this.releaseExpiredPending(30);
 
@@ -689,13 +968,31 @@ export class OrdersService {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       throw new BadRequestException('Valid email required');
     }
-    const shipping = this.assertShipping(input.shipping);
-    const phone = this.assertCheckoutPhone(input.phone);
-    if (!phone) {
-      throw new BadRequestException('Valid 10-digit mobile required');
+
+    const countryCode = normalizeCountryCode(
+      input.shipping.countryCode ?? undefined,
+    );
+    const market = await this.resolveCheckoutMarket({
+      marketHandle: input.market,
+      countryCode,
+    });
+    const presentmentCurrency = market.currencyCode.toUpperCase();
+    if (
+      input.currencyCode?.trim() &&
+      input.currencyCode.trim().toUpperCase() !== presentmentCurrency
+    ) {
+      throw new BadRequestException(
+        'Currency does not match selected market — refresh and try again',
+      );
     }
 
-    const resolved = await this.resolveCheckoutLines(input.items);
+    const shipping = this.assertShipping(input.shipping, countryCode);
+    const phone = this.assertCheckoutPhone(input.phone, countryCode);
+    if (!phone) {
+      throw new BadRequestException('Valid phone number required');
+    }
+
+    const resolved = await this.resolveCheckoutLines(input.items, market.handle);
     const subtotalPaise = resolved.reduce(
       (s, l) => s + l.unitPaise * l.quantity,
       0,
@@ -704,19 +1001,31 @@ export class OrdersService {
     let discountPaise = 0;
     let appliedCode: string | null = null;
     const quoted = await this.promotions.resolveCheckoutDiscount(
-      subtotalPaise,
-      input.couponCode,
+      this.discountContext(resolved, subtotalPaise, market, {
+        email: input.email,
+        userId: input.userId,
+        couponCode: input.couponCode,
+      }),
     );
     if (quoted) {
       discountPaise = quoted.discountPaise;
       appliedCode = quoted.coupon.code;
     }
 
-    const plan = await this.allocation.buildPlan({
-      lines: resolved,
-      destPin: shipping.pincode,
-      discountPaise,
-    });
+    const plan = isIndiaCountry(countryCode)
+      ? await this.allocation.buildPlan({
+          lines: resolved,
+          destPin: shipping.pincode.replace(/\D/g, '').slice(0, 6),
+          discountPaise,
+          marketId: market.id,
+        })
+      : await this.buildInternationalPlan({
+          lines: resolved,
+          destPostal: shipping.pincode,
+          countryCode,
+          market,
+          discountPaise,
+        });
     if (!plan.canCheckout) {
       throw new FulfillmentUnavailableException({
         message: plan.message || 'Some items cannot be delivered',
@@ -747,7 +1056,10 @@ export class OrdersService {
             : 0;
           if (available < line.quantity) {
             throw new FulfillmentUnavailableException({
-              message: 'Stock or delivery changed — refresh bag',
+              message:
+                available <= 0
+                  ? `${line.productName} (size ${line.size}) sold out while checking out`
+                  : `${line.productName} (size ${line.size}): only ${available} left — bag has ${line.quantity}`,
               unavailable: [
                 {
                   key: line.key,
@@ -757,8 +1069,14 @@ export class OrdersService {
                   imageUrl: line.imageUrl,
                   size: line.size,
                   quantity: line.quantity,
-                  code: 'OOS',
-                  message: 'Out of stock',
+                  code: available <= 0 ? 'OOS' : 'QTY_EXCEEDS_ATP',
+                  message:
+                    available <= 0
+                      ? 'Sold out'
+                      : available === 1
+                        ? `Only 1 left — bag has ${line.quantity}`
+                        : `Only ${available} left — bag has ${line.quantity}`,
+                  available,
                 },
               ],
               code: 'PLAN_STALE',
@@ -792,6 +1110,10 @@ export class OrdersService {
           email,
           phone: phone,
           status: OrderStatus.PENDING_PAYMENT,
+          currency: presentmentCurrency,
+          marketId: market.id,
+          presentmentCurrency,
+          chargeCurrency: presentmentCurrency,
           subtotalPaise,
           shippingListPaise: plan.shippingListPaise,
           shippingPaise: plan.shippingPaise,
@@ -810,7 +1132,12 @@ export class OrdersService {
             ...plan.packs.map((p) => p.estimatedDays),
             0,
           ),
-          fulfillmentPlanJson: plan as unknown as Prisma.InputJsonValue,
+          fulfillmentPlanJson: {
+            ...(plan as unknown as Record<string, unknown>),
+            countryCode,
+            marketHandle: market.handle,
+            presentmentCurrency,
+          } as unknown as Prisma.InputJsonValue,
           items: {
             create: resolved.map((r) => ({
               variantId: r.variantId,
@@ -902,13 +1229,28 @@ export class OrdersService {
 
     const rz = await this.payments.createRazorpayOrder({
       amountPaise: totalPaise,
+      currency: presentmentCurrency,
       receipt: orderNumber,
-      notes: { orderId: order.id, orderNumber },
+      notes: {
+        orderId: order.id,
+        orderNumber,
+        market: market.handle,
+        presentmentCurrency,
+      },
     });
 
     await this.prisma.order.update({
       where: { id: order.id },
-      data: { razorpayOrderId: rz.id },
+      data: {
+        razorpayOrderId: rz.id,
+        chargeCurrency: rz.currency,
+        fxRateUsed:
+          rz.currency !== presentmentCurrency
+            ? market.pricing?.fixedRate
+              ? 1 / market.pricing.fixedRate
+              : null
+            : null,
+      },
     });
 
     return {
@@ -921,6 +1263,404 @@ export class OrdersService {
         currency: rz.currency,
       },
     };
+  }
+
+  /**
+   * Staff Create order (Shopify draft-like): builds a real PENDING_PAYMENT
+   * order with reserved stock, optionally marks paid or creates a pay link.
+   */
+  async createStaffOrder(input: {
+    items: CheckoutItemInput[];
+    email: string;
+    phone: string;
+    shipping: ShippingInput;
+    couponCode?: string;
+    notes?: string;
+    markPaidImmediately?: boolean;
+    paymentMethod?: string;
+    paymentReference?: string;
+    createPaymentLink?: boolean;
+    createdBy?: string | null;
+  }) {
+    await this.releaseExpiredPending(30);
+
+    if (!input.items?.length) {
+      throw new BadRequestException('Add at least one line item');
+    }
+    const email = input.email?.trim().toLowerCase() ?? '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      throw new BadRequestException('Valid email required');
+    }
+    const countryCode = (
+      input.shipping.countryCode ?? 'IN'
+    ).trim().toUpperCase() || 'IN';
+    const shipping = this.assertShipping(input.shipping, countryCode);
+    const phone = this.assertStaffPhone(input.phone);
+    if (!phone) {
+      throw new BadRequestException(
+        'Valid mobile number with country code required',
+      );
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: { equals: email, mode: 'insensitive' } },
+          { phone },
+        ],
+      },
+      select: { id: true },
+    });
+
+    const resolved = await this.resolveCheckoutLines(input.items);
+    const subtotalPaise = resolved.reduce(
+      (s, l) => s + l.unitPaise * l.quantity,
+      0,
+    );
+
+    let discountPaise = 0;
+    let appliedCode: string | null = null;
+    const primaryMarket = await this.markets.resolveRequired();
+    const quoted = await this.promotions.resolveCheckoutDiscount(
+      this.discountContext(resolved, subtotalPaise, primaryMarket, {
+        email,
+        userId: user?.id,
+        couponCode: input.couponCode,
+      }),
+    );
+    if (quoted) {
+      discountPaise = quoted.discountPaise;
+      appliedCode = quoted.coupon.code;
+    }
+
+    const plan = await this.allocation.buildPlan({
+      lines: resolved,
+      destPin: shipping.pincode,
+      discountPaise,
+      marketId: primaryMarket.id,
+    });
+    if (!plan.canCheckout) {
+      throw new FulfillmentUnavailableException({
+        message: plan.message || 'Some items cannot be delivered',
+        unavailable: plan.unavailable,
+        code: 'FULFILLMENT_UNAVAILABLE',
+      });
+    }
+
+    const totalPaise = plan.totalPaise;
+    const orderNumber = this.nextOrderNumber();
+    const staffNoteParts = [
+      '[staff-order]',
+      input.createdBy ? `Created by ${input.createdBy}` : null,
+      input.notes?.trim() || null,
+    ].filter(Boolean);
+    const staffNotes = staffNoteParts.join('\n');
+
+    const order = await this.prisma.$transaction(
+      async (tx) => {
+        for (const pack of plan.packs) {
+          for (const line of pack.lines) {
+            const level = await tx.stockLevel.findUnique({
+              where: {
+                warehouseId_variantId: {
+                  warehouseId: pack.warehouseId,
+                  variantId: line.variantId,
+                },
+              },
+            });
+            const available = level
+              ? Math.max(0, level.onHand - level.reserved)
+              : 0;
+            if (available < line.quantity) {
+              throw new FulfillmentUnavailableException({
+                message:
+                  available <= 0
+                    ? `${line.productName} (size ${line.size}) sold out`
+                    : `${line.productName} (size ${line.size}): only ${available} left — bag has ${line.quantity}`,
+                unavailable: [
+                  {
+                    key: line.key,
+                    variantId: line.variantId,
+                    productId: line.productId,
+                    productName: line.productName,
+                    imageUrl: line.imageUrl,
+                    size: line.size,
+                    quantity: line.quantity,
+                    code: available <= 0 ? 'OOS' : 'QTY_EXCEEDS_ATP',
+                    message:
+                      available <= 0
+                        ? 'Sold out'
+                        : available === 1
+                          ? `Only 1 left — bag has ${line.quantity}`
+                          : `Only ${available} left — bag has ${line.quantity}`,
+                    available,
+                  },
+                ],
+                code: 'PLAN_STALE',
+              });
+            }
+          }
+        }
+
+        for (const pack of plan.packs) {
+          await this.inventory.reserve(
+            tx,
+            pack.lines.map((l) => ({
+              variantId: l.variantId,
+              quantity: l.quantity,
+            })),
+            pack.warehouseId,
+          );
+        }
+
+        const whByKey = new Map<string, string>();
+        for (const pack of plan.packs) {
+          for (const line of pack.lines) {
+            whByKey.set(line.key, pack.warehouseId);
+          }
+        }
+
+        const created = await tx.order.create({
+          data: {
+            orderNumber,
+            userId: user?.id ?? null,
+            email,
+            phone,
+            status: OrderStatus.PENDING_PAYMENT,
+            subtotalPaise,
+            shippingListPaise: plan.shippingListPaise,
+            shippingPaise: plan.shippingPaise,
+            shippingDiscountPaise: plan.shippingDiscountPaise,
+            discountPaise,
+            totalPaise: plan.totalPaise,
+            couponCode: appliedCode,
+            notes: staffNotes,
+            shippingName: shipping.name,
+            shippingLine1: shipping.line1,
+            shippingLine2: shipping.line2 ?? null,
+            shippingCity: shipping.city,
+            shippingState: shipping.state,
+            shippingPincode: shipping.pincode,
+            fulfillmentWarehouseId: plan.packs[0]?.warehouseId ?? null,
+            estimatedDeliveryDays: Math.max(
+              ...plan.packs.map((p) => p.estimatedDays),
+              0,
+            ),
+            fulfillmentPlanJson: plan as unknown as Prisma.InputJsonValue,
+            items: {
+              create: resolved.map((r) => ({
+                variantId: r.variantId,
+                productId: r.productId,
+                productName: r.productName,
+                imageUrl: r.imageUrl,
+                size: r.size,
+                quantity: r.quantity,
+                unitPaise: r.unitPaise,
+                compareAtPaise: r.compareAtPaise,
+                fulfillmentWarehouseId: whByKey.get(r.key) ?? null,
+              })),
+            },
+          },
+          include: { items: true },
+        });
+
+        const itemByKey = new Map(
+          created.items.map((i) => [
+            this.lineKey(i.productId || '', i.size),
+            i,
+          ]),
+        );
+
+        for (const pack of plan.packs) {
+          await tx.fulfillmentPack.create({
+            data: {
+              orderId: created.id,
+              sequence: pack.sequence,
+              warehouseId: pack.warehouseId,
+              status: 'PLANNED',
+              estimatedDays: pack.estimatedDays,
+              shippingListPaise: pack.shippingListPaise,
+              shippingPaise: pack.shippingPaise,
+              lines: {
+                create: pack.lines.map((l) => {
+                  const item = itemByKey.get(l.key);
+                  if (!item) {
+                    throw new BadRequestException(
+                      `Missing order item for ${l.key}`,
+                    );
+                  }
+                  return {
+                    orderItemId: item.id,
+                    quantity: l.quantity,
+                  };
+                }),
+              },
+            },
+          });
+        }
+
+        return tx.order.findUniqueOrThrow({
+          where: { id: created.id },
+          include: this.orderItemInclude,
+        });
+      },
+      { timeout: 20_000, maxWait: 10_000 },
+    );
+
+    await this.prisma.orderStatusEvent.create({
+      data: {
+        orderId: order.id,
+        status: OrderStatus.PENDING_PAYMENT,
+        note: 'Staff created order',
+      },
+    });
+
+    if (input.markPaidImmediately) {
+      await this.markPaid(order.id, {
+        paymentMethod: input.paymentMethod?.trim() || 'manual',
+        razorpayPaymentId: input.paymentReference?.trim() || undefined,
+      });
+      const paid = await this.adminGet(order.id);
+      return { order: paid, paymentLinkUrl: null as string | null };
+    }
+
+    let paymentLinkUrl: string | null = null;
+    if (!this.payments.paymentsDisabled()) {
+      try {
+        const rz = await this.payments.createRazorpayOrder({
+          amountPaise: totalPaise,
+          receipt: orderNumber,
+          notes: { orderId: order.id, orderNumber, source: 'staff' },
+        });
+        await this.prisma.order.update({
+          where: { id: order.id },
+          data: { razorpayOrderId: rz.id },
+        });
+      } catch {
+        /* Razorpay order optional — pay link / mark paid still usable */
+      }
+
+      if (input.createPaymentLink !== false) {
+        try {
+          const link = await this.payments.createPaymentLink({
+            amountPaise: totalPaise,
+            description: `YYEKAH order ${orderNumber}`,
+            customer: {
+              name: shipping.name,
+              email,
+              contact: phone,
+            },
+            notes: { orderId: order.id, orderNumber },
+            notifyEmail: true,
+            notifySms: true,
+          });
+          paymentLinkUrl = link.shortUrl;
+          const noteLine = `Pay link: ${link.shortUrl}`;
+          await this.prisma.order.update({
+            where: { id: order.id },
+            data: {
+              paymentLinkUrl: link.shortUrl,
+              notes: staffNotes ? `${staffNotes}\n${noteLine}` : noteLine,
+            },
+          });
+        } catch {
+          /* Pay link optional when Razorpay Links unavailable */
+        }
+      }
+    }
+
+    return {
+      order: await this.adminGet(order.id),
+      paymentLinkUrl,
+    };
+  }
+
+  async adminMarkPaid(
+    idOrNumber: string,
+    opts: { paymentMethod?: string; paymentReference?: string } = {},
+  ) {
+    const existing = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: idOrNumber }, { orderNumber: idOrNumber }],
+      },
+      select: { id: true, status: true },
+    });
+    if (!existing) throw new NotFoundException('Order not found');
+    if (existing.status !== OrderStatus.PENDING_PAYMENT) {
+      throw new BadRequestException(
+        `Cannot mark paid from status ${existing.status}`,
+      );
+    }
+    await this.markPaid(existing.id, {
+      paymentMethod: opts.paymentMethod?.trim() || 'manual',
+      razorpayPaymentId: opts.paymentReference?.trim() || undefined,
+    });
+    return this.adminGet(existing.id);
+  }
+
+  async adminCreatePaymentLink(idOrNumber: string) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: idOrNumber }, { orderNumber: idOrNumber }],
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== OrderStatus.PENDING_PAYMENT) {
+      throw new BadRequestException('Pay link only for unpaid orders');
+    }
+    if (this.payments.paymentsDisabled()) {
+      throw new BadRequestException('Razorpay is not configured');
+    }
+    if (!order.razorpayOrderId) {
+      const rz = await this.payments.createRazorpayOrder({
+        amountPaise: order.totalPaise,
+        receipt: order.orderNumber,
+        notes: {
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          source: 'staff',
+        },
+      });
+      await this.prisma.order.update({
+        where: { id: order.id },
+        data: { razorpayOrderId: rz.id },
+      });
+    }
+    const link = await this.payments.createPaymentLink({
+      amountPaise: order.totalPaise,
+      description: `YYEKAH order ${order.orderNumber}`,
+      customer: {
+        name: order.shippingName || undefined,
+        email: order.email,
+        contact: order.phone || undefined,
+      },
+      notes: { orderId: order.id, orderNumber: order.orderNumber },
+      notifyEmail: true,
+      notifySms: true,
+    });
+    const noteLine = `Pay link: ${link.shortUrl}`;
+    await this.prisma.order.update({
+      where: { id: order.id },
+      data: {
+        paymentLinkUrl: link.shortUrl,
+        notes: order.notes ? `${order.notes}\n${noteLine}` : noteLine,
+      },
+    });
+    return {
+      paymentLinkUrl: link.shortUrl,
+      order: await this.adminGet(order.id),
+    };
+  }
+
+  async markPaidByOrderId(params: {
+    orderId: string;
+    razorpayPaymentId?: string;
+    paymentMethod?: string;
+  }) {
+    return this.markPaid(params.orderId, {
+      paymentMethod: params.paymentMethod ?? 'razorpay',
+      razorpayPaymentId: params.razorpayPaymentId,
+    });
   }
 
   /** Release reserved stock for all packs (or legacy single WH). */
@@ -1203,7 +1943,7 @@ export class OrdersService {
           quantity: i.quantity,
           unitPaise: i.unitPaise,
           hsnCode: p?.hsnCode ?? null,
-          gstRateBps: p?.gstRateBps ?? 500,
+          gstRateBps: p?.gstRateBps ?? null,
         };
       }),
     };
@@ -1233,9 +1973,15 @@ export class OrdersService {
     }
 
     const store = await this.settings.get();
+    const defaultGstRateBps = await resolveDefaultGstRateBps(
+      this.prisma,
+      order.marketId,
+    );
+    const gstOpts = { ...DEFAULT_GST_BREAKUP_OPTS, defaultGstRateBps };
     const pdf = await renderInvoicePdf(
       await this.invoicePayload({ ...order, taxInvoiceNumber }),
       store,
+      gstOpts,
     );
     const key = `invoices/${order.orderNumber.replace(/[^a-zA-Z0-9-]/g, '')}.pdf`;
     const uploaded = await this.media.uploadObject({
@@ -1310,6 +2056,17 @@ export class OrdersService {
     return this.buildInvoicePdf(order);
   }
 
+  async getInvoiceForAdmin(idOrNumber: string) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: idOrNumber }, { orderNumber: idOrNumber }],
+      },
+      include: { items: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    return this.buildInvoicePdf(order);
+  }
+
   private async buildInvoicePdf(order: {
     id: string;
     orderNumber: string;
@@ -1334,6 +2091,7 @@ export class OrdersService {
     shippingPincode: string | null;
     invoiceKey: string | null;
     invoiceUrl: string | null;
+    marketId?: string | null;
     items: {
       productId: string | null;
       productName: string;
@@ -1364,7 +2122,16 @@ export class OrdersService {
     }
 
     const store = await this.settings.get();
-    const pdf = await renderInvoicePdf(await this.invoicePayload(order), store);
+    const defaultGstRateBps = await resolveDefaultGstRateBps(
+      this.prisma,
+      order.marketId,
+    );
+    const gstOpts = { ...DEFAULT_GST_BREAKUP_OPTS, defaultGstRateBps };
+    const pdf = await renderInvoicePdf(
+      await this.invoicePayload(order),
+      store,
+      gstOpts,
+    );
 
     // Persist PDF URL if missing or still pointing at legacy HTML — don't block download.
     const needsUpload =
@@ -1540,6 +2307,7 @@ export class OrdersService {
   /** Release reserved stock for abandoned PENDING_PAYMENT orders. */
   async releaseExpiredPending(maxAgeMinutes = 30): Promise<number> {
     const cutoff = new Date(Date.now() - maxAgeMinutes * 60 * 1000);
+    const staffGraceCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const stale = await this.prisma.order.findMany({
       where: {
         status: OrderStatus.PENDING_PAYMENT,
@@ -1551,6 +2319,10 @@ export class OrdersService {
 
     let released = 0;
     for (const order of stale) {
+      const isStaff = (order.notes ?? '').includes('[staff-order]');
+      if (isStaff && order.createdAt > staffGraceCutoff) {
+        continue;
+      }
       try {
         const did = await this.prisma.$transaction(async (tx) => {
           await tx.$executeRaw`
@@ -1663,23 +2435,50 @@ export class OrdersService {
     return this.toPublicOrder(order);
   }
 
-  async adminList(params: {
+  private buildAdminOrderWhere(params: {
     status?: OrderStatus;
+    statuses?: OrderStatus[];
     q?: string;
-    page?: number;
-    pageSize?: number;
-    sort?: 'newest' | 'oldest' | 'total_desc' | 'total_asc';
     warehouseId?: string | null;
     unassignedOnly?: boolean;
-  }) {
-    const page = Math.max(1, params.page ?? 1);
-    const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 20));
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: 'paid' | 'unpaid' | 'refunded';
+    marketId?: string;
+  }): Prisma.OrderWhereInput {
     const where: Prisma.OrderWhereInput = {};
-    if (params.status) where.status = params.status;
+    if (params.statuses?.length) {
+      where.status = { in: params.statuses };
+    } else if (params.status) {
+      where.status = params.status;
+    }
     if (params.unassignedOnly) {
       where.fulfillmentWarehouseId = null;
     } else if (params.warehouseId) {
       where.fulfillmentWarehouseId = params.warehouseId;
+    }
+    if (params.marketId) where.marketId = params.marketId;
+    if (params.dateFrom || params.dateTo) {
+      where.createdAt = {};
+      if (params.dateFrom) {
+        where.createdAt.gte = new Date(`${params.dateFrom}T00:00:00.000Z`);
+      }
+      if (params.dateTo) {
+        where.createdAt.lte = new Date(`${params.dateTo}T23:59:59.999Z`);
+      }
+    }
+    if (params.paymentStatus === 'unpaid') {
+      where.status = OrderStatus.PENDING_PAYMENT;
+    } else if (params.paymentStatus === 'paid') {
+      where.status = {
+        notIn: [
+          OrderStatus.PENDING_PAYMENT,
+          OrderStatus.FAILED_PAYMENT,
+          OrderStatus.CANCELLED,
+        ],
+      };
+    } else if (params.paymentStatus === 'refunded') {
+      where.refundStatus = { not: RefundStatus.NONE };
     }
     if (params.q?.trim()) {
       const q = params.q.trim();
@@ -1696,6 +2495,26 @@ export class OrdersService {
         },
       ];
     }
+    return where;
+  }
+
+  async adminList(params: {
+    status?: OrderStatus;
+    statuses?: OrderStatus[];
+    q?: string;
+    page?: number;
+    pageSize?: number;
+    sort?: 'newest' | 'oldest' | 'total_desc' | 'total_asc';
+    warehouseId?: string | null;
+    unassignedOnly?: boolean;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: 'paid' | 'unpaid' | 'refunded';
+    marketId?: string;
+  }) {
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 20));
+    const where = this.buildAdminOrderWhere(params);
     const orderBy: Prisma.OrderOrderByWithRelationInput =
       params.sort === 'oldest'
         ? { createdAt: 'asc' }
@@ -1716,13 +2535,98 @@ export class OrdersService {
       }),
     ]);
 
+    const orderIds = orders.map((o) => o.id);
+    const openCare =
+      orderIds.length === 0
+        ? []
+        : await this.prisma.supportTicket.findMany({
+            where: {
+              orderId: { in: orderIds },
+              status: {
+                in: [
+                  'OPEN',
+                  'IN_PROGRESS',
+                  'AWAITING_SHIPMENT',
+                  'RECEIVED',
+                ],
+              },
+            },
+            select: { orderId: true, type: true, category: true },
+          });
+    const careByOrder = new Map<
+      string,
+      { returnOpen: boolean; refundOpen: boolean; cancelRequested: boolean }
+    >();
+    for (const id of orderIds) {
+      careByOrder.set(id, {
+        returnOpen: false,
+        refundOpen: false,
+        cancelRequested: false,
+      });
+    }
+    for (const t of openCare) {
+      const c = careByOrder.get(t.orderId);
+      if (!c) continue;
+      if (t.type === 'RETURN') c.returnOpen = true;
+      if (t.type === 'REFUND_REQUEST') c.refundOpen = true;
+      if (t.category === 'CANCEL_ORDER') c.cancelRequested = true;
+    }
+
     return {
-      items: orders.map((o) => this.toPublicOrder(o)),
+      items: orders.map((o) => {
+        const pub = this.toPublicOrder(o);
+        const care = careByOrder.get(o.id) ?? {
+          returnOpen: false,
+          refundOpen: false,
+          cancelRequested: o.status === OrderStatus.CANCEL_REQUESTED,
+        };
+        if (o.status === OrderStatus.CANCEL_REQUESTED) {
+          care.cancelRequested = true;
+        }
+        return { ...pub, care };
+      }),
       total,
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
     };
+  }
+
+  async adminExportCsv(params: {
+    status?: OrderStatus;
+    statuses?: OrderStatus[];
+    q?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: 'paid' | 'unpaid' | 'refunded';
+    marketId?: string;
+    warehouseId?: string | null;
+  }) {
+    const where = this.buildAdminOrderWhere(params);
+    const orders = await this.prisma.order.findMany({
+      where,
+      include: this.orderItemInclude,
+      orderBy: { createdAt: 'desc' },
+      take: 5000,
+    });
+    const header =
+      'orderNumber,status,email,market,currency,totalPaise,paidAt,refundStatus,createdAt';
+    const rows = orders.map((o) => {
+      const m = (o as typeof o & { market?: { name: string } | null }).market;
+      const cols = [
+        o.orderNumber,
+        o.status,
+        o.email,
+        m?.name ?? '',
+        o.presentmentCurrency ?? o.currency,
+        String(o.totalPaise),
+        o.paidAt?.toISOString() ?? '',
+        o.refundStatus,
+        o.createdAt.toISOString(),
+      ];
+      return cols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',');
+    });
+    return [header, ...rows].join('\n');
   }
 
   async adminGet(idOrNumber: string) {
@@ -1983,191 +2887,57 @@ export class OrdersService {
     return this.adminGet(existing.id);
   }
 
-  /** Shopper-initiated cancel with backend validation + refund when paid. */
+  /**
+   * Shopper-initiated cancel.
+   * Unpaid → release hold immediately.
+   * Paid → Support cancel request (Finance refunds later — no auto Razorpay).
+   */
   async customerCancelOrder(params: {
     userId: string;
     orderNumber: string;
     reason?: string;
   }) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: params.userId },
+    let orderNumber = params.orderNumber;
+    const existing = await this.prisma.order.findUnique({
+      where: { orderNumber },
     });
-    if (!user) throw new NotFoundException('User not found');
-
-    const order = await this.prisma.order.findUnique({
-      where: { orderNumber: params.orderNumber },
-      include: this.orderItemInclude,
-    });
-    if (!order) throw new NotFoundException('Order not found');
-
-    const owns =
-      order.userId === params.userId ||
-      (user.email &&
-        order.email.toLowerCase() === user.email.toLowerCase());
-    if (!owns) throw new NotFoundException('Order not found');
-
-    if (order.status === OrderStatus.CANCELLED) {
-      return this.toPublicOrder(order);
-    }
-
-    const cancellable: OrderStatus[] = [
-      OrderStatus.PENDING_PAYMENT,
-      OrderStatus.PAID,
-      OrderStatus.CONFIRMED,
-    ];
-    if (!cancellable.includes(order.status)) {
-      throw new BadRequestException(
-        `Cannot cancel order in ${order.status.replace(/_/g, ' ').toLowerCase()} status`,
-      );
-    }
-
-    // If Razorpay already captured while order is still PENDING_PAYMENT,
-    // promote to PAID first so we don't strand money against a cancelled order.
     if (
-      order.status === OrderStatus.PENDING_PAYMENT &&
-      order.razorpayOrderId
+      existing?.status === OrderStatus.PENDING_PAYMENT &&
+      existing.razorpayOrderId
     ) {
       const paymentId = await this.payments.findCapturedPaymentId(
-        order.razorpayOrderId,
+        existing.razorpayOrderId,
       );
       if (paymentId) {
         await this.markPaidByRazorpayOrderId({
-          razorpayOrderId: order.razorpayOrderId,
+          razorpayOrderId: existing.razorpayOrderId,
           razorpayPaymentId: paymentId,
         });
-        const refreshed = await this.prisma.order.findUniqueOrThrow({
-          where: { id: order.id },
-          include: this.orderItemInclude,
-        });
-        Object.assign(order, refreshed);
       }
     }
 
-    const needsRefund =
-      order.status === OrderStatus.PAID ||
-      order.status === OrderStatus.CONFIRMED;
-    const reason = params.reason?.trim() || 'Customer requested cancellation';
-
-    await this.prisma.$transaction(async (tx) => {
-      const lines = order.items
-        .filter((i) => i.variantId)
-        .map((i) => ({
-          variantId: i.variantId as string,
-          quantity: i.quantity,
-        }));
-      if (order.status === OrderStatus.PENDING_PAYMENT) {
-        await this.inventory.release(
-          tx,
-          lines,
-          order.fulfillmentWarehouseId,
-        );
-      } else {
-        await this.inventory.restock(
-          tx,
-          lines,
-          order.fulfillmentWarehouseId,
-        );
-      }
-
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: OrderStatus.CANCELLED,
-          notes: order.notes ? `${order.notes}\n${reason}` : reason,
-          refundStatus: needsRefund ? RefundStatus.PENDING : RefundStatus.NONE,
-          refundAmountPaise: needsRefund ? order.totalPaise : null,
-        },
-      });
-      await this.recordStatusEvent(
-        tx,
-        order.id,
-        OrderStatus.CANCELLED,
-        needsRefund
-          ? 'Order cancelled — refund initiated'
-          : 'Order cancelled',
-      );
-    });
-
-    if (needsRefund && order.razorpayPaymentId) {
-      try {
-        const refund = await this.payments.createRefund({
-          paymentId: order.razorpayPaymentId,
-          amountPaise: order.totalPaise,
-          notes: { orderNumber: order.orderNumber },
-        });
-        await this.prisma.order.update({
-          where: { id: order.id },
-          data: {
-            refundStatus: RefundStatus.COMPLETED,
-            razorpayRefundId: refund.id,
-            refundedAt: new Date(),
-          },
-        });
-        await this.finance.postOut({
-          amountPaise: order.totalPaise,
-          label: `Cancel refund · ${order.orderNumber}`,
-          orderId: order.id,
-          razorpayRefundId: refund.id,
-        });
-        await this.finance.issueCreditNote({
-          orderId: order.id,
-          amountPaise: order.totalPaise,
-          razorpayRefundId: refund.id,
-          reason: `Cancel · ${order.orderNumber}`,
-        });
-      } catch {
-        await this.prisma.order.update({
-          where: { id: order.id },
-          data: { refundStatus: RefundStatus.FAILED },
-        });
-        await this.support.openFailedCancelRefundTicket({
-          userId: params.userId,
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          amountPaise: order.totalPaise,
-          detail:
-            'Automatic cancel refund failed. Staff must approve and retry the refund.',
-        });
-      }
-    } else if (needsRefund) {
-      await this.prisma.order.update({
-        where: { id: order.id },
-        data: {
-          refundStatus: RefundStatus.COMPLETED,
-          refundedAt: new Date(),
-        },
-      });
-      const mockId = `mock_cancel_${order.orderNumber}`;
-      await this.finance.postOut({
-        amountPaise: order.totalPaise,
-        label: `Cancel refund · ${order.orderNumber}`,
-        orderId: order.id,
-        razorpayRefundId: mockId,
-      });
-      await this.finance.issueCreditNote({
-        orderId: order.id,
-        amountPaise: order.totalPaise,
-        razorpayRefundId: mockId,
-        reason: `Cancel · ${order.orderNumber}`,
-      });
-    }
-
+    const result = await this.cancelWorkflow.requestCancel(params);
     const updated = await this.prisma.order.findUnique({
-      where: { id: order.id },
+      where: { id: result.order.id },
       include: this.orderItemInclude,
     });
     if (!updated) throw new NotFoundException('Order not found');
 
-    const notifyEmail =
-      (user.email?.trim() && user.email.includes('@')
-        ? user.email.trim()
-        : null) || order.email;
-    void this.notifications
-      .sendOrderCancelled({
-        email: notifyEmail,
-        orderNumber: order.orderNumber,
-      })
-      .catch(() => {});
+    if (updated.status === OrderStatus.CANCELLED) {
+      const user = await this.prisma.user.findUnique({
+        where: { id: params.userId },
+      });
+      const notifyEmail =
+        (user?.email?.trim() && user.email.includes('@')
+          ? user.email.trim()
+          : null) || updated.email;
+      void this.notifications
+        .sendOrderCancelled({
+          email: notifyEmail,
+          orderNumber: updated.orderNumber,
+        })
+        .catch(() => {});
+    }
 
     return this.toPublicOrder(updated);
   }
@@ -2195,10 +2965,22 @@ export class OrdersService {
     });
   }
 
-  async counts() {
+  async counts(params: {
+    warehouseId?: string | null;
+    marketId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  } = {}) {
+    const baseWhere = this.buildAdminOrderWhere({
+      warehouseId: params.warehouseId,
+      marketId: params.marketId,
+      dateFrom: params.dateFrom,
+      dateTo: params.dateTo,
+    });
     const [groups, pendingStuck] = await Promise.all([
       this.prisma.order.groupBy({
         by: ['status'],
+        where: baseWhere,
         _count: true,
       }),
       this.pendingStuckCount(30),
@@ -2206,6 +2988,16 @@ export class OrdersService {
     const map: Record<string, number> = {};
     for (const g of groups) map[g.status] = g._count;
     map.pendingStuck = pendingStuck;
+    const n = (s: OrderStatus) => map[s] ?? 0;
+    map.needsConfirmation = n(OrderStatus.PAID);
+    map.needsFulfillment = n(OrderStatus.CONFIRMED);
+    map.readyToShip = n(OrderStatus.PACKED);
+    map.paymentAttention =
+      n(OrderStatus.PENDING_PAYMENT) + n(OrderStatus.FAILED_PAYMENT);
+    map.inTransit =
+      n(OrderStatus.PARTIALLY_SHIPPED) + n(OrderStatus.SHIPPED);
+    map.closed = n(OrderStatus.DELIVERED) + n(OrderStatus.CANCELLED);
+    map.all = groups.reduce((sum, g) => sum + g._count, 0);
     return map;
   }
 }

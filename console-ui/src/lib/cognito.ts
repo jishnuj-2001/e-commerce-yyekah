@@ -3,11 +3,7 @@ import {
   InitiateAuthCommand,
   RespondToAuthChallengeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-import type { StaffRole } from "@/lib/auth";
-
-export function isCognitoAuthMode() {
-  return (process.env.NEXT_PUBLIC_AUTH_MODE || "mock").toLowerCase() === "cognito";
-}
+import type { StaffRole } from "@/lib/staff-types";
 
 function cognitoConfig() {
   const region = process.env.NEXT_PUBLIC_COGNITO_REGION || "ap-south-1";

@@ -202,7 +202,7 @@ export function FailPackReasonDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="fail-pack-reason-title"
-        className={`confirm-dialog glass-panel relative z-10 w-full max-w-lg overflow-hidden !rounded-[22px] !shadow-[0_24px_64px_rgba(15,23,42,0.18)] transition duration-200 ease-out ${
+        className={`confirm-dialog glass-panel relative z-10 w-full max-w-lg overflow-hidden !rounded-[10px] transition duration-200 ease-out ${
           show
             ? "translate-y-0 scale-100 opacity-100"
             : "translate-y-2 scale-[0.98] opacity-0"
@@ -322,7 +322,7 @@ export function FailPackReasonDialog({
                     <span className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-sm font-medium hover:bg-cream/50 disabled:opacity-40"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-sm font-medium hover:bg-[var(--paper-deep)] disabled:opacity-40"
                         disabled={locked || qty <= 0}
                         onClick={() =>
                           bumpRestock(l.orderItemId, -1, l.quantity)
@@ -336,7 +336,7 @@ export function FailPackReasonDialog({
                       </span>
                       <button
                         type="button"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-sm font-medium hover:bg-cream/50 disabled:opacity-40"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-sm font-medium hover:bg-[var(--paper-deep)] disabled:opacity-40"
                         disabled={locked || qty >= l.quantity}
                         onClick={() =>
                           bumpRestock(l.orderItemId, 1, l.quantity)

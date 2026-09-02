@@ -85,6 +85,27 @@ export default function ProductReviews({
     alt?: string;
   } | null>(null);
   const reviewsScrollRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    setInView(false);
+    setData(null);
+    setLoading(true);
+    const el = sectionRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setInView(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: "240px 0px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [productId]);
 
   useEffect(() => {
     if (!showAllOpen) return;
@@ -92,6 +113,7 @@ export default function ProductReviews({
   }, [showAllOpen, modalFilter, modalSort]);
 
   useEffect(() => {
+    if (!inView) return;
     let cancelled = false;
     setLoading(true);
     setShowAllOpen(false);
@@ -108,7 +130,7 @@ export default function ProductReviews({
     return () => {
       cancelled = true;
     };
-  }, [productId]);
+  }, [productId, inView]);
 
   const rating = data?.rating ?? (loading ? 0 : fallbackRating);
   const reviewCount = data?.reviewCount ?? (loading ? 0 : fallbackCount);
@@ -169,12 +191,16 @@ export default function ProductReviews({
     setShowAllOpen(true);
   }
 
-  if (loading) {
-    return <ReviewsSectionSkeleton />;
+  if (!inView || loading) {
+    return (
+      <section ref={sectionRef} aria-hidden={!inView}>
+        <ReviewsSectionSkeleton />
+      </section>
+    );
   }
 
   return (
-    <section className="mt-14 border-t border-ink/10 pt-10">
+    <section ref={sectionRef}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/45">

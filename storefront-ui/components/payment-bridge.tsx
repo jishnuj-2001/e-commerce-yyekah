@@ -25,8 +25,8 @@ const COPY: Record<
   },
   placed: {
     eyebrow: "Order",
-    title: "Order confirmed",
-    sub: "Thank you — we've received your order and will begin preparing your delivery.",
+    title: "Thank you",
+    sub: "We've received your order and will begin preparing your delivery.",
   },
   failed: {
     eyebrow: "Payment",
@@ -59,60 +59,71 @@ export default function PaymentBridge({
   const pending = stage === "pending";
 
   return (
-    <div className="mx-auto w-full max-w-lg border border-ink/10 bg-white px-6 py-12 text-center md:px-10 md:py-14">
-      <div key={stage} className="confirm-reveal">
-        <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
-          {pending ? (
-            <Spinner className="h-9 w-9" tone="dark" />
+    <div className="mx-auto w-full min-w-0 max-w-lg overflow-x-clip px-1 py-6 text-center sm:py-8">
+      {/* Fixed-height icon slot — avoids layout jump when stage changes */}
+      <div
+        className="relative mx-auto flex h-16 w-16 items-center justify-center"
+        aria-hidden
+      >
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            pending ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <Spinner className="h-8 w-8" tone="dark" />
+        </div>
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            success ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <span className="flex h-16 w-16 items-center justify-center bg-ink text-2xl text-white">
+            ✓
+          </span>
+        </div>
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            failed ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <span className="flex h-16 w-16 items-center justify-center border border-ink/15 text-2xl text-ink/35">
+            —
+          </span>
+        </div>
+      </div>
+
+      <p className="mt-8 text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+        {copy.eyebrow}
+      </p>
+      <h1
+        className="mt-3 font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem]"
+        aria-live="polite"
+      >
+        {copy.title}
+      </h1>
+      <p className="mx-auto mt-4 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:text-sm">
+        {subOverride || copy.sub}
+      </p>
+      {orderId ? (
+        <p className="mt-5 break-all text-[11px] uppercase tracking-[0.12em] text-ink/35">
+          {orderId}
+        </p>
+      ) : null}
+
+      {(onRetry || onAccount) && failed ? (
+        <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
+          {onRetry ? (
+            <button type="button" className="cta-link" onClick={onRetry}>
+              Try again
+            </button>
           ) : null}
-          {success ? (
-            <span
-              className="flex h-16 w-16 items-center justify-center border border-ink bg-ink text-2xl text-white"
-              aria-hidden
-            >
-              ✓
-            </span>
-          ) : null}
-          {failed ? (
-            <span
-              className="flex h-16 w-16 items-center justify-center border border-ink/20 text-2xl text-ink/40"
-              aria-hidden
-            >
-              —
-            </span>
+          {onAccount ? (
+            <button type="button" className="cta-link-muted" onClick={onAccount}>
+              Your orders
+            </button>
           ) : null}
         </div>
-
-        <p className="mt-8 text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
-          {copy.eyebrow}
-        </p>
-        <h1 className="mt-3 font-serif text-3xl tracking-tight text-ink md:text-4xl">
-          {copy.title}
-        </h1>
-        <p className="mx-auto mt-4 max-w-sm text-sm leading-relaxed text-ink/55">
-          {subOverride || copy.sub}
-        </p>
-        {orderId ? (
-          <p className="mt-5 font-mono text-[11px] tracking-wide text-ink/40">
-            {orderId}
-          </p>
-        ) : null}
-
-        {(onRetry || onAccount) && failed ? (
-          <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
-            {onRetry ? (
-              <button type="button" className="cta-link" onClick={onRetry}>
-                Try again
-              </button>
-            ) : null}
-            {onAccount ? (
-              <button type="button" className="cta-link-muted" onClick={onAccount}>
-                Your orders
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      ) : null}
     </div>
   );
 }

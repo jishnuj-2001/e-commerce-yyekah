@@ -77,7 +77,7 @@ export const MID_PRESETS: SectionPreset[] = [
   {
     id: "mid-wide",
     label: "Wide look",
-    hint: "Full-bleed landscape band",
+    hint: "Full-bleed landscape · add title & body below the photo",
     layout: {
       aspect: "21/9",
       orientation: "overlay",
@@ -88,7 +88,7 @@ export const MID_PRESETS: SectionPreset[] = [
   {
     id: "mid-tall",
     label: "Tall look",
-    hint: "Portrait 3:4 mid band",
+    hint: "Portrait 3:4 · photoshoot with text below",
     layout: {
       aspect: "3/4",
       orientation: "overlay",
@@ -99,7 +99,7 @@ export const MID_PRESETS: SectionPreset[] = [
   {
     id: "mid-square",
     label: "Square look",
-    hint: "Centered 1:1 frame",
+    hint: "Centered 1:1 · photoshoot with text below",
     layout: {
       aspect: "1/1",
       orientation: "overlay",

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { RequireRole } from "@/components/require-role";
 import { useConfirm } from "@/components/confirm-dialog";
@@ -15,13 +14,13 @@ import {
   SegmentedControl,
   SoftBadge,
 } from "@/components/ui-kit";
-import { canAccess } from "@/lib/auth";
+import { canAccess, logoutConsoleSession } from "@/lib/auth";
+import { ROUTES } from "@/lib/routes";
 
 export default function ProfilePage() {
   const { user, authMode, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const confirm = useConfirm();
-  const router = useRouter();
 
   async function onSignOut() {
     const ok = await confirm({
@@ -31,8 +30,12 @@ export default function ProfilePage() {
       tone: "danger",
     });
     if (!ok) return;
-    router.replace("/login");
-    logout();
+    try {
+      await logoutConsoleSession();
+      logout();
+    } finally {
+      window.location.assign(ROUTES.login);
+    }
   }
 
   if (!user) return null;
@@ -96,7 +99,7 @@ export default function ProfilePage() {
           />
           <div className="flex flex-wrap gap-2">
             {canAccess(user.role, ["OWNER", "ADMIN"]) ? (
-              <Link href="/settings">
+              <Link href={ROUTES.settingsGeneral}>
                 <Button variant="secondary" size="sm">
                   Store settings
                 </Button>

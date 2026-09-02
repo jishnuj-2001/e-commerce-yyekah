@@ -84,7 +84,7 @@ export default function ToastHost() {
 
   return (
     <div
-      className="toast-host pointer-events-none fixed bottom-3 right-3 flex w-[min(calc(100vw-1.5rem),15rem)] flex-col gap-2 sm:bottom-6 sm:right-6 sm:w-[min(100vw-2rem,22rem)] sm:gap-2.5"
+      className="toast-host pointer-events-none fixed bottom-3 left-3 flex w-[min(calc(100vw-1.5rem),15rem)] flex-col gap-2 sm:bottom-6 sm:left-6 sm:w-[min(100vw-2rem,22rem)] sm:gap-2.5"
       aria-live="polite"
     >
       {items.map((t, i) => (

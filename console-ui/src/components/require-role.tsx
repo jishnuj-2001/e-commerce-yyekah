@@ -23,7 +23,7 @@ export function RequireRole({
   }
   if (!canAccess(user.role, roles) || (permission && !canPermission(user, permission))) {
     return (
-      <div className="animate-fade-up rounded-sm border border-terracotta/25 bg-terracotta/5 p-6">
+      <div className="animate-fade-up rounded-[10px] border border-line bg-surface-solid p-6">
         <p className="text-lg font-semibold text-ink">Access limited</p>
         <p className="mt-2 text-sm text-muted">
           Your role ({user.role}) cannot open this section.

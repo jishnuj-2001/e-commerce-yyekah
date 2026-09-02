@@ -5,9 +5,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import Modal from "@/components/modal";
-import { BusyContent, setRouteBusyTarget } from "@/components/loader";
-import { formatINR } from "@/lib/format";
+import { BusyContent, ROUTE_PROGRESS_BAR_ONLY_ATTR, setRouteBusyTarget } from "@/components/loader";
+import { useFormatPrice } from "@/lib/use-format-price";
 import { useRequireAuth } from "@/lib/use-require-auth";
+import { lineStockHint } from "@/lib/bag-stock-hints";
+import { productAvailableFor } from "@/lib/product-stock";
+import { revalidateBagStock } from "@/lib/revalidate-bag-stock";
+import { notifyBagStockSync } from "@/lib/bag-stock-notify";
 import { useCartStore } from "@/store/cart";
 import { useUiStore } from "@/store/ui";
 
@@ -20,6 +24,7 @@ function isCheckoutRoute(path: string) {
 }
 
 export default function BagDrawer() {
+  const formatPrice = useFormatPrice();
   const router = useRouter();
   const pathname = usePathname();
   const { bagOpen, closeBag } = useUiStore();
@@ -33,6 +38,7 @@ export default function BagDrawer() {
   } = useCartStore();
   const requireAuth = useRequireAuth();
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [stockChecking, setStockChecking] = useState(false);
   const prevPathnameRef = useRef(pathname);
   const subtotal = getTotal();
   const itemCount = getItemCount();
@@ -43,6 +49,38 @@ export default function BagDrawer() {
     if (!bagOpen) return;
     router.prefetch("/checkout");
   }, [bagOpen, router]);
+
+  // Revalidate ATP when bag opens and when the tab becomes visible again.
+  useEffect(() => {
+    if (!bagOpen || !_hasHydrated || items.length === 0) return;
+
+    let cancelled = false;
+    async function run(force: boolean) {
+      setStockChecking(true);
+      try {
+        const result = await revalidateBagStock({ force });
+        notifyBagStockSync(result);
+      } finally {
+        if (!cancelled) setStockChecking(false);
+      }
+    }
+
+    void run(true);
+
+    function onVisibility() {
+      if (document.visibilityState === "visible") void run(false);
+    }
+    function onFocus() {
+      void run(false);
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [bagOpen, _hasHydrated, items.length]);
 
   // Close only when navigation lands on checkout / payment — not when bag opens there.
   useEffect(() => {
@@ -63,13 +101,23 @@ export default function BagDrawer() {
     return () => window.clearTimeout(t);
   }, [checkoutBusy]);
 
-  function goCheckout() {
+  async function goCheckout() {
     if (checkoutBusy) return;
     if (onCheckout) {
       closeBag();
       return;
     }
     setCheckoutBusy(true);
+    try {
+      const result = await revalidateBagStock({ force: true });
+      notifyBagStockSync(result);
+      if (useCartStore.getState().items.length === 0) {
+        setCheckoutBusy(false);
+        return;
+      }
+    } catch {
+      /* still allow checkout — server re-checks ATP */
+    }
     const started = requireAuth(() => {
       router.push("/checkout");
     });
@@ -96,6 +144,7 @@ export default function BagDrawer() {
             {_hasHydrated && itemCount > 0 ? (
               <p className="mt-1 text-[11px] uppercase tracking-[0.16em] text-ink/40">
                 {itemCount} {itemCount === 1 ? "piece" : "pieces"}
+                {stockChecking ? " · Checking stock" : ""}
               </p>
             ) : null}
           </div>
@@ -118,7 +167,7 @@ export default function BagDrawer() {
             <div className="px-5 py-14 text-center">
               <p className="font-serif text-xl text-ink">Your bag is empty</p>
               <p className="mx-auto mt-2 max-w-xs text-sm text-muted">
-                The loom is waiting. Browse the latest edition.
+                The loom is waiting. Browse the latest collection.
               </p>
               <button
                 type="button"
@@ -134,10 +183,10 @@ export default function BagDrawer() {
           ) : (
             <ul className="divide-y divide-line">
               {items.map((item) => {
-                const available =
-                  item.product.stock?.[item.size] ?? Number.POSITIVE_INFINITY;
+                const available = productAvailableFor(item.product, item.size);
                 const atMax =
                   Number.isFinite(available) && item.quantity >= available;
+                const hint = lineStockHint(available, item.quantity);
                 return (
                   <li
                     key={`${item.productId}-${item.size}`}
@@ -146,6 +195,7 @@ export default function BagDrawer() {
                     <Link
                       href={`/product/${item.productId}`}
                       onClick={closeBag}
+                      {...{ [ROUTE_PROGRESS_BAR_ONLY_ATTR]: "" }}
                       className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted"
                     >
                       {item.product.images[0] ? (
@@ -164,6 +214,7 @@ export default function BagDrawer() {
                           <Link
                             href={`/product/${item.productId}`}
                             onClick={closeBag}
+                            {...{ [ROUTE_PROGRESS_BAR_ONLY_ATTR]: "" }}
                             className="block truncate font-serif text-base text-ink hover:underline"
                           >
                             {item.product.name}
@@ -171,6 +222,11 @@ export default function BagDrawer() {
                           <p className="mt-0.5 text-[11px] text-muted">
                             {item.product.color} · Size {item.size}
                           </p>
+                          {hint ? (
+                            <p className="mt-1 text-[11px] text-ink/70">
+                              {hint}
+                            </p>
+                          ) : null}
                         </div>
                         <button
                           type="button"
@@ -219,7 +275,10 @@ export default function BagDrawer() {
                           </button>
                         </div>
                         <p className="text-sm tabular-nums text-ink">
-                          {formatINR(item.product.price * item.quantity)}
+                          {formatPrice(
+                            item.product.price * item.quantity,
+                            item.product.currencyCode,
+                          )}
                         </p>
                       </div>
                     </div>
@@ -237,7 +296,10 @@ export default function BagDrawer() {
                 Subtotal
               </span>
               <span className="font-serif text-xl text-ink tabular-nums">
-                {formatINR(subtotal)}
+                {formatPrice(
+                  subtotal,
+                  items[0]?.product.currencyCode,
+                )}
               </span>
             </div>
             <p className="mt-1 text-[11px] text-muted">
@@ -248,7 +310,7 @@ export default function BagDrawer() {
                 type="button"
                 className="btn-modal-primary"
                 disabled={checkoutBusy}
-                onClick={goCheckout}
+                onClick={() => void goCheckout()}
               >
                 <BusyContent busy={checkoutBusy} tone="light">
                   {onCheckout ? "Continue checkout" : "Checkout"}

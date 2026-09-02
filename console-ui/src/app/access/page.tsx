@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { AuditPanel } from "@/components/panels/audit-panel";
 import { RequireRole } from "@/components/require-role";
 import { ListSelect } from "@/components/list-controls";
 import {
@@ -10,6 +12,7 @@ import {
   Tabs,
   TableSkeleton,
 } from "@/components/ui-kit";
+import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
 import { useToast } from "@/components/toast";
 import { consoleApi } from "@/lib/api";
 
@@ -36,9 +39,12 @@ function asPerms(raw: unknown): string[] {
   return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
 }
 
-export default function AccessPage() {
+function AccessPageInner() {
   const toast = useToast();
-  const [tab, setTab] = useState("users");
+  const params = useSearchParams();
+  const [tab, setTab] = useState(() =>
+    params.get("tab") === "audit" ? "audit" : "users",
+  );
   const [loading, setLoading] = useState(true);
   const [catalog, setCatalog] = useState<{ key: string; label: string; group: string }[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
@@ -48,6 +54,9 @@ export default function AccessPage() {
   const [draftPerms, setDraftPerms] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("OPS");
+  const [inviteBusy, setInviteBusy] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -118,9 +127,11 @@ export default function AccessPage() {
   return (
     <RequireRole roles={["OWNER", "ADMIN"]} permission="iam">
       <PageHeader
-        title="Access"
-        description="Roles, feature permissions, and staff status. OWNER has everything. ADMIN has ops and marketing — not Finance."
+        eyebrow="Settings"
+        title="Users and permissions"
+        description="Staff accounts, roles, and audit log."
       />
+      <SettingsHubShell active="users">
       <Tabs
         className="mb-4"
         value={tab}
@@ -128,12 +139,62 @@ export default function AccessPage() {
         options={[
           { value: "users", label: "Users" },
           { value: "roles", label: "Roles" },
+          { value: "audit", label: "Audit log" },
         ]}
       />
       {loading ? (
         <TableSkeleton />
+      ) : tab === "audit" ? (
+        <AuditPanel />
       ) : tab === "users" ? (
-        <Panel flush>
+        <>
+          <Panel className="mb-4">
+            <h2 className="text-sm font-semibold">Invite staff</h2>
+            <p className="mt-1 text-xs text-muted">
+              Add email here first — then they sign in with Cognito using the same address.
+            </p>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="block text-xs">
+                Email
+                <input
+                  className="field mt-1 w-64"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="packer@yyekah.com"
+                />
+              </label>
+              <ListSelect
+                label="Role"
+                value={inviteRole}
+                onChange={setInviteRole}
+                options={[
+                  { value: "OPS", label: "Ops" },
+                  { value: "VIEWER", label: "Viewer" },
+                ]}
+              />
+              <Button
+                loading={inviteBusy}
+                onClick={() => {
+                  setInviteBusy(true);
+                  void consoleApi
+                    .inviteIamUser({
+                      email: inviteEmail.trim(),
+                      role: inviteRole,
+                    })
+                    .then(() => {
+                      toast.success("Staff invited");
+                      setInviteEmail("");
+                      return load();
+                    })
+                    .catch((e) => toast.error((e as Error).message))
+                    .finally(() => setInviteBusy(false));
+                }}
+              >
+                Invite
+              </Button>
+            </div>
+          </Panel>
+          <Panel flush>
           <table className="console-table">
             <thead>
               <tr>
@@ -188,6 +249,7 @@ export default function AccessPage() {
             </tbody>
           </table>
         </Panel>
+        </>
       ) : (
         <div className="grid gap-4 lg:grid-cols-5">
           <Panel className="lg:col-span-2">
@@ -300,6 +362,15 @@ export default function AccessPage() {
           </Panel>
         </div>
       )}
+      </SettingsHubShell>
     </RequireRole>
+  );
+}
+
+export default function AccessPage() {
+  return (
+    <Suspense fallback={<TableSkeleton rows={6} />}>
+      <AccessPageInner />
+    </Suspense>
   );
 }

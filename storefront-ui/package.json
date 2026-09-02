@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:clean": "node -e \"const fs=require('fs'); for (const d of ['.next','node_modules/.cache']) { try { fs.rmSync(d,{recursive:true,force:true}); } catch {} }\" && next dev",
     "build": "next build",
     "start": "next start",
     "lint": "next lint"

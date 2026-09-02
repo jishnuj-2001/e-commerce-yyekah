@@ -221,7 +221,10 @@ export function taxBreakup(
   discountPaise: number,
   shippingPaise: number,
   interState: boolean,
+  opts?: { defaultGstRateBps?: number; freightGstRateBps?: number },
 ) {
+  const defaultBps = opts?.defaultGstRateBps ?? 500;
+  const freightBps = opts?.freightGstRateBps ?? 1800;
   const gross = items.reduce((s, i) => s + i.unitPaise * i.quantity, 0);
   let taxable = 0;
   let cgst = 0;
@@ -249,11 +252,11 @@ export function taxBreakup(
       0,
       Math.round(amount - discountPaise * share),
     );
-    allocate(netInclusive, item.gstRateBps ?? 500);
+    allocate(netInclusive, item.gstRateBps ?? defaultBps);
   }
 
   if (shippingPaise > 0) {
-    allocate(shippingPaise, 500);
+    allocate(shippingPaise, freightBps);
   }
 
   return { taxable, cgst, sgst, igst };
@@ -284,6 +287,7 @@ function placeOfSupply(order: InvoiceOrder) {
 export function renderInvoiceHtml(
   order: InvoiceOrder,
   store: StoreBits,
+  gstOpts?: { defaultGstRateBps?: number; freightGstRateBps?: number },
 ): string {
   const seller = sellerBlock(store);
   const pos = placeOfSupply(order);
@@ -307,6 +311,7 @@ export function renderInvoiceHtml(
     order.discountPaise,
     order.shippingPaise,
     interState,
+    gstOpts,
   );
   const invoiceNo = invoiceNumber(order.orderNumber, order.taxInvoiceNumber);
   const invoiceDate = formatDate(order.paidAt || order.createdAt);
@@ -412,6 +417,7 @@ export function renderInvoiceHtml(
 export function renderInvoicePdf(
   order: InvoiceOrder,
   store: StoreBits,
+  gstOpts?: { defaultGstRateBps?: number; freightGstRateBps?: number },
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 40 });
@@ -455,6 +461,7 @@ export function renderInvoicePdf(
       order.discountPaise,
       order.shippingPaise,
       interState,
+      gstOpts,
     );
     const leftX = doc.page.margins.left;
     const usable =

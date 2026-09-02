@@ -5,6 +5,7 @@ import {
 } from './collections.controller';
 import { CollectionsService } from './collections.service';
 import { ModelsService } from './models.service';
+import { MarketsModule } from '../markets/markets.module';
 import { BadgesService } from './badges.service';
 import { InterestService } from './interest.service';
 import {
@@ -15,6 +16,7 @@ import {
 } from './catalog-extras.controller';
 
 @Module({
+  imports: [MarketsModule],
   controllers: [
     CollectionsController,
     AdminCollectionsController,

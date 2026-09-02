@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   fetchBanners,
   fetchOffers,
@@ -13,6 +13,8 @@ import {
 } from "@/lib/customer-api";
 import { formatINR } from "@/lib/format";
 import { OffersPageSkeleton } from "@/components/skeletons";
+import { useAuthStore } from "@/store/auth";
+import { useMarketStore } from "@/store/market";
 
 function saleHref(s: PublicSale): string {
   if (!s.target) return "/shop";
@@ -51,23 +53,39 @@ export default function OffersPage() {
   const [offers, setOffers] = useState<PublicOffer[] | null>(null);
   const [sales, setSales] = useState<PublicSale[] | null>(null);
   const [banners, setBanners] = useState<StorefrontBanner[] | null>(null);
+  const marketId = useMarketStore((s) => s.market?.id);
+  const user = useAuthStore((s) => s.user);
+  const authReady = useAuthStore((s) => s.ready);
+
+  const offerCtx = useMemo(
+    () => ({
+      marketId,
+      customerEmail: user?.email ?? undefined,
+      customerUserId: user?.id,
+    }),
+    [marketId, user?.email, user?.id],
+  );
 
   useEffect(() => {
+    if (!authReady) return;
     let cancelled = false;
-    void Promise.all([fetchOffers(), fetchSales(), fetchBanners()]).then(
-      ([o, s, b]) => {
-        if (cancelled) return;
-        setOffers(Array.isArray(o) ? o : []);
-        setSales(Array.isArray(s) ? s : []);
-        setBanners(Array.isArray(b) ? b : []);
-      },
-    );
+    void Promise.all([
+      fetchOffers(offerCtx),
+      fetchSales(),
+      fetchBanners(),
+    ]).then(([o, s, b]) => {
+      if (cancelled) return;
+      setOffers(Array.isArray(o) ? o : []);
+      setSales(Array.isArray(s) ? s : []);
+      setBanners(Array.isArray(b) ? b : []);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authReady, offerCtx]);
 
-  const loading = offers === null || sales === null || banners === null;
+  const loading =
+    !authReady || offers === null || sales === null || banners === null;
   const empty =
     !loading &&
     offers.length === 0 &&

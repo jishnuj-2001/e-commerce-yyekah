@@ -11,6 +11,8 @@ import {
   SoftBadge,
   TableSkeleton,
 } from "@/components/ui-kit";
+import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
+import { ROUTES } from "@/lib/routes";
 import { useToast } from "@/components/toast";
 import { consoleApi, type ApiWarehouse } from "@/lib/api";
 
@@ -131,18 +133,19 @@ export default function WarehousesPage() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS"]}>
+    <RequireRole roles={["OWNER", "ADMIN"]} permission="settings.store">
       <PageHeader
-        eyebrow="Operations"
-        title="Warehouses"
-        description="Pickup locations and stock homes. Primary warehouse is the default for goods-in."
+        eyebrow="Settings"
+        title="Locations"
+        description="Fulfillment origins for inventory and shipping. Delhivery pickup facility IDs live here."
         actions={
-          <Button size="sm" variant="secondary" onClick={startCreate}>
-            New warehouse
+          <Button size="sm" onClick={startCreate}>
+            Add location
           </Button>
         }
       />
 
+      <SettingsHubShell active="locations">
       <div className="console-split">
         <Panel flush>
           {loading ? (
@@ -420,11 +423,18 @@ export default function WarehousesPage() {
               </label>
             </div>
             <Button loading={busy} onClick={() => void save()}>
-              {editingId ? "Save warehouse" : "Create warehouse"}
+              {editingId ? "Save location" : "Create location"}
             </Button>
           </div>
         </Panel>
       </div>
+      <p className="mt-3 text-xs text-muted">
+        Stock levels by location:{" "}
+        <a href={ROUTES.inventory} className="font-medium text-[var(--accent)] hover:underline">
+          Inventory →
+        </a>
+      </p>
+      </SettingsHubShell>
     </RequireRole>
   );
 }

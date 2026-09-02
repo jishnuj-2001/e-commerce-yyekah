@@ -4,6 +4,7 @@ export type OrderStatus =
   | "PENDING_PAYMENT"
   | "PAID"
   | "CONFIRMED"
+  | "CANCEL_REQUESTED"
   | "PACKED"
   | "PARTIALLY_SHIPPED"
   | "SHIPPED"
@@ -258,13 +259,28 @@ export const MOCK_COUPONS = [
 
 /** Display INR with exact paise (always 2 fraction digits). `n` is rupees. */
 export function formatINR(n: number) {
+  return formatMoney(n, "INR");
+}
+
+/** Display major-unit amount in the given ISO currency (defaults INR). */
+export function formatMoney(n: number, currency = "INR") {
   const value = Number.isFinite(n) ? n : 0;
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
+  const code = (currency || "INR").toUpperCase();
+  try {
+    return new Intl.NumberFormat(code === "INR" ? "en-IN" : "en", {
+      style: "currency",
+      currency: code,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+  }
 }
 
 export function formatDate(iso: string) {
@@ -282,6 +298,7 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   PENDING_PAYMENT: "Awaiting payment",
   PAID: "Paid",
   CONFIRMED: "Confirmed",
+  CANCEL_REQUESTED: "Cancel requested",
   PACKED: "Packed",
   PARTIALLY_SHIPPED: "Partially shipped",
   SHIPPED: "Shipped",

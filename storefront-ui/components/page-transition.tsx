@@ -19,6 +19,9 @@ function PageTransitionInner({ children }: { children: React.ReactNode }) {
   const searchParams = useSearchParams();
   const search = searchParams.toString();
   const [phase, setPhase] = useState<"enter" | "idle">("enter");
+  const flushTop =
+    pathname === "/" ||
+    /^\/collections\/[^/]+$/.test(pathname);
 
   // Full page remount animation on pathname only (filters keep DOM, soft scroll)
   useEffect(() => {
@@ -39,7 +42,9 @@ function PageTransitionInner({ children }: { children: React.ReactNode }) {
   return (
     <div
       key={pathname}
-      className={`page-shell page-enter ${phase === "enter" ? "page-enter-active" : ""}`}
+      className={`page-shell page-enter min-w-0 overflow-x-clip ${
+        flushTop ? "page-shell--flush-top" : ""
+      } ${phase === "enter" ? "page-enter-active" : ""}`}
       data-route={pathname}
     >
       {children}

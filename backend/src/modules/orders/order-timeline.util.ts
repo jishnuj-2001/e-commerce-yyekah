@@ -1,7 +1,15 @@
 import { OrderStatus, RefundStatus } from '@prisma/client';
 
 export type TimelineEvent = {
-  status: OrderStatus | 'PLACED' | 'REFUND_PENDING' | 'REFUND_COMPLETED' | 'REFUND_FAILED';
+  status:
+    | OrderStatus
+    | 'PLACED'
+    | 'REFUND_PENDING'
+    | 'REFUND_COMPLETED'
+    | 'REFUND_FAILED'
+    | 'RETURN_REQUESTED'
+    | 'RVP_SCHEDULED'
+    | 'RETURN_RECEIVED';
   label: string;
   detail: string;
   at: string;
@@ -11,6 +19,7 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
   PENDING_PAYMENT: 'Awaiting payment',
   PAID: 'Paid',
   CONFIRMED: 'Confirmed',
+  CANCEL_REQUESTED: 'Cancel requested',
   PACKED: 'Packed',
   PARTIALLY_SHIPPED: 'Partially shipped',
   SHIPPED: 'Shipped',
@@ -141,6 +150,52 @@ export function buildOrderTimeline(order: {
 
   appendRefundEvents(events, order);
 
+  return events;
+}
+
+/** Append return / RVP milestones from open return tickets. */
+export function appendReturnCareEvents(
+  events: TimelineEvent[],
+  tickets: {
+    type: string;
+    status: string;
+    createdAt: Date;
+    approvedAt?: Date | null;
+    receivedAt?: Date | null;
+    returnLabelAwb?: string | null;
+    rvpStatus?: string | null;
+  }[],
+): TimelineEvent[] {
+  for (const t of tickets) {
+    if (t.type !== 'RETURN') continue;
+    events.push({
+      status: 'RETURN_REQUESTED',
+      label: 'Return requested',
+      detail: 'We received your return request.',
+      at: t.createdAt.toISOString(),
+    });
+    if (t.approvedAt) {
+      const self = t.returnLabelAwb?.startsWith('SELF-');
+      events.push({
+        status: 'RVP_SCHEDULED',
+        label: self ? 'Self-ship approved' : 'Reverse pickup scheduled',
+        detail: self
+          ? 'Ship the parcel back and share tracking on your ticket.'
+          : t.returnLabelAwb
+            ? `Courier pickup AWB ${t.returnLabelAwb}.`
+            : 'Courier will collect your return.',
+        at: t.approvedAt.toISOString(),
+      });
+    }
+    if (t.receivedAt || t.status === 'RECEIVED' || t.rvpStatus === 'DELIVERED_TO_WAREHOUSE') {
+      events.push({
+        status: 'RETURN_RECEIVED',
+        label: 'Return received',
+        detail: 'Parcel received at warehouse — inspection pending.',
+        at: (t.receivedAt ?? t.approvedAt ?? t.createdAt).toISOString(),
+      });
+    }
+  }
   return events;
 }
 

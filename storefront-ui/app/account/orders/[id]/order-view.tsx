@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -29,6 +28,13 @@ import {
   workingDayEddLabel,
 } from "@/components/order-delivery-packs";
 import { OrderPriceDetails } from "@/components/order-price-details";
+import {
+  OrderEyebrow,
+  OrderItemRow,
+  OrderSection,
+  OrderStatusPill,
+  orderSurface,
+} from "@/components/order-ui";
 import { WhatHappensNextSection } from "@/components/order-confirmation-details";
 import {
   courierTrackUrl,
@@ -62,14 +68,19 @@ function mapApiTimeline(
     orderStatus === "FAILED_PAYMENT";
   return events.map((event, i) => {
     const isLast = i === events.length - 1;
-    const isRefund = event.status.startsWith("REFUND_");
+    /** Care flow events stay current when last — not auto-closed as terminal. */
+    const careInProgress =
+      event.status.startsWith("RETURN_") ||
+      event.status.startsWith("RVP_") ||
+      event.status.startsWith("REFUND_");
+    const closed = isLast ? terminal && !careInProgress : true;
     return {
       id: `${event.status}-${i}`,
       title: event.label,
       detail: event.detail,
       at: new Date(event.at),
-      done: !isLast || terminal || isRefund,
-      current: isLast && !terminal && !isRefund,
+      done: !isLast || closed,
+      current: isLast && !closed,
     };
   });
 }
@@ -186,116 +197,148 @@ export default function OrderView() {
     : copy.headline;
 
   return (
-    <div className="tab-panel">
+    <div className="tab-panel min-w-0 overflow-x-clip">
       <Link
         href="/account?tab=orders"
-        className="text-xs uppercase tracking-[0.14em] text-muted transition hover:text-ink"
+        className="text-[11px] font-medium uppercase tracking-[0.14em] text-ink/45 transition hover:text-ink"
       >
-        ← Order history
+        ← Orders
       </Link>
 
-      <header className="mt-4 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
-        <div>
-          <p className="eyebrow">Tracking</p>
-          <h1 className="mt-1 font-sans text-xl font-medium tracking-wide text-ink sm:text-2xl md:text-[1.75rem]">
-            Order #{order.orderNumber}
-          </h1>
-          <p className="mt-2 text-xs uppercase tracking-[0.16em] text-muted">
-            Placed{" "}
-            {order.createdAt
-              ? new Date(order.createdAt).toLocaleDateString("en-IN", {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                })
-              : "—"}
-            {multiPack ? ` · ${packs.length} packs` : ""}
-          </p>
-        </div>
-        <div className="flex flex-col items-end gap-2">
-          <span
-            className={`inline-flex px-3 py-1.5 text-[10px] uppercase tracking-widest ${
-              cancelled
-                ? "bg-ink/10 text-muted"
-                : awaitingPay
-                  ? "bg-ink/10 text-ink"
-                  : "bg-ink text-cream"
-            }`}
-          >
-            {copy.label}
-          </span>
-          {refundCopy ? (
-            <span
-              className={`inline-flex px-2.5 py-1 text-[9px] uppercase tracking-widest ${
-                refundCopy.tone === "done"
-                  ? "bg-sage/15 text-sage"
-                  : "bg-ink/10 text-ink"
-              }`}
-            >
-              {refundCopy.label}
-              {order.refundAmountPaise != null
-                ? ` · ${formatINR(order.refundAmountPaise / 100)}`
-                : ""}
-            </span>
-          ) : null}
+      <header className="mt-6 border-b border-ink/10 pb-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <OrderEyebrow>
+              {order.createdAt
+                ? new Date(order.createdAt).toLocaleDateString("en-IN", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })
+                : "Order"}
+            </OrderEyebrow>
+            <h1 className="mt-2 font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem]">
+              {order.orderNumber}
+            </h1>
+            {multiPack ? (
+              <p className="mt-2 text-[13px] text-ink/50">
+                {packs.length} separate deliveries
+              </p>
+            ) : null}
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            <OrderStatusPill
+              label={copy.label}
+              tone={
+                cancelled
+                  ? "alert"
+                  : awaitingPay
+                    ? "muted"
+                    : "active"
+              }
+            />
+            {order.status === "CANCEL_REQUESTED" ? (
+              <OrderStatusPill label="Cancel pending" tone="muted" />
+            ) : order.status.startsWith("RETURN_") ||
+              order.status.startsWith("RVP_") ? (
+              <OrderStatusPill label="Return in progress" tone="muted" />
+            ) : null}
+            {refundCopy ? (
+              <OrderStatusPill
+                label={`${refundCopy.label}${
+                  order.refundAmountPaise != null
+                    ? ` · ${formatINR(order.refundAmountPaise / 100)}`
+                    : ""
+                }`}
+                tone={refundCopy.tone === "done" ? "done" : "muted"}
+              />
+            ) : order.refundStatus === "PENDING" ||
+              order.refundStatus === "PROCESSING" ? (
+              <OrderStatusPill label="Refund pending" tone="muted" />
+            ) : null}
+          </div>
         </div>
       </header>
 
-      <div className="stagger-children mt-8 space-y-6">
+      <div className="mt-8 min-w-0 space-y-6 overflow-x-clip">
         {paid ? (
-          <section className="border border-line bg-white px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-serif text-xl">Tax invoice</h2>
-                <p className="mt-1 text-sm text-muted">
-                  Download the GST invoice for this payment.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="cta-link-muted !min-h-10"
-                disabled={invoiceBusy}
-                onClick={async () => {
-                  setInvoiceBusy(true);
-                  try {
-                    await downloadOrderInvoice(order.orderNumber, {
-                      authed: true,
-                    });
-                  } catch (e) {
-                    toast(
-                      e instanceof Error
-                        ? e.message
-                        : "Could not download invoice",
-                      "error",
-                    );
-                  } finally {
-                    setInvoiceBusy(false);
-                  }
-                }}
-              >
-                <BusyContent
-                  busy={invoiceBusy}
-                  spinnerClassName="h-3.5 w-3.5"
-                >
-                  Download invoice
-                </BusyContent>
-              </button>
-            </div>
-          </section>
+          <OrderSection
+            title="Tax invoice"
+            description="Download the GST invoice for this payment."
+            bodyClassName="px-4 py-4 sm:px-5"
+          >
+            <button
+              type="button"
+              className="cta-link-muted !min-h-10"
+              disabled={invoiceBusy}
+              onClick={async () => {
+                setInvoiceBusy(true);
+                try {
+                  await downloadOrderInvoice(order.orderNumber, {
+                    authed: true,
+                  });
+                } catch (e) {
+                  toast(
+                    e instanceof Error
+                      ? e.message
+                      : "Could not download invoice",
+                    "error",
+                  );
+                } finally {
+                  setInvoiceBusy(false);
+                }
+              }}
+            >
+              <BusyContent busy={invoiceBusy} spinnerClassName="h-3.5 w-3.5">
+                Download invoice
+              </BusyContent>
+            </button>
+          </OrderSection>
         ) : null}
 
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <p className="text-[10px] uppercase tracking-widest text-muted">
-            Current status
-          </p>
-          <h2
-            className={`mt-2 font-serif text-2xl ${
-              cancelled ? "text-muted" : "text-ink"
-            }`}
-          >
-            {copy.label}
-          </h2>
-          <p className="mt-2 text-sm text-ink/75">{statusHeadline}</p>
+        <OrderSection
+          eyebrow="Status"
+          title={copy.label}
+          bodyClassName="px-4 py-4 sm:px-5 sm:py-5"
+        >
+          <p className="text-[13px] leading-relaxed text-ink/70">{statusHeadline}</p>
+          {order.status === "CANCEL_REQUESTED" ? (
+            <ol className="mt-5 space-y-3 border-t border-ink/10 pt-4 text-[13px]">
+              <li className="flex gap-3">
+                <span className="mt-1.5 h-2 w-2 shrink-0 bg-ink" aria-hidden />
+                <div>
+                  <p className="font-medium text-ink">Cancel requested</p>
+                  <p className="mt-0.5 text-[12px] text-ink/50">
+                    Your request is with Support.
+                  </p>
+                </div>
+              </li>
+              <li className="flex gap-3">
+                <span
+                  className="mt-1.5 h-2 w-2 shrink-0 border border-ink/25"
+                  aria-hidden
+                />
+                <div>
+                  <p className="text-ink/55">Support confirms</p>
+                  <p className="mt-0.5 text-[12px] text-ink/45">
+                    We verify the order has not packed yet.
+                  </p>
+                </div>
+              </li>
+              <li className="flex gap-3">
+                <span
+                  className="mt-1.5 h-2 w-2 shrink-0 border border-ink/25"
+                  aria-hidden
+                />
+                <div>
+                  <p className="text-ink/55">Finance refunds</p>
+                  <p className="mt-0.5 text-[12px] text-ink/45">
+                    Refund to your original payment method after approval.
+                  </p>
+                </div>
+              </li>
+            </ol>
+          ) : null}
           <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
             {!cancelled && etaLine ? (
               <p>
@@ -395,7 +438,7 @@ export default function OrderView() {
               shipped.
             </p>
           ) : null}
-        </section>
+        </OrderSection>
 
         {refundRows.length > 0 ||
         (order.refundStatus && order.refundStatus !== "NONE") ? (
@@ -589,52 +632,23 @@ export default function OrderView() {
         </section>
         ) : null}
 
-        <section className="border border-line bg-white">
-          <div className="border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
-            <h2 className="font-serif text-xl">Items</h2>
+        <section className={orderSurface}>
+          <div className="border-b border-ink/10 px-4 py-4 sm:px-5">
+            <OrderEyebrow>Items</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
+              {order.items.length}{" "}
+              {order.items.length === 1 ? "piece" : "pieces"}
+            </h2>
           </div>
-          <ul className="divide-y divide-cream-dark">
+          <ul className="divide-y divide-ink/10 px-4 sm:px-5">
             {order.items.map((item, i) => (
-              <li
+              <OrderItemRow
                 key={i}
-                className="flex gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4"
-              >
-                <div className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted sm:h-28 sm:w-20">
-                  {item.imageUrl ? (
-                    <Image
-                      src={item.imageUrl}
-                      alt={item.productName}
-                      fill
-                      className="object-cover"
-                      sizes="80px"
-                    />
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-[10px] text-muted">
-                      No image
-                    </div>
-                  )}
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col">
-                  {item.productId ? (
-                    <Link
-                      href={`/product/${item.productId}`}
-                      className="font-serif text-lg leading-snug transition hover:text-ink"
-                    >
-                      {item.productName}
-                    </Link>
-                  ) : (
-                    <p className="font-serif text-lg leading-snug">
-                      {item.productName}
-                    </p>
-                  )}
-                  <p className="mt-1 text-xs text-muted">
-                    Size {item.size} · Qty {item.quantity}
-                  </p>
-                  <p className="mt-auto pt-2 text-sm tabular-nums text-ink">
-                    {formatINR((item.unitPaise * item.quantity) / 100)}
-                  </p>
-                </div>
-              </li>
+                item={{
+                  ...item,
+                  productId: item.productId,
+                }}
+              />
             ))}
           </ul>
         </section>
@@ -679,6 +693,20 @@ export default function OrderView() {
             void fetchMyOrder(id).then(setOrder).catch(() => {});
           }}
         />
+
+        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
+          <h2 className="font-serif text-xl">Help</h2>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
+            Questions about this order, a cancel, or a return — open your support
+            tickets.
+          </p>
+          <Link
+            href="/account?tab=support"
+            className="mt-3 inline-block text-[11px] font-medium uppercase tracking-[0.14em] text-ink transition hover:opacity-70"
+          >
+            Account support →
+          </Link>
+        </section>
       </div>
     </div>
   );

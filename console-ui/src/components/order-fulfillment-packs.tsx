@@ -61,10 +61,10 @@ export function OrderFulfillmentPacksPanel({
           return (
             <li
               key={pack.id}
-              className={`rounded-md border px-3 py-3 ${
+              className={`rounded-[8px] border px-3 py-3 ${
                 failed
                   ? "border-[var(--danger)]/40 bg-[var(--danger-soft)]"
-                  : "border-line bg-[rgba(148,163,184,0.06)]"
+                  : "border-line bg-[var(--paper-deep)]"
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -120,7 +120,7 @@ export function OrderFulfillmentPacksPanel({
                       href={delhiveryPublicTrackUrl(awb)}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-terracotta underline-offset-2 hover:underline"
+                      className="text-[var(--accent)] underline-offset-2 hover:underline"
                     >
                       Track
                     </a>

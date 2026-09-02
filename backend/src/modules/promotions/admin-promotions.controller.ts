@@ -9,7 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { CouponType, StaffRole } from '@prisma/client';
+import { CouponAppliesTo, CouponType, StaffRole } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -69,6 +69,18 @@ class CreateCouponDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsEnum(CouponAppliesTo)
+  appliesTo?: CouponAppliesTo;
+
+  @IsOptional()
+  @IsString({ each: true })
+  targetIds?: string[];
+
+  @IsOptional()
+  @IsString()
+  marketId?: string | null;
 }
 
 class UpdateCouponDto {
@@ -111,6 +123,18 @@ class UpdateCouponDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsEnum(CouponAppliesTo)
+  appliesTo?: CouponAppliesTo;
+
+  @IsOptional()
+  @IsString({ each: true })
+  targetIds?: string[];
+
+  @IsOptional()
+  @IsString()
+  marketId?: string | null;
 }
 
 class CreateBannerDto {

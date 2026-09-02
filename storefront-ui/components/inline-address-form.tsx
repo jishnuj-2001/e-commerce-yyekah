@@ -13,7 +13,11 @@ import {
   addressFormError,
   digitsOnly,
   normalizeMobileE164,
+  postalCodeLabel,
 } from "@/lib/validation";
+import { isMarketsEnabled, marketPrimaryCountry } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
+import { countryByIso, countryName } from "@/lib/phone-countries";
 
 const emptyAddress = (): Omit<CustomerAddress, "id"> => ({
   fullName: "",
@@ -23,6 +27,7 @@ const emptyAddress = (): Omit<CustomerAddress, "id"> => ({
   city: "",
   state: "",
   pincode: "",
+  countryCode: "IN",
   type: "Home",
   isDefault: false,
 });
@@ -51,8 +56,25 @@ export default function InlineAddressForm({
   variant = "card",
 }: Props) {
   const refresh = useAuthStore((s) => s.refresh);
+  const market = useMarketStore((s) => s.market);
+  const marketCountries = (
+    isMarketsEnabled() && market?.countryCodes?.length
+      ? market.countryCodes
+      : ["IN"]
+  ).map((c) => c.toUpperCase());
+  const defaultCountry =
+    (initial?.countryCode || "").toUpperCase() ||
+    marketPrimaryCountry(market) ||
+    "IN";
+  const [formCountry, setFormCountry] = useState(() => {
+    const start = defaultCountry;
+    return marketCountries.includes(start) ? start : marketCountries[0] || "IN";
+  });
+  const countryCode = formCountry;
+  const pinLabel = postalCodeLabel(countryCode);
+  const stateLabel = countryCode === "IN" ? "State" : "State / region";
   const [addrForm, setAddrForm] = useState(() => {
-    if (!initial) return emptyAddress();
+    if (!initial) return { ...emptyAddress(), countryCode: formCountry };
     return {
       fullName: initial.fullName || "",
       phone: "",
@@ -61,13 +83,15 @@ export default function InlineAddressForm({
       city: initial.city || "",
       state: initial.state || "",
       pincode: initial.pincode || "",
+      countryCode: formCountry,
       type: initial.type || "Home",
       isDefault: Boolean(initial.isDefault),
     } satisfies Omit<CustomerAddress, "id">;
   });
   const [addrPhoneDial, setAddrPhoneDial] = useState(() => {
     if (initial?.phone) return splitPhoneE164(initial.phone).dial;
-    return DEFAULT_PHONE_COUNTRY.dial;
+    const primary = countryByIso(formCountry);
+    return primary?.dial ?? DEFAULT_PHONE_COUNTRY.dial;
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,15 +110,34 @@ export default function InlineAddressForm({
   }, [accountPhone, initial?.phone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (initial?.phone || accountPhone) return;
+    const primary = countryByIso(countryCode);
+    if (primary?.dial) setAddrPhoneDial(primary.dial);
+  }, [countryCode, initial?.phone, accountPhone]);
+
+  useEffect(() => {
     if (makeDefault) {
       setAddrForm((f) => ({ ...f, isDefault: true }));
     }
   }, [makeDefault]);
 
+  function onCountryChange(next: string) {
+    const cc = next.toUpperCase();
+    setFormCountry(cc);
+    setAddrForm((f) => ({ ...f, countryCode: cc, pincode: "" }));
+    const dial = countryByIso(cc)?.dial;
+    if (dial && !initial?.phone && !accountPhone) {
+      setAddrPhoneDial(dial);
+      setAddrForm((f) => ({ ...f, phone: "", countryCode: cc, pincode: "" }));
+    }
+    setError(null);
+  }
+
   async function submit() {
     const err = addressFormError({
       ...addrForm,
       phoneDial: addrPhoneDial,
+      countryCode,
     });
     if (err) {
       setError(err);
@@ -113,7 +156,11 @@ export default function InlineAddressForm({
         addressLine2: addrForm.addressLine2?.trim() || "",
         city: addrForm.city.trim(),
         state: addrForm.state.trim(),
-        pincode: digitsOnly(addrForm.pincode),
+        countryCode,
+        pincode:
+          countryCode === "IN"
+            ? digitsOnly(addrForm.pincode).slice(0, 6)
+            : addrForm.pincode.trim().toUpperCase().slice(0, 12),
         isDefault: makeDefault || addrForm.isDefault,
       });
       await refresh();
@@ -137,6 +184,29 @@ export default function InlineAddressForm({
       }
     >
       <label className="block">
+        <span className="field-label">Country</span>
+        {marketCountries.length > 1 ? (
+          <select
+            className="input-field"
+            value={countryCode}
+            onChange={(e) => onCountryChange(e.target.value)}
+          >
+            {marketCountries.map((cc) => (
+              <option key={cc} value={cc}>
+                {countryName(cc)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className="input-field"
+            value={countryName(countryCode)}
+            readOnly
+            disabled
+          />
+        )}
+      </label>
+      <label className="block">
         <span className="field-label">Full name</span>
         <input
           className="input-field"
@@ -153,6 +223,7 @@ export default function InlineAddressForm({
         <PhoneField
           dial={addrPhoneDial}
           national={addrForm.phone}
+          preferredCountryCodes={[countryCode]}
           onDialChange={(d) => {
             setAddrPhoneDial(d);
             setAddrForm((f) => ({ ...f, phone: "" }));
@@ -202,10 +273,10 @@ export default function InlineAddressForm({
           />
         </label>
         <label className="block">
-          <span className="field-label">State</span>
+          <span className="field-label">{stateLabel}</span>
           <input
             className="input-field"
-            placeholder="State"
+            placeholder={stateLabel}
             value={addrForm.state}
             onChange={(e) => {
               setAddrForm((f) => ({ ...f, state: e.target.value }));
@@ -215,20 +286,24 @@ export default function InlineAddressForm({
         </label>
       </div>
       <label className="block">
-        <span className="field-label">PIN code</span>
+        <span className="field-label">{pinLabel}</span>
         <input
           className="input-field"
-          placeholder="6-digit PIN"
+          placeholder={countryCode === "IN" ? "6-digit PIN" : "Postal code"}
           value={addrForm.pincode}
           onChange={(e) => {
+            const next =
+              countryCode === "IN"
+                ? digitsOnly(e.target.value).slice(0, 6)
+                : e.target.value.toUpperCase().slice(0, 12);
             setAddrForm((f) => ({
               ...f,
-              pincode: digitsOnly(e.target.value).slice(0, 6),
+              pincode: next,
             }));
             setError(null);
           }}
-          inputMode="numeric"
-          maxLength={6}
+          inputMode={countryCode === "IN" ? "numeric" : "text"}
+          maxLength={countryCode === "IN" ? 6 : 12}
         />
       </label>
       {!makeDefault ? (

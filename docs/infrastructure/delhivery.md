@@ -47,11 +47,39 @@ Paste `DELHIVERY_API_TOKEN` into `backend/.env` (never commit). See [secrets.md]
 | Step | Delhivery API | YYEKAH |
 |------|---------------|--------|
 | Serviceability | `GET /c/api/pin-codes/json/` | `GET /api/shipping/serviceability` |
-| Shipping estimate | Invoice Shipping Charge API | `GET /api/shipping/quote` (checkout) |
+| Shipping estimate | Invoice Charges (`md=E` + `md=S`) | `GET /api/shipping/quote` / India checkout — **cheapest positive** of Express vs Surface; one shipping line; free ship when order ≥ Settings `freeShippingMinPaise` |
 | Waybill + label | `POST /api/cmu/create.json` + packing slip | Pick & Pack → Generate waybill |
 | Pickup | `POST /fm/request/new/` | **Simulated** when `DELHIVERY_SIM_PICKUP=true` |
 | Tracking | Track API + push webhooks | Sim after pickup; optional track poll in Console → Delivery Simulator |
 
+### India checkout charge (cheapest of E/S)
+
+- Calls `GET /api/kinko/v1/invoice/charges/.json` twice with `md=E` (Express) and `md=S` (Surface), same `o_pin` / `d_pin` / `cgm` / `pt=Pre-paid` / `ss=Delivered`.
+- Customer is charged the **minimum positive** `total_amount` (no mode picker).
+- If both fail or return `0`, falls back to Settings **`flatShippingPaise`**.
+- **Staging often returns `0` for all charges** — use production `DELHIVERY_BASE_URL` + live token for real rupee estimates.
+- Free delivery (India only): when cart after discount ≥ **`freeShippingMinPaise`**, charged shipping is `0` (list still stored for display).
+
+**Serviceability vs free ship (India)** — independent steps:
+
+1. Always check Delhivery `pin-codes` once per plan — unserviceable / embargo / prepaid-N → `canCheckout: false` (checkout shows why Pay is disabled).
+2. Always quote `invoice_charges` for list price (when provider + token work).
+3. Free-ship threshold only **zeros** the customer charge; it does not skip serviceability or the charge API.
+
+### International (non-IN)
+
+Express/MCP APIs do **not** quote foreign postal codes. Checkout uses **Market shipping profile FLAT** rates from Console → Markets. Free-ship threshold does **not** apply. Fulfillment: Cross Border portal + Manual AWB (see below).
+
+**Can we ship? (parity with IN pin fail)**
+
+| | India | Non-India |
+|--|-------|-----------|
+| Gate | Delhivery pin serviceability | Country in market + FLAT zone/rate exists |
+| Postal | 6-digit PIN + carrier check | Format only — no Cross Border ZIP API |
+| If blocked | `canCheckout: false` + CTA reason | Same pattern (“shipping not configured” / unavailable) |
+| If allowed then carrier can’t fulfill | Rare after pin-codes | Ops: portal fails → cancel/refund (Manual AWB path); not auto-checked at checkout |
+
+Until Cross Border API exists, selling non-IN means accepting FLAT payment and resolving unshippable ZIPs in ops.
 ```mermaid
 flowchart LR
   WH[Warehouse shiprocketPickupName] --> Waybill[Create shipment]
@@ -98,9 +126,39 @@ Out of scope for this pass — forward delivery only.
 - [ ] Staging: `DELHIVERY_PICKUP_NAME=bba663-JISHNUJ-do-B2C` (or BLR-01 pickup name matches)
 - [ ] Prod: clear pickup env override; warehouse `shiprocketPickupName` = exact Delhivery One facility
 - [ ] Waybill returns real AWB + printable label
-- [ ] Checkout shows Delhivery delivery charge + free-delivery offset from default address PIN
+- [ ] Checkout shows Delhivery delivery charge (cheapest of Express/Surface) + free-delivery offset from default address PIN
 - [ ] Pickup sim works (`DELHIVERY_SIM_PICKUP=true`) without calling `/fm/request/new/`
 - [ ] Scans visible on console + storefront account order
 - [ ] Delivered auto-updates (sim now / Delhivery push later)
 - [ ] Prod: `DELHIVERY_BASE_URL=https://track.delhivery.com` + matching token
 - [ ] Prod: `DELHIVERY_SIM_PICKUP=false` + `DELHIVERY_SIM_AFTER_PICKUP=false`
+
+## Cross Border / international (ops — not domestic APIs)
+
+Delhivery **Cross Border** is a separate product from the India B2C Express APIs wired in this repo (pincode serviceability, `invoice_charges` E/S cheapest quote, CMU). The Delhivery MCP / Express API set does **not** price US/UK ZIPs — **checkout shipping for non-IN is Market FLAT only** (Console → Markets → shipping profiles).
+
+### Activate (Delhivery One)
+
+1. Services → **Cross Border** → Activate  
+2. Upload **IEC** + **TAN**; complete seller KYC  
+3. Sign Cross Border agreement  
+4. Create **international pickup** + seller; recharge **international wallet**  
+5. Create International Orders in portal (HSN, invoice, INCO terms) or via Delhivery’s intl order flow when they provide API access  
+
+Until then, YYEKAH uses **market flat shipping rates** + storefront `dutiesAtDelivery` disclosure (DDU/DAP). Do not claim “all taxes included” for those markets.
+
+### Chargeable weight (grams)
+
+| Concept | Practice |
+|---------|----------|
+| Dead weight | Package weight in **grams** (Delhivery `cgm` for domestic; intl portal uses kg/g per their form) |
+| Volumetric | Typically `(L × W × H cm) / divisor` (confirm divisor with Delhivery Cross Border; often ~5000 domestic express) |
+| Chargeable | `max(dead, volumetric)` |
+
+**Today:** India checkout uses heuristic `max(250, qty × 250)` g; pick-pack can enter real grams (+ optional L/W/H). Catalog has **no** `weightG` / dimensions yet — add before live weight-based intl quotes (see Phase F).
+
+### Storefront honesty
+
+- India: free-ship bar + GST-inclusive copy when `taxInclusive`  
+- Intl: no India free-ship threshold; show duties-may-apply when `dutiesAtDelivery`  
+- Payable total = product + shipping only until true DDP

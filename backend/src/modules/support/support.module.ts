@@ -8,6 +8,8 @@ import { ShippingModule } from '../shipping/shipping.module';
 import { AdminSupportController } from './admin-support.controller';
 import { MeSupportController } from './me-support.controller';
 import { SupportService } from './support.service';
+import { EligibilityService } from './eligibility.service';
+import { CancelWorkflowService } from './cancel-workflow.service';
 
 @Module({
   imports: [
@@ -19,7 +21,7 @@ import { SupportService } from './support.service';
     forwardRef(() => ShippingModule),
   ],
   controllers: [AdminSupportController, MeSupportController],
-  providers: [SupportService],
-  exports: [SupportService],
+  providers: [SupportService, EligibilityService, CancelWorkflowService],
+  exports: [SupportService, EligibilityService, CancelWorkflowService],
 })
 export class SupportModule {}

@@ -1,19 +1,12 @@
 import {
   API_CREDENTIALS,
-  authedFetch,
-  clearStoredAuth,
+  notifyAuthSessionExpired,
   refreshAccessToken,
 } from "@/lib/customer-api";
 import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-
-function notifyAuthUnauthorized() {
-  clearStoredAuth();
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent("yyekah-auth-unauthorized"));
-}
 
 export function myOrderInvoiceUrl(orderNumber: string) {
   return `${API_URL}/me/orders/${encodeURIComponent(orderNumber)}/invoice`;
@@ -34,7 +27,7 @@ export async function downloadOrderInvoice(
     if (ok) res = await doFetch();
   }
   if (res.status === 401 || res.status === 403) {
-    notifyAuthUnauthorized();
+    notifyAuthSessionExpired();
     throw new Error("Sign in again to download your invoice");
   }
   if (!res.ok) {
@@ -124,9 +117,6 @@ async function checkoutFetch(path: string, init?: RequestInit) {
     const ok = await refreshAccessToken();
     if (ok) res = await doFetch();
   }
-  if (res.status === 401 || res.status === 403) {
-    notifyAuthUnauthorized();
-  }
   return res;
 }
 
@@ -135,6 +125,8 @@ export async function createCheckoutSession(body: {
   email: string;
   phone?: string;
   couponCode?: string;
+  market?: string;
+  currencyCode?: string;
   shipping: {
     name: string;
     line1: string;
@@ -142,6 +134,7 @@ export async function createCheckoutSession(body: {
     city: string;
     state: string;
     pincode: string;
+    countryCode?: string;
   };
 }): Promise<CheckoutSessionResponse> {
   const res = await checkoutFetch("/checkout/session", {
@@ -195,6 +188,8 @@ export type FulfillmentPlanUnavailable = {
   quantity: number;
   code: string;
   message: string;
+  /** ATP when known (OOS / QTY_EXCEEDS_ATP). */
+  available?: number;
 };
 
 export type FulfillmentPlan = {
@@ -218,7 +213,9 @@ export type FulfillmentPlan = {
 export async function fetchFulfillmentPlan(body: {
   items: { productId: string; size: string; quantity: number }[];
   pincode: string;
+  countryCode?: string;
   couponCode?: string;
+  market?: string;
 }): Promise<FulfillmentPlan> {
   const res = await checkoutFetch("/checkout/fulfillment-plan", {
     method: "POST",

@@ -1,3 +1,5 @@
+import { getCatalogMarketHandle, isMarketsEnabled } from "@/lib/markets";
+
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
@@ -31,6 +33,7 @@ export type PublicCollection = {
   featuredOnHome: boolean;
   coverImageUrl: string | null;
   heroImageUrl: string | null;
+  mobileHeroImageUrl?: string | null;
   sections: CollectionSection[];
   look: {
     accent?: string;
@@ -46,6 +49,7 @@ export type PublicCollection = {
     slug: string;
     price: number;
     compareAt: number | null;
+    currencyCode?: string;
     images: string[];
     sizes: string[];
     stock?: Record<string, number>;
@@ -55,7 +59,7 @@ export type PublicCollection = {
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
-    next: { revalidate: 30 },
+    cache: "no-store",
   });
   if (!res.ok) {
     throw new Error(`Failed to load ${path} (${res.status})`);
@@ -63,16 +67,33 @@ async function getJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function getFeaturedCollection() {
-  return getJson<PublicCollection | null>("/collections/featured");
+function marketQuery(handle?: string | null): string {
+  if (!isMarketsEnabled()) return "";
+  const market = handle?.trim() || getCatalogMarketHandle();
+  return market ? `?market=${encodeURIComponent(market)}` : "";
+}
+
+function withMarket(path: string, handle?: string | null): string {
+  const q = marketQuery(handle);
+  if (!q) return path;
+  return path.includes("?") ? `${path}&${q.slice(1)}` : `${path}${q}`;
+}
+
+export function getFeaturedCollection(market?: string) {
+  return getJson<PublicCollection | null>(
+    withMarket("/collections/featured", market),
+  );
 }
 
 /** Client-side featured fetch (no Next cache tags). */
-export async function getFeaturedCollectionClient(): Promise<PublicCollection | null> {
+export async function getFeaturedCollectionClient(
+  market?: string,
+): Promise<PublicCollection | null> {
   try {
-    const res = await fetch(`${API_URL}/collections/featured`, {
-      cache: "no-store",
-    });
+    const res = await fetch(
+      `${API_URL}${withMarket("/collections/featured", market)}`,
+      { cache: "no-store" },
+    );
     if (!res.ok) return null;
     return (await res.json()) as PublicCollection | null;
   } catch {
@@ -80,14 +101,19 @@ export async function getFeaturedCollectionClient(): Promise<PublicCollection | 
   }
 }
 
-export function listCollections() {
-  return getJson<PublicCollection[]>("/collections");
+export function listCollections(market?: string) {
+  return getJson<PublicCollection[]>(withMarket("/collections", market));
 }
 
 /** Client-side list (no Next cache). */
-export async function listCollectionsClient(): Promise<PublicCollection[]> {
+export async function listCollectionsClient(
+  market?: string,
+): Promise<PublicCollection[]> {
   try {
-    const res = await fetch(`${API_URL}/collections`, { cache: "no-store" });
+    const res = await fetch(
+      `${API_URL}${withMarket("/collections", market)}`,
+      { cache: "no-store" },
+    );
     if (!res.ok) return [];
     return (await res.json()) as PublicCollection[];
   } catch {
@@ -95,8 +121,26 @@ export async function listCollectionsClient(): Promise<PublicCollection[]> {
   }
 }
 
-export function getCollectionBySlug(slug: string) {
-  return getJson<PublicCollection>(`/collections/${encodeURIComponent(slug)}`);
+export function getCollectionBySlug(slug: string, market?: string) {
+  return getJson<PublicCollection>(
+    withMarket(`/collections/${encodeURIComponent(slug)}`, market),
+  );
+}
+
+export async function getCollectionBySlugClient(
+  slug: string,
+  market?: string,
+): Promise<PublicCollection | null> {
+  try {
+    const res = await fetch(
+      `${API_URL}${withMarket(`/collections/${encodeURIComponent(slug)}`, market)}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as PublicCollection;
+  } catch {
+    return null;
+  }
 }
 
 export async function submitInterest(input: {

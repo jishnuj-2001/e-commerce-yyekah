@@ -55,12 +55,17 @@ export class ShippingDto {
   @MaxLength(80)
   state!: string;
 
-  /** Indian PIN — 6 digits, not starting with 0. */
+  /** Postal code — validated server-side by country (India: 6-digit PIN). */
   @IsString()
-  @Matches(/^[1-9]\d{5}$/, {
-    message: 'pincode must be a valid 6-digit Indian PIN',
-  })
+  @MinLength(3)
+  @MaxLength(16)
   pincode!: string;
+
+  /** ISO 3166-1 alpha-2 — must match active market country list. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{2}$/i, { message: 'countryCode must be ISO alpha-2' })
+  countryCode?: string;
 }
 
 export class CreateCheckoutSessionDto {
@@ -83,6 +88,17 @@ export class CreateCheckoutSessionDto {
   @MaxLength(64)
   couponCode?: string;
 
+  /** Active market handle from storefront cookie (yyekah_market). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  market?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  currencyCode?: string;
+
   @ValidateNested()
   @Type(() => ShippingDto)
   shipping!: ShippingDto;
@@ -96,10 +112,19 @@ export class PreviewFulfillmentPlanDto {
   items!: CheckoutLineDto[];
 
   @IsString()
-  @Matches(/^[1-9]\d{5}$/, {
-    message: 'pincode must be a valid 6-digit Indian PIN',
-  })
+  @MinLength(3)
+  @MaxLength(16)
   pincode!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{2}$/i, { message: 'countryCode must be ISO alpha-2' })
+  countryCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  market?: string;
 
   @IsOptional()
   @IsString()

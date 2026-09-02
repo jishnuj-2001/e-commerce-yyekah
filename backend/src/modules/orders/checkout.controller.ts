@@ -26,6 +26,8 @@ export class CheckoutController {
     return this.orders.previewFulfillmentPlan({
       items: body.items,
       pincode: body.pincode,
+      countryCode: body.countryCode,
+      market: body.market,
       couponCode: body.couponCode,
     });
   }

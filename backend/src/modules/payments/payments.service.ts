@@ -24,21 +24,55 @@ export class PaymentsService {
     return !this.client;
   }
 
+  /** Console settings → Payments status panel. */
+  adminStatus() {
+    const paymentsDisabled = this.paymentsDisabled();
+    const keyId = this.config.get<string>('RAZORPAY_KEY_ID')?.trim() || '';
+    const keySecret =
+      this.config.get<string>('RAZORPAY_KEY_SECRET')?.trim() || '';
+    const configured =
+      Boolean(keyId && keySecret) &&
+      !keyId.includes('replace-me') &&
+      keyId.length > 8;
+
+    let mode: 'test' | 'live' | null = null;
+    if (keyId.startsWith('rzp_live_')) mode = 'live';
+    else if (keyId.startsWith('rzp_test_')) mode = 'test';
+
+    const maskedKeyId =
+      keyId.length > 12
+        ? `${keyId.slice(0, 8)}…${keyId.slice(-4)}`
+        : keyId || null;
+
+    return {
+      configured,
+      mode,
+      paymentsDisabled,
+      keyIdPrefix: keyId ? keyId.split('_').slice(0, 2).join('_') : null,
+      maskedKeyId,
+      webhookSecretConfigured: Boolean(
+        this.config.get<string>('RAZORPAY_WEBHOOK_SECRET')?.trim(),
+      ),
+    };
+  }
+
   getPublicKeyId(): string | null {
     return this.config.get<string>('RAZORPAY_KEY_ID') || null;
   }
 
   async createRazorpayOrder(params: {
     amountPaise: number;
+    currency?: string;
     receipt: string;
     notes?: Record<string, string>;
   }): Promise<{ id: string; amount: number; currency: string }> {
     if (!this.client) {
       throw new Error('Razorpay is not configured');
     }
+    const currency = (params.currency || 'INR').toUpperCase();
     const order = await this.client.orders.create({
       amount: params.amountPaise,
-      currency: 'INR',
+      currency,
       receipt: params.receipt.slice(0, 40),
       notes: params.notes,
     });
@@ -47,6 +81,47 @@ export class PaymentsService {
       amount: Number(order.amount),
       currency: order.currency as string,
     };
+  }
+
+  /** Shopify-like invoice: hosted Razorpay Payment Link emailed/SMS to customer. */
+  async createPaymentLink(params: {
+    amountPaise: number;
+    description: string;
+    customer: { name?: string; email?: string; contact?: string };
+    notes?: Record<string, string>;
+    notifyEmail?: boolean;
+    notifySms?: boolean;
+  }): Promise<{ id: string; shortUrl: string }> {
+    if (!this.client) {
+      throw new Error('Razorpay is not configured');
+    }
+    const link = await this.client.paymentLink.create({
+      amount: params.amountPaise,
+      currency: 'INR',
+      accept_partial: false,
+      description: params.description.slice(0, 2048),
+      customer: {
+        ...(params.customer.name ? { name: params.customer.name } : {}),
+        ...(params.customer.email ? { email: params.customer.email } : {}),
+        ...(params.customer.contact
+          ? { contact: params.customer.contact }
+          : {}),
+      },
+      notify: {
+        email: params.notifyEmail !== false,
+        sms: params.notifySms !== false,
+      },
+      reminder_enable: true,
+      notes: params.notes,
+    });
+    const shortUrl =
+      (link.short_url as string) ||
+      (link.shortUrl as string) ||
+      '';
+    if (!shortUrl) {
+      throw new Error('Razorpay payment link missing short_url');
+    }
+    return { id: link.id as string, shortUrl };
   }
 
   verifyWebhookSignature(rawBody: Buffer | string, signature: string): boolean {

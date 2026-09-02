@@ -182,4 +182,116 @@ export class MetaobjectsService {
     if (!row) throw new NotFoundException('Metaobject not found');
     return row;
   }
+
+  /**
+   * Ensure business-required metadata types + starter entries exist
+   * (Audience, Fit, Fabric, Craft, Models).
+   */
+  async ensureRequiredDefinitions() {
+    const specs: {
+      type: string;
+      label: string;
+      facetKey: string | null;
+      fieldSchema: { key: string; label: string; fieldType: string }[];
+      entries: { handle: string; title: string }[];
+    }[] = [
+      {
+        type: 'audience',
+        label: 'Audience',
+        facetKey: 'audience',
+        fieldSchema: [{ key: 'note', label: 'Note', fieldType: 'text' }],
+        entries: [
+          { handle: 'unisex', title: 'Unisex' },
+          { handle: 'female', title: 'Female' },
+        ],
+      },
+      {
+        type: 'fit',
+        label: 'Fit',
+        facetKey: 'fit',
+        fieldSchema: [{ key: 'note', label: 'Note', fieldType: 'text' }],
+        entries: [
+          { handle: 'regular', title: 'Regular' },
+          { handle: 'relaxed', title: 'Relaxed' },
+          { handle: 'slim', title: 'Slim' },
+        ],
+      },
+      {
+        type: 'fabric_family',
+        label: 'Fabric',
+        facetKey: 'fabric',
+        fieldSchema: [{ key: 'note', label: 'Note', fieldType: 'text' }],
+        entries: [
+          { handle: 'handloom-linen', title: 'Handloom linen' },
+          { handle: 'khadi-cotton', title: 'Khadi cotton' },
+          { handle: 'silk', title: 'Silk' },
+        ],
+      },
+      {
+        type: 'craft',
+        label: 'Craft',
+        facetKey: 'craft',
+        fieldSchema: [{ key: 'note', label: 'Note', fieldType: 'text' }],
+        entries: [
+          { handle: 'handloom', title: 'Handloom' },
+          { handle: 'natural-dye', title: 'Natural dye' },
+          { handle: 'hand-embroidery', title: 'Hand embroidery' },
+          { handle: 'khadi', title: 'Khadi' },
+        ],
+      },
+      {
+        type: 'model',
+        label: 'Models',
+        facetKey: null,
+        fieldSchema: [
+          { key: 'wearingSize', label: 'Wearing size', fieldType: 'text' },
+          { key: 'heightCm', label: 'Height (cm)', fieldType: 'text' },
+          { key: 'note', label: 'Note', fieldType: 'text' },
+        ],
+        entries: [],
+      },
+    ];
+
+    for (const [i, spec] of specs.entries()) {
+      let def = await this.prisma.metaobjectDefinition.findUnique({
+        where: { type: spec.type },
+      });
+      if (!def) {
+        def = await this.prisma.metaobjectDefinition.create({
+          data: {
+            type: spec.type,
+            label: spec.label,
+            facetKey: spec.facetKey,
+            sortOrder: i,
+            fieldSchema: spec.fieldSchema as Prisma.InputJsonValue,
+            active: true,
+          },
+        });
+      } else if (!def.facetKey && spec.facetKey) {
+        def = await this.prisma.metaobjectDefinition.update({
+          where: { id: def.id },
+          data: { facetKey: spec.facetKey, label: spec.label },
+        });
+      }
+      for (const [j, e] of spec.entries.entries()) {
+        await this.prisma.metaobject.upsert({
+          where: {
+            definitionId_handle: {
+              definitionId: def.id,
+              handle: e.handle,
+            },
+          },
+          create: {
+            definitionId: def.id,
+            handle: e.handle,
+            title: e.title,
+            sortOrder: j,
+            active: true,
+          },
+          update: {},
+        });
+      }
+    }
+    return this.listDefinitions(true);
+  }
 }

@@ -151,6 +151,11 @@ export class AdminMetaobjectsController {
     return this.metaobjects.listDefinitions(all === '1' || all === 'true');
   }
 
+  @Post('metaobject-definitions/ensure')
+  ensureDefinitions() {
+    return this.metaobjects.ensureRequiredDefinitions();
+  }
+
   @Post('metaobject-definitions')
   createDefinition(@Body() body: CreateDefinitionDto) {
     return this.metaobjects.createDefinition(body);

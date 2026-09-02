@@ -1,20 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { OrderLineThumbs } from "@/components/order-line-thumbs";
 import { RequireRole } from "@/components/require-role";
 import {
   Button,
+  EmptyState,
   FieldLabel,
-  FormSkeleton,
   PageHeader,
   Panel,
   SoftBadge,
   Spinner,
   StatusBadge,
-  TableSkeleton,
+  Tabs,
 } from "@/components/ui-kit";
+import { CircleLoader, SectionLoader } from "@/components/loader";
+import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
 import { ListSearch, ListSelect } from "@/components/list-controls";
 import { useToast } from "@/components/toast";
 import {
@@ -25,6 +28,7 @@ import {
   type ApiWarehouse,
 } from "@/lib/api";
 import { delhiveryPublicTrackUrl } from "@/lib/delhivery-track";
+import { orderDetailPath, pickPackHref, ROUTES } from "@/lib/routes";
 import { GuidedLinesPanel } from "./guided-lines-panel";
 import {
   FailPackReasonDialog,
@@ -48,13 +52,23 @@ type Queue =
   | "unassigned";
 
 const PIPELINE: { id: Queue; label: string; hint: string }[] = [
-  { id: "to_pick", label: "1 · Pick", hint: "Paid orders" },
-  { id: "packing", label: "2 · Pack", hint: "Picked, packing" },
-  { id: "waybill", label: "3 · Label", hint: "Weigh & AWB" },
-  { id: "ready", label: "4 · Handoff", hint: "Awaiting courier" },
-  { id: "out", label: "5 · Out", hint: "With Delhivery" },
-  { id: "failed", label: "6 · Failed", hint: "Exception packs" },
+  { id: "to_pick", label: "Pick", hint: "Confirmed / paid" },
+  { id: "packing", label: "Pack", hint: "In packing" },
+  { id: "waybill", label: "Label", hint: "Weigh & AWB" },
+  { id: "ready", label: "Handoff", hint: "Awaiting courier" },
+  { id: "out", label: "In transit", hint: "SHIPPED only" },
+  { id: "failed", label: "Exceptions", hint: "Failed packs" },
 ];
+
+const QUEUE_SET = new Set<string>([
+  "to_pick",
+  "packing",
+  "waybill",
+  "ready",
+  "out",
+  "failed",
+  "unassigned",
+]);
 
 function suggestedWeightG(items: { quantity: number }[]) {
   const qty = items.reduce((n, i) => n + i.quantity, 0);
@@ -65,11 +79,23 @@ function scanAt(s: { at?: string; scannedAt?: string }) {
   return s.at || s.scannedAt || "";
 }
 
-export default function PickPackPage() {
+function PickPackInner() {
   const toast = useToast();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const deepLinkApplied = useRef(false);
+  const pendingDeepLink = useRef<{
+    orderId: string | null;
+    packId: string | null;
+  } | null>(null);
+  const deepLinkedOrderIdRef = useRef<string | null>(null);
+
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [warehouseFilter, setWarehouseFilter] = useState<string>("ALL");
-  const [queue, setQueue] = useState<Queue>("to_pick");
+  const [queue, setQueue] = useState<Queue>(() => {
+    const stage = searchParams.get("stage");
+    return stage && QUEUE_SET.has(stage) ? (stage as Queue) : "to_pick";
+  });
   const [q, setQ] = useState("");
   const [qDebounced, setQDebounced] = useState("");
   const [packList, setPackList] = useState<ApiDeskPack[]>([]);
@@ -110,6 +136,7 @@ export default function PickPackPage() {
   const [queueCounts, setQueueCounts] = useState<Partial<Record<Queue, number>>>(
     {},
   );
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const pageSize = 20;
   const listReqRef = useRef(0);
   const skipLaneUiRef = useRef(false);
@@ -137,6 +164,18 @@ export default function PickPackPage() {
   }, [order, selectedPackId, selectedPack]);
 
   const selected = workingOrder;
+
+  // Capture deep-link once
+  useEffect(() => {
+    if (deepLinkApplied.current) return;
+    const orderId = searchParams.get("order");
+    const packId = searchParams.get("pack");
+    if (!orderId && !packId) {
+      deepLinkApplied.current = true;
+      return;
+    }
+    pendingDeepLink.current = { orderId, packId };
+  }, [searchParams]);
 
   useEffect(() => {
     const t = setTimeout(() => setQDebounced(q), 250);
@@ -243,26 +282,98 @@ export default function PickPackPage() {
     skipLaneUiRef.current = false;
     if (!silent && page === 1) {
       setLaneSwitching(true);
-      setPackList([]);
-      setOrderList([]);
       setLoading(true);
+      // Keep previous list under overlay — do not blank to []
     }
     void loadList({ silent: silent || page > 1, forQueue: queue });
     void loadQueueCounts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, warehouseFilter, qDebounced, page]);
 
+  // Apply order/pack deep-link after the desk list is ready
+  useEffect(() => {
+    if (deepLinkApplied.current || loading) return;
+    const pending = pendingDeepLink.current;
+    if (!pending) {
+      deepLinkApplied.current = true;
+      return;
+    }
+
+    let cancelled = false;
+
+    async function apply() {
+      const { orderId, packId } = pending!;
+      try {
+        if (packId) {
+          const inList = packList.some((p) => p.packId === packId);
+          if (inList || !orderId) {
+            setSelectedId(packId);
+          } else {
+            const o = await consoleApi.getOrder(orderId);
+            if (cancelled) return;
+            deepLinkedOrderIdRef.current = o.id;
+            setOrder(o);
+            setSelectedId(packId);
+          }
+        } else if (orderId) {
+          if (queue === "unassigned") {
+            const hit = orderList.find((o) => o.id === orderId);
+            if (hit) setSelectedId(orderId);
+            else {
+              const o = await consoleApi.getOrder(orderId);
+              if (cancelled) return;
+              deepLinkedOrderIdRef.current = o.id;
+              setOrder(o);
+              setSelectedId(orderId);
+            }
+          } else {
+            const hit = packList.find((p) => p.order.id === orderId);
+            if (hit) {
+              setSelectedId(hit.packId);
+            } else {
+              const o = await consoleApi.getOrder(orderId);
+              if (cancelled) return;
+              const firstPack = o.packs?.[0];
+              deepLinkedOrderIdRef.current = o.id;
+              setOrder(o);
+              if (firstPack) setSelectedId(firstPack.id);
+            }
+          }
+        }
+      } catch (e) {
+        if (!cancelled) toast.error((e as Error).message);
+      } finally {
+        if (!cancelled) {
+          deepLinkApplied.current = true;
+          pendingDeepLink.current = null;
+        }
+      }
+    }
+
+    void apply();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, packList, orderList, queue]);
+
+  const [nextLaneHint, setNextLaneHint] = useState<{
+    stage: Queue;
+    label: string;
+  } | null>(null);
+
   function switchLane(next: Queue) {
     if (next === queue && !laneSwitching) return;
     setLaneSwitching(true);
     setLoading(true);
-    setPackList([]);
-    setOrderList([]);
     setSelectedId(null);
     setOrder(null);
     setSession(null);
+    setNextLaneHint(null);
+    deepLinkedOrderIdRef.current = null;
     setPage(1);
     setQueue(next);
+    router.replace(pickPackHref({ stage: next }), { scroll: false });
   }
 
   useEffect(() => {
@@ -301,13 +412,17 @@ export default function PickPackPage() {
     }
 
     const deskPack = packList.find((p) => p.packId === selectedId);
-    const orderId = deskPack?.order.id;
+    const orderId =
+      deskPack?.order.id ||
+      (order?.packs?.some((p) => p.id === selectedId) ? order.id : null) ||
+      deepLinkedOrderIdRef.current;
     if (!orderId) {
       setDetailLoading(false);
       return () => {
         cancelled = true;
       };
     }
+    deepLinkedOrderIdRef.current = orderId;
 
     void Promise.all([
       consoleApi.getOrder(orderId),
@@ -495,7 +610,9 @@ export default function PickPackPage() {
       const o = await consoleApi.getOrder(selected.id);
       setOrder(o);
       skipLaneUiRef.current = true;
-      setQueue("packing");
+      void loadList({ silent: true, forQueue: queue });
+      void loadQueueCounts();
+      setNextLaneHint({ stage: "packing", label: "Open Pack" });
       toast.success(
         stagedCount > 0
           ? `Pick complete · ${stagedCount} pack${stagedCount === 1 ? "" : "s"} failed & refunded`
@@ -574,7 +691,9 @@ export default function PickPackPage() {
       const o = await consoleApi.getOrder(selected.id);
       setOrder(o);
       skipLaneUiRef.current = true;
-      setQueue("waybill");
+      void loadList({ silent: true, forQueue: queue });
+      void loadQueueCounts();
+      setNextLaneHint({ stage: "waybill", label: "Open Label" });
       toast.success("Packed — weigh and print label");
     } catch (e) {
       toast.error((e as Error).message);
@@ -618,6 +737,7 @@ export default function PickPackPage() {
             restock: reason.restock,
           },
         );
+        setFailDialog(null);
         await refreshSelected();
         toast.success(
           `${res.packLabel} staged — refund on Complete pick`,
@@ -628,10 +748,10 @@ export default function PickPackPage() {
           restock: reason.restock,
         });
         setFailDialog(null);
-        setQueue("failed");
-        setPage(1);
-        await loadList({ silent: true, forQueue: "failed", pageOverride: 1 });
+        skipLaneUiRef.current = true;
+        void loadList({ silent: true, forQueue: queue });
         void loadQueueCounts();
+        setNextLaneHint({ stage: "failed", label: "Open Exceptions" });
         toast.success(
           `${res.packLabel} failed · restocked · refund ${res.refundTicketNumber}`,
         );
@@ -715,9 +835,13 @@ export default function PickPackPage() {
         void loadQueueCounts();
         toast.success(
           targetPack
-            ? `Waybill ready · ${targetPack.label} — go to Handoff for pickup`
-            : "Waybill ready — go to Handoff for pickup",
+            ? `Waybill ready · ${targetPack.label} — open Handoff for pickup`
+            : "Waybill ready — open Handoff for pickup",
         );
+        setNextLaneHint({ stage: "ready", label: "Open Handoff" });
+        skipLaneUiRef.current = true;
+        void loadList({ silent: true, forQueue: queue });
+        void loadQueueCounts();
       }
       await consoleApi.printShippingLabel(selected.id);
     } catch (e) {
@@ -736,16 +860,17 @@ export default function PickPackPage() {
       });
       await refreshSelected();
       skipLaneUiRef.current = true;
+      void loadList({ silent: true, forQueue: queue });
+      void loadQueueCounts();
+      setNextLaneHint({ stage: "out", label: "Open In transit" });
       if (res.simulation?.started) {
         toast.success("Pickup simulated — scans run for ~5 minutes");
-        setQueue("ready");
       } else {
         toast.success(
           res.pickupExternalId
             ? `Pickup scheduled · ${res.pickupExternalId}`
             : "Pickup scheduled",
         );
-        setQueue("ready");
       }
     } catch (e) {
       toast.error((e as Error).message);
@@ -836,112 +961,68 @@ export default function PickPackPage() {
 
   return (
     <RequireRole roles={["OWNER", "ADMIN", "OPS"]}>
+      <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Warehouse desk"
-        title="Pick & Pack"
-        description="Work one pack at a time — BLR and KLM packs on the same order move independently. Pick → pack → weigh & label → hand off per warehouse."
+        title="Pick & pack"
+        description="One pack at a time — pick → pack → weigh & label → hand off per warehouse."
+        actions={
+          (simPickup || simAfterPickup) && shippingProvider === "delhivery" ? (
+            <Link href={ROUTES.shippingSim} className="text-xs text-[var(--accent)] hover:underline">
+              Delivery simulator
+            </Link>
+          ) : undefined
+        }
       />
 
-      <div className="console-toolbar">
-        <div className="console-toolbar-actions">
-          <ListSearch
-            value={q}
-            onChange={setQ}
-            placeholder="Search order # or name…"
-            className="min-w-[14rem]"
-          />
-          <ListSelect
-            value={warehouseFilter}
-            onChange={setWarehouseFilter}
-            options={[
-              { value: "ALL", label: "All warehouses" },
-              ...warehouses.map((w) => ({ value: w.id, label: w.code })),
-            ]}
-          />
-        </div>
-        {(simPickup || simAfterPickup) && shippingProvider === "delhivery" ? (
-          <Link href="/shipping/sim" className="text-xs text-terracotta hover:underline">
-            Delivery simulator
-          </Link>
-        ) : null}
-      </div>
+      <Panel flush className="mb-3 overflow-hidden">
+        <Tabs
+          className="px-2 sm:px-3"
+          value={queue}
+          onChange={(v) => switchLane(v as Queue)}
+          options={[
+            ...PIPELINE.map((step) => ({
+              value: step.id,
+              label: step.label,
+              count: queueCounts[step.id],
+            })),
+            {
+              value: "unassigned",
+              label: "Needs warehouse",
+              count: queueCounts.unassigned,
+            },
+          ]}
+        />
 
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-7">
-        {PIPELINE.map((step) => {
-          const active = queue === step.id;
-          const busyTab = active && laneSwitching;
-          const failedStep = step.id === "failed";
-          return (
-            <button
-              key={step.id}
-              type="button"
-              disabled={laneSwitching && !active}
-              aria-busy={busyTab || undefined}
-              onClick={() => switchLane(step.id)}
-              className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                active
-                  ? failedStep
-                    ? "border-[var(--danger)] bg-[var(--danger)]/[0.06]"
-                    : "border-terracotta bg-terracotta/[0.06]"
-                  : "border-line bg-white hover:border-ink/25 disabled:opacity-50"
-              }`}
-            >
-              <span className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold">
-                  {step.label}
-                  {typeof queueCounts[step.id] === "number" ? (
-                    <span className="ml-1 tabular-nums text-muted">
-                      ({queueCounts[step.id]})
-                    </span>
-                  ) : null}
-                </p>
-                {busyTab ? <Spinner size="sm" /> : null}
-              </span>
-              <p className="mt-0.5 text-[10px] text-muted">
-                {busyTab ? "Switching…" : step.hint}
-              </p>
-            </button>
-          );
-        })}
-        {(() => {
-          const active = queue === "unassigned";
-          const busyTab = active && laneSwitching;
-          return (
-            <button
-              type="button"
-              disabled={laneSwitching && !active}
-              aria-busy={busyTab || undefined}
-              onClick={() => switchLane("unassigned")}
-              className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                active
-                  ? "border-terracotta bg-terracotta/[0.06]"
-                  : "border-line bg-white hover:border-ink/25 disabled:opacity-50"
-              }`}
-            >
-              <span className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold">
-                  Needs warehouse
-                  {typeof queueCounts.unassigned === "number" ? (
-                    <span className="ml-1 tabular-nums text-muted">
-                      ({queueCounts.unassigned})
-                    </span>
-                  ) : null}
-                </p>
-                {busyTab ? <Spinner size="sm" /> : null}
-              </span>
-              <p className="mt-0.5 text-[10px] text-muted">
-                {busyTab ? "Switching…" : "Assign before pick"}
-              </p>
-            </button>
-          );
-        })()}
-      </div>
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <ListSearch
+              value={q}
+              onChange={setQ}
+              placeholder="Search order # or name…"
+              className="min-w-[14rem]"
+            />
+            <ListSelect
+              label="Warehouse"
+              value={warehouseFilter}
+              onChange={setWarehouseFilter}
+              options={[
+                { value: "ALL", label: "All warehouses" },
+                ...warehouses.map((w) => ({ value: w.id, label: w.code })),
+              ]}
+            />
+          </div>
+        </div>
+      </Panel>
 
       <div className="console-split console-split--action-wide">
         <Panel flush>
-          {loading ? (
-            <TableSkeleton rows={6} />
-          ) : (
+          <PanelLoaderStage
+            loading={loading}
+            loaderLabel="Loading queue…"
+            stageKey={`${queue}-${page}`}
+            minHeight={360}
+            dimContent={false}
+          >
             <ul className="divide-y divide-line">
               {isPackLane
                 ? packList.map((p) => {
@@ -957,8 +1038,8 @@ export default function PickPackPage() {
                           aria-busy={isLoadingRow || undefined}
                           className={`flex w-full items-start gap-3 px-3 py-3 text-left transition-colors ${
                             isActive
-                              ? "bg-[rgba(148,163,184,0.14)] ring-inset ring-1 ring-terracotta/20"
-                              : "hover:bg-cream/40"
+                              ? "bg-[var(--accent-soft)] ring-inset ring-1 ring-[var(--accent)]/25"
+                              : "hover:bg-[var(--paper-deep)]"
                           }`}
                         >
                           <span className="min-w-0 flex-1">
@@ -1000,8 +1081,8 @@ export default function PickPackPage() {
                           aria-busy={isLoadingRow || undefined}
                           className={`flex w-full items-start gap-3 px-3 py-3 text-left transition-colors ${
                             isActive
-                              ? "bg-[rgba(148,163,184,0.14)] ring-inset ring-1 ring-terracotta/20"
-                              : "hover:bg-cream/40"
+                              ? "bg-[var(--accent-soft)] ring-inset ring-1 ring-[var(--accent)]/25"
+                              : "hover:bg-[var(--paper-deep)]"
                           }`}
                         >
                           <span className="min-w-0 flex-1">
@@ -1014,7 +1095,7 @@ export default function PickPackPage() {
                                   {wh.code} · {wh.city} {wh.pincode}
                                 </>
                               ) : (
-                                <span className="text-terracotta">No warehouse</span>
+                                <span className="text-[var(--accent)]">No warehouse</span>
                               )}
                               {" · "}
                               {qty} {qty === 1 ? "item" : "items"}
@@ -1040,12 +1121,14 @@ export default function PickPackPage() {
                     );
                   })}
               {(isPackLane ? packList : orderList).length === 0 ? (
-                <li className="px-4 py-10 text-center text-sm text-muted">
-                  Nothing in this stage.
+                <li className="p-0">
+                  <EmptyState
+                    title="Nothing in this stage"
+                    description="Orders will appear here as they move through the desk."
+                  />
                 </li>
               ) : null}
             </ul>
-          )}
           {!loading && listTotal > 0 ? (
             <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2">
               <p className="text-[11px] text-muted">
@@ -1072,11 +1155,12 @@ export default function PickPackPage() {
               </div>
             </div>
           ) : null}
+          </PanelLoaderStage>
         </Panel>
 
-        <div className="space-y-4">
+        <div className="space-y-3">
           {detailLoading ? (
-            <Panel>
+            <Panel className="relative min-h-[280px]">
               <div className="mb-4 border-b border-line pb-3">
                 <p className="text-[10px] uppercase tracking-wider text-muted">
                   Loading {isPackLane ? "pack" : "order"}
@@ -1090,10 +1174,12 @@ export default function PickPackPage() {
                   </p>
                 ) : null}
               </div>
-              <FormSkeleton rows={5} />
+              <div className="flex min-h-[200px] items-center justify-center">
+                <CircleLoader label="Loading details…" />
+              </div>
             </Panel>
           ) : !selected ? (
-            <Panel>
+            <Panel className="min-h-[280px]">
               <p className="text-sm text-muted">
                 {laneSwitching ? (
                   <span className="inline-flex items-center gap-2">
@@ -1108,12 +1194,12 @@ export default function PickPackPage() {
               </p>
             </Panel>
           ) : (
-            <>
+            <div key={selectedId || "none"} className="desk-detail-enter space-y-3">
               <Panel className="relative z-30">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="text-[10px] uppercase tracking-wider text-muted">
-                      Now working · step{" "}
+                      Now working ·{" "}
                       {PIPELINE.find((p) => p.id === deskStep)?.label || deskStep}
                     </p>
                     <h2 className="mt-1 text-sm font-semibold">
@@ -1125,13 +1211,46 @@ export default function PickPackPage() {
                       {selected.shipping.city} {selected.shipping.pincode}
                     </p>
                   </div>
-                  <Link
-                    href={`/orders/${selected.id}`}
-                    className="text-xs text-terracotta hover:underline"
-                  >
-                    Full order
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selected.status === "PAID" ? (
+                      <Button
+                        size="sm"
+                        loading={confirmBusy}
+                        onClick={() => {
+                          setConfirmBusy(true);
+                          void consoleApi
+                            .updateOrder(selected.id, { status: "CONFIRMED" })
+                            .then(() => refreshSelected())
+                            .then(() => toast.success("Order confirmed"))
+                            .catch((e) => toast.error((e as Error).message))
+                            .finally(() => setConfirmBusy(false));
+                        }}
+                      >
+                        Confirm order
+                      </Button>
+                    ) : null}
+                    <Link href={orderDetailPath(selected.id)}>
+                      <Button size="sm" variant="secondary">
+                        Order detail
+                      </Button>
+                    </Link>
+                    {nextLaneHint ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => switchLane(nextLaneHint.stage)}
+                      >
+                        {nextLaneHint.label}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
+
+                {selected.status === "PAID" ? (
+                  <div className="mt-3 rounded-[8px] border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3 py-2 text-xs text-ink">
+                    Paid but not confirmed — confirm before generating a waybill.
+                  </div>
+                ) : null}
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <SoftBadge>
@@ -1162,7 +1281,7 @@ export default function PickPackPage() {
                       }
                       target="_blank"
                       rel="noreferrer"
-                      className="text-[11px] text-terracotta hover:underline"
+                      className="text-[11px] text-[var(--accent)] hover:underline"
                     >
                       Delhivery track
                     </a>
@@ -1186,7 +1305,7 @@ export default function PickPackPage() {
                     ]}
                   />
                   {!selected.fulfillmentWarehouseId ? (
-                    <p className="mt-1.5 text-[11px] text-terracotta">
+                    <p className="mt-1.5 text-[11px] text-[var(--accent)]">
                       No warehouse on this order — assign one before picking.
                     </p>
                   ) : null}
@@ -1212,6 +1331,46 @@ export default function PickPackPage() {
               </Panel>
 
               <div key={deskStep} className="desk-step-enter space-y-4">
+              {deskStep === "failed" ? (
+                <Panel>
+                  <h3 className="text-sm font-semibold text-ink">Exception</h3>
+                  <p className="mt-1 text-xs text-muted">
+                    This pack failed fulfillment. Review the reason and open
+                    Finance if a refund ticket was created.
+                  </p>
+                  <dl className="mt-3 space-y-2 text-sm">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted">Pack status</dt>
+                      <dd>
+                        <SoftBadge tone="danger">
+                          {selectedPack?.status || "EXCEPTION"}
+                        </SoftBadge>
+                      </dd>
+                    </div>
+                    {selectedPack?.exceptionNote ? (
+                      <div>
+                        <dt className="text-muted">Reason</dt>
+                        <dd className="mt-1 text-ink">
+                          {selectedPack.exceptionNote}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Link href={orderDetailPath(selected.id)}>
+                      <Button size="sm" variant="secondary">
+                        Open order
+                      </Button>
+                    </Link>
+                    <Link href={ROUTES.financeRefunds}>
+                      <Button size="sm" variant="secondary">
+                        Finance refunds
+                      </Button>
+                    </Link>
+                  </div>
+                </Panel>
+              ) : null}
+
               {deskStep === "to_pick" ? (
                 <GuidedLinesPanel
                   title="Pick from shelf"
@@ -1383,13 +1542,10 @@ export default function PickPackPage() {
                       Waybill ready — open{" "}
                       <button
                         type="button"
-                        className="text-terracotta hover:underline"
-                        onClick={() => {
-                          skipLaneUiRef.current = true;
-                          setQueue("ready");
-                        }}
+                        className="text-[var(--accent)] hover:underline"
+                        onClick={() => switchLane("ready")}
                       >
-                        4 · Handoff
+                        Handoff
                       </button>{" "}
                       to schedule pickup
                       {simPickup || simAfterPickup
@@ -1481,8 +1637,8 @@ export default function PickPackPage() {
                       ) : null}
                       {(simPickup || simAfterPickup) && displayAwb ? (
                         <Link
-                          href={`/shipping/sim?orderId=${selected.id}`}
-                          className="text-xs text-terracotta hover:underline"
+                          href={`${ROUTES.shippingSim}?orderId=${selected.id}`}
+                          className="text-xs text-[var(--accent)] hover:underline"
                         >
                           Watch simulator
                         </Link>
@@ -1516,7 +1672,7 @@ export default function PickPackPage() {
                 </Panel>
               ) : null}
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -1534,6 +1690,17 @@ export default function PickPackPage() {
           onConfirm={(reason) => submitFailPack(reason)}
         />
       ) : null}
+      </div>
     </RequireRole>
+  );
+}
+
+export default function PickPackPage() {
+  return (
+    <Suspense
+      fallback={<SectionLoader label="Loading Pick & pack…" minHeightClass="min-h-[480px]" />}
+    >
+      <PickPackInner />
+    </Suspense>
   );
 }

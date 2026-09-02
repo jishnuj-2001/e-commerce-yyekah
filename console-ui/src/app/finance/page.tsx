@@ -36,6 +36,7 @@ import {
 } from "@/lib/api";
 import { rangeForPreset, type DatePreset } from "@/lib/date-range";
 import { formatDate, formatINR } from "@/lib/mock-data";
+import { ROUTES } from "@/lib/routes";
 import {
   FINANCE_BOOKS_INFO,
   FINANCE_GST_CONTEXT,
@@ -574,7 +575,7 @@ export default function FinancePage() {
         actions={
           <Link
             href="/finance/refunds"
-            className="text-xs font-medium text-terracotta underline-offset-2 hover:underline"
+            className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
           >
             Open refunds →
           </Link>
@@ -616,6 +617,20 @@ export default function FinancePage() {
         <div className="space-y-4">
           {tab === "overview" ? (
             <>
+              <Panel>
+                <PanelHeader
+                  title="Weekly recon checklist"
+                  description="~15 min — from commerce-ops-money-mesh.md"
+                />
+                <ol className="list-decimal space-y-2 pl-5 text-sm text-ink-soft">
+                  <li>
+                    Razorpay payments/refunds vs Finance → Payments + Ledger
+                  </li>
+                  <li>Enter or match gateway settlements + bank UTR when live</li>
+                  <li>Post gateway fee expense from Razorpay fee invoice</li>
+                  <li>Export GST CSVs (Finance → GST) for your CA</li>
+                </ol>
+              </Panel>
               <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
                 <StatTile
                   label="GMV"
@@ -976,8 +991,8 @@ export default function FinancePage() {
                     intra {tax.intraStateCount} · inter {tax.interStateCount}
                   </span>
                   <Link
-                    href="/settings"
-                    className="font-medium text-terracotta underline-offset-2 hover:underline"
+                    href={ROUTES.settingsGeneral}
+                    className="font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                   >
                     GSTIN in Settings →
                   </Link>
@@ -1297,7 +1312,7 @@ export default function FinancePage() {
                           href={billUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-medium text-terracotta underline-offset-2 hover:underline"
+                          className="font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                         >
                           View
                         </a>
@@ -1491,7 +1506,7 @@ export default function FinancePage() {
                           href={e.billUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="mt-0.5 text-[11px] font-medium text-terracotta underline-offset-2 hover:underline"
+                          className="mt-0.5 text-[11px] font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                         >
                           View bill →
                         </a>
@@ -1606,7 +1621,7 @@ export default function FinancePage() {
                   />
                   <ul className="mt-2 space-y-2 text-sm">
                     {overview.issues.missingLedgerInCount > 0 ? (
-                      <li className="rounded-lg border border-line bg-cream/40 px-3 py-2">
+                      <li className="rounded-lg border border-line bg-[var(--paper-deep)]/40 px-3 py-2">
                         <p className="font-medium text-ink">
                           Missing Ledger IN ·{" "}
                           {overview.issues.missingLedgerInCount} order
@@ -1623,7 +1638,7 @@ export default function FinancePage() {
                             <li key={o.id} className="flex justify-between gap-3">
                               <Link
                                 href={`/orders/${o.id}`}
-                                className="font-medium text-terracotta underline-offset-2 hover:underline"
+                                className="font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                               >
                                 {o.orderNumber}
                               </Link>

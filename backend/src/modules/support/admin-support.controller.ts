@@ -11,6 +11,7 @@ import {
 import {
   InspectDisposition,
   StaffRole,
+  SupportTicketCategory,
   SupportTicketStatus,
   SupportTicketType,
   TicketMessageAuthor,
@@ -29,6 +30,7 @@ import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { SupportService } from './support.service';
+import { CancelWorkflowService } from './cancel-workflow.service';
 
 class ReplyDto {
   @IsString()
@@ -82,7 +84,10 @@ class UpdateStaffRoleDto {
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AdminSupportController {
-  constructor(private readonly support: SupportService) {}
+  constructor(
+    private readonly support: SupportService,
+    private readonly cancelWorkflow: CancelWorkflowService,
+  ) {}
 
   @Get('support/tickets')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
@@ -90,16 +95,28 @@ export class AdminSupportController {
   list(
     @Query('type') type?: SupportTicketType,
     @Query('status') status?: SupportTicketStatus,
+    @Query('category') category?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('marketId') marketId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('refundSource') refundSource?: string,
   ) {
     return this.support.listAdmin({
       type,
       status,
+      category: category as SupportTicketCategory | undefined,
       q,
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 30,
+      marketId,
+      dateFrom,
+      dateTo,
+      refundSource: refundSource as
+        | import('@prisma/client').RefundTicketSource
+        | undefined,
     });
   }
 
@@ -188,6 +205,21 @@ export class AdminSupportController {
       disposition: body.disposition,
       note: body.note,
       staffUserId: staff.id,
+    });
+  }
+
+  @Post('support/tickets/:id/confirm-cancel')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('support')
+  async confirmCancel(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const staff = await this.support.resolveStaffUser(user);
+    return this.cancelWorkflow.confirmCancel({
+      ticketId: id,
+      staffUserId: staff.id,
+      staffLabel: user.email || user.sub,
     });
   }
 

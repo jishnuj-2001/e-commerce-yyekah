@@ -3,110 +3,83 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Skeleton } from "@/components/skeletons";
-import { getFeaturedCollectionClient } from "@/lib/collections-api";
-import type { PublicCollection } from "@/lib/collections-api";
+import { useAuthStore } from "@/store/auth";
+import { useMarketStore } from "@/store/market";
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
+  "http://localhost:4000/api";
 
 const ROTATE_MS = 4000;
-/** Fixed strip height — prevents layout shift while content/loader swaps. */
-const BAR_H = "h-6";
+const BAR_H = "h-5 sm:h-6";
 
-function pad(n: number) {
-  return String(Math.max(0, n)).padStart(2, "0");
-}
+type BarLine = { text: string; href: string };
 
-function countdownParts(target: Date, now: number) {
-  const ms = Math.max(0, target.getTime() - now);
-  const totalSec = Math.floor(ms / 1000);
-  const days = Math.floor(totalSec / 86400);
-  const hours = Math.floor((totalSec % 86400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  return { days, hours, mins, secs, done: ms <= 0 };
-}
-
-function dropLine(featured: PublicCollection | null, now: number): string | null {
-  if (!featured) return null;
-  const code = featured.periodCode?.trim();
-  const title = featured.title?.trim() || "Latest edition";
-  const label = code ? `${code} · ${title}` : title;
-
-  const futureIso = featured.publishAt
-    ? (() => {
-        const d = new Date(featured.publishAt as string);
-        return !Number.isNaN(d.getTime()) && d.getTime() > now ? d : null;
-      })()
-    : null;
-
-  if (futureIso) {
-    const c = countdownParts(futureIso, now);
-    if (!c.done) {
-      const clock =
-        c.days > 0
-          ? `${c.days}d ${pad(c.hours)}:${pad(c.mins)}:${pad(c.secs)}`
-          : `${pad(c.hours)}:${pad(c.mins)}:${pad(c.secs)}`;
-      return `Upcoming · ${label} · ${clock}`;
-    }
-  }
-
-  return `Now showing · ${label}`;
+async function fetchStorefrontBar(params: {
+  marketId?: string;
+  customerEmail?: string;
+  customerUserId?: string;
+}): Promise<BarLine[]> {
+  const qs = new URLSearchParams();
+  if (params.marketId) qs.set("marketId", params.marketId);
+  if (params.customerEmail) qs.set("customerEmail", params.customerEmail);
+  if (params.customerUserId) qs.set("customerUserId", params.customerUserId);
+  const suffix = qs.toString();
+  const res = await fetch(
+    `${API_URL}/storefront/announcements${suffix ? `?${suffix}` : ""}`,
+    { cache: "no-store" },
+  );
+  if (!res.ok) return [];
+  const data = (await res.json()) as { lines?: BarLine[] };
+  return data.lines ?? [];
 }
 
 /**
  * Top trust strip — fixed height; rotating lines with slide+fade.
  */
 export default function AnnouncementBar({
-  announcement,
-  loading,
+  loading: externalLoading,
 }: {
-  announcement: string | null;
+  /** @deprecated bootstrap announcement is no longer used */
+  announcement?: string | null;
   loading?: boolean;
 }) {
-  const [featured, setFeatured] = useState<PublicCollection | null>(null);
-  const [dropReady, setDropReady] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const marketId = useMarketStore((s) => s.market?.id);
+  const user = useAuthStore((s) => s.user);
+  const authReady = useAuthStore((s) => s.ready);
+
+  const barParams = useMemo(
+    () => ({
+      marketId,
+      customerEmail: user?.email ?? undefined,
+      customerUserId: user?.id,
+    }),
+    [marketId, user?.email, user?.id],
+  );
+
+  const [lines, setLines] = useState<BarLine[]>([]);
+  const [ready, setReady] = useState(false);
   const [index, setIndex] = useState(0);
   const [visible, setVisible] = useState(true);
 
   useEffect(() => {
+    if (!authReady) return;
     let cancelled = false;
-    void getFeaturedCollectionClient()
-      .then((c) => {
-        if (!cancelled) setFeatured(c);
+    setReady(false);
+    void fetchStorefrontBar(barParams)
+      .then((rows) => {
+        if (!cancelled) setLines(rows);
       })
       .catch(() => {
-        if (!cancelled) setFeatured(null);
+        if (!cancelled) setLines([]);
       })
       .finally(() => {
-        if (!cancelled) setDropReady(true);
+        if (!cancelled) setReady(true);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  const drop = useMemo(() => dropLine(featured, now), [featured, now]);
-
-  const lines = useMemo(() => {
-    const out: { text: string; href: string }[] = [];
-    if (announcement?.trim()) {
-      out.push({ text: announcement.trim(), href: "/shop" });
-    }
-    if (drop) {
-      const href = featured?.periodCode
-        ? `/shop?collection=${encodeURIComponent(featured.periodCode)}`
-        : featured?.slug
-          ? `/collections/${featured.slug}`
-          : "/collections";
-      out.push({ text: drop, href });
-    }
-    return out;
-  }, [announcement, drop, featured]);
-
-  useEffect(() => {
-    if (!drop?.includes("Upcoming")) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [drop]);
+  }, [authReady, barParams]);
 
   useEffect(() => {
     if (lines.length <= 1) {
@@ -124,7 +97,7 @@ export default function AnnouncementBar({
     return () => window.clearInterval(t);
   }, [lines.length]);
 
-  const showLoader = loading || !dropReady;
+  const showLoader = externalLoading || !ready || !authReady;
   const active = lines.length
     ? lines[Math.min(index, lines.length - 1)]
     : null;
@@ -139,7 +112,7 @@ export default function AnnouncementBar({
           <Skeleton tone="dark" className="h-2 w-40 max-w-[60%] shrink-0" />
         ) : active ? (
           <p
-            className={`absolute inset-x-4 truncate text-center text-[9px] font-medium uppercase tracking-[0.2em] text-white/90 transition-all duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] sm:inset-x-6 ${
+            className={`absolute inset-x-3 min-w-0 truncate text-center text-[8px] font-medium uppercase tracking-[0.12em] text-white/90 transition-all duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] sm:inset-x-6 sm:text-[9px] sm:tracking-[0.2em] ${
               visible
                 ? "translate-y-0 opacity-100"
                 : "translate-y-0.5 opacity-0"
@@ -148,7 +121,7 @@ export default function AnnouncementBar({
           >
             <Link
               href={active.href}
-              className="transition hover:text-white"
+              className="block max-w-full truncate transition hover:text-white"
             >
               {active.text}
             </Link>

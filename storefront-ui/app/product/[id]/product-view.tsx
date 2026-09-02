@@ -1,12 +1,13 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { formatINR } from "@/lib/format";
+import { useEffect, useRef, useState } from "react";
+import { useFormatPrice } from "@/lib/use-format-price";
 import { useCartStore } from "@/store/cart";
 import { useUiStore } from "@/store/ui";
 import { useRecentlyViewedStore } from "@/store/recently-viewed";
 import DocumentTitle from "@/components/document-title";
+import ProductScrollRow from "@/components/product-scroll-row";
 import ProductGrid from "@/components/product-grid";
 import ProductReviews from "@/components/product-reviews";
 import { BusyContent } from "@/components/loader";
@@ -19,22 +20,27 @@ import { useRequireAuth } from "@/lib/use-require-auth";
 import { toast } from "@/components/toast-host";
 import { useCatalogProduct } from "@/lib/use-catalog";
 import { getRelatedProducts, getCompleteTheLookProducts } from "@/lib/catalog";
+import { useMarketStore } from "@/store/market";
+import { isMarketsEnabled } from "@/lib/markets";
 import type { Product } from "@/types";
 import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
 import {
   genderNote,
   isFreeOrOneSize,
-  modelNote,
-  modelProfileLines,
   pickFirstInStockSize,
   sortProductSizes,
 } from "@/lib/product-display";
+import { productAnyInStock, productSizeInStock } from "@/lib/product-stock";
 import ShowInterestForm from "@/components/show-interest-form";
-import { FadeImage } from "@/components/fade-image";
+import { ProductGallery } from "@/components/product-gallery";
 import PdpDeliveryPolicies from "@/components/pdp-delivery-policies";
+import PdpQuestions from "@/components/pdp-questions";
 import SectionReveal from "@/components/section-reveal";
-
-const FALLBACK_PDP_TRUST = "Secure checkout · Taxes included where shown";
+import {
+  hasSizeGuideMeasurements,
+  PdpSizeGuideDrawer,
+} from "@/components/pdp-size-guide-drawer";
+import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
 
 function DetailBlock({
   title,
@@ -59,73 +65,81 @@ function DetailBlock({
   );
 }
 
-/** H&M-style mixed mosaic — large / pair / full / pair */
-function MixedGallery({
-  images,
-  name,
-}: {
-  images: string[];
-  name: string;
-}) {
-  const imgs = images.length ? images : [];
-  if (!imgs.length) {
-    return <div className="aspect-[3/4] bg-[#f0f0f0]" />;
+type PdpActionMode =
+  | "pick-size"
+  | "pick-size-interest"
+  | "add-to-bag"
+  | "show-interest"
+  | "unavailable";
+
+function buildStyleSpotlightItems(
+  product: Product,
+  genderLine: string | null,
+  freeOrOne: boolean,
+) {
+  const meta = product.metaobjects || [];
+  const items: React.ReactNode[] = [];
+
+  meta
+    .filter((m) => ["audience", "fit", "fabric_family"].includes(m.type))
+    .forEach((m) => {
+      items.push(
+        <li key={m.id}>
+          <span className="text-ink">{m.typeLabel} · </span>
+          {m.title}
+        </li>,
+      );
+    });
+
+  if (genderLine && !meta.some((m) => m.type === "audience")) {
+    items.push(
+      <li key="gender">
+        <span className="text-ink">Audience · </span>
+        {genderLine}
+      </li>,
+    );
   }
 
-  const a = imgs[0];
-  const b = imgs[1];
-  const c = imgs[2];
-  const rest = imgs.slice(3);
+  if (product.fabric && !meta.some((m) => m.type === "fabric_family")) {
+    items.push(
+      <li key="fabric">
+        <span className="text-ink">Fabric · </span>
+        {product.fabric}
+      </li>,
+    );
+  }
 
-  return (
-    <div className="hidden gap-1 lg:grid lg:grid-cols-2">
-      <div className="relative col-span-2 aspect-[4/5] overflow-hidden bg-[#f0f0f0]">
-        <FadeImage
-          src={a}
-          alt={name}
-          fill
-          priority
-          className="object-cover"
-          sizes="66vw"
-        />
-      </div>
-      {b ? (
-        <div className="relative aspect-[3/4] overflow-hidden bg-[#f0f0f0]">
-          <FadeImage src={b} alt="" fill className="object-cover" sizes="33vw" />
-        </div>
-      ) : null}
-      {c ? (
-        <div className="relative aspect-[3/4] overflow-hidden bg-[#f0f0f0]">
-          <FadeImage src={c} alt="" fill className="object-cover" sizes="33vw" />
-        </div>
-      ) : null}
-      {rest.map((src, i) => (
-        <div
-          key={`${src}-${i}`}
-          className={`relative overflow-hidden bg-[#f0f0f0] ${
-            i === 0 && rest.length === 1
-              ? "col-span-2 aspect-[16/10]"
-              : "aspect-[3/4]"
-          }`}
-        >
-          <FadeImage
-            src={src}
-            alt=""
-            fill
-            className="object-cover"
-            sizes={i === 0 && rest.length === 1 ? "66vw" : "33vw"}
-          />
-        </div>
-      ))}
-    </div>
-  );
+  meta
+    .filter(
+      (m) =>
+        !["audience", "fit", "fabric_family", "craft", "model"].includes(
+          m.type,
+        ),
+    )
+    .forEach((m) => {
+      items.push(
+        <li key={m.id}>
+          <span className="text-ink">{m.typeLabel} · </span>
+          {m.title}
+        </li>,
+      );
+    });
+
+  if (freeOrOne) {
+    items.push(<li key="one-size">One size / free size fit</li>);
+  }
+
+  return items;
 }
 
 export default function ProductView() {
+  const formatPrice = useFormatPrice();
   const pathname = usePathname();
   const id = pathname.split("/").filter(Boolean).pop() || "";
   const router = useRouter();
   const { product, loading } = useCatalogProduct(id);
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const addItem = useCartStore((s) => s.addItem);
   const openBag = useUiStore((s) => s.openBag);
   const track = useRecentlyViewedStore((s) => s.track);
@@ -136,11 +150,19 @@ export default function ProductView() {
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [lookProducts, setLookProducts] = useState<Product[]>([]);
   const [lookLoading, setLookLoading] = useState(false);
-  const [trustLine, setTrustLine] = useState(FALLBACK_PDP_TRUST);
+  const { pdpTrustFallback } = useMarketTaxCopy();
+  const [trustLine, setTrustLine] = useState(pdpTrustFallback);
   const [showInterestEnabled, setShowInterestEnabled] = useState(true);
+  const [reviewsEnabled, setReviewsEnabled] = useState(true);
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const addAction = useAction(600);
   const lookAction = useAction(800);
   const requireAuth = useRequireAuth();
+  const interestRef = useRef<HTMLDivElement>(null);
+
+  function focusShowInterest() {
+    interestRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   useEffect(() => {
     if (product) track(product);
@@ -153,38 +175,52 @@ export default function ProductView() {
         if (summary) {
           const looksLikeLegacyBlob =
             /ships in|return request|customer-paid return/i.test(summary);
-          setTrustLine(looksLikeLegacyBlob ? FALLBACK_PDP_TRUST : summary);
+          const looksLikeIndiaTaxOnly =
+            /taxes included where shown|inclusive of (all )?taxes/i.test(
+              summary,
+            );
+          if (looksLikeLegacyBlob || looksLikeIndiaTaxOnly) {
+            setTrustLine(pdpTrustFallback);
+          } else {
+            setTrustLine(summary);
+          }
+        } else {
+          setTrustLine(pdpTrustFallback);
         }
         setShowInterestEnabled(boot?.showInterestEnabled !== false);
+        setReviewsEnabled(boot?.reviewsEnabled !== false);
       })
-      .catch(() => undefined);
-  }, []);
+      .catch(() => {
+        setTrustLine(pdpTrustFallback);
+      });
+  }, [pdpTrustFallback]);
 
   useEffect(() => {
     setImage(0);
     setSize("");
     setShade(0);
+    setSizeGuideOpen(false);
   }, [id]);
 
   useEffect(() => {
     if (!product?.sizes?.length) return;
     const only = product.sizes[0];
-    const freeLike =
-      product.sizes.length === 1 &&
-      /^(free\s*size|one\s*size|onesize|free|os)$/i.test(only.value.trim());
-    if (freeLike && (product.stock[only.value] || 0) > 0) {
+    if (isFreeOrOneSize({ ...product, sizes: product.sizes })) {
       setSize(only.value);
     }
   }, [product]);
 
   useEffect(() => {
     if (!id) return;
+    if (isMarketsEnabled() && !marketReady) return;
     let cancelled = false;
+    setRelated([]);
+    setLookProducts([]);
     setRelatedLoading(true);
     setLookLoading(true);
     Promise.all([
-      getRelatedProducts(id, 4),
-      getCompleteTheLookProducts(id, 6),
+      getRelatedProducts(id, 4, marketHandle || undefined),
+      getCompleteTheLookProducts(id, 6, marketHandle || undefined),
     ])
       .then(([relatedList, lookList]) => {
         if (cancelled) return;
@@ -199,7 +235,7 @@ export default function ProductView() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, marketReady, marketHandle]);
 
   if (loading) {
     return <ProductDetailSkeleton />;
@@ -226,6 +262,10 @@ export default function ProductView() {
   function addToBag() {
     requireAuth(() => {
       if (!product || !size) return;
+      if (!productSizeInStock(product, size)) {
+        toast("This size is out of stock", "error");
+        return;
+      }
       const selected = product;
       const selectedSize = size;
       addAction.run(async () => {
@@ -284,64 +324,52 @@ export default function ProductView() {
     });
   }
 
-  const sizeInStock = size ? (product.stock[size] || 0) > 0 : false;
-  const anyInStock = sizes.some((s) => (product.stock[s.value] || 0) > 0);
-  const modelLine = modelNote(product);
-  const modelLines = modelProfileLines(product);
+  const sizeInStock = size ? productSizeInStock(product, size) : false;
+  const anyInStock = productAnyInStock(product);
+  const selectedSizeLabel =
+    sizes.find((s) => s.value === size)?.label ?? size;
+  const showInterestForSize =
+    showInterestEnabled && Boolean(size) && !sizeInStock;
+  const actionMode: PdpActionMode = !size
+    ? anyInStock
+      ? "pick-size"
+      : "pick-size-interest"
+    : sizeInStock
+      ? "add-to-bag"
+      : showInterestForSize
+        ? "show-interest"
+        : "unavailable";
+  const actionPanelKey = `${actionMode}-${size || "none"}`;
+  const styleSpotlightItems = buildStyleSpotlightItems(
+    product,
+    genderLine,
+    freeOrOne,
+  );
   const pdpAttrs = (product.attributes || []).filter((a) => a.showOnPdp !== false);
-  const measureKeys = product.measurements?.bySize
-    ? Object.keys(product.measurements.bySize)
-    : [];
-  const measureSize =
-    size && product.measurements?.bySize?.[size]
-      ? size
-      : measureKeys[0] || "";
-  const measureRows = measureSize
-    ? Object.entries(product.measurements?.bySize?.[measureSize] || {})
-    : [];
-  const hasSizeGuide = measureRows.length > 0;
+  const hasSizeGuide = !freeOrOne && hasSizeGuideMeasurements(product.measurements);
+  const hasDetailSections =
+    styleSpotlightItems.length > 0 ||
+    Boolean(product.description?.trim()) ||
+    pdpAttrs.length > 0 ||
+    Boolean(product.care?.trim()) ||
+    (product.craftBadges?.length ?? 0) > 0;
 
   return (
     <main className="bg-paper pb-28 md:pb-16">
       <DocumentTitle title={`${product.name} · YYEKAH`} />
 
-      <div className="mx-auto grid max-w-[1600px] lg:grid-cols-12 lg:items-start">
-        {/* Gallery — mobile thumbs + desktop H&M mosaic */}
-        <div className="lg:col-span-7 xl:col-span-8">
-          <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#f0f0f0] lg:hidden">
-            <FadeImage
-              src={product.images[image] || product.images[0]}
-              alt={product.name}
-              fill
-              priority
-              className="object-cover"
-              sizes="100vw"
-            />
-          </div>
-          {product.images.length > 1 ? (
-            <div className="flex gap-px overflow-x-auto bg-paper lg:hidden">
-              {product.images.map((src, i) => (
-                <button
-                  key={`${src}-${i}`}
-                  type="button"
-                  aria-label={`Image ${i + 1}`}
-                  onClick={() => setImage(i)}
-                  className={`relative h-20 w-16 shrink-0 overflow-hidden sm:h-24 sm:w-20 ${
-                    image === i ? "opacity-100" : "opacity-40"
-                  }`}
-                >
-                  <FadeImage src={src} alt="" fill className="object-cover" sizes="80px" />
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          <MixedGallery images={product.images} name={product.name} />
+      <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-start">
+        <div className="px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
+          <ProductGallery
+            images={product.images}
+            name={product.name}
+            activeIndex={image}
+            onSelect={setImage}
+          />
         </div>
 
-        {/* Buy — sticky calm column */}
-        <div className="animate-panel-in px-5 py-10 sm:px-8 lg:col-span-5 lg:sticky lg:top-[calc(6rem+0.5rem)] lg:self-start lg:px-12 lg:py-16 xl:col-span-4 xl:px-16 xl:py-20">
-          <p className="text-[10px] uppercase tracking-[0.28em] text-ink/40">
+        <div className="animate-panel-in px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
+          <p className="eyebrow-label">
             {product.collection || product.category || "YYEKAH"}
             {product.isOriginal === true
               ? " · Originals"
@@ -349,20 +377,20 @@ export default function ProductView() {
                 ? " · Selects"
                 : ""}
           </p>
-          <h1 className="mt-5 font-serif text-3xl font-normal leading-[1.08] tracking-tight text-ink md:text-[2.75rem]">
+          <h1 className="mt-4 font-serif text-[clamp(1.65rem,5.5vw,2.75rem)] font-normal leading-[1.08] tracking-tight text-ink">
             {product.name}
           </h1>
-          <p className="mt-6 text-base tabular-nums tracking-wide text-ink/65">
-            {formatINR(product.price)}
+          <p className="mt-5 text-[15px] tabular-nums tracking-wide text-ink/65 sm:mt-6 sm:text-base">
+            {formatPrice(product.price, product.currencyCode)}
             {product.compareAtPrice ? (
               <span className="ml-3 text-sm text-ink/30 line-through">
-                {formatINR(product.compareAtPrice)}
+                {formatPrice(product.compareAtPrice, product.currencyCode)}
               </span>
             ) : null}
           </p>
 
           {product.shades.length > 0 && (
-            <div className="mt-10">
+            <div className="mt-8">
               <p className="text-[10px] uppercase tracking-[0.22em] text-ink/40">
                 Shade
                 {product.shades[shade] ? (
@@ -371,17 +399,17 @@ export default function ProductView() {
                   </span>
                 ) : null}
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap gap-3">
                 {product.shades.map((s, i) => (
                   <button
                     key={s.name}
                     type="button"
                     title={s.name}
                     onClick={() => setShade(i)}
-                    className={`h-8 w-8 rounded-full border ${
+                    className={`h-9 w-9 rounded-full border-2 transition ${
                       shade === i
-                        ? "border-ink ring-1 ring-ink ring-offset-2"
-                        : "border-ink/20"
+                        ? "border-ink scale-105"
+                        : "border-ink/15 hover:border-ink/40"
                     }`}
                     style={{ background: s.hex }}
                   />
@@ -390,7 +418,7 @@ export default function ProductView() {
             </div>
           )}
 
-          <div className="mt-10">
+          <div className="mt-8">
             <div className="flex items-baseline justify-between gap-4">
               <p className="text-[10px] uppercase tracking-[0.22em] text-ink/40">
                 {freeOrOne ? "Fit" : "Size"}
@@ -401,38 +429,40 @@ export default function ProductView() {
                 ) : null}
               </p>
               {hasSizeGuide ? (
-                <a
-                  href="#size-guide"
+                <button
+                  type="button"
+                  onClick={() => setSizeGuideOpen(true)}
                   className="text-[11px] tracking-wide text-ink/45 underline decoration-ink/20 underline-offset-4 transition hover:text-ink"
                 >
                   Size guide
-                </a>
+                </button>
               ) : null}
             </div>
             {freeOrOne ? (
-              <p className="mt-3 text-sm text-ink">
-                One size
+              <div className="mt-3 space-y-2 text-sm text-ink">
+                <p>One size</p>
                 {!anyInStock ? (
-                  <span className="ml-2 text-ink/40">· Unavailable</span>
+                  <p className="text-ink/40">Unavailable</p>
                 ) : null}
-              </p>
+              </div>
             ) : (
-              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
+              <div className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-4">
                 {sizes.map((s) => {
-                  const qty = product.stock[s.value] || 0;
-                  const inStock = qty > 0;
+                  const inStock = productSizeInStock(product, s.value);
                   const selected = size === s.value;
                   return (
                     <button
                       key={s.value}
                       type="button"
-                      disabled={!inStock}
                       onClick={() => setSize(s.value)}
-                      className={`cta-link-chip disabled:pointer-events-none disabled:opacity-30 ${
-                        selected ? "cta-link" : "cta-link-muted"
-                      } ${!inStock ? "line-through" : ""}`}
+                      className={`pdp-size-pill ${selected ? "is-selected" : ""} ${
+                        !inStock ? "is-oos" : ""
+                      }`}
                     >
-                      {s.label}
+                      <span>{s.label}</span>
+                      {!inStock ? (
+                        <span className="pdp-size-oos">Sold out</span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -440,31 +470,81 @@ export default function ProductView() {
             )}
           </div>
 
-          {anyInStock ? (
-            <button
-              type="button"
-              disabled={!size || !sizeInStock || addAction.pending}
-              onClick={() => addToBag()}
-              className="cta-link cta-link-block mt-12 disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <BusyContent busy={addAction.pending} tone="dark">
-                {!size
-                  ? "Select a size"
-                  : !sizeInStock
-                    ? "Unavailable"
-                    : "Add to bag"}
-              </BusyContent>
-            </button>
-          ) : (
-            <p className="mt-12 text-sm text-ink/50">
-              Fully sold through for this edition.
-            </p>
-          )}
+          <div
+            ref={interestRef}
+            id="pdp-show-interest"
+            className="pdp-action-stage"
+          >
+            <div key={actionPanelKey} className="pdp-action-panel">
+              {actionMode === "pick-size" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Add to bag
+                  </p>
+                  <button
+                    type="button"
+                    disabled
+                    className="cta-link cta-link-block mt-4 cursor-not-allowed opacity-35"
+                  >
+                    Select a size
+                  </button>
+                </>
+              ) : null}
 
-          {showInterestEnabled &&
-          ((size && !sizeInStock) || !anyInStock) ? (
-            <ShowInterestForm productId={product.id} size={size || undefined} />
-          ) : null}
+              {actionMode === "pick-size-interest" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Show interest
+                  </p>
+                  <button
+                    type="button"
+                    disabled
+                    className="cta-link cta-link-block mt-4 cursor-not-allowed opacity-35"
+                  >
+                    Select a size to show interest
+                  </button>
+                </>
+              ) : null}
+
+              {actionMode === "add-to-bag" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Add to bag
+                  </p>
+                  <button
+                    type="button"
+                    disabled={addAction.pending}
+                    onClick={() => addToBag()}
+                    className="cta-link cta-link-block mt-4 disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <BusyContent busy={addAction.pending} tone="dark">
+                      Add to bag
+                    </BusyContent>
+                  </button>
+                </>
+              ) : null}
+
+              {actionMode === "show-interest" ? (
+                <ShowInterestForm
+                  embedded
+                  productId={product.id}
+                  size={size || undefined}
+                  sizeLabel={selectedSizeLabel || undefined}
+                />
+              ) : null}
+
+              {actionMode === "unavailable" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Unavailable
+                  </p>
+                  <p className="mt-3 text-sm text-ink/50">
+                    Size {selectedSizeLabel} is unavailable.
+                  </p>
+                </>
+              ) : null}
+            </div>
+          </div>
 
           <p className="mt-6 text-[12px] leading-relaxed text-ink/40">
             {trustLine}
@@ -472,111 +552,55 @@ export default function ProductView() {
 
           <PdpDeliveryPolicies />
 
-          {/* Detail stack */}
-          <div className="mt-10">
-            <DetailBlock title="Style spotlight" defaultOpen>
-              <ul className="space-y-2">
-                {product.fabric ? (
-                  <li>
-                    <span className="text-ink">Fabric · </span>
-                    {product.fabric}
-                  </li>
-                ) : null}
-                {product.color ? (
-                  <li>
-                    <span className="text-ink">Colour · </span>
-                    {product.color}
-                  </li>
-                ) : null}
-                {genderLine ? (
-                  <li>
-                    <span className="text-ink">Audience · </span>
-                    {genderLine}
-                  </li>
-                ) : null}
-                {modelLine ? <li>{modelLine}</li> : null}
-                {modelLines.slice(1).map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-                {(product.metaobjects || []).map((m) => (
-                  <li key={m.id}>
-                    <span className="text-ink">{m.typeLabel} · </span>
-                    {m.title}
-                  </li>
-                ))}
-                {product.measurements?.fitNote ? (
-                  <li>{String(product.measurements.fitNote)}</li>
-                ) : null}
-                {freeOrOne ? <li>One size / free size fit</li> : null}
-              </ul>
-            </DetailBlock>
-
-            {product.description ? (
-              <DetailBlock title="Product details" defaultOpen>
-                <p className="whitespace-pre-line">{product.description}</p>
-              </DetailBlock>
-            ) : null}
-
-            {pdpAttrs.length > 0 ? (
-              <DetailBlock title="Specifications">
-                <ul className="space-y-2">
-                  {pdpAttrs.map((a) => (
-                    <li key={a.key}>
-                      <span className="text-ink">{a.label} · </span>
-                      {a.values.join(", ")}
-                    </li>
-                  ))}
-                </ul>
-              </DetailBlock>
-            ) : null}
-
-            {product.care ? (
-              <DetailBlock title="Care">
-                <p className="whitespace-pre-line">{product.care}</p>
-              </DetailBlock>
-            ) : null}
-
-            {hasSizeGuide ? (
-              <div id="size-guide">
-                <DetailBlock title="Size guide" defaultOpen>
-                  {product.measurements?.presetName ? (
-                    <p className="mb-3 text-ink/50">
-                      {String(product.measurements.presetName)}
-                      {product.measurements.unit
-                        ? ` · ${product.measurements.unit}`
-                        : ""}
-                      {measureSize ? ` · size ${measureSize}` : ""}
-                    </p>
-                  ) : measureSize ? (
-                    <p className="mb-3 text-ink/50">Size {measureSize}</p>
-                  ) : null}
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
-                    {measureRows.map(([k, v]) => (
-                      <div key={k} className="contents">
-                        <dt className="text-ink/45">{k}</dt>
-                        <dd className="text-ink">{String(v)}</dd>
-                      </div>
-                    ))}
-                  </dl>
+          {hasDetailSections ? (
+            <div className="mt-10">
+              {styleSpotlightItems.length > 0 ? (
+                <DetailBlock title="Style spotlight" defaultOpen>
+                  <ul className="space-y-2">{styleSpotlightItems}</ul>
                 </DetailBlock>
-              </div>
-            ) : null}
+              ) : null}
 
-            {product.craftBadges && product.craftBadges.length > 0 ? (
-              <DetailBlock title="Craft">
-                <ul className="flex flex-wrap gap-2">
-                  {product.craftBadges.map((b) => (
-                    <li
-                      key={b.slug}
-                      className="border border-ink/15 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em]"
-                    >
-                      {b.label}
-                    </li>
-                  ))}
-                </ul>
-              </DetailBlock>
-            ) : null}
-          </div>
+              {product.description?.trim() ? (
+                <DetailBlock title="Product details">
+                  <p className="whitespace-pre-line">{product.description}</p>
+                </DetailBlock>
+              ) : null}
+
+              {pdpAttrs.length > 0 ? (
+                <DetailBlock title="Specifications">
+                  <ul className="space-y-2">
+                    {pdpAttrs.map((a) => (
+                      <li key={a.key}>
+                        <span className="text-ink">{a.label} · </span>
+                        {a.values.join(", ")}
+                      </li>
+                    ))}
+                  </ul>
+                </DetailBlock>
+              ) : null}
+
+              {product.care?.trim() ? (
+                <DetailBlock title="Care">
+                  <p className="whitespace-pre-line">{product.care}</p>
+                </DetailBlock>
+              ) : null}
+
+              {product.craftBadges && product.craftBadges.length > 0 ? (
+                <DetailBlock title="Craft">
+                  <ul className="flex flex-wrap gap-2">
+                    {product.craftBadges.map((b) => (
+                      <li
+                        key={b.slug}
+                        className="border border-ink/15 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em]"
+                      >
+                        {b.label}
+                      </li>
+                    ))}
+                  </ul>
+                </DetailBlock>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -587,9 +611,9 @@ export default function ProductView() {
             as="section"
             className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20"
           >
-            {lookLoading && lookProducts.length === 0 ? (
-              <RelatedSectionSkeleton count={4} />
-            ) : (
+            {lookLoading ? (
+              <RelatedSectionSkeleton count={4} layout="scroll" />
+            ) : lookProducts.length > 0 ? (
               <>
                 <div className="mb-12 flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-end">
                   <div>
@@ -611,14 +635,9 @@ export default function ProductView() {
                     </BusyContent>
                   </button>
                 </div>
-                <ProductGrid
-                  products={lookProducts}
-                  emptyTitle="No linked pieces yet"
-                  columns="grid-cols-2 gap-x-4 gap-y-12 sm:gap-x-8 md:grid-cols-4"
-                  count={Math.min(6, lookProducts.length || 4)}
-                />
+                <ProductScrollRow products={lookProducts} priorityCount={2} />
               </>
-            )}
+            ) : null}
           </SectionReveal>
         )}
 
@@ -627,9 +646,13 @@ export default function ProductView() {
             as="section"
             className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20"
           >
-            {relatedLoading && related.length === 0 ? (
-              <RelatedSectionSkeleton count={4} />
-            ) : (
+            {relatedLoading ? (
+              <RelatedSectionSkeleton
+                count={4}
+                withAction={false}
+                withSubtitle={false}
+              />
+            ) : related.length > 0 ? (
               <>
                 <h2 className="mb-12 font-serif text-3xl tracking-tight text-ink md:text-4xl">
                   You may also like
@@ -641,18 +664,33 @@ export default function ProductView() {
                   count={4}
                 />
               </>
-            )}
+            ) : null}
           </SectionReveal>
         )}
 
-        <SectionReveal className="mt-20 border-t border-ink/10 pt-16 md:mt-28">
-          <ProductReviews
-            productId={product.id}
-            fallbackRating={product.rating ?? 0}
-            fallbackCount={product.reviewCount ?? 0}
-          />
+        {reviewsEnabled ? (
+          <SectionReveal className="mt-20 border-t border-ink/10 pt-16 md:mt-28">
+            <ProductReviews
+              productId={product.id}
+              fallbackRating={product.rating ?? 0}
+              fallbackCount={product.reviewCount ?? 0}
+            />
+          </SectionReveal>
+        ) : null}
+
+        <SectionReveal className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20">
+          <PdpQuestions productId={product.id} />
         </SectionReveal>
       </div>
+
+      {hasSizeGuide && product.measurements ? (
+        <PdpSizeGuideDrawer
+          open={sizeGuideOpen}
+          onClose={() => setSizeGuideOpen(false)}
+          measurements={product.measurements}
+          selectedSize={size || undefined}
+        />
+      ) : null}
 
       {/* Mobile sticky CTA */}
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-paper/95 px-4 py-3 backdrop-blur-md md:hidden">
@@ -660,19 +698,37 @@ export default function ProductView() {
           <div>
             <p className="truncate font-serif text-sm text-ink">{product.name}</p>
             <p className="text-[12px] tabular-nums text-ink/55">
-              {formatINR(product.price)}
+              {formatPrice(product.price, product.currencyCode)}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={!size || !sizeInStock || addAction.pending}
-            onClick={() => addToBag()}
-            className="cta-link shrink-0 disabled:opacity-35"
-          >
-            <BusyContent busy={addAction.pending} tone="dark">
-              {!size ? "Select size" : "Add to bag"}
-            </BusyContent>
-          </button>
+          {sizeInStock ? (
+            <button
+              type="button"
+              disabled={!size || addAction.pending}
+              onClick={() => addToBag()}
+              className="cta-link shrink-0 disabled:opacity-35"
+            >
+              <BusyContent busy={addAction.pending} tone="dark">
+                {!size ? "Select size" : "Add to bag"}
+              </BusyContent>
+            </button>
+          ) : showInterestEnabled && size && !sizeInStock ? (
+            <button
+              type="button"
+              onClick={() => {
+                requireAuth(() => focusShowInterest());
+              }}
+              className="cta-link shrink-0"
+            >
+              Show interest
+            </button>
+          ) : !size ? (
+            <span className="text-[12px] text-ink/45">
+              {!anyInStock ? "Pick a size" : "Select size"}
+            </span>
+          ) : (
+            <span className="text-[12px] text-ink/45">Unavailable</span>
+          )}
         </div>
       </div>
     </main>

@@ -8,6 +8,7 @@ import {
   OrderStatus,
   Prisma,
   RefundStatus,
+  RefundTicketSource,
   SupportTicketCategory,
   SupportTicketStatus,
   SupportTicketType,
@@ -759,6 +760,8 @@ export class FulfillmentService {
           status: SupportTicketStatus.OPEN,
           refundAmountPaise: cappedRefund,
           refundBreakupJson: breakupForStore as unknown as Prisma.InputJsonValue,
+          refundSource: RefundTicketSource.PACK_FAIL,
+          marketId: order.marketId,
         },
       });
       await tx.supportTicketMessage.create({
@@ -846,12 +849,7 @@ export class FulfillmentService {
           return { status: FulfillmentPackStatus.LABELLED };
         case 'out':
           return {
-            status: {
-              in: [
-                FulfillmentPackStatus.SHIPPED,
-                FulfillmentPackStatus.DELIVERED,
-              ],
-            },
+            status: FulfillmentPackStatus.SHIPPED,
           };
         case 'failed':
           return {

@@ -1,5 +1,6 @@
 import { Product } from "@/types";
 import { MOCK_PRODUCTS } from "@/lib/mock-data";
+import { getCatalogMarketHandle } from "@/lib/markets";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
@@ -8,8 +9,13 @@ const USE_API =
   process.env.NEXT_PUBLIC_USE_API_CATALOG === "1";
 
 /** In-memory catalog cache — speeds repeat navigations and reduces first-load flicker. */
-let catalogCache: { at: number; products: Product[] } | null = null;
+let catalogCache: { at: number; market?: string; products: Product[] } | null =
+  null;
 const CATALOG_CACHE_MS = 60_000;
+
+export function invalidateCatalogCache() {
+  catalogCache = null;
+}
 
 type ApiProduct = Product & {
   slug?: string;
@@ -17,6 +23,7 @@ type ApiProduct = Product & {
   badges?: string[];
   craftBadges?: Product["craftBadges"];
   models?: Product["models"];
+  metaobjects?: Product["metaobjects"];
   collection?: string;
   occasion?: string;
   care?: string;
@@ -24,6 +31,7 @@ type ApiProduct = Product & {
   attributes?: Product["attributes"];
   measurements?: Product["measurements"];
   lookProductIds?: string[];
+  currencyCode?: string;
 };
 
 export type AttributeFacetOption = {
@@ -70,6 +78,8 @@ export type CatalogPageParams = {
   sort?: "newest" | "price_asc" | "price_desc" | "name" | "featured";
   page?: number;
   pageSize?: number;
+  /** Market handle — defaults to active cookie selection when markets enabled. */
+  market?: string;
 };
 
 export type CatalogPageResult = {
@@ -97,6 +107,7 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     description: p.description,
     price: p.price,
     compareAtPrice: p.compareAtPrice,
+    currencyCode: p.currencyCode?.trim().toUpperCase() || undefined,
     images: p.images ?? [],
     category: p.category,
     collection: p.collection,
@@ -106,7 +117,30 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     badge: p.badge,
     badges: p.badges ?? (p.badge ? [p.badge] : []),
     craftBadges: p.craftBadges ?? [],
-    models: p.models ?? [],
+    models: (p.models ?? []).map((m) => {
+      const row = m as NonNullable<Product["models"]>[number];
+      return {
+        id: row.id,
+        name: row.name,
+        imageUrl: row.imageUrl ?? null,
+        description: row.description ?? null,
+        badgeLabel: row.badgeLabel ?? null,
+        wearingSize: row.wearingSize ?? null,
+        fitNote: row.fitNote ?? null,
+        presentation: row.presentation ?? null,
+        heightCm: row.heightCm ?? null,
+        profileJson:
+          row.profileJson && typeof row.profileJson === "object"
+            ? row.profileJson
+            : null,
+        customFieldsJson:
+          row.customFieldsJson && typeof row.customFieldsJson === "object"
+            ? row.customFieldsJson
+            : null,
+        useGenericAvatar: row.useGenericAvatar ?? null,
+      };
+    }),
+    metaobjects: p.metaobjects ?? [],
     rating: p.rating ?? 0,
     reviewCount: p.reviewCount ?? 0,
     fabric: p.fabric ?? "",
@@ -314,8 +348,17 @@ function buildCatalogQuery(params: CatalogPageParams): string {
   if (sort) q.set("sort", sort);
   if (params.page) q.set("page", String(params.page));
   if (params.pageSize) q.set("pageSize", String(params.pageSize));
+  const market = params.market ?? getCatalogMarketHandle();
+  if (market) q.set("market", market);
   const s = q.toString();
   return s ? `?${s}` : "";
+}
+
+function catalogProductQuery(market?: string): string {
+  const handle = market ?? getCatalogMarketHandle();
+  return handle
+    ? `?market=${encodeURIComponent(handle)}`
+    : "";
 }
 
 export async function getCatalogPage(
@@ -355,31 +398,42 @@ export async function getCatalogPage(
   }
 }
 
-export async function getCatalogProducts(): Promise<Product[]> {
+export async function getCatalogProducts(market?: string): Promise<Product[]> {
   if (!USE_API) {
     return MOCK_PRODUCTS;
   }
 
+  const marketKey = market ?? getCatalogMarketHandle() ?? "";
+
   if (
     catalogCache &&
     Date.now() - catalogCache.at < CATALOG_CACHE_MS &&
-    catalogCache.products.length
+    catalogCache.products.length &&
+    catalogCache.market === marketKey
   ) {
     return catalogCache.products;
   }
 
   try {
-    const first = await getCatalogPage({ page: 1, pageSize: 500 });
+    const first = await getCatalogPage({ page: 1, pageSize: 500, market });
     if (first.page >= first.totalPages) {
-      catalogCache = { at: Date.now(), products: first.items };
+      catalogCache = {
+        at: Date.now(),
+        market: marketKey,
+        products: first.items,
+      };
       return first.items;
     }
     const all = [...first.items];
     for (let p = 2; p <= first.totalPages; p++) {
-      const next = await getCatalogPage({ page: p, pageSize: 500 });
+      const next = await getCatalogPage({ page: p, pageSize: 500, market });
       all.push(...next.items);
     }
-    catalogCache = { at: Date.now(), products: all };
+    catalogCache = {
+      at: Date.now(),
+      market: marketKey,
+      products: all,
+    };
     return all;
   } catch (err) {
     console.error("[catalog] fetch failed", err);
@@ -389,15 +443,17 @@ export async function getCatalogProducts(): Promise<Product[]> {
 
 export async function getCatalogProduct(
   id: string,
+  market?: string,
 ): Promise<Product | undefined> {
   if (!USE_API) {
     return MOCK_PRODUCTS.find((p) => p.id === id);
   }
 
   try {
-    const res = await fetch(`${API_URL}/catalog/products/${id}`, {
-      cache: "no-store",
-    });
+    const res = await fetch(
+      `${API_URL}/catalog/products/${id}${catalogProductQuery(market)}`,
+      { cache: "no-store" },
+    );
     if (res.status === 404) return undefined;
     if (!res.ok) {
       throw new Error(`Product API error (${res.status})`);
@@ -412,6 +468,7 @@ export async function getCatalogProduct(
 export async function getRelatedProducts(
   id: string,
   limit = 4,
+  market?: string,
 ): Promise<Product[]> {
   if (!USE_API) {
     const product = MOCK_PRODUCTS.find((p) => p.id === id);
@@ -423,7 +480,7 @@ export async function getRelatedProducts(
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}`,
+      `${API_URL}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
@@ -437,6 +494,7 @@ export async function getRelatedProducts(
 export async function getCompleteTheLookProducts(
   id: string,
   limit = 6,
+  market?: string,
 ): Promise<Product[]> {
   if (!USE_API) {
     const product = MOCK_PRODUCTS.find((p) => p.id === id);
@@ -448,7 +506,7 @@ export async function getCompleteTheLookProducts(
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/look?limit=${limit}`,
+      `${API_URL}/catalog/products/${encodeURIComponent(id)}/look?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
@@ -489,6 +547,48 @@ export async function getProductReviews(
     );
     if (!res.ok) return null;
     return (await res.json()) as ProductReviewsPayload;
+  } catch {
+    return null;
+  }
+}
+
+export type ProductQuestion = {
+  id: string;
+  displayName: string;
+  body: string;
+  status: "OPEN" | "ANSWERED" | string;
+  createdAt: string;
+  answer: {
+    body: string;
+    createdAt: string;
+  } | null;
+};
+
+export type ProductQuestionsPayload = {
+  productId: string;
+  items: ProductQuestion[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+export async function getProductQuestions(
+  idOrSlug: string,
+  params?: { page?: number; pageSize?: number },
+): Promise<ProductQuestionsPayload | null> {
+  if (!USE_API) return null;
+  try {
+    const q = new URLSearchParams();
+    if (params?.page) q.set("page", String(params.page));
+    if (params?.pageSize) q.set("pageSize", String(params.pageSize));
+    const suffix = q.toString() ? `?${q}` : "";
+    const res = await fetch(
+      `${API_URL}/catalog/products/${encodeURIComponent(idOrSlug)}/questions${suffix}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as ProductQuestionsPayload;
   } catch {
     return null;
   }

@@ -1,7 +1,20 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { OrderStatus, Prisma, ShipmentStatus } from '@prisma/client';
+import {
+  FulfillmentPackStatus,
+  OrderStatus,
+  Prisma,
+  RefundStatus,
+  RefundTicketSource,
+  ShipmentStatus,
+  SupportTicketCategory,
+  SupportTicketStatus,
+  SupportTicketType,
+  TicketMessageAuthor,
+} from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { InventoryService } from '../inventory/inventory.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { remainingRefundablePaise } from '../orders/refund-remaining.util';
 
 export type DelhiveryScanPayload = {
   Shipment?: {
@@ -36,6 +49,7 @@ export class TrackingWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly inventory: InventoryService,
   ) {}
 
   async ingestDelhiveryPayload(
@@ -55,6 +69,41 @@ export class TrackingWebhookService {
       include: { order: true },
     });
     if (!shipment) {
+      // Reverse / RVP AWBs are stored on SupportTicket, not Shipment
+      const status = statusBlock.Status.trim();
+      const statusType = statusBlock.StatusType?.trim() || null;
+      const lower = status.toLowerCase();
+      const isDelivered =
+        statusType === 'DL' ||
+        lower === 'delivered' ||
+        lower.includes('delivered');
+      if (isDelivered) {
+        const ticket = await this.prisma.supportTicket.findFirst({
+          where: {
+            returnLabelAwb: awb,
+            type: 'RETURN',
+            status: 'AWAITING_SHIPMENT',
+          },
+        });
+        if (ticket) {
+          await this.prisma.supportTicket.update({
+            where: { id: ticket.id },
+            data: {
+              status: 'RECEIVED',
+              receivedAt: new Date(),
+              rvpStatus: 'DELIVERED_TO_WAREHOUSE',
+            },
+          });
+          await this.prisma.supportTicketMessage.create({
+            data: {
+              ticketId: ticket.id,
+              authorKind: 'SYSTEM',
+              body: 'Reverse shipment delivered to warehouse (tracking). Awaiting inspection.',
+            },
+          });
+          return { ok: true, rvpReceived: true, ticketId: ticket.id };
+        }
+      }
       this.logger.warn(`Scan for unknown AWB ${awb}`);
       return { ok: false, reason: 'shipment_not_found' as const };
     }
@@ -104,6 +153,20 @@ export class TrackingWebhookService {
       lower.includes('manifest') ||
       lower.includes('picked') ||
       lower.includes('in transit');
+    const isRto =
+      statusType === 'RT' ||
+      lower.includes('rto') ||
+      lower.includes('returned to origin') ||
+      lower.includes('return to origin');
+
+    if (isRto) {
+      return this.handleForwardRto({
+        shipment,
+        order,
+        awb,
+        instructions,
+      });
+    }
 
     if (shipment.fulfillmentPackId) {
       if (isDelivered) {
@@ -225,6 +288,180 @@ export class TrackingWebhookService {
     }
 
     return { ok: true, shipmentId: shipment.id, awb, status };
+  }
+
+  /** Undelivered forward shipment → restock pack + Finance refund ticket. */
+  private async handleForwardRto(params: {
+    shipment: {
+      id: string;
+      fulfillmentPackId: string | null;
+      warehouseId: string;
+    };
+    order: {
+      id: string;
+      orderNumber: string;
+      status: OrderStatus;
+      userId: string | null;
+      email: string;
+      totalPaise: number;
+      refundStatus: RefundStatus;
+      refundAmountPaise: number | null;
+      marketId: string | null;
+    };
+    awb: string;
+    instructions: string | null;
+  }) {
+    const { shipment, order, awb, instructions } = params;
+    if (!order.userId) {
+      this.logger.warn(`RTO for ${awb} but order has no userId`);
+      return { ok: true, rto: true, skipped: 'no_user' as const };
+    }
+
+    const existing = await this.prisma.supportTicket.findFirst({
+      where: {
+        orderId: order.id,
+        type: SupportTicketType.REFUND_REQUEST,
+        refundSource: RefundTicketSource.RTO,
+        status: {
+          in: [
+            SupportTicketStatus.OPEN,
+            SupportTicketStatus.IN_PROGRESS,
+            SupportTicketStatus.RESOLVED,
+          ],
+        },
+        message: { contains: awb },
+      },
+    });
+    if (existing) {
+      return { ok: true, rto: true, duplicate: true, ticketId: existing.id };
+    }
+
+    const pack = shipment.fulfillmentPackId
+      ? await this.prisma.fulfillmentPack.findUnique({
+          where: { id: shipment.fulfillmentPackId },
+          include: {
+            lines: {
+              include: {
+                orderItem: {
+                  select: {
+                    variantId: true,
+                    productName: true,
+                    size: true,
+                    unitPaise: true,
+                  },
+                },
+              },
+            },
+            warehouse: { select: { id: true, code: true } },
+          },
+        })
+      : null;
+
+    const stockLines =
+      pack?.lines
+        .filter((l) => l.orderItem.variantId)
+        .map((l) => ({
+          variantId: l.orderItem.variantId as string,
+          quantity: l.quantity,
+        })) ?? [];
+
+    let refundPaise = 0;
+    if (pack) {
+      for (const l of pack.lines) {
+        refundPaise += l.orderItem.unitPaise * l.quantity;
+      }
+      refundPaise += pack.shippingPaise;
+    } else {
+      refundPaise = order.totalPaise;
+    }
+
+    const refundTickets = await this.prisma.supportTicket.findMany({
+      where: { orderId: order.id },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        refundAmountPaise: true,
+        razorpayRefundId: true,
+      },
+    });
+    const remaining = remainingRefundablePaise(order.totalPaise, refundTickets);
+    const capped = Math.min(refundPaise, remaining);
+    if (capped <= 0) {
+      return { ok: true, rto: true, skipped: 'nothing_refundable' as const };
+    }
+
+    const n = await this.prisma.supportTicket.count();
+    const ticketNumber = `TKT-RTO-${String(n + 1).padStart(5, '0')}`;
+    const packLabel = pack
+      ? `Pack ${pack.sequence} (${pack.warehouse.code})`
+      : 'Shipment';
+
+    const ticketId = await this.prisma.$transaction(async (tx) => {
+      if (stockLines.length) {
+        await this.inventory.restock(
+          tx,
+          stockLines,
+          pack?.warehouseId ?? shipment.warehouseId,
+        );
+      }
+      if (pack) {
+        await tx.fulfillmentPack.update({
+          where: { id: pack.id },
+          data: {
+            status: FulfillmentPackStatus.EXCEPTION,
+            exceptionNote: `RTO · AWB ${awb}`,
+          },
+        });
+      }
+      await tx.shipment.update({
+        where: { id: shipment.id },
+        data: { status: ShipmentStatus.CANCELLED },
+      });
+      const ticket = await tx.supportTicket.create({
+        data: {
+          ticketNumber,
+          userId: order.userId!,
+          orderId: order.id,
+          type: SupportTicketType.REFUND_REQUEST,
+          category: SupportTicketCategory.DELIVERY_ISSUE,
+          message: `${packLabel} RTO · AWB ${awb}${instructions ? ` · ${instructions}` : ''}`,
+          status: SupportTicketStatus.OPEN,
+          refundAmountPaise: capped,
+          refundSource: RefundTicketSource.RTO,
+          marketId: order.marketId,
+        },
+      });
+      await tx.supportTicketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorKind: TicketMessageAuthor.SYSTEM,
+          body: `Forward shipment returned to origin (RTO). Inventory restocked. Refund ₹${(capped / 100).toFixed(2)} awaiting Finance · ${ticketNumber}.`,
+        },
+      });
+      const nextRefundTotal =
+        (order.refundStatus === RefundStatus.NONE
+          ? 0
+          : order.refundAmountPaise ?? 0) + capped;
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          refundStatus: RefundStatus.PENDING,
+          refundAmountPaise: nextRefundTotal,
+        },
+      });
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: order.id,
+          status: order.status,
+          note: `RTO · AWB ${awb} · refund ticket ${ticketNumber}`,
+        },
+      });
+      return ticket.id;
+    });
+
+    this.logger.log(`RTO handled for AWB ${awb} → ticket ${ticketId}`);
+    return { ok: true, rto: true, ticketId };
   }
 
   async scansForOrder(orderId: string): Promise<ShipmentScanView[]> {

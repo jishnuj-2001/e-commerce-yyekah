@@ -116,6 +116,10 @@ class AddressDto {
 
   @IsOptional()
   @IsString()
+  countryCode?: string;
+
+  @IsOptional()
+  @IsString()
   type?: string;
 
   @IsOptional()

@@ -10,6 +10,16 @@ import { InsufficientStockException } from '../../common/errors/commerce.excepti
 import { AlertsService, AuditService } from '../alerts/alerts.service';
 import { estimateDeliveryDays } from '../shipping/eta.util';
 
+/**
+ * Inventory model (Shopify-shaped):
+ * - Source of truth: per-warehouse StockLevel; ProductVariant.onHand/reserved are sums.
+ * - Available (ATP) = onHand − reserved.
+ * - Browse/bag only soft-clamps to catalog ATP (no hold) — same spirit as Shopify cart.
+ * - Hard guard: checkout reserves under row lock, commit on pay, release on cancel/TTL.
+ * - Does not implement Shopify “continue selling when OOS”; tracked stock always gates sell.
+ * - Storefront revalidates bag ATP on open/focus and before checkout navigation.
+ */
+
 export type StockLine = { variantId: string; quantity: number };
 
 @Injectable()
@@ -304,10 +314,12 @@ export class InventoryService {
   }) {
     const before = await this.prisma.productVariant.findUnique({
       where: { id: params.variantId },
+      include: { product: { select: { isOriginal: true } } },
     });
     const updated = await this.prisma.$transaction(async (tx) => {
       const variant = await tx.productVariant.findUnique({
         where: { id: params.variantId },
+        include: { product: { select: { isOriginal: true } } },
       });
       if (!variant) throw new NotFoundException('Variant not found');
 
@@ -484,6 +496,7 @@ export class InventoryService {
                 name: true,
                 slug: true,
                 status: true,
+                isOriginal: true,
                 images: {
                   orderBy: { sortOrder: 'asc' },
                   take: 1,
@@ -558,6 +571,7 @@ export class InventoryService {
             name: true,
             slug: true,
             status: true,
+            isOriginal: true,
             images: {
               orderBy: { sortOrder: 'asc' },
               take: 1,

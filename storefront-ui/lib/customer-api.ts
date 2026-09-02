@@ -32,6 +32,8 @@ export type CustomerAddress = {
   city: string;
   state: string;
   pincode: string;
+  /** ISO 3166-1 alpha-2 */
+  countryCode?: string;
   type: string;
   isDefault: boolean;
 };
@@ -163,6 +165,19 @@ export function clearStoredAuth() {
   }).catch(() => {});
 }
 
+/** Routes that require a signed-in customer session. */
+export function isAccountPath(pathname: string): boolean {
+  return pathname === "/account" || pathname.startsWith("/account/");
+}
+
+/** Clear session and show expiry UI only on account routes. */
+export function notifyAuthSessionExpired() {
+  clearStoredAuth();
+  if (typeof window === "undefined") return;
+  if (!isAccountPath(window.location.pathname)) return;
+  window.dispatchEvent(new CustomEvent("yyekah-auth-unauthorized"));
+}
+
 async function parseError(res: Response) {
   const err = await res.json().catch(() => ({}));
   const msg = Array.isArray(err.message)
@@ -218,10 +233,7 @@ export async function authedFetch(
     if (ok) res = await doFetch();
   }
   if (res.status === 401 || res.status === 403) {
-    clearStoredAuth();
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("yyekah-auth-unauthorized"));
-    }
+    notifyAuthSessionExpired();
   }
   return res;
 }
@@ -302,6 +314,150 @@ export async function completeCognitoLogin(input: {
 export async function fetchMe(): Promise<CustomerProfile> {
   const res = await authedFetch("/me");
   if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function submitProductInterest(body: {
+  productId: string;
+  size?: string;
+  variantId?: string;
+  collectionId?: string;
+  note?: string;
+}) {
+  const res = await authedFetch("/interest", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json() as Promise<{ alreadySubmitted?: boolean }>;
+}
+
+export type ProductQuestionItem = {
+  id: string;
+  displayName: string;
+  body: string;
+  status: string;
+  createdAt: string;
+  answer: { body: string; createdAt: string } | null;
+};
+
+export async function submitProductQuestion(
+  productId: string,
+  body: string,
+): Promise<ProductQuestionItem> {
+  const res = await authedFetch(
+    `/me/products/${encodeURIComponent(productId)}/questions`,
+    {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    },
+  );
+  if (!res.ok) await parseError(res);
+  return res.json() as Promise<ProductQuestionItem>;
+}
+
+export type ProductReviewCreated = {
+  id: string;
+  authorName: string;
+  rating: number;
+  title: string | null;
+  body: string;
+  verified: boolean;
+  createdAt: string;
+  images: { url: string; alt?: string | null }[];
+};
+
+export async function createProductReview(
+  productId: string,
+  body: {
+    rating: number;
+    title?: string;
+    body: string;
+    orderNumber?: string;
+    images?: { url: string; alt?: string }[];
+  },
+): Promise<ProductReviewCreated> {
+  const res = await authedFetch(
+    `/me/products/${encodeURIComponent(productId)}/reviews`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+  if (!res.ok) await parseError(res);
+  return res.json() as Promise<ProductReviewCreated>;
+}
+
+/** Presign S3 (or mock) upload for review photos. Returns null if unavailable. */
+export async function presignCustomerMedia(body: {
+  contentType: string;
+  filename?: string;
+}): Promise<{
+  publicUrl: string;
+  uploadUrl: string | null;
+  mock?: boolean;
+  message?: string;
+} | null> {
+  try {
+    const res = await authedFetch("/me/media/presign", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      publicUrl: string;
+      uploadUrl: string | null;
+      mock?: boolean;
+      message?: string;
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadReviewImages(
+  files: File[],
+): Promise<{ url: string; alt?: string }[]> {
+  const out: { url: string; alt?: string }[] = [];
+  for (const file of files.slice(0, 3)) {
+    const presign = await presignCustomerMedia({
+      contentType: file.type || "image/jpeg",
+      filename: file.name,
+    });
+    if (!presign?.publicUrl) continue;
+    if (presign.uploadUrl) {
+      const put = await fetch(presign.uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": file.type || "image/jpeg" },
+        body: file,
+      });
+      if (!put.ok) continue;
+    } else if (presign.mock) {
+      // No real bucket — skip attaching (backend requires https URLs).
+      continue;
+    }
+    out.push({ url: presign.publicUrl, alt: file.name });
+  }
+  return out;
+}
+
+export type ProductInterestRow = {
+  id: string;
+  productId: string;
+  size: string | null;
+  variantId: string | null;
+  createdAt: string;
+};
+
+export async function fetchMyProductInterests(
+  productId?: string,
+): Promise<ProductInterestRow[]> {
+  const qs = productId
+    ? `?productId=${encodeURIComponent(productId)}`
+    : "";
+  const res = await authedFetch(`/interest/mine${qs}`);
+  if (res.status === 401) return [];
+  if (!res.ok) return [];
   return res.json();
 }
 
@@ -447,15 +603,30 @@ export type SupportTicket = {
   attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
 };
 
+export type ReverseMode = "RVP" | "SELF_SHIP" | "DISABLED";
+
 export type OrderEligibility = {
   canCancel: boolean;
+  canCancelReason: string | null;
+  /** True when cancel is a request (paid) vs auto-release (unpaid). */
+  cancelRequiresSupport: boolean;
   canReturn: boolean;
+  canReturnReason: string | null;
+  canOpenSupport?: boolean;
   returnBy: string | null;
   returnWindowDays: number;
   returnShipBackDays: number;
+  reverseMode?: ReverseMode;
+  reversePickupFeeMinor?: number;
+  freeReturnReasons?: ReturnReason[];
+  estimatedReverseFeePaise?: number | null;
   deliveredAt: string | null;
   status: string;
   refundStatus: string;
+  marketId?: string | null;
+  cancelPending?: boolean;
+  returnPending?: boolean;
+  refundPending?: boolean;
 };
 
 export async function cancelMyOrder(
@@ -542,6 +713,21 @@ export async function cancelReturnTicket(
   const res = await authedFetch(
     `/me/support/tickets/${encodeURIComponent(ticketId)}/cancel-return`,
     { method: "POST", body: JSON.stringify({}) },
+  );
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function submitSelfShipTracking(
+  ticketId: string,
+  trackingNumber: string,
+): Promise<SupportTicket> {
+  const res = await authedFetch(
+    `/me/support/tickets/${encodeURIComponent(ticketId)}/self-ship-tracking`,
+    {
+      method: "POST",
+      body: JSON.stringify({ trackingNumber }),
+    },
   );
   if (!res.ok) await parseError(res);
   return res.json();
@@ -665,6 +851,7 @@ export async function fetchBootstrap() {
     maintenanceMode?: boolean;
     checkoutPaused?: boolean;
     showInterestEnabled?: boolean;
+    reviewsEnabled?: boolean;
     cookieBannerEnabled?: boolean;
     navJson?: unknown;
   }>(`${API_URL}/storefront/bootstrap`, { cache: "no-store" });
@@ -734,11 +921,21 @@ export type PublicOffer = {
   endsAt: string | null;
 };
 
-export async function fetchOffers() {
+export async function fetchOffers(ctx?: {
+  marketId?: string;
+  customerEmail?: string;
+  customerUserId?: string;
+}) {
   try {
-    const res = await fetch(`${API_URL}/promotions/offers`, {
-      cache: "no-store",
-    });
+    const qs = new URLSearchParams();
+    if (ctx?.marketId) qs.set("marketId", ctx.marketId);
+    if (ctx?.customerEmail) qs.set("customerEmail", ctx.customerEmail);
+    if (ctx?.customerUserId) qs.set("customerUserId", ctx.customerUserId);
+    const suffix = qs.toString();
+    const res = await fetch(
+      `${API_URL}/promotions/offers${suffix ? `?${suffix}` : ""}`,
+      { cache: "no-store" },
+    );
     if (!res.ok) return [] as PublicOffer[];
     return (await res.json()) as PublicOffer[];
   } catch {
@@ -755,14 +952,22 @@ export type PromoQuote = {
 
 export async function quotePromotion(
   subtotalPaise: number,
-  code?: string | null,
+  ctx?: {
+    productIds?: string[];
+    marketId?: string;
+    customerEmail?: string;
+    customerUserId?: string;
+  },
 ): Promise<PromoQuote> {
   const res = await fetch(`${API_URL}/promotions/quote`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       subtotalPaise,
-      code: code || undefined,
+      productIds: ctx?.productIds,
+      marketId: ctx?.marketId,
+      customerEmail: ctx?.customerEmail,
+      customerUserId: ctx?.customerUserId,
     }),
   });
   if (!res.ok) {

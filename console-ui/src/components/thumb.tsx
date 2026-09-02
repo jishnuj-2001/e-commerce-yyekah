@@ -30,7 +30,7 @@ export function Thumb({
           loading="lazy"
           decoding="async"
           fetchPriority="low"
-          className={`h-full w-full object-cover transition-opacity duration-500 ease-out ${
+          className={`h-full w-full object-contain transition-opacity duration-500 ease-out ${
             ready ? "opacity-100" : "opacity-0"
           }`}
           onLoad={() => setReady(true)}

@@ -166,7 +166,7 @@ function Content() {
 
   if (error && !order) {
     return (
-      <main>
+      <main className="overflow-x-clip">
         <DocumentTitle title="Order · YYEKAH" />
         <PostPaymentShell step={3}>
           <PaymentBridge
@@ -181,7 +181,7 @@ function Content() {
   }
 
   return (
-    <main>
+    <main className="overflow-x-clip">
       <DocumentTitle
         title={
           order?.orderNumber
@@ -197,18 +197,19 @@ function Content() {
             waiting
               ? "We're confirming your payment — this usually takes a moment."
               : multiPack
-                ? "Thank you — items may arrive in separate packs on different days."
+                ? "Items may arrive in separate packs on different days."
                 : undefined
           }
         />
 
-        {!hydratedFromApi || !order ? (
-          <OrderConfirmationDetails loading />
-        ) : (
+        {!waiting && hydratedFromApi && order ? (
           <OrderConfirmationDetails order={order} />
-        )}
+        ) : !waiting && (!hydratedFromApi || !order) ? (
+          <OrderConfirmationDetails loading animate={false} />
+        ) : null}
 
-        <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
+        {!waiting ? (
+          <div className="order-details-enter mt-10 flex flex-col items-stretch gap-3 sm:mt-12 sm:flex-row sm:justify-center">
           <button
             type="button"
             className="cta-link"
@@ -224,7 +225,8 @@ function Content() {
               View order
             </Link>
           ) : null}
-        </div>
+          </div>
+        ) : null}
       </PostPaymentShell>
     </main>
   );

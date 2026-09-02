@@ -1,8 +1,7 @@
-import {
-  isCognitoAuthMode,
-} from "@/lib/cognito";
+import { isCognitoAuthMode } from "@/lib/auth-mode";
+import type { StaffRole } from "@/lib/staff-types";
 
-export type StaffRole = "OWNER" | "ADMIN" | "OPS" | "VIEWER";
+export type { StaffRole } from "@/lib/staff-types";
 
 export type SessionUser = {
   sub: string;

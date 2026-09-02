@@ -142,9 +142,9 @@ export default function MediaPage() {
               {items.map((item) => (
                 <div
                   key={item.key}
-                  className="group border border-line bg-surface"
+                  className="group overflow-hidden rounded-[10px] border border-line bg-surface"
                 >
-                  <div className="relative aspect-[3/4] bg-cream-muted">
+                  <div className="relative aspect-[3/4] bg-[var(--paper-deep)]">
                     <Image
                       src={item.url}
                       alt=""

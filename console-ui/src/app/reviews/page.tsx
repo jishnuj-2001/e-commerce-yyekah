@@ -25,6 +25,7 @@ type ReviewRow = {
   hidden: boolean;
   createdAt: string;
   product: { id: string; name: string; slug: string };
+  images?: { id?: string; url: string; alt?: string | null }[];
 };
 
 export default function ReviewsPage() {
@@ -123,6 +124,26 @@ export default function ReviewsPage() {
                     {row.title ? ` · ${row.title}` : ""}
                   </p>
                   <p className="mt-1 text-sm text-ink/80">{row.body}</p>
+                  {row.images && row.images.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {row.images.map((img, i) => (
+                        <a
+                          key={img.id || `${row.id}-${i}`}
+                          href={img.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="relative block h-12 w-12 overflow-hidden rounded border border-line bg-[rgba(148,163,184,0.12)]"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={img.url}
+                            alt={img.alt || ""}
+                            className="h-full w-full object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
                 <Button
                   size="sm"

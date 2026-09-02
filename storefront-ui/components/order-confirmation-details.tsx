@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import type { ConfirmedOrder } from "@/lib/last-order";
 import { OrderConfirmationSkeleton } from "@/components/skeletons";
 import { OrderPriceDetails } from "@/components/order-price-details";
@@ -9,7 +8,14 @@ import {
   workingDayEddLabel,
   type OrderDeliveryPack,
 } from "@/components/order-delivery-packs";
-import { formatINR } from "@/lib/format";
+import {
+  OrderEyebrow,
+  OrderItemRow,
+  OrderSection,
+  OrderTimeline,
+  orderSurface,
+  type OrderTimelineStep,
+} from "@/components/order-ui";
 
 const PAID = new Set([
   "PAID",
@@ -20,31 +26,18 @@ const PAID = new Set([
   "DELIVERED",
 ]);
 
-type NextStep = {
-  id: string;
-  title: string;
-  detail: string;
-  done: boolean;
-  current?: boolean;
-};
-
-/**
- * Customer journey after pay — one payment, then each location ships its pack
- * independently (order may be partially shipped).
- */
 export function buildWhatHappensNext(
   order: {
     status?: string;
     estimatedDeliveryDays?: number | null;
   },
   packs: OrderDeliveryPack[],
-): NextStep[] {
+): OrderTimelineStep[] {
   const status = order.status || "PENDING_PAYMENT";
   const paid = PAID.has(status);
   const multi = packs.length > 1;
   const packStatuses = packs.map((p) => p.status || "PLANNED");
-  const closed = (s: string) =>
-    s === "EXCEPTION" || s === "CANCELLED";
+  const closed = (s: string) => s === "EXCEPTION" || s === "CANCELLED";
   const shippedOrBeyond = (s: string) =>
     s === "SHIPPED" || s === "DELIVERED" || closed(s);
   const deliveredOrClosed = (s: string) =>
@@ -99,7 +92,7 @@ export function buildWhatHappensNext(
       ? Math.max(...packs.map((p) => p.estimatedDays ?? 0), 0)
       : 0);
 
-  const steps: NextStep[] = [
+  return [
     {
       id: "paid",
       title: "Payment received",
@@ -111,9 +104,7 @@ export function buildWhatHappensNext(
     },
     {
       id: "prepare",
-      title: multi
-        ? `Preparing ${packs.length} shipments`
-        : "We prepare your order",
+      title: multi ? `Preparing ${packs.length} shipments` : "We prepare your order",
       detail: multi
         ? `Each shipment is prepared separately${cityHint}. They don't wait for each other.`
         : "Our team picks and packs your items.",
@@ -150,12 +141,12 @@ export function buildWhatHappensNext(
           : "Delivery",
       detail: allDelivered
         ? anyException
-          ? "Your shippable packs are delivered. A refund was opened for any pack we couldn’t ship."
+          ? "Your shippable packs are delivered. A refund was opened for any pack we couldn't ship."
           : "All packs have been delivered."
         : anyException
           ? anyShipped
-            ? "Track shipped packs above. A refund was opened for the pack we couldn’t ship."
-            : "A refund was opened for the pack we couldn’t ship. Remaining packs continue as normal."
+            ? "Track shipped packs above. A refund was opened for the pack we couldn't ship."
+            : "A refund was opened for the pack we couldn't ship. Remaining packs continue as normal."
           : multi
             ? anyShipped
               ? "Use Track shipment on each shipped pack above. Packs can arrive on different days."
@@ -165,8 +156,6 @@ export function buildWhatHappensNext(
       current: anyShipped && !allDelivered,
     },
   ];
-
-  return steps;
 }
 
 export function WhatHappensNextSection({
@@ -179,50 +168,32 @@ export function WhatHappensNextSection({
   };
   packs: OrderDeliveryPack[];
 }) {
-  const nextSteps = buildWhatHappensNext(order, packs);
   const multi = packs.length > 1;
   return (
-    <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-      <h2 className="font-serif text-xl">What happens next</h2>
-      <p className="mt-2 text-sm text-muted">
-        {multi
+    <OrderSection
+      eyebrow="Next"
+      title="What happens next"
+      description={
+        multi
           ? "Same order, separate shipments — each location ships on its own schedule."
-          : "We'll prepare your order and ship it to you."}
-      </p>
-      <ol className="mt-4 space-y-4">
-        {nextSteps.map((step) => (
-          <li key={step.id} className="flex gap-3">
-            <span
-              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                step.done || step.current ? "bg-ink" : "bg-paper-deep"
-              }`}
-              aria-hidden
-            />
-            <div className="min-w-0">
-              <p
-                className={`text-sm ${
-                  step.done || step.current
-                    ? "font-medium text-ink"
-                    : "text-muted"
-                }`}
-              >
-                {step.title}
-              </p>
-              <p className="text-xs text-muted">{step.detail}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-    </section>
+          : "We'll prepare your order and ship it to you."
+      }
+      bodyClassName="px-4 py-5 sm:px-5"
+    >
+      <OrderTimeline steps={buildWhatHappensNext(order, packs)} />
+    </OrderSection>
   );
 }
 
 export function OrderConfirmationDetails({
   order,
   loading = false,
+  animate = true,
 }: {
   order?: ConfirmedOrder | null;
   loading?: boolean;
+  /** First reveal only — avoids re-stagger glitch after payment confirms */
+  animate?: boolean;
 }) {
   if (loading || !order) {
     return <OrderConfirmationSkeleton />;
@@ -236,38 +207,28 @@ export function OrderConfirmationDetails({
       : null);
 
   return (
-    <div className="stagger-children mt-8 space-y-6">
-      <ul className="divide-y divide-line border border-line bg-white">
-        {order.items.map((item, i) => (
-          <li
-            key={`${item.productName}-${item.size}-${i}`}
-            className="flex gap-3 px-4 py-3"
-          >
-            <div className="relative h-16 w-12 shrink-0 overflow-hidden bg-paper-muted">
-              {item.imageUrl ? (
-                <Image
-                  src={item.imageUrl}
-                  alt=""
-                  fill
-                  className="object-cover"
-                  sizes="48px"
-                />
-              ) : null}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-serif text-base">{item.productName}</p>
-              <p className="text-xs text-muted">
-                Size {item.size} · Qty {item.quantity}
-              </p>
-            </div>
-            <p className="shrink-0 text-sm tabular-nums">
-              {formatINR((item.unitPaise * item.quantity) / 100)}
-            </p>
-          </li>
-        ))}
-      </ul>
+    <div
+      className={`mt-10 min-w-0 space-y-6 overflow-x-clip sm:mt-12 ${animate ? "order-details-enter" : ""}`}
+    >
+      <section className={orderSurface}>
+        <div className="border-b border-ink/10 px-4 py-4 sm:px-5">
+          <OrderEyebrow>Your bag</OrderEyebrow>
+          <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
+            {order.items.length}{" "}
+            {order.items.length === 1 ? "item" : "items"}
+          </h2>
+        </div>
+        <ul className="divide-y divide-ink/10 px-4 sm:px-5">
+          {order.items.map((item, i) => (
+            <OrderItemRow
+              key={`${item.productName}-${item.size}-${i}`}
+              item={item}
+              compact
+            />
+          ))}
+        </ul>
+      </section>
 
-      {/* Price first (same breakup as bag), then pack plan */}
       <OrderPriceDetails
         order={{
           status: order.status,
@@ -290,25 +251,28 @@ export function OrderConfirmationDetails({
           showTrackLinks
         />
       ) : etaDays && etaDays > 0 ? (
-        <section className="border border-line bg-white px-4 py-4 sm:px-5">
-          <h2 className="font-serif text-xl">Delivery</h2>
-          <p className="mt-2 text-sm text-muted">
+        <OrderSection
+          eyebrow="Delivery"
+          title="Estimated arrival"
+          bodyClassName="px-4 py-4 sm:px-5"
+        >
+          <p className="text-[13px] text-ink/55">
             Expected by{" "}
             <span className="font-medium text-ink">
               {workingDayEddLabel(etaDays)}
             </span>
             {order.shipping?.pincode ? ` · PIN ${order.shipping.pincode}` : ""}
           </p>
-          <p className="mt-1 text-xs text-muted">
-            We&apos;ll prepare your order and ship it to you.
-          </p>
-        </section>
+        </OrderSection>
       ) : null}
 
       {order.shipping?.line1 ? (
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <h2 className="font-serif text-xl">Delivery address</h2>
-          <p className="mt-3 text-sm leading-relaxed text-ink/80">
+        <OrderSection
+          eyebrow="Ship to"
+          title="Delivery address"
+          bodyClassName="px-4 py-4 sm:px-5"
+        >
+          <p className="text-[13px] leading-relaxed text-ink/75">
             {order.shipping.name}
             <br />
             {order.shipping.line1}
@@ -323,11 +287,11 @@ export function OrderConfirmationDetails({
             {order.shipping.pincode}
           </p>
           {order.email ? (
-            <p className="mt-3 text-xs text-muted">
-              Updates · <span className="text-ink">{order.email}</span>
+            <p className="mt-4 text-[12px] text-ink/45">
+              Updates · <span className="text-ink/70">{order.email}</span>
             </p>
           ) : null}
-        </section>
+        </OrderSection>
       ) : null}
 
       <WhatHappensNextSection order={order} packs={packs} />

@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Address" ADD COLUMN IF NOT EXISTS "countryCode" TEXT NOT NULL DEFAULT 'IN';

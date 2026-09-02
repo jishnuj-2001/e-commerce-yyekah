@@ -1,0 +1,243 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { RequireRole } from "@/components/require-role";
+import {
+  Button,
+  FieldLabel,
+  PageHeader,
+  Panel,
+  PanelHeader,
+  SoftBadge,
+  TableSkeleton,
+} from "@/components/ui-kit";
+import { useToast } from "@/components/toast";
+import { consoleApi } from "@/lib/api";
+
+type Row = Awaited<
+  ReturnType<typeof consoleApi.listStorefrontAnnouncements>
+>[number];
+
+type PreviewLine = {
+  text: string;
+  href: string;
+  kind: string;
+  auto: boolean;
+};
+
+export default function ExperienceAnnouncementsPage() {
+  const toast = useToast();
+  const [rows, setRows] = useState<Row[]>([]);
+  const [preview, setPreview] = useState<PreviewLine[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    text: "",
+    link: "",
+    priority: "0",
+  });
+
+  async function reload() {
+    const [list, prev] = await Promise.all([
+      consoleApi.listStorefrontAnnouncements(),
+      consoleApi.previewStorefrontBar(),
+    ]);
+    setRows(list);
+    setPreview(prev.lines);
+  }
+
+  useEffect(() => {
+    setLoading(true);
+    reload()
+      .catch((e) => toast.error((e as Error).message))
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function createMessage() {
+    if (!form.text.trim()) {
+      toast.error("Message text is required");
+      return;
+    }
+    setBusy(true);
+    try {
+      await consoleApi.createStorefrontAnnouncement({
+        text: form.text.trim(),
+        link: form.link.trim() || null,
+        priority: Number(form.priority) || 0,
+        active: true,
+      });
+      setForm({ text: "", link: "", priority: "0" });
+      await reload();
+      toast.success("Announcement added");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleActive(row: Row) {
+    setBusy(true);
+    try {
+      await consoleApi.updateStorefrontAnnouncement(row.id, {
+        active: !row.active,
+      });
+      await reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    setBusy(true);
+    try {
+      await consoleApi.deleteStorefrontAnnouncement(id);
+      await reload();
+      toast.success("Removed");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <RequireRole roles={["OWNER", "ADMIN"]}>
+      <PageHeader
+        eyebrow="Experience"
+        title="Storefront announcements"
+        description="Custom top-bar messages plus read-only preview of auto collection and offer lines."
+      />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel>
+          <PanelHeader
+            title="Custom messages"
+            description="Staff-authored lines shown in the storefront announcement bar."
+          />
+          {loading ? (
+            <TableSkeleton rows={3} />
+          ) : (
+            <div className="space-y-3">
+              {rows.length === 0 ? (
+                <p className="text-sm text-muted">No custom messages yet.</p>
+              ) : (
+                rows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="flex items-start justify-between gap-3 border-b border-line pb-3 last:border-0"
+                  >
+                    <div>
+                      <p className="text-sm text-ink">{row.text}</p>
+                      {row.link ? (
+                        <p className="mt-0.5 text-xs text-muted">{row.link}</p>
+                      ) : null}
+                      <div className="mt-2">
+                        <SoftBadge tone={row.active ? "olive" : undefined}>
+                          {row.active ? "Active" : "Off"}
+                        </SoftBadge>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => void toggleActive(row)}
+                      >
+                        {row.active ? "Disable" : "Enable"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void remove(row.id)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </Panel>
+
+        <Panel>
+          <PanelHeader title="Add message" />
+          <label className="block">
+            <FieldLabel>Text</FieldLabel>
+            <input
+              className="field mt-1"
+              value={form.text}
+              onChange={(e) => setForm((f) => ({ ...f, text: e.target.value }))}
+            />
+          </label>
+          <label className="mt-3 block">
+            <FieldLabel>Link (optional)</FieldLabel>
+            <input
+              className="field mt-1"
+              placeholder="/shop"
+              value={form.link}
+              onChange={(e) => setForm((f) => ({ ...f, link: e.target.value }))}
+            />
+          </label>
+          <label className="mt-3 block">
+            <FieldLabel>Priority</FieldLabel>
+            <input
+              className="field mt-1 w-24"
+              type="number"
+              value={form.priority}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, priority: e.target.value }))
+              }
+            />
+          </label>
+          <Button
+            className="mt-4"
+            size="sm"
+            loading={busy}
+            onClick={() => void createMessage()}
+          >
+            Add message
+          </Button>
+        </Panel>
+      </div>
+
+      <Panel className="mt-4">
+        <PanelHeader
+          title="Storefront preview"
+          description="Rotation order on the live site — auto lines are derived from featured collections and active offers."
+        />
+        {loading ? (
+          <TableSkeleton rows={2} />
+        ) : preview.length === 0 ? (
+          <p className="text-sm text-muted">No lines to show.</p>
+        ) : (
+          <ul className="space-y-2">
+            {preview.map((line, i) => (
+              <li
+                key={`${line.text}-${i}`}
+                className="flex items-center justify-between gap-3 text-sm"
+              >
+                <span className="text-ink">{line.text}</span>
+                <SoftBadge tone={line.auto ? undefined : "olive"}>
+                  {line.auto ? "Auto" : "Custom"}
+                </SoftBadge>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Link href="/experience/campaigns" className="mt-4 inline-block">
+          <Button variant="secondary" size="sm">
+            Email campaigns →
+          </Button>
+        </Link>
+      </Panel>
+    </RequireRole>
+  );
+}

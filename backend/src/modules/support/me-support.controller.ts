@@ -93,6 +93,13 @@ class ReplyDto {
   body!: string;
 }
 
+class SelfShipTrackingDto {
+  @IsString()
+  @MinLength(5)
+  @MaxLength(64)
+  trackingNumber!: string;
+}
+
 @Controller()
 export class MeSupportController {
   constructor(private readonly support: SupportService) {}
@@ -170,6 +177,21 @@ export class MeSupportController {
       body: body.body,
       authorKind: TicketMessageAuthor.CUSTOMER,
       authorUserId: customer.userId,
+    });
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Post('me/support/tickets/:id/self-ship-tracking')
+  selfShipTracking(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('id') id: string,
+    @Body() body: SelfShipTrackingDto,
+  ) {
+    return this.support.submitSelfShipTracking({
+      userId: customer.userId,
+      ticketId: id,
+      trackingNumber: body.trackingNumber,
     });
   }
 }

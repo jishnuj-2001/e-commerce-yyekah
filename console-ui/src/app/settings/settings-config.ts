@@ -2,69 +2,67 @@ export const SETTINGS_SECTIONS = [
   {
     id: "general",
     title: "General",
-    description: "Store name, support contacts, announcement, and kill switches.",
+    description: "Store name, support contacts, and operational kill switches.",
   },
   {
-    id: "brand",
-    title: "Brand",
-    description: "Accent, background, and about copy.",
+    id: "storefront",
+    title: "Storefront",
+    description: "Customer-facing feature toggles (reviews, show interest, cookies).",
+  },
+  {
+    id: "content",
+    title: "Content",
+    description: "Policy page copy for /policies/* (homepage uses Collections).",
+  },
+  {
+    id: "markets",
+    title: "Markets",
+    description: "Countries, currencies, and localized pricing.",
+    linkOut: "/markets",
   },
   {
     id: "payments",
     title: "Payments",
-    description: "Methods shown on product pages and checkout.",
-  },
-  {
-    id: "checkout",
-    title: "Checkout",
-    description: "Interest capture and related checkout toggles.",
-  },
-  {
-    id: "accounts",
-    title: "Customer accounts",
-    description: "Customer records live under Customers.",
+    description: "Razorpay connection and payment methods.",
   },
   {
     id: "shipping",
-    title: "Shipping",
-    description: "Courier default and flat / free-shipping thresholds.",
+    title: "Shipping and delivery",
+    description: "Shipping profiles, Delhivery India quotes, zones, and fallback rates.",
   },
   {
     id: "taxes",
-    title: "Taxes",
-    description: "GSTIN and PAN for invoices.",
+    title: "Taxes and duties",
+    description: "GST registrations, tax-inclusive pricing, CGST/SGST/IGST, and import duties.",
   },
   {
     id: "locations",
     title: "Locations",
-    description: "Warehouses and fulfillment nodes.",
-  },
-  {
-    id: "notifications",
-    title: "Notifications",
-    description: "Email transport and provider health.",
-  },
-  {
-    id: "privacy",
-    title: "Privacy",
-    description: "Cookie banner and consent surfaces.",
+    description: "Warehouses and Delhivery pickup facilities.",
+    linkOut: "/warehouses",
   },
   {
     id: "policies",
     title: "Policies",
-    description: "Returns windows, legal entity, and grievance officer.",
+    description: "Legal entity and grievance officer. Return windows live under Markets.",
   },
   {
-    id: "navigation",
-    title: "Navigation",
-    description: "Storefront nav JSON.",
+    id: "users",
+    title: "Users and permissions",
+    description: "Staff accounts, roles, and audit log.",
+    linkOut: "/access",
   },
   {
-    id: "staff",
-    title: "Staff",
-    description: "Roles and access live under Access.",
+    id: "infrastructure",
+    title: "Infrastructure",
+    description: "Email delivery, cloud providers, and platform health.",
   },
 ] as const;
+
+/** Tabs shown in the settings header (excludes external link-out sections). */
+export const SETTINGS_TAB_SECTIONS = SETTINGS_SECTIONS.filter(
+  (s) => !("linkOut" in s && s.linkOut),
+);
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
 
@@ -77,8 +75,6 @@ export type StoreSettingsForm = {
   supportEmail: string;
   supportPhone: string;
   gstin: string;
-  announcement: string;
-  defaultCourier: string;
   freeShippingMinPaise: string;
   flatShippingPaise: string;
   returnWindowDays: string;
@@ -91,14 +87,14 @@ export type StoreSettingsForm = {
   grievanceOfficerEmail: string;
   grievanceOfficerPhone: string;
   paymentMethods: string;
+  aboutBody: string;
   brandAccent: string;
   brandBackground: string;
-  aboutBody: string;
-  navJson: string;
   maintenanceMode: boolean;
   checkoutPaused: boolean;
   awbPaused: boolean;
   showInterestEnabled: boolean;
+  reviewsEnabled: boolean;
   cookieBannerEnabled: boolean;
 };
 
@@ -107,8 +103,6 @@ export const EMPTY_SETTINGS_FORM: StoreSettingsForm = {
   supportEmail: "",
   supportPhone: "",
   gstin: "",
-  announcement: "",
-  defaultCourier: "Delhivery",
   freeShippingMinPaise: "100000",
   flatShippingPaise: "9900",
   returnWindowDays: "7",
@@ -121,14 +115,14 @@ export const EMPTY_SETTINGS_FORM: StoreSettingsForm = {
   grievanceOfficerEmail: "",
   grievanceOfficerPhone: "",
   paymentMethods: "UPI,Cards,Netbanking,Wallets",
-  brandAccent: "#0A0A0A",
-  brandBackground: "#FFFFFF",
   aboutBody: "",
-  navJson: "[]",
+  brandAccent: "#BFCBB3",
+  brandBackground: "#FAFAF8",
   maintenanceMode: false,
   checkoutPaused: false,
   awbPaused: false,
   showInterestEnabled: true,
+  reviewsEnabled: true,
   cookieBannerEnabled: false,
 };
 
@@ -151,31 +145,26 @@ export type StoreSettingsApi = {
   grievanceOfficerEmail?: string | null;
   grievanceOfficerPhone?: string | null;
   paymentMethods?: string | null;
-  brandAccent?: string | null;
-  brandBackground?: string | null;
-  aboutBody?: string | null;
-  navJson?: unknown;
   maintenanceMode?: boolean;
   checkoutPaused?: boolean;
   awbPaused?: boolean;
   showInterestEnabled?: boolean;
+  reviewsEnabled?: boolean;
   cookieBannerEnabled?: boolean;
+  aboutBody?: string | null;
+  brandAccent?: string | null;
+  brandBackground?: string | null;
+  backupMarketId?: string | null;
+  backupMarket?: { id: string; handle: string; name: string } | null;
+  invoiceNextSeq?: number;
 };
 
 export function settingsFromApi(s: StoreSettingsApi): StoreSettingsForm {
-  let navJson = "[]";
-  try {
-    navJson = JSON.stringify(s.navJson ?? [], null, 2);
-  } catch {
-    navJson = "[]";
-  }
   return {
     storeName: s.storeName || "",
     supportEmail: s.supportEmail || "",
     supportPhone: s.supportPhone || "",
     gstin: s.gstin || "",
-    announcement: s.announcement || "",
-    defaultCourier: s.defaultCourier || "Delhivery",
     freeShippingMinPaise: String(s.freeShippingMinPaise ?? 100000),
     flatShippingPaise: String(s.flatShippingPaise ?? 9900),
     returnWindowDays: String(s.returnWindowDays ?? 7),
@@ -188,14 +177,14 @@ export function settingsFromApi(s: StoreSettingsApi): StoreSettingsForm {
     grievanceOfficerEmail: s.grievanceOfficerEmail || "",
     grievanceOfficerPhone: s.grievanceOfficerPhone || "",
     paymentMethods: s.paymentMethods || "UPI,Cards,Netbanking,Wallets",
-    brandAccent: s.brandAccent || "#0A0A0A",
-    brandBackground: s.brandBackground || "#FFFFFF",
     aboutBody: s.aboutBody || "",
-    navJson,
+    brandAccent: s.brandAccent || "#BFCBB3",
+    brandBackground: s.brandBackground || "#FAFAF8",
     maintenanceMode: Boolean(s.maintenanceMode),
     checkoutPaused: Boolean(s.checkoutPaused),
     awbPaused: Boolean(s.awbPaused),
     showInterestEnabled: s.showInterestEnabled !== false,
+    reviewsEnabled: s.reviewsEnabled !== false,
     cookieBannerEnabled: Boolean(s.cookieBannerEnabled),
   };
 }
@@ -205,7 +194,6 @@ export function settingsToApiPayload(
   section: SettingsSectionId,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {};
-
   const put = (key: keyof StoreSettingsForm, value: unknown) => {
     body[key] = value;
   };
@@ -215,15 +203,19 @@ export function settingsToApiPayload(
       put("storeName", form.storeName.trim() || null);
       put("supportEmail", form.supportEmail.trim() || null);
       put("supportPhone", form.supportPhone.trim() || null);
-      put("announcement", form.announcement.trim() || null);
+      put("aboutBody", form.aboutBody.trim() || null);
+      put("brandAccent", form.brandAccent.trim() || "#BFCBB3");
+      put("brandBackground", form.brandBackground.trim() || "#FAFAF8");
       put("maintenanceMode", form.maintenanceMode);
       put("checkoutPaused", form.checkoutPaused);
       put("awbPaused", form.awbPaused);
       break;
-    case "brand":
-      put("brandAccent", form.brandAccent.trim() || null);
-      put("brandBackground", form.brandBackground.trim() || null);
-      put("aboutBody", form.aboutBody.trim() || null);
+    case "storefront":
+      put("showInterestEnabled", form.showInterestEnabled);
+      put("reviewsEnabled", form.reviewsEnabled);
+      put("cookieBannerEnabled", form.cookieBannerEnabled);
+      break;
+    case "content":
       break;
     case "payments":
       put(
@@ -231,27 +223,15 @@ export function settingsToApiPayload(
         form.paymentMethods.trim() || "UPI,Cards,Netbanking,Wallets",
       );
       break;
-    case "checkout":
-      put("showInterestEnabled", form.showInterestEnabled);
-      put("checkoutPaused", form.checkoutPaused);
-      break;
     case "shipping":
-      put("defaultCourier", form.defaultCourier.trim() || "Delhivery");
-      put("freeShippingMinPaise", Number(form.freeShippingMinPaise) || 0);
-      put("flatShippingPaise", Number(form.flatShippingPaise) || 0);
       break;
     case "taxes":
       put("gstin", form.gstin.trim() || null);
       put("pan", form.pan.trim() || null);
-      break;
-    case "privacy":
-      put("cookieBannerEnabled", form.cookieBannerEnabled);
-      break;
-    case "policies":
-      put("returnWindowDays", Number(form.returnWindowDays) || 7);
-      put("returnShipBackDays", Number(form.returnShipBackDays) || 7);
       put("legalEntityName", form.legalEntityName.trim() || null);
       put("registeredAddress", form.registeredAddress.trim() || null);
+      break;
+    case "policies":
       put("grievanceOfficerName", form.grievanceOfficerName.trim() || null);
       put(
         "grievanceOfficerDesignation",
@@ -260,30 +240,18 @@ export function settingsToApiPayload(
       put("grievanceOfficerEmail", form.grievanceOfficerEmail.trim() || null);
       put("grievanceOfficerPhone", form.grievanceOfficerPhone.trim() || null);
       break;
-    case "navigation": {
-      let parsed: unknown = [];
-      try {
-        parsed = JSON.parse(form.navJson || "[]");
-      } catch {
-        throw new Error("Navigation JSON is invalid");
-      }
-      put("navJson", parsed);
-      break;
-    }
-    case "accounts":
+    case "markets":
     case "locations":
-    case "notifications":
-    case "staff":
+    case "users":
+    case "infrastructure":
       break;
   }
 
   return body;
 }
 
-/** Sections that only link out (no save form). */
 export const LINK_ONLY_SECTIONS: SettingsSectionId[] = [
-  "accounts",
+  "markets",
   "locations",
-  "notifications",
-  "staff",
+  "users",
 ];

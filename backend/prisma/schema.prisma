@@ -28,6 +28,8 @@ enum CatalogOptionType {
   FABRIC
   COLOR
   SIZE
+  FIT
+  AUDIENCE
 }
 
 enum AttributeUiType {
@@ -42,6 +44,8 @@ enum OrderStatus {
   PENDING_PAYMENT
   PAID
   CONFIRMED
+  /// Customer requested cancel; awaiting Support confirm (no money moved yet)
+  CANCEL_REQUESTED
   PACKED
   /// At least one pack shipped, others still open
   PARTIALLY_SHIPPED
@@ -112,6 +116,34 @@ enum InspectDisposition {
   REJECTED
 }
 
+enum MarketReverseMode {
+  RVP
+  SELF_SHIP
+  DISABLED
+}
+
+enum CancelRefundMode {
+  FINANCE_APPROVAL
+  AUTO_UNDER_LIMIT
+}
+
+enum RefundTicketSource {
+  CANCEL
+  RETURN
+  PACK_FAIL
+  RTO
+  OTHER
+}
+
+enum RvpStatus {
+  NONE
+  CREATED
+  IN_TRANSIT
+  DELIVERED_TO_WAREHOUSE
+  CANCELLED
+  FAILED
+}
+
 enum LedgerDirection {
   IN
   OUT
@@ -180,6 +212,10 @@ model User {
   phoneVerifiedAt DateTime?
   /// Marketing / announcement emails — default on
   announceEmailOptIn Boolean @default(true)
+  /// Lifetime customer-initiated return requests (serial-returner signal)
+  returnRequestCount Int @default(0)
+  /// Staff / auto flag: apply shorter window + fee bump from market policy
+  serialReturner Boolean @default(false)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   addresses       Address[]
@@ -246,6 +282,8 @@ model Address {
   city         String
   state        String
   pincode      String
+  /// ISO 3166-1 alpha-2 (IN, US, GB, …). Defaults to India for legacy rows.
+  countryCode  String  @default("IN")
   type         String  @default("Home")
   isDefault    Boolean @default(false)
 
@@ -262,11 +300,18 @@ model Product {
   occasion         String?
   fabric           String?
   color            String?
+  /// Shop audience (Unisex, Female, …) — from CatalogOption AUDIENCE
+  audience         String?
+  /// Fit label (Regular, Relaxed, …) — from CatalogOption FIT
+  fit              String?
   /// Multi-value taxonomy (primary scalars above stay in sync as [0])
   categories       String[]      @default([])
   collections      String[]      @default([])
   occasions        String[]      @default([])
   colors           String[]      @default([])
+  audiences        String[]      @default([])
+  fits             String[]      @default([])
+  fabrics          String[]      @default([])
   /// Deprecated — kept nullable for existing rows; not used in admin UI
   artisan          String?
   /// Deprecated — kept nullable for existing rows; not used in admin UI
@@ -276,6 +321,8 @@ model Product {
   badges           String[]      @default([])
   care             String?
   measurementsJson Json?
+  /// Unpublished edits while status is PUBLISHED (Collection-style draft/live)
+  draftJson        Json?
   /// Ordered product ids for PDP “Complete the look” (string[] JSON)
   lookProductIds   Json?
   isOriginal       Boolean       @default(false)
@@ -303,6 +350,8 @@ model Product {
   badgeLinks       ProductBadge[]
   interests         ProductInterest[]
   metaobjectLinks  ProductMetaobjectLink[]
+  marketPrices     ProductMarketPrice[]
+  questions        ProductQuestion[]
 
   @@index([collection])
   @@index([occasion])
@@ -371,19 +420,26 @@ model CollectionProduct {
 
 /// Reusable storefront model (profile for PDP fit confidence)
 model ModelProfile {
-  id             String   @id @default(cuid())
-  name           String
-  imageUrl       String?
-  description    String?
-  badgeLabel     String?
-  /// Presentation for lookbook pairing: male | female | unisex
-  presentation   String?
-  heightCm       Int?
-  /// Extra profile: { chest, waist, hips, shoes, notes }
-  profileJson    Json?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  products       ProductModel[]
+  id               String   @id @default(cuid())
+  name             String
+  imageUrl         String?
+  description      String?
+  badgeLabel       String?
+  /// Presentation for lookbook pairing: male | female | unisex (legacy; unused on Fit refs)
+  presentation     String?
+  heightCm         Int?
+  /// Extra profile: { chest, waist, hips, shoes, notes } (legacy)
+  profileJson      Json?
+  /// Show gender-neutral silhouette when no imageUrl (legacy)
+  useGenericAvatar Boolean @default(false)
+  /// Staff-defined [{ key, value }] rows
+  customFieldsJson Json?
+  /// Ops-only optional contact (not shown on storefront)
+  contactEmail     String?
+  contactPhone     String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  products         ProductModel[]
 }
 
 model ProductModel {
@@ -394,6 +450,8 @@ model ProductModel {
   model       ModelProfile @relation(fields: [modelId], references: [id], onDelete: Cascade)
   sortOrder   Int          @default(0)
   wearingSize String?
+  /// Per-product fit note shown on PDP with this profile
+  fitNote     String?
 
   @@unique([productId, modelId])
   @@index([modelId])
@@ -466,6 +524,43 @@ model ProductReviewImage {
   sortOrder Int           @default(0)
 
   @@index([reviewId])
+}
+
+enum ProductQuestionStatus {
+  OPEN
+  ANSWERED
+  REJECTED
+}
+
+/// Customer product Q&A — email never returned on public storefront APIs
+model ProductQuestion {
+  id              String                @id @default(cuid())
+  productId       String
+  product         Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId          String?
+  /// Staff-only contact — never expose on public GET
+  email           String
+  /// Optional first name for display ("Priya" / "Customer")
+  displayName     String?
+  body            String
+  status          ProductQuestionStatus @default(OPEN)
+  attachmentsJson Json?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  answer          ProductQuestionAnswer?
+
+  @@index([productId, status, createdAt])
+  @@index([status, createdAt])
+}
+
+model ProductQuestionAnswer {
+  id              String          @id @default(cuid())
+  questionId      String          @unique
+  question        ProductQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  body            String
+  attachmentsJson Json?
+  staffUserId     String?
+  createdAt       DateTime        @default(now())
 }
 
 model WishlistItem {
@@ -876,6 +971,11 @@ model Order {
   discountPaise     Int         @default(0)
   totalPaise        Int
   currency          String      @default("INR")
+  marketId          String?
+  market            Market?     @relation(fields: [marketId], references: [id], onDelete: SetNull)
+  presentmentCurrency String?
+  chargeCurrency    String?
+  fxRateUsed        Float?
   shippingName      String?
   shippingLine1     String?
   shippingLine2     String?
@@ -885,6 +985,8 @@ model Order {
   trackingNumber    String?
   courier           String?
   notes             String?
+  /// Latest Razorpay payment link short URL (staff create / resend)
+  paymentLinkUrl    String?
   razorpayOrderId   String?     @unique
   razorpayPaymentId String?
   paymentMethod     String?
@@ -923,6 +1025,147 @@ model Order {
   @@index([createdAt])
   @@index([userId])
   @@index([email])
+  @@index([marketId])
+}
+
+model Market {
+  id            String       @id @default(cuid())
+  name          String
+  handle        String       @unique
+  status        MarketStatus @default(INACTIVE)
+  isPrimary     Boolean      @default(false)
+  countryCodes  String[]
+  currencyCode  String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  pricing       MarketPricingSettings?
+  tax           MarketTaxSettings?
+  delivery      MarketDeliverySettings?
+  commercePolicy MarketCommercePolicy?
+  productPrices ProductMarketPrice[]
+  shippingProfiles ShippingProfile[]
+  orders        Order[]
+  coupons       Coupon[]
+  storeBackupFor StoreSettings[] @relation("StoreBackupMarket")
+  supportTickets SupportTicket[]
+
+  @@index([status, isPrimary])
+}
+
+model MarketDeliverySettings {
+  id                   String   @id @default(cuid())
+  marketId             String   @unique
+  market               Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  /// Null = free shipping threshold disabled for this market
+  freeShippingMinMinor Int?
+  flatShippingMinor    Int      @default(9900)
+  updatedAt            DateTime @updatedAt
+}
+
+/// Per-market cancel / return / reverse-pickup policy (StoreSettings is fallback).
+model MarketCommercePolicy {
+  id                              String           @id @default(cuid())
+  marketId                        String           @unique
+  market                          Market           @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  /// Highest status still eligible for customer cancel request (default CONFIRMED)
+  cancelUntilStatus               OrderStatus      @default(CONFIRMED)
+  cancelRefundMode                CancelRefundMode @default(FINANCE_APPROVAL)
+  /// When AUTO_UNDER_LIMIT — optional future; unused while FINANCE_APPROVAL is locked
+  autoRefundMaxMinor              Int?
+  returnsEnabled                  Boolean          @default(true)
+  returnWindowDays                Int              @default(1)
+  returnShipBackDays              Int              @default(7)
+  reverseMode                     MarketReverseMode @default(RVP)
+  reversePickupFeeMinor           Int              @default(0)
+  /// ReturnReason values that waive reverse fee (JSON string array)
+  freeReturnReasonsJson           Json             @default("[]")
+  refundOriginalShippingOnFullReturn Boolean       @default(true)
+  refundDuties                    Boolean          @default(false)
+  rvpQcEnabled                    Boolean          @default(true)
+  /// Prefer exchange messaging / REPL path for SIZE_FIT / WANT_EXCHANGE
+  exchangePreferred               Boolean          @default(true)
+  /// Optional restocking fee (Phase 3; default off)
+  restockingFeeMinor              Int              @default(0)
+  /// When customer is serialReturner — shorter window (null = use returnWindowDays)
+  serialReturnerWindowDays        Int?
+  /// Extra reverse fee for serial returners (paise)
+  serialReturnerFeeBumpMinor      Int              @default(0)
+  updatedAt                       DateTime         @updatedAt
+}
+
+model MarketPricingSettings {
+  id                     String                @id @default(cuid())
+  marketId               String                @unique
+  market                 Market                @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  strategy               MarketPricingStrategy @default(AUTOMATIC)
+  /// FX multiplier when strategy = FIXED_RATE (presentment per 1 INR)
+  fixedRate              Float?
+  /// Percent adjustment when strategy = AUTOMATIC (e.g. 5 = +5%)
+  priceAdjustmentPercent Float                 @default(0)
+  roundingRule           PriceRoundingRule     @default(NEAREST)
+  updatedAt              DateTime              @updatedAt
+}
+
+model ProductMarketPrice {
+  id              String   @id @default(cuid())
+  productId       String
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  marketId        String
+  market          Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  amountMinor     Int
+  compareAtMinor  Int?
+  updatedAt       DateTime @updatedAt
+
+  @@unique([productId, marketId])
+  @@index([marketId])
+}
+
+model ShippingProfile {
+  id        String         @id @default(cuid())
+  marketId  String
+  market    Market         @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  name      String
+  zones     ShippingZone[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([marketId])
+}
+
+model ShippingZone {
+  id           String          @id @default(cuid())
+  profileId    String
+  profile      ShippingProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  name         String
+  countryCodes String[]
+  rates        ShippingRate[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([profileId])
+}
+
+model ShippingRate {
+  id         String           @id @default(cuid())
+  zoneId     String
+  zone       ShippingZone     @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  name       String
+  type       ShippingRateType @default(FLAT)
+  priceMinor Int
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([zoneId])
+}
+
+model MarketTaxSettings {
+  id               String   @id @default(cuid())
+  marketId         String   @unique
+  market           Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  taxInclusive     Boolean  @default(true)
+  ratePercent      Float    @default(0)
+  dutiesAtDelivery Boolean  @default(false)
+  updatedAt        DateTime @updatedAt
 }
 
 model OrderStatusEvent {
@@ -989,24 +1232,59 @@ enum CouponType {
   FIXED
 }
 
+enum CouponAppliesTo {
+  ALL
+  COLLECTION
+  PRODUCTS
+  CUSTOMERS
+}
+
 model Coupon {
-  id               String     @id @default(cuid())
-  code             String     @unique
+  id               String          @id @default(cuid())
+  code             String          @unique
   /// Shopper-facing label e.g. "10% off above ₹2,999"
   label            String?
   type             CouponType
   /// PERCENT: 1–100; FIXED: amount in paise
   value            Int
-  minSubtotalPaise Int        @default(0)
+  minSubtotalPaise Int             @default(0)
   usageLimit       Int?
-  usedCount        Int        @default(0)
+  usedCount        Int             @default(0)
   startsAt         DateTime?
   endsAt           DateTime?
   /// When true, applied automatically if cart meets min (no code needed)
-  autoApply        Boolean    @default(false)
-  active           Boolean    @default(true)
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
+  autoApply        Boolean         @default(false)
+  active           Boolean         @default(true)
+  appliesTo        CouponAppliesTo @default(ALL)
+  targetIds        String[]        @default([])
+  marketId         String?
+  market           Market?         @relation(fields: [marketId], references: [id], onDelete: SetNull)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([marketId])
+}
+
+enum StorefrontAnnouncementKind {
+  CUSTOM
+  EDITION
+  OFFER
+  DELIVERY
+}
+
+model StorefrontAnnouncement {
+  id        String                     @id @default(cuid())
+  kind      StorefrontAnnouncementKind @default(CUSTOM)
+  text      String
+  link      String?
+  priority  Int                        @default(0)
+  active    Boolean                    @default(true)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  createdAt DateTime                   @default(now())
+  updatedAt DateTime                   @updatedAt
+
+  @@index([active, priority])
 }
 
 model Banner {
@@ -1082,6 +1360,13 @@ model SupportTicket {
   returnLabelAwb  String?
   /// Delhivery reverse shipment id when live RVP created
   returnShipmentExternalId String?
+  rvpStatus       RvpStatus @default(NONE)
+  /// Deducted from refund estimate when reverse fee applies
+  reverseFeePaise Int?
+  marketId        String?
+  market          Market? @relation(fields: [marketId], references: [id], onDelete: SetNull)
+  /// Why this refund ticket exists (Finance source badge)
+  refundSource    RefundTicketSource?
   relatedReturnId String?
   relatedReturn   SupportTicket? @relation("ReturnToRefund", fields: [relatedReturnId], references: [id])
   refundTickets   SupportTicket[] @relation("ReturnToRefund")
@@ -1093,6 +1378,8 @@ model SupportTicket {
   @@index([userId, createdAt])
   @@index([orderId])
   @@index([type, status])
+  @@index([marketId])
+  @@index([category, status])
 }
 
 model SupportTicketMessage {
@@ -1316,9 +1603,12 @@ model StoreSettings {
   checkoutPaused        Boolean  @default(false)
   awbPaused             Boolean  @default(false)
   showInterestEnabled   Boolean  @default(true)
+  reviewsEnabled        Boolean  @default(true)
   cookieBannerEnabled   Boolean  @default(false)
   /// Next sequential tax invoice counter (FY-scoped display in util)
   invoiceNextSeq        Int      @default(1)
+  backupMarketId        String?
+  backupMarket          Market?  @relation("StoreBackupMarket", fields: [backupMarketId], references: [id], onDelete: SetNull)
   updatedAt             DateTime @updatedAt
 }
 
@@ -1374,6 +1664,30 @@ enum EmailSendOutcome {
   FAILED
   MOCK
   SKIPPED
+}
+
+enum MarketStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum MarketPricingStrategy {
+  AUTOMATIC
+  FIXED_RATE
+  MANUAL
+}
+
+enum PriceRoundingRule {
+  NONE
+  NEAREST
+  CEIL
+  FLOOR
+}
+
+enum ShippingRateType {
+  FLAT
+  WEIGHT
+  ORDER_SUBTOTAL
 }
 
 model EmailSendLog {

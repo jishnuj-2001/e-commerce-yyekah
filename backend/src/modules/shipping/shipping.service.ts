@@ -524,7 +524,69 @@ export class ShippingService {
       awbCode: awb,
       externalShipmentId: externalId,
       simulated: useSim,
+      mode: 'RVP' as const,
     };
+  }
+
+  /**
+   * Delhivery REPL (exchange) foundation — falls back to RVP until provider
+   * exposes createExchangeShipment.
+   */
+  async createExchangeRepl(params: {
+    orderId: string;
+    ticketId: string;
+    ticketNumber: string;
+  }) {
+    const provider = this.provider as {
+      createExchangeShipment?: (args: unknown) => Promise<{
+        awbCode: string;
+        externalShipmentId: string;
+      }>;
+    };
+    if (typeof provider.createExchangeShipment === 'function') {
+      const order = await this.prisma.order.findUnique({
+        where: { id: params.orderId },
+        include: { fulfillmentWarehouse: true },
+      });
+      if (!order?.fulfillmentWarehouse) {
+        throw new BadRequestException('Order has no fulfillment warehouse');
+      }
+      const result = await provider.createExchangeShipment({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        ticketId: params.ticketId,
+        ticketNumber: params.ticketNumber,
+      });
+      return {
+        awbCode: result.awbCode,
+        externalShipmentId: result.externalShipmentId,
+        simulated: false,
+        mode: 'REPL' as const,
+      };
+    }
+    const rvp = await this.createReturnRvp(params);
+    return { ...rvp, mode: 'RVP_FALLBACK' as const };
+  }
+
+  /** Cancel a reverse pickup before warehouse receipt. Best-effort. */
+  async cancelReturnRvp(params: {
+    awbCode?: string | null;
+    externalShipmentId?: string | null;
+  }) {
+    const awb = params.awbCode?.trim();
+    if (!awb) return { cancelled: false as const };
+    if (awb.startsWith('SIM-') || awb.startsWith('SELF-')) {
+      return { cancelled: true as const, simulated: true as const };
+    }
+    const useSim =
+      this.provider.name === 'simulator' ||
+      (this.provider.name === 'delhivery' && this.simPickupEnabled());
+    if (useSim) return { cancelled: true as const, simulated: true as const };
+    if (!this.provider.cancelShipment) {
+      return { cancelled: false as const };
+    }
+    await this.provider.cancelShipment({ awbCode: awb });
+    return { cancelled: true as const, simulated: false as const };
   }
 
   async getLatestShipment(orderIdOrNumber: string) {
@@ -603,6 +665,34 @@ export class ShippingService {
       baseUrl:
         this.config.get<string>('DELHIVERY_BASE_URL') ||
         'https://staging-express.delhivery.com',
+    };
+  }
+
+  providerStatus() {
+    const provider = (
+      this.config.get<string>('SHIPPING_PROVIDER') || 'simulator'
+    ).toLowerCase();
+    const token = this.config.get<string>('DELHIVERY_API_TOKEN')?.trim() || '';
+    return {
+      provider,
+      delhiveryTokenConfigured: provider === 'delhivery' ? Boolean(token) : false,
+      baseUrl:
+        this.config.get<string>('DELHIVERY_BASE_URL') ||
+        'https://staging-express.delhivery.com',
+    };
+  }
+
+  async testPincode(pincode: string) {
+    const normalized = pincode.replace(/\D/g, '').slice(0, 6);
+    const lane = await this.delhiveryApi.isLaneServiceable({
+      toPin: normalized,
+    });
+    const origin = await this.delhiveryApi.effectiveFromPin(null);
+    return {
+      pincode: normalized,
+      ...lane,
+      originPin: origin,
+      provider: this.providerName(),
     };
   }
 }

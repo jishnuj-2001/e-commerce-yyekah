@@ -30,6 +30,8 @@ import { AnnouncementsModule } from './modules/announcements/announcements.modul
 import { AlertsModule } from './modules/alerts/alerts.module';
 import { ProvidersModule } from './modules/providers/providers.module';
 import { CollectionsModule } from './modules/collections/collections.module';
+import { StorefrontBarModule } from './modules/storefront-bar/storefront-bar.module';
+import { MarketsModule } from './modules/markets/markets.module';
 import { PermissionsGuard } from './common/auth/permissions.guard';
 import { StaffStatusGuard } from './common/auth/staff-status.guard';
 
@@ -64,6 +66,8 @@ import { StaffStatusGuard } from './common/auth/staff-status.guard';
     AlertsModule,
     ProvidersModule,
     CollectionsModule,
+    MarketsModule,
+    StorefrontBarModule,
   ],
   providers: [
     {

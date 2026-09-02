@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CollectionStatus } from '@prisma/client';
@@ -104,19 +105,22 @@ export class CollectionsController {
 
   @Public()
   @Get('featured')
-  featured() {
-    return this.collections.getFeaturedPublic();
+  featured(@Query('market') market?: string) {
+    return this.collections.getFeaturedPublic(market?.trim() || undefined);
   }
 
   @Public()
   @Get()
-  list() {
-    return this.collections.listPublic();
+  list(@Query('market') market?: string) {
+    return this.collections.listPublic(market?.trim() || undefined);
   }
 
   @Public()
   @Get(':slug')
-  bySlug(@Param('slug') slug: string) {
-    return this.collections.getBySlugPublic(slug);
+  bySlug(@Param('slug') slug: string, @Query('market') market?: string) {
+    return this.collections.getBySlugPublic(
+      slug,
+      market?.trim() || undefined,
+    );
   }
 }

@@ -75,6 +75,23 @@ class UpdateStaffDto {
   staffStatus?: StaffStatus;
 }
 
+class CreateStaffDto {
+  @IsString()
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @IsEnum(StaffRole)
+  role!: StaffRole;
+
+  @IsOptional()
+  @IsString()
+  consoleRoleId?: string | null;
+}
+
 @Controller('admin/iam')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(StaffRole.OWNER, StaffRole.ADMIN)
@@ -114,6 +131,11 @@ export class IamController {
   @Get('users')
   users() {
     return this.iam.listUsers();
+  }
+
+  @Post('users')
+  createUser(@Body() body: CreateStaffDto, @CurrentUser() actor: AuthUser) {
+    return this.iam.createStaff({ ...body, actor });
   }
 
   @Patch('users/:id')

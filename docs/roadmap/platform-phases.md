@@ -109,11 +109,12 @@ This is the working copy of the improvement plan. Update checkboxes as work land
 
 - [ ] IEC, LUT (yearly), AD code, ICEGATE
 - [ ] Country on address/checkout; postal validation
-- [ ] Product weight + dimensions
-- [ ] Shiprocket X adapter + rate quotes
+- [ ] Product **weightG** (+ optional L/W/H) on catalog → India Delhivery `cgm` + future intl chargeable weight (see [delhivery.md](../infrastructure/delhivery.md) Cross Border)
+- [ ] Delhivery Cross Border / Shiprocket X adapter + rate quotes (domestic Express APIs are India-only)
 - [ ] Export invoice (LUT, 0% IGST)
 - [ ] Razorpay international cards
 - [ ] Console: export settings, intl pick-pack queue, finance split
+- [ ] Optional DDP: collect duties at checkout (only with HS + duty engine + DDP carrier)
 
 ---
 

@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import BrandLogo from "@/components/brand-logo";
 import { FooterSkeleton } from "@/components/skeletons";
 import SectionReveal from "@/components/section-reveal";
+import MarketSelector from "@/components/market-selector";
 import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
 
 const FALLBACK_TAGLINE = "Made once. Worn often.";
@@ -24,6 +25,7 @@ const LEGAL = [
   { href: "/policies/refunds", label: "Refunds" },
   { href: "/policies/privacy", label: "Privacy" },
   { href: "/policies/terms", label: "Terms" },
+  { href: "/policies/grievance", label: "Grievance" },
 ] as const;
 
 function FooterLink({
@@ -46,6 +48,9 @@ function FooterLink({
 export default function Footer() {
   const [supportEmail, setSupportEmail] = useState<string | null>(null);
   const [supportPhone, setSupportPhone] = useState<string | null>(null);
+  const [grievanceName, setGrievanceName] = useState<string | null>(null);
+  const [grievanceEmail, setGrievanceEmail] = useState<string | null>(null);
+  const [grievancePhone, setGrievancePhone] = useState<string | null>(null);
   const [tagline, setTagline] = useState<string | null>(null);
   const [body, setBody] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -55,6 +60,9 @@ export default function Footer() {
       .then(([boot, content]) => {
         setSupportEmail(boot?.supportEmail?.trim() || "hello@yyekah.com");
         setSupportPhone(boot?.supportPhone?.trim() || null);
+        setGrievanceName(boot?.grievanceOfficerName?.trim() || null);
+        setGrievanceEmail(boot?.grievanceOfficerEmail?.trim() || null);
+        setGrievancePhone(boot?.grievanceOfficerPhone?.trim() || null);
         setTagline(content.home_hero_title?.trim() || FALLBACK_TAGLINE);
         setBody(content.home_hero_body?.trim() || FALLBACK_BODY);
       })
@@ -73,7 +81,7 @@ export default function Footer() {
   return (
     <SectionReveal as="footer" className="bg-ink text-white">
       <div className="container-site grid gap-12 border-t border-white/10 py-14 md:grid-cols-12 md:gap-10 md:py-16">
-        <div className="md:col-span-5">
+        <div className="md:col-span-4">
           <BrandLogo href="/" variant="footer" tone="white" />
           <p className="mt-6 max-w-sm font-serif text-xl leading-snug tracking-tight text-white">
             {tagline}
@@ -96,6 +104,8 @@ export default function Footer() {
           </ul>
         </div>
 
+        <MarketSelector variant="footer" className="md:col-span-2" />
+
         <div className="md:col-span-2">
           <p className="text-[10px] uppercase tracking-[0.2em] text-white/40">
             Help
@@ -109,7 +119,7 @@ export default function Footer() {
           </ul>
         </div>
 
-        <div className="md:col-span-3">
+        <div className="md:col-span-2">
           <p className="text-[10px] uppercase tracking-[0.2em] text-white/40">
             Contact
           </p>
@@ -125,6 +135,27 @@ export default function Footer() {
               </li>
             ) : null}
             {supportPhone ? <li>{supportPhone}</li> : null}
+            {grievanceName || grievanceEmail ? (
+              <li className="pt-2">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-white/35">
+                  Grievance officer
+                </p>
+                {grievanceName ? (
+                  <p className="mt-1 text-white/55">{grievanceName}</p>
+                ) : null}
+                {grievanceEmail ? (
+                  <a
+                    href={`mailto:${grievanceEmail}`}
+                    className="nav-link mt-1 inline-block transition hover:text-white"
+                  >
+                    {grievanceEmail}
+                  </a>
+                ) : null}
+                {grievancePhone ? (
+                  <p className="mt-1 text-white/55">{grievancePhone}</p>
+                ) : null}
+              </li>
+            ) : null}
           </ul>
         </div>
       </div>

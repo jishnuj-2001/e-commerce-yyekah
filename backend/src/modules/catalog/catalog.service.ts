@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   AttributeUiType,
   CatalogOptionType,
@@ -8,7 +12,16 @@ import {
   ProductStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { MarketResolutionService } from '../markets/market-resolution.service';
 import { PromotionsService } from '../promotions/promotions.service';
+
+export type CreateProductReviewInput = {
+  rating: number;
+  title?: string;
+  body: string;
+  orderNumber?: string;
+  images?: { url: string; alt?: string }[];
+};
 
 export type CatalogProductDto = {
   id: string;
@@ -17,6 +30,8 @@ export type CatalogProductDto = {
   description: string;
   price: number;
   compareAtPrice?: number;
+  /** Present when ?market= is resolved — ISO 4217 code for price/compareAtPrice. */
+  currencyCode?: string;
   images: string[];
   category: string;
   collection?: string;
@@ -39,6 +54,7 @@ export type CatalogProductDto = {
   lookProductIds?: string[];
   measurements?: {
     unit?: string;
+    displayMode?: string;
     kind?: string;
     fitNote?: string;
     /** Size chart preset name when applied from master data */
@@ -121,6 +137,8 @@ export type CatalogListParams = {
   sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'featured';
   page?: number;
   pageSize?: number;
+  /** Market handle for presentment pricing (e.g. india, us). */
+  market?: string;
 };
 
 @Injectable()
@@ -128,6 +146,7 @@ export class CatalogService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly promotions: PromotionsService,
+    private readonly markets: MarketResolutionService,
   ) {}
 
   private readonly publishedProductInclude = {
@@ -201,8 +220,8 @@ export class CatalogService {
   }
 
   /**
-   * Product ids considered “New”: members of featured/latest LIVE collection
-   * or the latest periodCode LIVE drop (via CollectionProduct or taxonomy).
+   * Product ids in the current latest LIVE collection (featured on home, else
+   * most recently published LIVE edition).
    */
   private async newCollectionProductIds(): Promise<Set<string>> {
     const now = Date.now();
@@ -248,29 +267,13 @@ export class CatalogService {
     return ids;
   }
 
-  /** Only two programmatic merch chips: New / Best seller. */
+  /** Only programmatic merch chip: New (latest LIVE collection). */
   private async computeRibbons(product: {
     id: string;
-    status?: string;
-    createdAt?: Date;
   }): Promise<string[]> {
-    const out: string[] = [];
-    const isPublished =
-      !product.status || product.status === 'PUBLISHED';
-    const created = product.createdAt ? new Date(product.createdAt) : null;
-    let isNew = false;
-    if (isPublished && created) {
-      const ageMs = Date.now() - created.getTime();
-      if (ageMs <= 30 * 24 * 60 * 60 * 1000) isNew = true;
-    }
-    if (!isNew) {
-      const newIds = await this.newCollectionProductIds();
-      if (newIds.has(product.id)) isNew = true;
-    }
-    if (isNew) out.push('New');
-    const top = await this.bestsellerProductIds();
-    if (top.includes(product.id)) out.push('Best seller');
-    return out;
+    const newIds = await this.newCollectionProductIds();
+    if (newIds.has(product.id)) return ['New'];
+    return [];
   }
 
   private parseLookProductIds(raw: unknown): string[] {
@@ -495,20 +498,8 @@ export class CatalogService {
     if (params?.badge?.trim()) {
       const badge = params.badge.trim().toUpperCase().replace(/[\s-]+/g, '');
       if (badge === 'NEW') {
-        const since = new Date();
-        since.setDate(since.getDate() - 30);
         const newIds = await this.newCollectionProductIds();
-        where.AND = [
-          ...((where.AND as Prisma.ProductWhereInput[]) || []),
-          {
-            OR: [
-              { createdAt: { gte: since } },
-              ...(newIds.size
-                ? [{ id: { in: [...newIds] } }]
-                : []),
-            ],
-          },
-        ];
+        where.id = { in: newIds.size ? [...newIds] : ['__none__'] };
       } else if (badge === 'BESTSELLER') {
         const topIds = await this.bestsellerProductIds();
         where.id = { in: topIds.length ? topIds : ['__none__'] };
@@ -979,7 +970,7 @@ export class CatalogService {
       this.colorHexMap(),
     ]);
 
-    return Promise.all(products.map((p) => this.toDtoWithSale(p, hexMap)));
+    return this.mapProductsToDto(products, hexMap, params?.market);
   }
 
   async listPublished(params?: CatalogListParams): Promise<{
@@ -1015,9 +1006,7 @@ export class CatalogService {
     ]);
 
     return {
-      items: await Promise.all(
-        products.map((p) => this.toDtoWithSale(p, hexMap)),
-      ),
+      items: await this.mapProductsToDto(products, hexMap, params?.market),
       total,
       page,
       pageSize,
@@ -1032,7 +1021,10 @@ export class CatalogService {
     return res.items;
   }
 
-  async findPublishedByIds(ids: string[]): Promise<CatalogProductDto[]> {
+  async findPublishedByIds(
+    ids: string[],
+    marketHandle?: string,
+  ): Promise<CatalogProductDto[]> {
     const unique = [...new Set(ids.filter(Boolean))];
     if (!unique.length) return [];
     const hexMap = await this.colorHexMap();
@@ -1043,10 +1035,13 @@ export class CatalogService {
       },
       include: this.publishedProductInclude,
     });
-    return Promise.all(products.map((p) => this.toDtoWithSale(p, hexMap)));
+    return this.mapProductsToDto(products, hexMap, marketHandle);
   }
 
-  async getByIdOrSlug(idOrSlug: string): Promise<CatalogProductDto> {
+  async getByIdOrSlug(
+    idOrSlug: string,
+    marketHandle?: string,
+  ): Promise<CatalogProductDto> {
     const hexMap = await this.colorHexMap();
     const product = await this.prisma.product.findFirst({
       where: {
@@ -1056,10 +1051,15 @@ export class CatalogService {
       include: this.publishedProductInclude,
     });
     if (!product) throw new NotFoundException('Product not found');
-    return this.toDtoWithSale(product, hexMap);
+    const [dto] = await this.mapProductsToDto([product], hexMap, marketHandle);
+    return dto;
   }
 
-  async related(idOrSlug: string, limit = 4): Promise<CatalogProductDto[]> {
+  async related(
+    idOrSlug: string,
+    limit = 4,
+    marketHandle?: string,
+  ): Promise<CatalogProductDto[]> {
     const product = await this.prisma.product.findFirst({
       where: {
         status: ProductStatus.PUBLISHED,
@@ -1089,13 +1089,14 @@ export class CatalogService {
       take: limit,
       orderBy: [{ featuredRank: 'desc' }, { createdAt: 'desc' }],
     });
-    return Promise.all(related.map((p) => this.toDtoWithSale(p, hexMap)));
+    return this.mapProductsToDto(related, hexMap, marketHandle);
   }
 
-  /** Linked pieces for PDP “Complete the look” (includes accessories). */
+  /** Linked pieces for PDP “Complete the style” — curated list plus reverse links. */
   async completeTheLook(
     idOrSlug: string,
     limit = 6,
+    marketHandle?: string,
   ): Promise<CatalogProductDto[]> {
     const product = await this.prisma.product.findFirst({
       where: {
@@ -1105,24 +1106,44 @@ export class CatalogService {
       select: { id: true, lookProductIds: true },
     });
     if (!product) return [];
-    const ids = this.parseLookProductIds(product.lookProductIds).slice(
-      0,
-      limit,
-    );
-    if (!ids.length) return [];
+
+    const forwardIds = this.parseLookProductIds(product.lookProductIds);
+    const reverseRows = await this.prisma.product.findMany({
+      where: {
+        status: ProductStatus.PUBLISHED,
+        NOT: { id: product.id },
+        lookProductIds: { not: Prisma.DbNull },
+      },
+      select: { id: true, lookProductIds: true },
+      take: 200,
+    });
+    const reverseIds = reverseRows
+      .filter((row) =>
+        this.parseLookProductIds(row.lookProductIds).includes(product.id),
+      )
+      .map((row) => row.id);
+
+    const merged: string[] = [];
+    for (const id of [...forwardIds, ...reverseIds]) {
+      if (id === product.id || merged.includes(id)) continue;
+      merged.push(id);
+      if (merged.length >= limit) break;
+    }
+    if (!merged.length) return [];
+
     const hexMap = await this.colorHexMap();
     const rows = await this.prisma.product.findMany({
       where: {
         status: ProductStatus.PUBLISHED,
-        id: { in: ids },
+        id: { in: merged },
       },
       include: this.publishedProductInclude,
     });
     const byId = new Map(rows.map((r) => [r.id, r]));
-    const ordered = ids
+    const ordered = merged
       .map((id) => byId.get(id))
       .filter((p): p is NonNullable<typeof p> => Boolean(p));
-    return Promise.all(ordered.map((p) => this.toDtoWithSale(p, hexMap)));
+    return this.mapProductsToDto(ordered, hexMap, marketHandle);
   }
 
   async listReviews(idOrSlug: string) {
@@ -1186,6 +1207,151 @@ export class CatalogService {
     };
   }
 
+  async createCustomerReview(
+    userId: string,
+    productId: string,
+    input: CreateProductReviewInput,
+  ) {
+    const rating = Math.round(Number(input.rating));
+    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      throw new BadRequestException('Rating must be between 1 and 5');
+    }
+    const body = input.body?.trim() ?? '';
+    if (body.length < 3) {
+      throw new BadRequestException('Review text is required');
+    }
+    if (body.length > 4000) {
+      throw new BadRequestException('Review text is too long');
+    }
+    const title = input.title?.trim() || null;
+    if (title && title.length > 120) {
+      throw new BadRequestException('Title is too long');
+    }
+
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, status: ProductStatus.PUBLISHED },
+      select: { id: true },
+    });
+    if (!product) throw new NotFoundException('Product not found');
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new BadRequestException('Account not found');
+    if (!user.email?.trim() || !user.emailVerifiedAt) {
+      throw new BadRequestException(
+        'Verify your email before leaving a product review',
+      );
+    }
+
+    // Never put email in authorName — profile name or generic fallback.
+    const authorName = user.name?.trim() || 'Customer';
+
+    let verified = false;
+    const orderNumber = input.orderNumber?.trim();
+    if (orderNumber) {
+      const order = await this.prisma.order.findFirst({
+        where: {
+          orderNumber,
+          userId,
+        },
+        select: {
+          id: true,
+          status: true,
+          deliveredAt: true,
+          items: { select: { productId: true } },
+        },
+      });
+      if (!order) {
+        throw new BadRequestException('Order not found for this account');
+      }
+      const delivered =
+        order.status === OrderStatus.DELIVERED || !!order.deliveredAt;
+      if (!delivered) {
+        throw new BadRequestException(
+          'You can only review products from delivered orders',
+        );
+      }
+      const hasProduct = order.items.some((i) => i.productId === product.id);
+      if (!hasProduct) {
+        throw new BadRequestException(
+          'This product was not on the given order',
+        );
+      }
+      verified = true;
+    }
+
+    const rawImages = (input.images ?? []).slice(0, 3);
+    const images: { url: string; alt: string | null; sortOrder: number }[] = [];
+    for (let i = 0; i < rawImages.length; i++) {
+      const url = rawImages[i]?.url?.trim() ?? '';
+      if (!url) continue;
+      if (!/^https:\/\//i.test(url)) {
+        throw new BadRequestException(
+          'Review images must be https URLs (upload first)',
+        );
+      }
+      if (url.length > 2000) {
+        throw new BadRequestException('Image URL is too long');
+      }
+      images.push({
+        url,
+        alt: rawImages[i]?.alt?.trim()?.slice(0, 200) || null,
+        sortOrder: i,
+      });
+    }
+
+    const review = await this.prisma.productReview.create({
+      data: {
+        productId: product.id,
+        authorName,
+        rating,
+        title,
+        body,
+        verified,
+        images: images.length
+          ? {
+              create: images.map((img) => ({
+                url: img.url,
+                alt: img.alt,
+                sortOrder: img.sortOrder,
+              })),
+            }
+          : undefined,
+      },
+      include: { images: { orderBy: { sortOrder: 'asc' } } },
+    });
+
+    await this.recomputeProductRating(product.id);
+
+    return {
+      id: review.id,
+      authorName: review.authorName,
+      rating: review.rating,
+      title: review.title,
+      body: review.body,
+      verified: review.verified,
+      createdAt: review.createdAt.toISOString(),
+      images: review.images.map((img) => ({
+        url: img.url,
+        alt: img.alt,
+      })),
+    };
+  }
+
+  private async recomputeProductRating(productId: string) {
+    const agg = await this.prisma.productReview.aggregate({
+      where: { productId, hidden: false },
+      _avg: { rating: true },
+      _count: { _all: true },
+    });
+    await this.prisma.product.update({
+      where: { id: productId },
+      data: {
+        rating: agg._avg.rating ?? 0,
+        reviewCount: agg._count._all,
+      },
+    });
+  }
+
   private async sizeOrderMap(): Promise<Map<string, number>> {
     const rows = await this.prisma.catalogOption.findMany({
       where: { type: CatalogOptionType.SIZE, active: true },
@@ -1227,8 +1393,70 @@ export class CatalogService {
     });
   }
 
+  private async mapProductsToDto(
+    products: (Parameters<CatalogService['toDto']>[0] & {
+      id: string;
+      createdAt?: Date;
+      categories?: string[];
+      collections?: string[];
+      occasions?: string[];
+      colors?: string[];
+    })[],
+    hexMap: Map<string, string>,
+    marketHandle?: string,
+  ): Promise<CatalogProductDto[]> {
+    if (!products.length) return [];
+
+    const marketPrices = new Map<
+      string,
+      { pricePaise: number; compareAtPaise: number | null }
+    >();
+    let resolvedCurrency: string | undefined;
+
+    if (marketHandle) {
+      const market = await this.markets.resolve(marketHandle);
+      if (market) {
+        resolvedCurrency = market.currencyCode;
+        const overrides = await this.markets.productPriceMap(
+          products.map((p) => p.id),
+          market.id,
+        );
+        for (const product of products) {
+          const resolved = this.markets.resolveProductPrice({
+            basePricePaise: product.pricePaise,
+            baseCompareAtPaise: product.compareAtPaise,
+            market,
+            manualOverride: overrides.get(product.id) ?? null,
+          });
+          marketPrices.set(product.id, {
+            pricePaise: resolved.pricePaise,
+            compareAtPaise: resolved.compareAtPaise,
+          });
+        }
+      }
+    }
+
+    return Promise.all(
+      products.map((product) => {
+        const mp = marketPrices.get(product.id);
+        return this.toDtoWithSale(
+          product,
+          hexMap,
+          mp
+            ? {
+                pricePaise: mp.pricePaise,
+                compareAtPaise: mp.compareAtPaise,
+              }
+            : undefined,
+          resolvedCurrency,
+        );
+      }),
+    );
+  }
+
   private async toDtoWithSale(
     product: Parameters<CatalogService['toDto']>[0] & {
+      id: string;
       createdAt?: Date;
       categories?: string[];
       collections?: string[];
@@ -1236,10 +1464,16 @@ export class CatalogService {
       colors?: string[];
     },
     hexMap: Map<string, string>,
+    marketPrices?: { pricePaise: number; compareAtPaise: number | null },
+    currencyCode?: string,
   ): Promise<CatalogProductDto> {
+    const pricePaise = marketPrices?.pricePaise ?? product.pricePaise;
+    const compareAtPaise =
+      marketPrices?.compareAtPaise ?? product.compareAtPaise;
+
     const pricing = await this.promotions.effectiveDisplayPrices({
-      pricePaise: product.pricePaise,
-      compareAtPaise: product.compareAtPaise,
+      pricePaise,
+      compareAtPaise,
       category: product.category,
       collection: product.collection,
       occasion: product.occasion,
@@ -1250,6 +1484,7 @@ export class CatalogService {
     const sizeOrder = await this.sizeOrderMap();
     const dto = this.toDto(product, hexMap, pricing, sizeOrder);
     dto.badges = await this.computeRibbons(product);
+    if (currencyCode) dto.currencyCode = currencyCode;
     return dto;
   }
 
@@ -1419,27 +1654,37 @@ export class CatalogService {
       measurements,
       attributes,
       isOriginal: product.isOriginal,
-      models: (product.modelLinks ?? []).map((link) => ({
-        id: link.model.id,
-        name: link.model.name,
-        imageUrl: link.model.imageUrl,
-        description: link.model.description,
-        badgeLabel: link.model.badgeLabel,
-        wearingSize: link.wearingSize,
-        presentation: (link.model as { presentation?: string | null })
-          .presentation,
-        heightCm: (link.model as { heightCm?: number | null }).heightCm,
-        profileJson: (link.model as { profileJson?: unknown }).profileJson,
-      })),
-      craftBadges: [...(product.badgeLinks ?? [])]
-        .sort(
-          (a, b) => (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
+      models: [],
+      craftBadges: (() => {
+        const fromMeta = (
+          (product as {
+            metaobjectLinks?: {
+              metaobject: {
+                handle: string;
+                title: string;
+                imageUrl: string | null;
+                definition: { type: string };
+              };
+            }[];
+          }).metaobjectLinks ?? []
         )
-        .map((link) => ({
-          slug: link.badge.slug,
-          label: link.badge.label,
-          iconUrl: link.badge.iconUrl,
-        })),
+          .filter((l) => l.metaobject.definition.type === 'craft')
+          .map((l) => ({
+            slug: l.metaobject.handle,
+            label: l.metaobject.title,
+            iconUrl: l.metaobject.imageUrl,
+          }));
+        if (fromMeta.length) return fromMeta;
+        return [...(product.badgeLinks ?? [])]
+          .sort(
+            (a, b) => (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
+          )
+          .map((link) => ({
+            slug: link.badge.slug,
+            label: link.badge.label,
+            iconUrl: link.badge.iconUrl,
+          }));
+      })(),
       metaobjects: (
         (product as {
           metaobjectLinks?: {

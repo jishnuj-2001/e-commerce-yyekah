@@ -12,6 +12,7 @@ import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   buildOrderTimeline,
+  appendReturnCareEvents,
   formatPaymentMethod,
 } from '../orders/order-timeline.util';
 import { formatRefundBreakupText } from '../orders/pack-refund.util';
@@ -20,6 +21,12 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { EmailRateLimitService } from '../notifications/email-rate-limit.service';
 import { CustomerCognitoService } from '../../common/auth/customer-cognito.service';
 import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
+import {
+  normalizeCountryCode,
+  normalizePostalCode,
+  assertPhoneMatchesCountry,
+} from '../orders/checkout-market.util';
+import { MarketResolutionService } from '../markets/market-resolution.service';
 
 function isTestOtpFlag(raw: string | undefined): boolean {
   const v = (raw ?? '').trim().toLowerCase();
@@ -91,14 +98,6 @@ function normalizeEmail(raw: string): string {
   return email;
 }
 
-function normalizePincode(raw: string): string {
-  const pin = raw.replace(/\D/g, '');
-  if (!/^[1-9]\d{5}$/.test(pin)) {
-    throw new BadRequestException('Enter a valid 6-digit PIN code');
-  }
-  return pin;
-}
-
 function requireNonEmpty(value: string, label: string): string {
   const v = value?.trim();
   if (!v) throw new BadRequestException(`${label} is required`);
@@ -115,6 +114,7 @@ export class CustomerAuthService {
     private readonly notifications: NotificationsService,
     private readonly emailRateLimit: EmailRateLimitService,
     private readonly customerCognito: CustomerCognitoService,
+    private readonly markets: MarketResolutionService,
   ) {}
 
   private isTestOtpMode(): boolean {
@@ -732,17 +732,24 @@ export class CustomerAuthService {
           orderBy: { sequence: 'asc' },
         },
         supportTickets: {
-          where: { type: 'REFUND_REQUEST' },
+          where: {
+            type: { in: ['REFUND_REQUEST', 'RETURN'] },
+          },
           orderBy: { createdAt: 'asc' },
           select: {
             id: true,
             ticketNumber: true,
+            type: true,
             status: true,
             refundAmountPaise: true,
             refundBreakupJson: true,
             message: true,
             createdAt: true,
             updatedAt: true,
+            approvedAt: true,
+            receivedAt: true,
+            returnLabelAwb: true,
+            rvpStatus: true,
           },
         },
       },
@@ -750,7 +757,13 @@ export class CustomerAuthService {
     });
 
     return orders.map((order) => {
-      const refunds = order.supportTickets.map((t) => ({
+      const refundTickets = order.supportTickets.filter(
+        (t) => t.type === 'REFUND_REQUEST',
+      );
+      const returnTickets = order.supportTickets.filter(
+        (t) => t.type === 'RETURN',
+      );
+      const refunds = refundTickets.map((t) => ({
         id: t.id,
         ticketNumber: t.ticketNumber,
         status: t.status,
@@ -772,6 +785,14 @@ export class CustomerAuthService {
           string,
           unknown
         >[],
+      );
+
+      const timeline = appendReturnCareEvents(
+        buildOrderTimeline({
+          ...order,
+          refundDetail,
+        }),
+        returnTickets,
       );
 
       return {
@@ -801,10 +822,7 @@ export class CustomerAuthService {
         trackingNumber: order.trackingNumber,
         courier: order.courier,
         createdAt: order.createdAt,
-        timeline: buildOrderTimeline({
-          ...order,
-          refundDetail,
-        }),
+        timeline,
         packs: order.fulfillmentPacks.map((p) => ({
           id: p.id,
           sequence: p.sequence,
@@ -871,6 +889,7 @@ export class CustomerAuthService {
       city: string;
       state: string;
       pincode: string;
+      countryCode?: string;
       type?: string;
       isDefault?: boolean;
     },
@@ -879,8 +898,11 @@ export class CustomerAuthService {
     const phone = normalizePhone(data.phone);
     const addressLine1 = requireNonEmpty(data.addressLine1, 'Address line 1');
     const city = requireNonEmpty(data.city, 'City');
-    const state = requireNonEmpty(data.state, 'State');
-    const pincode = normalizePincode(data.pincode);
+    const state = requireNonEmpty(data.state, 'State / region');
+    const countryCode = normalizeCountryCode(data.countryCode || 'IN');
+    await this.markets.assertCountryShippable(countryCode);
+    const pincode = normalizePostalCode(data.pincode, countryCode);
+    assertPhoneMatchesCountry(phone, countryCode);
     const addressLine2 = data.addressLine2?.trim() || null;
     const type = data.type?.trim() || 'Home';
 
@@ -905,6 +927,7 @@ export class CustomerAuthService {
           city,
           state,
           pincode,
+          countryCode,
           type,
           isDefault: data.isDefault ?? false,
         },
@@ -920,6 +943,7 @@ export class CustomerAuthService {
         city,
         state,
         pincode,
+        countryCode,
         type,
         isDefault: data.isDefault ?? false,
       },

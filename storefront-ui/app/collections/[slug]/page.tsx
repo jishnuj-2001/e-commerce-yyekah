@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getCollectionBySlug } from "@/lib/collections-api";
 import CollectionMagazine from "@/components/collection-magazine";
+import { getServerMarketHandle } from "@/lib/markets-server";
 
 /** Placeholder for static export; CloudFront SPA rewrite serves real slugs. */
 export function generateStaticParams() {
@@ -17,7 +18,10 @@ export default async function CollectionSlugPage({
     return notFound();
   }
   try {
-    const collection = await getCollectionBySlug(slug);
+    const collection = await getCollectionBySlug(
+      slug,
+      await getServerMarketHandle(),
+    );
     return <CollectionMagazine collection={collection} />;
   } catch {
     notFound();

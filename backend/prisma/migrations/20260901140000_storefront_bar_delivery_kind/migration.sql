@@ -1,0 +1,1 @@
+ALTER TYPE "StorefrontAnnouncementKind" ADD VALUE IF NOT EXISTS 'DELIVERY';

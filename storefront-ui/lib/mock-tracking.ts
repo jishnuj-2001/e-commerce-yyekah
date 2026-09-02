@@ -24,7 +24,8 @@ export type OrderFlowStatus = (typeof FLOW)[number];
 export type OrderDisplayStatus =
   | OrderFlowStatus
   | (typeof TERMINAL)[number]
-  | "PARTIALLY_SHIPPED";
+  | "PARTIALLY_SHIPPED"
+  | "CANCEL_REQUESTED";
 
 const STATUS_COPY: Record<
   OrderDisplayStatus,
@@ -41,6 +42,11 @@ const STATUS_COPY: Record<
   CONFIRMED: {
     label: "Confirmed",
     headline: "Order confirmed. Packs are being prepared for courier pickup.",
+  },
+  CANCEL_REQUESTED: {
+    label: "Cancel requested",
+    headline:
+      "Cancellation requested — Support will confirm, then Finance processes the refund.",
   },
   PACKED: {
     label: "Packed",
@@ -89,6 +95,7 @@ export function mockCourier(_orderNumber: string) {
 
 export function statusIndex(status: string) {
   if (status === "CANCELLED" || status === "FAILED_PAYMENT") return -1;
+  if (status === "CANCEL_REQUESTED") return FLOW.indexOf("CONFIRMED");
   if (status === "PARTIALLY_SHIPPED") return FLOW.indexOf("SHIPPED");
   const idx = FLOW.indexOf(status as OrderFlowStatus);
   return idx >= 0 ? idx : 0;
@@ -157,6 +164,22 @@ export function getOrderFulfillmentCopy(order: {
         tone: "muted",
       };
     }
+  }
+  if (order.status === "CANCEL_REQUESTED") {
+    return {
+      ...getStatusCopy("CANCEL_REQUESTED"),
+      tone: "progress",
+    };
+  }
+  if (
+    order.status.startsWith("RETURN_") ||
+    order.status.startsWith("RVP_")
+  ) {
+    return {
+      label: "Return in progress",
+      headline: "Your return is being processed.",
+      tone: "progress",
+    };
   }
   return getStatusCopy(order.status);
 }

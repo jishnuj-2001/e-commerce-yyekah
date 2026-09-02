@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
 
 type Props = {
   returnWindowDays?: number;
@@ -14,10 +17,15 @@ export default function CheckoutTrustStrip({
   className = "",
   paymentMethods,
 }: Props) {
+  const { trustTaxClause } = useMarketTaxCopy();
   const methods =
     paymentMethods?.length && paymentMethods.some((m) => m.trim())
       ? paymentMethods.map((m) => m.trim()).filter(Boolean)
       : DEFAULT_METHODS;
+
+  const paymentLine = trustTaxClause
+    ? `${trustTaxClause} · Secure payments via Razorpay`
+    : "Secure payments via Razorpay";
 
   return (
     <div
@@ -34,7 +42,7 @@ export default function CheckoutTrustStrip({
             Return policy
           </Link>
         </li>
-        <li>Inclusive of taxes · Secure payments via Razorpay</li>
+        <li>{paymentLine}</li>
       </ul>
       {methods.length > 0 ? (
         <div

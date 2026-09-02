@@ -1,4 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { InventoryModule } from '../inventory/inventory.module';
+import { MarketsModule } from '../markets/markets.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SettingsModule } from '../settings/settings.module';
 import { AdminShippingController } from './admin-shipping.controller';
@@ -13,7 +15,12 @@ import { ShippingService } from './shipping.service';
 import { TrackingWebhookService } from './tracking-webhook.service';
 
 @Module({
-  imports: [forwardRef(() => NotificationsModule), SettingsModule],
+  imports: [
+    forwardRef(() => NotificationsModule),
+    SettingsModule,
+    MarketsModule,
+    InventoryModule,
+  ],
   controllers: [
     AdminShippingController,
     DelhiveryWebhookController,

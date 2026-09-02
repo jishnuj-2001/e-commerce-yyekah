@@ -3,6 +3,7 @@ import { CatalogOptionType } from '@prisma/client';
 import type { Request } from 'express';
 import { Public } from '../../common/auth/public.decorator';
 import { CatalogService } from './catalog.service';
+import { ProductQuestionsService } from './product-questions.service';
 
 function parseBool(v?: string): boolean | undefined {
   if (v == null || v === '') return undefined;
@@ -33,7 +34,10 @@ function parseAttrQuery(
 
 @Controller('catalog')
 export class CatalogController {
-  constructor(private readonly catalog: CatalogService) {}
+  constructor(
+    private readonly catalog: CatalogService,
+    private readonly questions: ProductQuestionsService,
+  ) {}
 
   @Public()
   @Get('facet-schema')
@@ -60,6 +64,7 @@ export class CatalogController {
     sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'featured',
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('market') market?: string,
   ) {
     return this.catalog.listPublished({
       category,
@@ -77,6 +82,7 @@ export class CatalogController {
       sort,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
+      market: market?.trim() || undefined,
     });
   }
 
@@ -93,14 +99,29 @@ export class CatalogController {
   }
 
   @Public()
+  @Get('products/:idOrSlug/questions')
+  productQuestions(
+    @Param('idOrSlug') idOrSlug: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.questions.listPublic(idOrSlug, {
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
+  }
+
+  @Public()
   @Get('products/:idOrSlug/related')
   related(
     @Param('idOrSlug') idOrSlug: string,
     @Query('limit') limit?: string,
+    @Query('market') market?: string,
   ) {
     return this.catalog.related(
       idOrSlug,
       limit ? Number(limit) : 4,
+      market?.trim() || undefined,
     );
   }
 
@@ -109,16 +130,21 @@ export class CatalogController {
   look(
     @Param('idOrSlug') idOrSlug: string,
     @Query('limit') limit?: string,
+    @Query('market') market?: string,
   ) {
     return this.catalog.completeTheLook(
       idOrSlug,
       limit ? Number(limit) : 6,
+      market?.trim() || undefined,
     );
   }
 
   @Public()
   @Get('products/:idOrSlug')
-  one(@Param('idOrSlug') idOrSlug: string) {
-    return this.catalog.getByIdOrSlug(idOrSlug);
+  one(
+    @Param('idOrSlug') idOrSlug: string,
+    @Query('market') market?: string,
+  ) {
+    return this.catalog.getByIdOrSlug(idOrSlug, market?.trim() || undefined);
   }
 }

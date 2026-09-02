@@ -35,7 +35,9 @@ export default function ProductGrid({
 
   if (showSkeleton) {
     return (
-      <ProductGridSkeleton count={count} className={`grid ${columns}`} />
+      <div className="section-skeleton-out">
+        <ProductGridSkeleton count={count} className={`grid ${columns}`} />
+      </div>
     );
   }
 
@@ -44,7 +46,7 @@ export default function ProductGrid({
   }
 
   return (
-    <div className={`stagger-rise grid ${columns}`}>
+    <div className={`stagger-rise section-appear grid ${columns}`}>
       {products.map((p, i) => (
         <ProductCard key={p.id} product={p} priority={i < 4} />
       ))}

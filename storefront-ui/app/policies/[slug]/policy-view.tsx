@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import DocumentTitle from "@/components/document-title";
 import { PolicyPageSkeleton } from "@/components/skeletons";
-import { fetchContentMap } from "@/lib/customer-api";
+import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
 
 const SLUGS: Record<
   string,
@@ -29,6 +29,12 @@ export default function PolicyView() {
   const slug = String(params?.slug || "");
   const meta = SLUGS[slug];
   const [body, setBody] = useState<string | null>(null);
+  const [grievanceContact, setGrievanceContact] = useState<{
+    name?: string | null;
+    designation?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  } | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -37,13 +43,42 @@ export default function PolicyView() {
       return;
     }
     setReady(false);
-    void fetchContentMap()
-      .then((map) => {
+    void Promise.all([fetchContentMap(), fetchBootstrap()])
+      .then(([map, bootstrap]) => {
         setBody(map[meta.contentKey]?.trim() || "Policy coming soon.");
+        if (slug === "grievance" && bootstrap) {
+          setGrievanceContact({
+            name: bootstrap.grievanceOfficerName,
+            designation: bootstrap.grievanceOfficerDesignation,
+            email: bootstrap.grievanceOfficerEmail,
+            phone: bootstrap.grievanceOfficerPhone,
+          });
+        } else {
+          setGrievanceContact(null);
+        }
       })
       .catch(() => setBody("Policy coming soon."))
       .finally(() => setReady(true));
-  }, [meta]);
+  }, [meta, slug]);
+
+  const grievanceBlock = useMemo(() => {
+    if (slug !== "grievance" || !grievanceContact) return null;
+    const { name, designation, email, phone } = grievanceContact;
+    if (!name?.trim() && !email?.trim()) return null;
+    const lines: string[] = ["Grievance officer (live contact)"];
+    if (name?.trim()) {
+      lines.push(
+        designation?.trim() ? `${name.trim()} · ${designation.trim()}` : name.trim(),
+      );
+    }
+    if (email?.trim()) lines.push(`Email: ${email.trim()}`);
+    if (phone?.trim()) lines.push(`Phone: ${phone.trim()}`);
+    return lines.join("\n\n");
+  }, [slug, grievanceContact]);
+
+  const displayBody = grievanceBlock
+    ? [body || "", grievanceBlock].filter(Boolean).join("\n\n")
+    : body || "";
 
   if (!meta) {
     return (
@@ -96,7 +131,7 @@ export default function PolicyView() {
             {meta.title}
           </h1>
           <div className="prose-policy mt-8 max-w-none text-[15px] leading-[1.7] text-ink/75">
-            {(body || "")
+            {(displayBody || "")
               .split(/\n\n+/)
               .filter(Boolean)
               .map((block, i) => {

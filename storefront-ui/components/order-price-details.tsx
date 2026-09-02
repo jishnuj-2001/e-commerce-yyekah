@@ -2,6 +2,8 @@
 
 import { formatINR } from "@/lib/format";
 import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
+import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
+import { OrderEyebrow, orderSurface } from "@/components/order-ui";
 
 const PAID = new Set([
   "PAID",
@@ -28,19 +30,18 @@ export type OrderPriceFields = {
   discountPaise?: number;
   couponCode?: string | null;
   packCount?: number;
-  /** When set, Total MRP / product discount match bag breakup. */
   items?: OrderPriceLine[];
 };
 
-/** Cart / confirmation style price breakup for placed orders. */
 export function OrderPriceDetails({
   order,
-  className = "border border-line bg-white px-4 py-4 text-sm sm:px-5",
+  className,
 }: {
   order: OrderPriceFields;
   className?: string;
 }) {
   const { flatShippingPaise } = useNavTaxonomy();
+  const { payableFootnote } = useMarketTaxCopy();
   const subtotal = (order.subtotalPaise ?? order.totalPaise) / 100;
   const couponDiscount = (order.discountPaise ?? 0) / 100;
   const shipping = (order.shippingPaise ?? 0) / 100;
@@ -65,7 +66,6 @@ export function OrderPriceDetails({
     productDiscount = Math.max(0, mrpTotal - subtotal);
   }
 
-  // Same as bag: MRP + product discount only when merchandise is below list
   const showMrp = productDiscount > 0;
   const totalSavings =
     productDiscount + couponDiscount + (showDeliverySaving ? deliveryList : 0);
@@ -74,87 +74,89 @@ export function OrderPriceDetails({
     order.status && PAID.has(order.status) ? "Amount paid" : "Amount payable";
 
   return (
-    <section className={className}>
-      <p className="text-[10px] uppercase tracking-[0.16em] text-muted">
-        Price details
-      </p>
+    <section className={className ?? `${orderSurface} px-4 py-4 sm:px-5 sm:py-5`}>
+      <OrderEyebrow>Summary</OrderEyebrow>
       {totalSavings > 0 ? (
-        <p className="mt-2 border border-sage/25 bg-sage/5 px-3 py-2 text-xs font-medium text-sage">
+        <p className="mt-2 text-[12px] font-medium text-ink">
           You save {formatINR(totalSavings)} on this order
         </p>
       ) : null}
-      <dl className="mt-3 space-y-2">
+      <dl className="mt-4 space-y-2.5 text-[13px]">
         {showMrp ? (
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">Total MRP</dt>
-            <dd className="tabular-nums text-muted line-through">
+            <dt className="text-ink/50">Total MRP</dt>
+            <dd className="tabular-nums text-ink/40 line-through">
               {formatINR(mrpTotal)}
             </dd>
           </div>
         ) : null}
         {productDiscount > 0 ? (
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">Product discount</dt>
-            <dd className="tabular-nums text-sage">
+            <dt className="text-ink/50">Product discount</dt>
+            <dd className="tabular-nums text-ink">
               −{formatINR(productDiscount)}
             </dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-4">
-          <dt className="text-muted">{showMrp ? "Bag total" : "Subtotal"}</dt>
-          <dd className="tabular-nums">{formatINR(subtotal)}</dd>
+          <dt className="text-ink/50">{showMrp ? "Bag total" : "Subtotal"}</dt>
+          <dd className="tabular-nums text-ink">{formatINR(subtotal)}</dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-muted">
+          <dt className="text-ink/50">
             Coupon discount
             {order.couponCode && couponDiscount > 0 ? (
-              <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em] text-sage">
+              <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em] text-ink/45">
                 {order.couponCode}
               </span>
             ) : null}
           </dt>
           <dd
-            className={`tabular-nums ${couponDiscount ? "text-sage" : "text-muted"}`}
+            className={`tabular-nums ${couponDiscount ? "text-ink" : "text-ink/35"}`}
           >
             {couponDiscount ? `−${formatINR(couponDiscount)}` : "—"}
           </dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-muted">
+          <dt className="text-ink/50">
             Delivery
             {packCount > 1 ? (
-              <span className="mt-0.5 block text-[10px] text-muted">
+              <span className="mt-0.5 block text-[10px] text-ink/35">
                 Across {packCount} packs
               </span>
             ) : null}
             {showDeliverySaving ? (
-              <span className="mt-0.5 block text-[10px] text-muted line-through">
+              <span className="mt-0.5 block text-[10px] text-ink/35 line-through">
                 {formatINR(deliveryList)}
               </span>
             ) : null}
           </dt>
           <dd
-            className={`tabular-nums ${shipping === 0 ? "font-medium text-sage" : ""}`}
+            className={`tabular-nums ${shipping === 0 ? "font-medium text-ink" : "text-ink"}`}
           >
             {shipping === 0 ? "FREE" : formatINR(shipping)}
           </dd>
         </div>
         {showDeliverySaving ? (
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">Delivery saving</dt>
-            <dd className="tabular-nums text-sage">
+            <dt className="text-ink/50">Delivery saving</dt>
+            <dd className="tabular-nums text-ink">
               −{formatINR(deliveryList)}
             </dd>
           </div>
         ) : null}
-        <div className="flex justify-between gap-4 border-t border-line pt-3">
+        <div className="flex justify-between gap-4 border-t border-ink/10 pt-3">
           <dt className="font-serif text-xl text-ink">{paidLabel}</dt>
           <dd className="font-serif text-xl tabular-nums text-ink">
             {formatINR(order.totalPaise / 100)}
           </dd>
         </div>
       </dl>
-      <p className="mt-2 text-[11px] text-muted">Inclusive of all taxes</p>
+      {payableFootnote ? (
+        <p className="mt-3 text-[11px] leading-relaxed text-ink/45">
+          {payableFootnote}
+        </p>
+      ) : null}
     </section>
   );
 }

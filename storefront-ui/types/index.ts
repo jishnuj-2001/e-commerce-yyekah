@@ -14,6 +14,8 @@ export interface Product {
   description: string;
   price: number;
   compareAtPrice?: number;
+  /** Presentment currency for `price` / `compareAtPrice` (from ?market=). */
+  currencyCode?: string;
   images: string[];
   category: string;
   collection?: string;
@@ -30,6 +32,7 @@ export interface Product {
     description: string | null;
     badgeLabel: string | null;
     wearingSize: string | null;
+    fitNote?: string | null;
     presentation?: string | null;
     heightCm?: number | null;
     profileJson?: {
@@ -39,6 +42,8 @@ export interface Product {
       notes?: string;
       [k: string]: unknown;
     } | null;
+    customFieldsJson?: Record<string, unknown> | null;
+    useGenericAvatar?: boolean | null;
   }[];
   metaobjects?: {
     id: string;
@@ -58,6 +63,7 @@ export interface Product {
   care?: string;
   measurements?: {
     unit?: string;
+    displayMode?: "rounded" | "auto";
     kind?: string;
     fitNote?: string;
     presetName?: string;

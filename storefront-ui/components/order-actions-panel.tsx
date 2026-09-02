@@ -12,8 +12,12 @@ import {
   cancelMyOrder,
   cancelReturnTicket,
   createOrderSupportTicket,
+  createProductReview,
+  fetchBootstrap,
   fetchOrderEligibility,
   fetchOrderSupportTickets,
+  submitSelfShipTracking,
+  uploadReviewImages,
 } from "@/lib/customer-api";
 import { formatINR } from "@/lib/format";
 import {
@@ -37,19 +41,26 @@ import {
 } from "@/lib/contact";
 import Link from "next/link";
 
+/** Stages where a customer might still look for cancel. */
+const CANCEL_EXPECT_STATUSES = new Set([
+  "PENDING_PAYMENT",
+  "PAID",
+  "CONFIRMED",
+  "CANCEL_REQUESTED",
+]);
+
 type OrderActionsPanelProps = {
   order: CustomerOrder;
   compact?: boolean;
   onAction?: () => void;
+  /** When false, hide Leave review (from storefront bootstrap). */
+  reviewsEnabled?: boolean;
 };
 
 const RETURN_REASONS: { value: ReturnReason; label: string }[] = [
-  { value: "WANT_EXCHANGE", label: "Prefer an exchange" },
   { value: "SIZE_FIT", label: "Size / fit" },
   { value: "DEFECT", label: "Defect / damage" },
   { value: "WRONG_ITEM", label: "Wrong item" },
-  { value: "NOT_AS_DESCRIBED", label: "Not as described" },
-  { value: "CHANGE_OF_MIND", label: "Changed my mind" },
 ];
 
 const SUPPORT_CATEGORIES: {
@@ -162,6 +173,7 @@ export default function OrderActionsPanel({
   order,
   compact = false,
   onAction,
+  reviewsEnabled: reviewsEnabledProp,
 }: OrderActionsPanelProps) {
   const authUser = useAuthStore((s) => s.user);
   const [localActions, setLocalActions] = useState<OrderActionRecord[]>(() =>
@@ -170,6 +182,8 @@ export default function OrderActionsPanel({
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [eligibility, setEligibility] = useState<OrderEligibility | null>(null);
   const [loadingTickets, setLoadingTickets] = useState(true);
+  const [reviewsEnabledBoot, setReviewsEnabledBoot] = useState(true);
+  const reviewsEnabled = reviewsEnabledProp ?? reviewsEnabledBoot;
   const [modal, setModal] = useState<
     null | "cancel" | "return" | "review" | "support"
   >(null);
@@ -185,6 +199,8 @@ export default function OrderActionsPanel({
     order.items[0]?.productId || undefined,
   );
   const [pending, setPending] = useState(false);
+  const [selfShipTracking, setSelfShipTracking] = useState("");
+  const [selfShipPending, setSelfShipPending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileInputId = useId();
   const [pickedFiles, setPickedFiles] = useState<File[]>([]);
@@ -222,6 +238,17 @@ export default function OrderActionsPanel({
     void loadTickets();
   }, [loadTickets]);
 
+  useEffect(() => {
+    if (reviewsEnabledProp !== undefined) return;
+    void fetchBootstrap()
+      .then((boot) => {
+        setReviewsEnabledBoot(boot?.reviewsEnabled !== false);
+      })
+      .catch(() => {
+        setReviewsEnabledBoot(true);
+      });
+  }, [reviewsEnabledProp]);
+
   function refreshLocal() {
     setLocalActions(listOrderActions(order.orderNumber));
   }
@@ -236,15 +263,62 @@ export default function OrderActionsPanel({
     "review_submitted",
     productId,
   );
-  const showCancel =
-    (eligibility?.canCancel ?? canCancelOrder(order.status)) && !cancelled;
+
+  const canCancel =
+    !cancelled && (eligibility?.canCancel ?? canCancelOrder(order.status));
+  const canReturn =
+    !cancelled && (eligibility?.canReturn ?? canReturnOrder(order.status));
+  const cancelReason = eligibility?.canCancelReason ?? null;
+  const returnReasonMsg = eligibility?.canReturnReason ?? null;
+  const cancelPending =
+    eligibility?.cancelPending || order.status === "CANCEL_REQUESTED";
+  const returnPending = eligibility?.returnPending ?? false;
+  const refundPending =
+    eligibility?.refundPending ||
+    order.refundStatus === "PENDING" ||
+    order.refundStatus === "PROCESSING";
+
+  // Enabled primary CTAs — never both cancel and return together.
+  const showCancelEnabled = canCancel;
+  const showReturnEnabled = canReturn && !canCancel;
+  // Disabled + reason when user might still expect the action.
+  const showCancelDisabled =
+    !canCancel &&
+    Boolean(cancelReason) &&
+    (CANCEL_EXPECT_STATUSES.has(order.status) || Boolean(cancelPending));
+  const showReturnDisabled =
+    !canReturn &&
+    Boolean(returnReasonMsg) &&
+    (order.status === "DELIVERED" || Boolean(returnPending));
+  const showCancel = showCancelEnabled || showCancelDisabled;
   const showReturn =
-    (eligibility?.canReturn ?? canReturnOrder(order.status)) && !cancelled;
+    (showReturnEnabled || showReturnDisabled) && !showCancelEnabled;
+
+  const cancelRequiresSupport =
+    eligibility?.cancelRequiresSupport ??
+    order.status !== "PENDING_PAYMENT";
+  const freeReasons = eligibility?.freeReturnReasons ?? [];
+  const reverseFeeMinor = eligibility?.reversePickupFeeMinor ?? 0;
+  const reverseMode = eligibility?.reverseMode ?? "RVP";
+  const returnFeeApplies =
+    reverseFeeMinor > 0 && !freeReasons.includes(returnReason);
+  const returnFeeLabel = returnFeeApplies
+    ? formatINR(reverseFeeMinor / 100)
+    : null;
+
   const showReview =
+    reviewsEnabled !== false &&
     canReviewOrder(order.status) &&
     !reviewDone &&
     order.items.some((i) => i.productId);
   const returnByLabel = fmtDate(eligibility?.returnBy);
+  const selfShipTicket =
+    tickets.find(
+      (t) =>
+        t.type === "RETURN" &&
+        t.status === "AWAITING_SHIPMENT" &&
+        (t.returnLabelAwb?.startsWith("SELF-") || reverseMode === "SELF_SHIP"),
+    ) ?? null;
 
   if (
     compact &&
@@ -253,9 +327,36 @@ export default function OrderActionsPanel({
     !showReview &&
     !visibleTickets.length &&
     !refund &&
-    !cancelled
+    !cancelled &&
+    !cancelPending &&
+    !returnPending &&
+    !refundPending
   ) {
     return null;
+  }
+
+  async function submitSelfShip() {
+    if (!selfShipTicket) return;
+    const trackingNumber = selfShipTracking.trim();
+    if (trackingNumber.length < 4) {
+      toast("Enter a valid tracking number", "error");
+      return;
+    }
+    setSelfShipPending(true);
+    try {
+      await submitSelfShipTracking(selfShipTicket.id, trackingNumber);
+      setSelfShipTracking("");
+      toast("Tracking submitted", "success");
+      onAction?.();
+      void loadTickets();
+    } catch (e) {
+      toast(
+        e instanceof Error ? e.message : "Could not submit tracking",
+        "error",
+      );
+    } finally {
+      setSelfShipPending(false);
+    }
   }
 
   async function submitCancel() {
@@ -267,9 +368,15 @@ export default function OrderActionsPanel({
       toast(
         order.status === "PENDING_PAYMENT"
           ? "Order cancelled"
-          : "Order cancelled — refund initiated",
+          : "Cancel requested",
         "success",
       );
+      addOrderAction({
+        kind: "cancel_requested",
+        orderNumber: order.orderNumber,
+        note: note.trim() || undefined,
+      });
+      refreshLocal();
       onAction?.();
       void loadTickets();
     } catch (e) {
@@ -316,6 +423,12 @@ export default function OrderActionsPanel({
     }
     if (!note.trim() || note.trim().length < 3) {
       toast("Please add a short note", "error");
+      return;
+    }
+    const photosRequired =
+      returnReason === "DEFECT" || returnReason === "WRONG_ITEM";
+    if (photosRequired && pickedFiles.length < 1) {
+      toast("Add at least one photo for defect or wrong item", "error");
       return;
     }
     setPending(true);
@@ -384,18 +497,47 @@ export default function OrderActionsPanel({
 
   async function submitReview() {
     if (!productId) return;
-    addOrderAction({
-      kind: "review_submitted",
-      orderNumber: order.orderNumber,
-      productId,
-      rating,
-      note: note.trim() || undefined,
-    });
-    setModal(null);
-    setNote("");
-    refreshLocal();
-    toast("Thanks for your feedback", "success");
-    onAction?.();
+    if (!guardEmail()) return;
+    const text = note.trim();
+    if (text.length < 3) {
+      toast("Please write a short review", "error");
+      return;
+    }
+    setPending(true);
+    try {
+      let images: { url: string; alt?: string }[] = [];
+      if (pickedFiles.length) {
+        images = await uploadReviewImages(pickedFiles);
+      }
+      await createProductReview(productId, {
+        rating,
+        body: text,
+        orderNumber: order.orderNumber,
+        images: images.length ? images : undefined,
+      });
+      addOrderAction({
+        kind: "review_submitted",
+        orderNumber: order.orderNumber,
+        productId,
+        rating,
+        note: text || undefined,
+      });
+      setModal(null);
+      setNote("");
+      resetPhotoPicker();
+      refreshLocal();
+      toast(
+        pickedFiles.length > 0 && images.length === 0
+          ? "Review saved (photos could not be uploaded)"
+          : "Thanks for your feedback",
+        "success",
+      );
+      onAction?.();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not submit review", "error");
+    } finally {
+      setPending(false);
+    }
   }
 
   function openReturn() {
@@ -405,7 +547,7 @@ export default function OrderActionsPanel({
       if (item.id) initial[item.id] = item.quantity;
     }
     setSelectedItems(initial);
-    setReturnReason("WANT_EXCHANGE");
+    setReturnReason("SIZE_FIT");
     setNote("");
     resetPhotoPicker();
     setModal("return");
@@ -417,11 +559,21 @@ export default function OrderActionsPanel({
         <div className="mb-3">
           <h3 className="font-serif text-lg text-ink">Order actions</h3>
           <p className="mt-1 text-xs text-muted">
-            Cancel before packing. Raise a return within {eligibility?.returnWindowDays ?? 7} days
+            Cancel before packing
+            {cancelRequiresSupport
+              ? " — Support confirms, Finance refunds"
+              : ""}
+            . Raise a return within{" "}
+            {eligibility?.returnWindowDays != null
+              ? `${eligibility.returnWindowDays} day${eligibility.returnWindowDays === 1 ? "" : "s"}`
+              : "the return window"}{" "}
             of delivery
-            {returnByLabel ? ` (by ${returnByLabel})` : ""}. After approval,
-            ship back within {eligibility?.returnShipBackDays ?? 7} days —
-            customer arranges return shipping.
+            {returnByLabel ? ` (by ${returnByLabel})` : ""}.
+            {reverseMode === "SELF_SHIP"
+              ? " After approval, ship the parcel back yourself."
+              : reverseMode === "RVP"
+                ? " After approval, we arrange reverse pickup."
+                : ""}
           </p>
         </div>
       )}
@@ -443,9 +595,24 @@ export default function OrderActionsPanel({
         </div>
       ) : null}
 
-      {(cancelled || (!compact && refund) || reviewDone || visibleTickets.length > 0) && (
+      {(cancelled ||
+        cancelPending ||
+        returnPending ||
+        refundPending ||
+        (!compact && refund) ||
+        reviewDone ||
+        visibleTickets.length > 0) && (
         <div className="mb-3 flex flex-wrap gap-1.5">
           {cancelled ? <ActionChip tone="warn">Cancelled</ActionChip> : null}
+          {cancelPending && !cancelled ? (
+            <ActionChip tone="warn">Cancel pending</ActionChip>
+          ) : null}
+          {returnPending ? (
+            <ActionChip>Return in progress</ActionChip>
+          ) : null}
+          {refundPending && !refund ? (
+            <ActionChip tone="warn">Refund pending</ActionChip>
+          ) : null}
           {!compact && refund ? (
             <ActionChip tone={refund.tone}>
               {refund.label}
@@ -456,29 +623,49 @@ export default function OrderActionsPanel({
           ) : null}
           {reviewDone ? <ActionChip tone="done">Reviewed</ActionChip> : null}
           {visibleTickets.slice(0, 2).map((t) => (
-            <ActionChip key={t.id}>
-              {t.type === "RETURN"
-                ? "Return"
-                : t.type === "SUPPORT"
-                  ? "Support"
-                  : t.type || t.category}{" "}
-              · {t.status.replace(/_/g, " ")}
-            </ActionChip>
+            <Link
+              key={t.id}
+              href={`/account?tab=support&ticket=${encodeURIComponent(t.id)}`}
+              className="inline-flex"
+            >
+              <ActionChip>
+                {t.type === "RETURN"
+                  ? "Return"
+                  : t.category === "CANCEL_ORDER"
+                    ? "Cancel"
+                    : t.type === "SUPPORT"
+                      ? "Support"
+                      : t.type || t.category}{" "}
+                · {t.status.replace(/_/g, " ")}
+              </ActionChip>
+            </Link>
           ))}
         </div>
       )}
 
       <div className="flex flex-wrap gap-2">
-        {showCancel ? (
+        {showCancelEnabled ? (
           <button
             type="button"
             className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={() => setModal("cancel")}
           >
+            {cancelRequiresSupport ? "Request cancellation" : "Cancel order"}
+          </button>
+        ) : showCancelDisabled ? (
+          <button
+            type="button"
+            disabled
+            title={cancelReason || undefined}
+            className="cursor-not-allowed border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink/35"
+          >
             Cancel order
           </button>
         ) : null}
-        {showReturn ? (
+        {showCancelDisabled && cancelReason ? (
+          <p className="w-full text-[11px] text-muted">{cancelReason}</p>
+        ) : null}
+        {showReturnEnabled ? (
           <button
             type="button"
             className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
@@ -486,6 +673,18 @@ export default function OrderActionsPanel({
           >
             Request return
           </button>
+        ) : showReturn && showReturnDisabled ? (
+          <button
+            type="button"
+            disabled
+            title={returnReasonMsg || undefined}
+            className="cursor-not-allowed border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink/35"
+          >
+            Request return
+          </button>
+        ) : null}
+        {showReturn && showReturnDisabled && returnReasonMsg ? (
+          <p className="w-full text-[11px] text-muted">{returnReasonMsg}</p>
         ) : null}
         {tickets
           .filter(
@@ -510,7 +709,11 @@ export default function OrderActionsPanel({
           <button
             type="button"
             className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
-            onClick={() => setModal("review")}
+            onClick={() => {
+              resetPhotoPicker();
+              setNote("");
+              setModal("review");
+            }}
           >
             Leave review
           </button>
@@ -536,7 +739,13 @@ export default function OrderActionsPanel({
 
       {tickets.some((t) => t.shipByAt && t.status === "AWAITING_SHIPMENT") ? (
         <p className="mt-3 text-xs text-ink">
-          Keep the parcel ready — we arrange reverse pickup
+          Keep the parcel ready
+          {reverseMode === "SELF_SHIP" ||
+          tickets
+            .find((t) => t.status === "AWAITING_SHIPMENT")
+            ?.returnLabelAwb?.startsWith("SELF-")
+            ? " to ship back"
+            : " — we arrange reverse pickup"}
           {tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb
             ? ` (AWB ${tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb})`
             : ""}
@@ -545,6 +754,53 @@ export default function OrderActionsPanel({
             tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.shipByAt,
           )}
           .
+        </p>
+      ) : null}
+
+      {selfShipTicket ? (
+        <div className="mt-3 space-y-2 border border-line bg-paper-muted/40 px-3 py-3">
+          <label className="block">
+            <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-ink/40">
+              Courier tracking number
+            </span>
+            <input
+              type="text"
+              value={selfShipTracking}
+              onChange={(e) => setSelfShipTracking(e.target.value)}
+              disabled={selfShipPending || pending}
+              placeholder="e.g. courier AWB"
+              className="mt-2 w-full border border-line bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-ink disabled:opacity-60"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={
+              selfShipPending ||
+              pending ||
+              selfShipTracking.trim().length < 4
+            }
+            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={() => void submitSelfShip()}
+          >
+            <BusyContent busy={selfShipPending} spinnerClassName="h-3.5 w-3.5">
+              Submit courier tracking
+            </BusyContent>
+          </button>
+        </div>
+      ) : null}
+
+      {!compact ? (
+        <p className="mt-3 text-[11px] text-muted">
+          <Link
+            href={
+              visibleTickets[0]
+                ? `/account?tab=support&ticket=${encodeURIComponent(visibleTickets[0].id)}`
+                : "/account?tab=support"
+            }
+            className="font-medium uppercase tracking-[0.12em] text-ink/55 transition hover:text-ink"
+          >
+            Help & tickets →
+          </Link>
         </p>
       ) : null}
 
@@ -566,7 +822,9 @@ export default function OrderActionsPanel({
             className="font-serif text-xl text-ink"
           >
             {modal === "cancel"
-              ? "Cancel order"
+              ? cancelRequiresSupport
+                ? "Request cancellation"
+                : "Cancel order"
               : modal === "return"
                 ? "Request a return"
                 : modal === "review"
@@ -577,11 +835,28 @@ export default function OrderActionsPanel({
             {modal === "cancel"
               ? order.status === "PENDING_PAYMENT"
                 ? "This will cancel the unpaid order immediately."
-                : "We'll cancel the order and refund to your original payment method."
+                : "Support will confirm the cancellation, then Finance processes your refund to the original payment method."
               : modal === "return"
-                ? `Raise a return within ${eligibility?.returnWindowDays ?? 7} days of delivery${
-                    returnByLabel ? ` (by ${returnByLabel})` : ""
-                  }. After approval, ship back within ${eligibility?.returnShipBackDays ?? 7} days — you arrange return shipping.`
+                ? [
+                    `Raise a return within ${
+                      eligibility?.returnWindowDays != null
+                        ? `${eligibility.returnWindowDays} day${eligibility.returnWindowDays === 1 ? "" : "s"}`
+                        : "the return window"
+                    } of delivery${
+                      returnByLabel ? ` (by ${returnByLabel})` : ""
+                    }.`,
+                    reverseMode === "SELF_SHIP"
+                      ? `After approval, ship back within ${
+                          eligibility?.returnShipBackDays ?? 7
+                        } days — you arrange return shipping.`
+                      : reverseMode === "RVP"
+                        ? `After approval, we arrange reverse pickup. Keep the parcel ready within ${
+                            eligibility?.returnShipBackDays ?? 7
+                          } days.`
+                        : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
                 : modal === "review"
                   ? "Share how the piece worked for you."
                   : `About order ${order.orderNumber}. We'll reply in Account → Tickets.`}
@@ -597,6 +872,20 @@ export default function OrderActionsPanel({
                 onChange={(v) => setReturnReason(v as ReturnReason)}
                 options={RETURN_REASONS}
               />
+              {returnFeeLabel ? (
+                <p className="text-xs text-ink/70">
+                  Reverse pickup fee of {returnFeeLabel} applies for this
+                  reason
+                  {reverseMode === "SELF_SHIP"
+                    ? " (self-ship may still incur courier charges)."
+                    : "."}
+                </p>
+              ) : (
+                <p className="text-xs text-ink/55">
+                  No reverse pickup fee — size/fit, defect, and wrong item
+                  returns are free.
+                </p>
+              )}
               <div>
                 <p className="mb-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
                   Items to return
@@ -702,7 +991,7 @@ export default function OrderActionsPanel({
                 : modal === "return"
                   ? "Notes"
                   : modal === "review"
-                    ? "Comments (optional)"
+                    ? "Comments"
                     : "Message"}
             </span>
             <textarea
@@ -713,10 +1002,16 @@ export default function OrderActionsPanel({
             />
           </label>
 
-          {(modal === "support" || modal === "return") && (
+          {(modal === "support" || modal === "return" || modal === "review") && (
             <div className="min-w-0 space-y-2">
               <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">
-                Photos (optional, max {MAX_TICKET_PHOTOS})
+                {modal === "review"
+                  ? `Photos (optional, max ${MAX_TICKET_PHOTOS})`
+                  : modal === "return"
+                  ? returnReason === "DEFECT" || returnReason === "WRONG_ITEM"
+                    ? `Photos (required for defect / wrong item, max ${MAX_TICKET_PHOTOS})`
+                    : `Photos (optional for size/fit, max ${MAX_TICKET_PHOTOS})`
+                  : `Photos (optional, max ${MAX_TICKET_PHOTOS})`}
               </p>
               <div className="flex flex-wrap gap-2">
                 {pickedFiles.map((f, i) => (
@@ -816,7 +1111,9 @@ export default function OrderActionsPanel({
             >
               <BusyContent busy={pending} tone="light">
                 {modal === "cancel"
-                  ? "Confirm cancel"
+                  ? cancelRequiresSupport
+                    ? "Submit request"
+                    : "Confirm cancel"
                   : modal === "return"
                     ? "Submit return request"
                     : modal === "review"

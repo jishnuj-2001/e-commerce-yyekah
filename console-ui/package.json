@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3001",
+    "dev:clean": "node -e \"const fs=require('fs'); for (const d of ['.next','node_modules/.cache']) { try { fs.rmSync(d,{recursive:true,force:true}); } catch {} }\" && next dev --port 3001",
     "build": "next build",
     "start": "next start --port 3001",
     "lint": "eslint"

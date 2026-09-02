@@ -471,7 +471,7 @@ export default function InventoryPage() {
                             {draft !== 0 ? (
                               <span
                                 className={`ml-1.5 tabular-nums text-[11px] font-medium ${
-                                  draft > 0 ? "text-sage" : "text-terracotta"
+                                  draft > 0 ? "text-sage" : "text-[var(--accent)]"
                                 }`}
                               >
                                 → {previewOnHand}
@@ -484,7 +484,7 @@ export default function InventoryPage() {
                               <span
                                 className={
                                   r.isLow && draft === 0
-                                    ? "font-medium text-terracotta"
+                                    ? "font-medium text-[var(--accent)]"
                                     : "tabular-nums"
                                 }
                               >
@@ -516,7 +516,7 @@ export default function InventoryPage() {
                                     ? "text-muted"
                                     : draft > 0
                                       ? "text-sage"
-                                      : "text-terracotta"
+                                      : "text-[var(--accent)]"
                                 }`}
                               >
                                 {draft > 0 ? `+${draft}` : draft}
@@ -604,21 +604,21 @@ export default function InventoryPage() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="inventory-history-title"
-              className="glass-panel relative z-10 flex max-h-[min(40rem,92vh)] w-full max-w-xl flex-col overflow-hidden !rounded-[22px] !shadow-[0_24px_64px_rgba(15,23,42,0.18)] animate-fade-up"
+              className="glass-panel relative z-10 flex max-h-[min(40rem,92vh)] w-full max-w-xl flex-col overflow-hidden !rounded-[10px] animate-fade-up"
             >
-              <div className="flex shrink-0 items-start gap-3 border-b border-line/70 px-5 py-4">
+              <div className="flex shrink-0 items-start gap-3 border-b border-line/70 px-4 py-3">
                 <Thumb
                   src={historyRow.imageUrl}
                   alt=""
                   className="h-14 w-11 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
                     Adjustment history
                   </p>
                   <h2
                     id="inventory-history-title"
-                    className="mt-0.5 truncate text-base font-semibold tracking-tight text-ink"
+                    className="mt-0.5 truncate text-sm font-semibold text-ink"
                   >
                     {historyRow.product.name}
                   </h2>
@@ -654,7 +654,7 @@ export default function InventoryPage() {
                 {historyLoading ? (
                   <TableSkeleton rows={5} />
                 ) : historyItems.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-line/80 bg-cream/40 px-5 py-10 text-center">
+                  <div className="rounded-[10px] border border-dashed border-line bg-[var(--paper-deep)]/40 px-5 py-10 text-center">
                     <p className="text-sm font-medium text-ink">
                       No adjustments yet
                     </p>
@@ -668,7 +668,7 @@ export default function InventoryPage() {
                     {historyItems.map((a) => (
                       <li
                         key={a.id}
-                        className="rounded-xl border border-line/60 bg-white/70 px-3.5 py-3 shadow-[0_1px_0_rgba(15,23,42,0.03)]"
+                        className="rounded-[10px] border border-line bg-surface px-3.5 py-3"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -677,8 +677,8 @@ export default function InventoryPage() {
                                 a.delta > 0
                                   ? "bg-sage/15 text-sage"
                                   : a.delta < 0
-                                    ? "bg-terracotta/10 text-terracotta"
-                                    : "bg-cream text-muted"
+                                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                                    : "bg-[var(--paper-deep)] text-muted"
                               }`}
                             >
                               {a.delta > 0 ? "+" : ""}
@@ -763,7 +763,7 @@ export default function InventoryPage() {
                           a.delta > 0
                             ? "font-medium text-olive"
                             : a.delta < 0
-                              ? "font-medium text-terracotta"
+                              ? "font-medium text-[var(--accent)]"
                               : ""
                         }
                       >

@@ -9,7 +9,9 @@ import { BusyContent } from "@/components/loader";
 import { Skeleton } from "@/components/skeletons";
 import { useAction } from "@/lib/use-action";
 import { getCatalogPage } from "@/lib/catalog";
-import { formatINR } from "@/lib/format";
+import { useFormatPrice } from "@/lib/use-format-price";
+import { useMarketStore } from "@/store/market";
+import { getCatalogMarketHandle, isMarketsEnabled } from "@/lib/markets";
 import { useUiStore } from "@/store/ui";
 import type { Product } from "@/types";
 import { IconSearch } from "@/components/icons";
@@ -86,6 +88,9 @@ export default function SearchModal() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { searchOpen, closeSearch } = useUiStore();
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+  const formatPrice = useFormatPrice();
   const inputRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const [suggestions, setSuggestions] = useState<Product[]>([]);
@@ -103,16 +108,33 @@ export default function SearchModal() {
   }, [searchOpen]);
 
   useEffect(() => {
+    setSuggestions([]);
+    setSearchLoading(false);
+  }, [marketHandle]);
+
+  useEffect(() => {
     const needle = q.trim();
     if (!needle || needle.length < 2) {
       setSuggestions([]);
       setSearchLoading(false);
       return;
     }
+    if (isMarketsEnabled() && !marketReady) {
+      setSuggestions([]);
+      setSearchLoading(true);
+      return;
+    }
     let cancelled = false;
     setSearchLoading(true);
+    setSuggestions([]);
+    const market = marketHandle || getCatalogMarketHandle();
     const t = window.setTimeout(() => {
-      void getCatalogPage({ q: needle, pageSize: 12, sort: "featured" })
+      void getCatalogPage({
+        q: needle,
+        pageSize: 12,
+        sort: "featured",
+        market,
+      })
         .then((page) => {
           if (!cancelled) setSuggestions(page.items);
         })
@@ -124,7 +146,7 @@ export default function SearchModal() {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [q]);
+  }, [q, marketReady, marketHandle]);
 
   function runSearch(term = q) {
     const value = term.trim();
@@ -177,7 +199,7 @@ export default function SearchModal() {
               Search
             </h2>
             <p className="mt-1 text-[11px] uppercase tracking-[0.16em] text-ink/40">
-              Pieces, editions, crafts
+              Pieces, collections, crafts
             </p>
           </div>
           <button
@@ -269,7 +291,7 @@ export default function SearchModal() {
                         {p.name}
                       </p>
                       <p className="mt-0.5 text-[11px] text-muted">
-                        {formatINR(p.price)}
+                        {formatPrice(p.price, p.currencyCode)}
                       </p>
                     </div>
                   </Link>

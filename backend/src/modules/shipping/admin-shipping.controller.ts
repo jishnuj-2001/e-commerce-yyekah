@@ -1,21 +1,19 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  Query,
-  Res,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import type { Response } from 'express';
+import { IsString, Length } from 'class-validator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { DeliverySimService } from './delivery-sim.service';
 import { ShippingService } from './shipping.service';
+
+class TestPincodeDto {
+  @IsString()
+  @Length(6, 6)
+  pincode!: string;
+}
 
 @Controller('admin/shipping')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -30,6 +28,16 @@ export class AdminShippingController {
   @Get('meta')
   meta() {
     return this.shipping.shippingMeta();
+  }
+
+  @Get('status')
+  status() {
+    return this.shipping.providerStatus();
+  }
+
+  @Post('test-pincode')
+  testPincode(@Body() body: TestPincodeDto) {
+    return this.shipping.testPincode(body.pincode);
   }
 
   @Post('orders/:id/waybill')

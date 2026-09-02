@@ -151,7 +151,7 @@ export default function DeliverySimPage() {
         {meta?.simAfterPickup
           ? "Sim scans are on — not live Delhivery push."
           : "Sim is off. Set DELHIVERY_SIM_AFTER_PICKUP=true to use this desk."}{" "}
-        <Link href="/pick-pack" className="text-terracotta hover:underline">
+        <Link href="/pick-pack" className="text-[var(--accent)] hover:underline">
           Back to Pick & Pack
         </Link>
       </p>
@@ -174,7 +174,7 @@ export default function DeliverySimPage() {
                       className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm ${
                         s.id === selectedId
                           ? "bg-[rgba(148,163,184,0.14)]"
-                          : "hover:bg-cream/40"
+                          : "hover:bg-[var(--paper-deep)]/40"
                       }`}
                     >
                       <span>
@@ -242,7 +242,7 @@ export default function DeliverySimPage() {
                   {selected.shipment?.orderId ? (
                     <Link
                       href={`/orders/${selected.shipment.orderId}`}
-                      className="text-xs text-terracotta hover:underline"
+                      className="text-xs text-[var(--accent)] hover:underline"
                     >
                       Order
                     </Link>
@@ -251,7 +251,7 @@ export default function DeliverySimPage() {
                     href={delhiveryPublicTrackUrl(selected.awbCode)}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-xs text-terracotta hover:underline"
+                    className="text-xs text-[var(--accent)] hover:underline"
                   >
                     Delhivery
                   </a>
@@ -266,7 +266,7 @@ export default function DeliverySimPage() {
                     <li key={label} className="min-w-0 text-center">
                       <div
                         className={`h-1.5 w-full rounded-full ${
-                          done || here ? "bg-terracotta" : "bg-line"
+                          done || here ? "bg-[var(--accent)]" : "bg-line"
                         }`}
                       />
                       <p

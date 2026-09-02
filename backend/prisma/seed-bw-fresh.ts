@@ -1,11 +1,13 @@
 /**
- * B/W collection-first wipe + reseed (dev).
+ * Indian craft magazine wipe + reseed (dev).
  * Keeps Cognito / User rows. Wipes commerce + clears media S3 prefixes, then seeds
- * AW26 (LIVE featured), SS25 + AW25 (ARCHIVED, still shoppable).
+ * 3 LIVE craft magazines: Natural dyed Indian, Embroidered atelier, Handloom stories.
+ * Women + unisex only. Every variant stocked in BLR-01 and DEL-01.
  *
  *   npm run seed:fresh
  */
 import {
+  AttributeUiType,
   CatalogOptionType,
   CollectionStatus,
   PrismaClient,
@@ -28,7 +30,25 @@ const MEDIA_DIR = path.join(__dirname, 'seed-media');
 const CDN = process.env.MEDIA_CDN_DOMAIN || '';
 const BUCKET = process.env.MEDIA_BUCKET || '';
 const REGION = process.env.AWS_REGION || 'ap-south-1';
-const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const;
+const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
+const SIZES_SL = ['S', 'M', 'L'] as const;
+
+const MEASURE_CM: Record<string, Record<string, string>> = {
+  XS: { bust: '80', waist: '62', hip: '86', length: '92', shoulder: '34', sleeve: '56' },
+  S: { bust: '84', waist: '66', hip: '90', length: '94', shoulder: '35', sleeve: '57' },
+  M: { bust: '88', waist: '70', hip: '94', length: '96', shoulder: '37', sleeve: '58' },
+  L: { bust: '94', waist: '76', hip: '100', length: '98', shoulder: '38', sleeve: '59' },
+  XL: { bust: '100', waist: '82', hip: '106', length: '100', shoulder: '40', sleeve: '60' },
+};
+
+const MEASURE_SL: Record<string, Record<string, string>> = {
+  S: MEASURE_CM.S,
+  M: MEASURE_CM.M,
+  L: MEASURE_CM.L,
+};
+
+type PeriodCode = 'NATURAL' | 'ATELIER' | 'HANDLOOM';
+type FreeSizeLabel = 'One Size' | 'Free Size';
 
 function publicUrl(key: string) {
   return CDN
@@ -148,23 +168,44 @@ async function uploadLocal(
   return publicUrl(key);
 }
 
-async function ensureWarehouse() {
-  const existing = await prisma.warehouse.findFirst({
+async function ensureWarehouses() {
+  let primary = await prisma.warehouse.findFirst({
     where: { isPrimary: true },
   });
-  if (existing) return existing;
-  return prisma.warehouse.create({
-    data: {
-      code: 'BLR-01',
-      name: 'Bengaluru Atelier',
-      isPrimary: true,
-      isActive: true,
-      line1: 'Indiranagar',
-      city: 'Bengaluru',
-      state: 'Karnataka',
-      pincode: '560038',
-    },
+  if (!primary) {
+    primary = await prisma.warehouse.create({
+      data: {
+        code: 'BLR-01',
+        name: 'Bengaluru Atelier',
+        isPrimary: true,
+        isActive: true,
+        line1: 'Indiranagar',
+        city: 'Bengaluru',
+        state: 'Karnataka',
+        pincode: '560038',
+      },
+    });
+  }
+
+  let secondary = await prisma.warehouse.findFirst({
+    where: { code: 'DEL-01' },
   });
+  if (!secondary) {
+    secondary = await prisma.warehouse.create({
+      data: {
+        code: 'DEL-01',
+        name: 'Delhi Fulfillment',
+        isPrimary: false,
+        isActive: true,
+        line1: 'Okhla Industrial Area',
+        city: 'New Delhi',
+        state: 'Delhi',
+        pincode: '110020',
+      },
+    });
+  }
+
+  return { primary, secondary };
 }
 
 type ProductSeed = {
@@ -174,246 +215,307 @@ type ProductSeed = {
   category: string;
   priceInr: number;
   images: string[];
-  period: 'AW26' | 'SS25' | 'AW25';
+  period: PeriodCode;
+  audience?: 'Women' | 'Unisex';
+  fabric?: string;
+  isOriginal?: boolean;
+  /** Free-size label when single-variant; omit for multi-size */
+  freeSize?: FreeSizeLabel;
+  sizesPreset?: 'full' | 'sl';
+  techniques?: string[];
+  fit?: string[];
+  sleeve?: string[];
+  neck?: string[];
+  /** Badge slugs: handloom | natural-dye | hand-embroidery | hand-block */
+  badges?: string[];
 };
 
 const PRODUCTS: ProductSeed[] = [
-  // AW26 — current
+  // —— NATURAL — Natural dyed Indian cotton ——
   {
-    slug: 'aw26-ink-shirt',
-    name: 'Ink Poplin Shirt',
-    description: 'Crisp black poplin. Clean collar. Limited AW26 cut.',
+    slug: 'ndi-indigo-khadi-shirt',
+    name: 'Indigo Khadi Shirt',
+    description:
+      'Plant-indigo khadi shirt. Unisex cut — worn on male and female models.',
     category: 'Tops',
     priceInr: 4200,
-    images: ['yyekah-p31-ivory-shirt.png', 'yyekah-g-ivory-shirt-side.png'],
-    period: 'AW26',
+    images: ['yyekah-m16-indigo-shirt.png', 'yyekah-g-indigo-shirt-side.png'],
+    period: 'NATURAL',
+    audience: 'Unisex',
+    fabric: 'Khadi Cotton',
+    isOriginal: true,
+    techniques: ['natural_dye', 'handloom'],
+    fit: ['regular'],
+    sleeve: ['short'],
+    neck: ['collar'],
+    badges: ['natural-dye', 'handloom'],
   },
   {
-    slug: 'aw26-ivory-set',
-    name: 'Ivory Atelier Set',
-    description: 'Soft ivory co-ord. Monochrome season staple.',
+    slug: 'ndi-madder-block-kurta',
+    name: 'Madder Block Kurta',
+    description: 'Hand block kurta in madder root — soft earth red on cotton.',
+    category: 'Kurtas',
+    priceInr: 5400,
+    images: ['yyekah-p35-rust-block-kurta.png', 'yyekah-g-rust-kurta-side.png'],
+    period: 'NATURAL',
+    audience: 'Women',
+    fabric: 'Hand Block Cotton',
+    isOriginal: true,
+    techniques: ['hand_block_print', 'natural_dye'],
+    fit: ['straight'],
+    sleeve: ['full'],
+    neck: ['round'],
+    badges: ['natural-dye', 'hand-block'],
+  },
+  {
+    slug: 'ndi-indigo-breeze-coord',
+    name: 'Indigo Breeze Co-ord',
+    description: 'Natural indigo co-ord in breathable khadi. Quiet everyday set.',
+    category: 'Sets',
+    priceInr: 6800,
+    images: ['yyekah-p24-indigo-coord.png', 'yyekah-g-indigo-coord-side.png'],
+    period: 'NATURAL',
+    audience: 'Women',
+    fabric: 'Khadi Cotton',
+    isOriginal: true,
+    techniques: ['natural_dye', 'handloom'],
+    fit: ['straight'],
+    sleeve: ['full'],
+    badges: ['natural-dye', 'handloom'],
+  },
+  {
+    slug: 'ndi-plant-dye-jacket',
+    name: 'Plant Dye Outer Jacket',
+    description: 'Light outer layer in plant-dyed cotton. Softened with wear.',
+    category: 'Outerwear',
+    priceInr: 7900,
+    images: [
+      'yyekah-p30-terracotta-jacket.png',
+      'yyekah-g-terracotta-jacket-side.png',
+    ],
+    period: 'NATURAL',
+    audience: 'Women',
+    fabric: 'Handloom Cotton',
+    isOriginal: false,
+    techniques: ['natural_dye', 'handloom'],
+    fit: ['relaxed'],
+    sleeve: ['full'],
+    badges: ['natural-dye', 'handloom'],
+  },
+  {
+    slug: 'ndi-bandhani-daylight-stole',
+    name: 'Bandhani Daylight Stole',
+    description: 'Tie-dye bandhani stole. Free size — layer over any look.',
+    category: 'Accessories',
+    priceInr: 2100,
+    images: [
+      'yyekah-m10-mustard-stole-worn.png',
+      'yyekah-g-mustard-stole-side.png',
+    ],
+    period: 'NATURAL',
+    audience: 'Women',
+    fabric: 'Silk Cotton',
+    isOriginal: false,
+    freeSize: 'Free Size',
+    techniques: ['bandhani', 'natural_dye'],
+    badges: ['natural-dye'],
+  },
+
+  // —— ATELIER — Embroidered atelier ——
+  {
+    slug: 'emb-olive-hand-tunic',
+    name: 'Olive Hand-Embroidered Tunic',
+    description: 'Relaxed tunic with quiet hand embroidery at neck and cuff.',
+    category: 'Tunics',
+    priceInr: 4800,
+    images: ['yyekah-p26-olive-tunic.png', 'yyekah-g-olive-tunic-side.png'],
+    period: 'ATELIER',
+    audience: 'Women',
+    fabric: 'Organic Cotton',
+    isOriginal: true,
+    techniques: ['hand_embroidery'],
+    fit: ['regular'],
+    sleeve: ['three_quarter'],
+    neck: ['round'],
+    badges: ['hand-embroidery'],
+  },
+  {
+    slug: 'emb-madder-festive-set',
+    name: 'Madder Root Festive Set',
+    description: 'Festive set with madder dye and measured hand embroidery.',
+    category: 'Sets',
+    priceInr: 8800,
+    images: [
+      'yyekah-p32-madder-festive-set.png',
+      'yyekah-g-madder-set-side.png',
+      'yyekah-m13-madder-set-pose.png',
+    ],
+    period: 'ATELIER',
+    audience: 'Women',
+    fabric: 'Handloom Cotton',
+    isOriginal: true,
+    techniques: ['hand_embroidery', 'natural_dye', 'handloom'],
+    fit: ['regular'],
+    sleeve: ['full'],
+    neck: ['round'],
+    badges: ['hand-embroidery', 'natural-dye', 'handloom'],
+  },
+  {
+    slug: 'emb-festive-thread-kurta',
+    name: 'Festive Thread Kurta',
+    description: 'Olive festive kurta with hand-thread detail at the placket.',
+    category: 'Kurtas',
+    priceInr: 6200,
+    images: [
+      'yyekah-p19-festive-kurta.png',
+      'yyekah-g-festive-kurta-side.png',
+    ],
+    period: 'ATELIER',
+    audience: 'Women',
+    fabric: 'Handloom Cotton',
+    isOriginal: true,
+    techniques: ['hand_embroidery', 'handloom'],
+    fit: ['regular'],
+    sleeve: ['full'],
+    neck: ['round'],
+    badges: ['hand-embroidery', 'handloom'],
+  },
+  {
+    slug: 'emb-champagne-column-dress',
+    name: 'Champagne Column Dress',
+    description: 'Column dress with fine embroidery along the neckline.',
+    category: 'Dresses',
+    priceInr: 7600,
+    images: [
+      'yyekah-m14-champagne-dress-pose.png',
+      'yyekah-g-champagne-dress-side.png',
+    ],
+    period: 'ATELIER',
+    audience: 'Women',
+    fabric: 'Mulmul',
+    isOriginal: false,
+    techniques: ['hand_embroidery'],
+    fit: ['a_line'],
+    sleeve: ['sleeveless'],
+    badges: ['hand-embroidery'],
+  },
+  {
+    slug: 'emb-threadwork-stole',
+    name: 'Threadwork Stole',
+    description: 'Silk-cotton stole with quiet hand embroidery. One size.',
+    category: 'Accessories',
+    priceInr: 2400,
+    images: ['yyekah-p27-mustard-stole.png', 'yyekah-g-mustard-stole-detail.png'],
+    period: 'ATELIER',
+    audience: 'Women',
+    fabric: 'Silk Cotton',
+    isOriginal: false,
+    freeSize: 'One Size',
+    techniques: ['hand_embroidery'],
+    badges: ['hand-embroidery'],
+  },
+
+  // —— HANDLOOM — Handloom stories ——
+  {
+    slug: 'hlm-ivory-handloom-set',
+    name: 'Ivory Handloom Co-ord',
+    description: 'Soft ivory handloom co-ord. Quiet structure for everyday wear.',
     category: 'Sets',
     priceInr: 6800,
     images: ['yyekah-p05-ivory-set.png', 'yyekah-g-ivory-set-side.png'],
-    period: 'AW26',
+    period: 'HANDLOOM',
+    audience: 'Women',
+    fabric: 'Handloom Cotton',
+    isOriginal: true,
+    techniques: ['handloom'],
+    fit: ['relaxed'],
+    sleeve: ['full'],
+    neck: ['round'],
+    badges: ['handloom'],
   },
   {
-    slug: 'aw26-charcoal-coord',
-    name: 'Charcoal Coord',
-    description: 'Deep charcoal two-piece. Quiet structure.',
+    slug: 'hlm-bone-handloom-kurta',
+    name: 'Bone Handloom Kurta',
+    description: 'Bone white handloom kurta. Soft weight, relaxed fall.',
+    category: 'Kurtas',
+    priceInr: 5200,
+    images: ['yyekah-m01-ivory-kurta.png', 'yyekah-g-ivory-kurta-side.png'],
+    period: 'HANDLOOM',
+    audience: 'Women',
+    fabric: 'Handloom Cotton',
+    isOriginal: true,
+    techniques: ['handloom'],
+    fit: ['relaxed'],
+    sleeve: ['three_quarter'],
+    neck: ['round'],
+    badges: ['handloom'],
+  },
+  {
+    slug: 'hlm-charcoal-khadi-coord',
+    name: 'Charcoal Khadi Co-ord',
+    description: 'Deep charcoal khadi two-piece. Unisex — styled on both models.',
     category: 'Sets',
     priceInr: 7200,
     images: ['yyekah-p34-grey-coord.png', 'yyekah-g-grey-coord-side.png'],
-    period: 'AW26',
+    period: 'HANDLOOM',
+    audience: 'Unisex',
+    fabric: 'Khadi Cotton',
+    isOriginal: true,
+    techniques: ['handloom'],
+    fit: ['straight'],
+    sleeve: ['full'],
+    badges: ['handloom'],
   },
   {
-    slug: 'aw26-slate-jacket',
-    name: 'Slate Outer Jacket',
-    description: 'Light outer layer in slate black.',
-    category: 'Outerwear',
-    priceInr: 8900,
-    images: ['yyekah-p30-terracotta-jacket.png', 'yyekah-g-terracotta-jacket-side.png'],
-    period: 'AW26',
-  },
-  {
-    slug: 'aw26-bone-kurta',
-    name: 'Bone Handloom Kurta',
-    description: 'Bone white handloom. Soft winter weight.',
-    category: 'Kurtas',
-    priceInr: 5400,
-    images: ['yyekah-m01-ivory-kurta.png', 'yyekah-g-ivory-kurta-side.png'],
-    period: 'AW26',
-  },
-  {
-    slug: 'aw26-noir-trousers',
-    name: 'Noir Wide Trousers',
-    description: 'Black wide trousers. Clean hem.',
+    slug: 'hlm-wide-palazzo-trousers',
+    name: 'Wide Palazzo Trousers',
+    description: 'Handloom wide trousers. Clean hem, relaxed fall. S–L.',
     category: 'Bottoms',
     priceInr: 4800,
-    images: ['yyekah-p28-sand-trousers.png', 'yyekah-g-sand-palazzo-side.png'],
-    period: 'AW26',
+    images: [
+      'yyekah-p28-sand-trousers.png',
+      'yyekah-g-sand-palazzo-side.png',
+      'yyekah-m11-sand-palazzo.png',
+    ],
+    period: 'HANDLOOM',
+    audience: 'Women',
+    fabric: 'Handloom Linen',
+    isOriginal: false,
+    sizesPreset: 'sl',
+    techniques: ['handloom'],
+    fit: ['relaxed'],
+    badges: ['handloom'],
   },
   {
-    slug: 'aw26-graphite-top',
-    name: 'Graphite Soft Top',
-    description: 'Soft graphite knit-feel top.',
-    category: 'Tops',
-    priceInr: 3900,
-    images: ['yyekah-m12-grey-top.png', 'yyekah-g-grey-top-side.png'],
-    period: 'AW26',
-  },
-  {
-    slug: 'aw26-mono-dress',
-    name: 'Mono Column Dress',
-    description: 'Column dress in chalk and ink tones.',
-    category: 'Dresses',
-    priceInr: 7600,
-    images: ['yyekah-p36-champagne-dress.png', 'yyekah-g-champagne-dress-side.png'],
-    period: 'AW26',
-  },
-  {
-    slug: 'aw26-ink-stole',
-    name: 'Ink Texture Stole',
-    description: 'Textured stole. Accent for AW26 looks.',
-    category: 'Accessories',
-    priceInr: 2200,
-    images: ['yyekah-p11-texture-scarf.png'],
-    period: 'AW26',
-  },
-  {
-    slug: 'aw26-line-shirt',
-    name: 'Line Collar Shirt',
-    description: 'White line collar shirt. Daily atelier piece.',
-    category: 'Tops',
-    priceInr: 4100,
-    images: ['yyekah-m16-indigo-shirt.png', 'yyekah-g-indigo-shirt-side.png'],
-    period: 'AW26',
-  },
-  // SS25 — prior summer
-  {
-    slug: 'ss25-linen-kurta',
-    name: 'Sun Linen Kurta',
-    description: 'Light linen from SS25. Still available while stock lasts.',
-    category: 'Kurtas',
-    priceInr: 4900,
-    images: ['yyekah-p01-sand-kurta.png', 'yyekah-g-sand-set-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-breeze-coord',
-    name: 'Breeze Coord',
-    description: 'Airy summer coord from SS25.',
-    category: 'Sets',
-    priceInr: 6400,
-    images: ['yyekah-p24-indigo-coord.png', 'yyekah-g-indigo-coord-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-open-dress',
-    name: 'Open Air Dress',
-    description: 'Soft dress from the linen season.',
-    category: 'Dresses',
-    priceInr: 5800,
-    images: ['yyekah-p25-rose-block-dress.png', 'yyekah-g-rose-dress-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-olive-tunic',
-    name: 'Field Olive Tunic',
-    description: 'Relaxed tunic. SS25 carry piece.',
-    category: 'Tunics',
-    priceInr: 4500,
-    images: ['yyekah-p26-olive-tunic.png', 'yyekah-g-olive-tunic-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-sand-set',
-    name: 'Sand Kurta Set',
-    description: 'Sand set from prior summer drop.',
-    category: 'Sets',
-    priceInr: 6200,
-    images: ['yyekah-p23-sand-kurta-set.png', 'yyekah-g-sand-set-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-day-stole',
-    name: 'Daylight Stole',
-    description: 'Light stole. Remaining stock.',
-    category: 'Accessories',
-    priceInr: 1900,
-    images: ['yyekah-p27-mustard-stole.png', 'yyekah-g-mustard-stole-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-peach-tunic',
-    name: 'Soft Peach Tunic',
-    description: 'Soft peach tunic from SS25.',
-    category: 'Tunics',
-    priceInr: 4300,
-    images: ['yyekah-p10-peach-tunic.png', 'yyekah-g-peach-tunic-side.png'],
-    period: 'SS25',
-  },
-  {
-    slug: 'ss25-wrap-skirt',
-    name: 'Light Wrap Skirt',
-    description: 'Wrap skirt from the summer drop.',
-    category: 'Bottoms',
-    priceInr: 3600,
-    images: ['yyekah-p20-wrap-skirt.png', 'yyekah-g-wrap-skirt-side.png'],
-    period: 'SS25',
-  },
-  // AW25 — earlier craft winter
-  {
-    slug: 'aw25-loom-kurta',
-    name: 'Loom Story Kurta',
-    description: 'Handloom kurta from AW25 craft season.',
-    category: 'Kurtas',
-    priceInr: 5200,
-    images: ['yyekah-p38-coffee-kurta.png', 'yyekah-g-coffee-kurta-side.png'],
-    period: 'AW25',
-  },
-  {
-    slug: 'aw25-madder-set',
-    name: 'Madder Festive Set',
-    description: 'Festive set from AW25. Remaining sizes only.',
-    category: 'Sets',
-    priceInr: 8800,
-    images: ['yyekah-p32-madder-festive-set.png', 'yyekah-g-madder-set-side.png'],
-    period: 'AW25',
-  },
-  {
-    slug: 'aw25-indigo-saree',
-    name: 'Indigo Handloom Saree',
-    description: 'Indigo saree from the craft winter drop.',
-    category: 'Sarees',
-    priceInr: 9800,
-    images: ['yyekah-p29-indigo-saree.png', 'yyekah-g-indigo-saree-side.png'],
-    period: 'AW25',
-  },
-  {
-    slug: 'aw25-block-kurta',
-    name: 'Block Print Kurta',
-    description: 'Hand block kurta. AW25 leftover stock.',
-    category: 'Kurtas',
-    priceInr: 4700,
-    images: ['yyekah-p35-rust-block-kurta.png', 'yyekah-g-rust-kurta-side.png'],
-    period: 'AW25',
-  },
-  {
-    slug: 'aw25-olive-jacket',
-    name: 'Olive Craft Jacket',
-    description: 'Olive jacket from prior winter.',
+    slug: 'hlm-olive-loom-jacket',
+    name: 'Olive Loom Jacket',
+    description: 'Olive handloom overshirt. Unisex cut for shared wardrobes.',
     category: 'Outerwear',
     priceInr: 8200,
     images: ['yyekah-m06-olive-jacket.png', 'yyekah-g-olive-jacket-side.png'],
-    period: 'AW25',
+    period: 'HANDLOOM',
+    audience: 'Unisex',
+    fabric: 'Handloom Cotton',
+    isOriginal: false,
+    techniques: ['handloom'],
+    fit: ['relaxed'],
+    sleeve: ['full'],
+    badges: ['handloom'],
   },
   {
-    slug: 'aw25-coffee-coord',
-    name: 'Coffee Loom Coord',
-    description: 'Coffee tone coord. Earlier season.',
-    category: 'Sets',
-    priceInr: 7000,
-    images: ['yyekah-m05-coffee-coord.png', 'yyekah-g-coffee-coord-side.png'],
-    period: 'AW25',
-  },
-  {
-    slug: 'aw25-embroidery-stole',
-    name: 'Embroidery Stole',
-    description: 'Quiet embroidery stole from AW25.',
+    slug: 'hlm-texture-stole',
+    name: 'Handloom Texture Stole',
+    description: 'Textured handloom stole. Free size — finish any look.',
     category: 'Accessories',
-    priceInr: 2400,
-    images: ['yyekah-m10-mustard-stole-worn.png', 'yyekah-g-mustard-stole-side.png'],
-    period: 'AW25',
-  },
-  {
-    slug: 'aw25-eucalyptus-dress',
-    name: 'Eucalyptus Dress',
-    description: 'Soft dress from the craft winter drop.',
-    category: 'Dresses',
-    priceInr: 6100,
-    images: ['yyekah-m08-eucalyptus-dress.png', 'yyekah-g-eucalyptus-dress-side.png'],
-    period: 'AW25',
+    priceInr: 2200,
+    images: ['yyekah-p11-texture-scarf.png'],
+    period: 'HANDLOOM',
+    audience: 'Women',
+    fabric: 'Handloom Cotton',
+    isOriginal: false,
+    freeSize: 'Free Size',
+    techniques: ['handloom'],
+    badges: ['handloom'],
   },
 ];
 
@@ -434,10 +536,185 @@ async function seedTaxonomy() {
       data: { type: CatalogOptionType.CATEGORY, label: cats[i], sortOrder: i },
     });
   }
-  for (const [i, label] of ['AW26', 'SS25', 'AW25'].entries()) {
+  for (const [i, label] of ['NATURAL', 'ATELIER', 'HANDLOOM'].entries()) {
     await prisma.catalogOption.create({
       data: { type: CatalogOptionType.COLLECTION, label, sortOrder: i },
     });
+  }
+  for (const [i, label] of ['Women', 'Unisex'].entries()) {
+    await prisma.catalogOption.create({
+      data: { type: CatalogOptionType.AUDIENCE, label, sortOrder: i },
+    });
+  }
+  for (const [i, label] of [...SIZES, 'One Size', 'Free Size'].entries()) {
+    await prisma.catalogOption.create({
+      data: { type: CatalogOptionType.SIZE, label, sortOrder: i },
+    });
+  }
+}
+
+async function seedAttributesAndCharts() {
+  const defs: {
+    key: string;
+    label: string;
+    uiType: AttributeUiType;
+    primaryFacet?: boolean;
+    group?: string;
+    options: string[];
+  }[] = [
+    {
+      key: 'neck',
+      label: 'Neck',
+      uiType: AttributeUiType.SELECT,
+      group: 'Fit',
+      options: ['Round', 'V-neck', 'Collar', 'Boat'],
+    },
+    {
+      key: 'fit',
+      label: 'Fit',
+      uiType: AttributeUiType.SELECT,
+      group: 'Fit',
+      primaryFacet: true,
+      options: ['Relaxed', 'Regular', 'Straight', 'A-line'],
+    },
+    {
+      key: 'sleeve',
+      label: 'Sleeve',
+      uiType: AttributeUiType.SELECT,
+      group: 'Fit',
+      options: ['Full', 'Three-quarter', 'Short', 'Sleeveless'],
+    },
+    {
+      key: 'technique',
+      label: 'Technique',
+      uiType: AttributeUiType.MULTI_SELECT,
+      group: 'Craft',
+      primaryFacet: true,
+      options: [
+        'Handloom',
+        'Hand block print',
+        'Natural dye',
+        'Hand embroidery',
+        'Bandhani',
+      ],
+    },
+  ];
+
+  for (const d of defs) {
+    const def = await prisma.attributeDefinition.create({
+      data: {
+        key: d.key,
+        label: d.label,
+        uiType: d.uiType,
+        multi: d.uiType === AttributeUiType.MULTI_SELECT,
+        primaryFacet: d.primaryFacet ?? false,
+        group: d.group,
+        filterable: true,
+        facetable: true,
+        showOnPdp: true,
+      },
+    });
+    for (let i = 0; i < d.options.length; i++) {
+      const label = d.options[i];
+      const value = label.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      await prisma.attributeOption.create({
+        data: { definitionId: def.id, label, value, sortOrder: i },
+      });
+    }
+  }
+
+  const fields = [
+    ['bust', 'Bust'],
+    ['waist', 'Waist'],
+    ['hip', 'Hip'],
+    ['length', 'Length'],
+    ['shoulder', 'Shoulder'],
+    ['sleeve', 'Sleeve'],
+  ];
+  for (let i = 0; i < fields.length; i++) {
+    await prisma.measurementFieldDef.create({
+      data: { key: fields[i][0], label: fields[i][1], sortOrder: i },
+    });
+  }
+
+  await prisma.sizeChartPreset.createMany({
+    data: [
+      {
+        name: "Women's kurta — XS–XL",
+        unit: 'cm',
+        valuesJson: MEASURE_CM,
+      },
+      {
+        name: 'Relaxed bottom — S–L',
+        unit: 'cm',
+        valuesJson: MEASURE_SL,
+      },
+    ],
+  });
+}
+
+function productSizes(p: ProductSeed): readonly string[] {
+  if (p.freeSize) return [p.freeSize];
+  if (p.sizesPreset === 'sl') return SIZES_SL;
+  return SIZES;
+}
+
+function measurementsFor(p: ProductSeed) {
+  if (p.freeSize) {
+    return {
+      unit: 'cm',
+      displayMode: 'auto' as const,
+      kind: 'garment',
+      bySize: {},
+    };
+  }
+  const bySize = p.sizesPreset === 'sl' ? MEASURE_SL : MEASURE_CM;
+  const presetName =
+    p.sizesPreset === 'sl'
+      ? 'Relaxed bottom — S–L'
+      : "Women's kurta — XS–XL";
+  return {
+    unit: 'cm',
+    displayMode: 'auto' as const,
+    kind: 'garment',
+    presetName,
+    fitNote: 'Garment measurements · model wears M',
+    bySize,
+  };
+}
+
+async function attachProductAttributes(
+  productId: string,
+  p: ProductSeed,
+  defByKey: Record<string, { id: string }>,
+) {
+  const groups: { key: string; values?: string[] }[] = [
+    { key: 'technique', values: p.techniques },
+    { key: 'fit', values: p.fit },
+    { key: 'sleeve', values: p.sleeve },
+    { key: 'neck', values: p.neck },
+  ];
+  for (const g of groups) {
+    if (!g.values?.length) continue;
+    const def = defByKey[g.key];
+    if (!def) continue;
+    const attr = await prisma.productAttribute.create({
+      data: {
+        productId,
+        definitionId: def.id,
+        valuesJson: g.values,
+      },
+    });
+    for (const value of g.values) {
+      await prisma.productAttributeValue.create({
+        data: {
+          productId,
+          attributeId: attr.id,
+          definitionId: def.id,
+          value,
+        },
+      });
+    }
   }
 }
 
@@ -448,36 +725,97 @@ async function seedBadgesAndModels(urls: Record<string, string>) {
     { slug: 'hand-embroidery', label: 'Hand embroidery' },
     { slug: 'hand-block', label: 'Hand block' },
   ];
+  const badgeBySlug: Record<string, { id: string }> = {};
   for (const [i, b] of badges.entries()) {
-    await prisma.badgeDef.create({
+    const row = await prisma.badgeDef.create({
       data: { ...b, sortOrder: i, active: true },
     });
+    badgeBySlug[b.slug] = row;
   }
-  await prisma.modelProfile.create({
+  const asha = await prisma.modelProfile.create({
     data: {
       name: 'Asha',
-      description: 'Wears relaxed fits. Height reference for tops.',
+      presentation: 'female',
+      heightCm: 168,
+      description: "Wears relaxed fits. Reference for women's pieces.",
       imageUrl: urls['yyekah-m01-ivory-kurta.png'] || null,
       badgeLabel: 'Atelier',
+      profileJson: { chest: '86 cm', waist: '68 cm', hips: '92 cm' },
     },
   });
-  await prisma.modelProfile.create({
+  const ravi = await prisma.modelProfile.create({
     data: {
       name: 'Ravi',
-      description: 'Wears regular fits. Height reference for shirts.',
+      presentation: 'male',
+      heightCm: 178,
+      description: 'Wears regular fits. Reference for unisex pieces.',
       imageUrl: urls['yyekah-m16-indigo-shirt.png'] || null,
+      profileJson: { chest: '96 cm', waist: '82 cm', hips: '98 cm' },
     },
   });
+  return { asha, ravi, badgeBySlug };
+}
+
+async function seedProductModelLinks(models: {
+  asha: { id: string };
+  ravi: { id: string };
+}) {
+  const slugMeta = new Map(PRODUCTS.map((p) => [p.slug, p]));
+  const rows = await prisma.product.findMany({
+    select: { id: true, slug: true },
+  });
+
+  for (const row of rows) {
+    const seed = slugMeta.get(row.slug);
+    if (!seed) continue;
+
+    const wearingSize = seed.freeSize || 'M';
+    const links =
+      seed.audience === 'Unisex'
+        ? [
+            {
+              productId: row.id,
+              modelId: models.ravi.id,
+              sortOrder: 0,
+              wearingSize,
+            },
+            {
+              productId: row.id,
+              modelId: models.asha.id,
+              sortOrder: 1,
+              wearingSize,
+            },
+          ]
+        : [
+            {
+              productId: row.id,
+              modelId: models.asha.id,
+              sortOrder: 0,
+              wearingSize,
+            },
+          ];
+
+    await prisma.productModel.createMany({ data: links });
+  }
+  console.log(`  linked models on ${rows.length} products`);
 }
 
 async function seedProducts(
   s3: S3Client,
-  warehouseId: string,
+  warehouses: { primary: { id: string }; secondary: { id: string } },
   fileUrl: Record<string, string>,
+  badgeBySlug: Record<string, { id: string }>,
 ) {
-  const byPeriod: Record<string, string[]> = { AW26: [], SS25: [], AW25: [] };
+  const defs = await prisma.attributeDefinition.findMany();
+  const defByKey = Object.fromEntries(defs.map((d) => [d.key, d]));
+  const byPeriod: Record<PeriodCode, string[]> = {
+    NATURAL: [],
+    ATELIER: [],
+    HANDLOOM: [],
+  };
 
-  for (const p of PRODUCTS) {
+  for (let pi = 0; pi < PRODUCTS.length; pi++) {
+    const p = PRODUCTS[pi];
     const imageUrls: string[] = [];
     for (const file of p.images) {
       if (!fileUrl[file]) {
@@ -487,6 +825,11 @@ async function seedProducts(
       imageUrls.push(fileUrl[file]);
     }
 
+    const sizeList = productSizes(p);
+    const audience = p.audience || 'Women';
+    const audiences =
+      audience === 'Unisex' ? ['Unisex', 'Women'] : [audience];
+
     const product = await prisma.product.create({
       data: {
         slug: p.slug,
@@ -495,9 +838,13 @@ async function seedProducts(
         category: p.category,
         collection: p.period,
         collections: [p.period],
+        fabric: p.fabric || null,
+        audience,
+        audiences,
+        isOriginal: p.isOriginal ?? true,
         status: ProductStatus.PUBLISHED,
         pricePaise: p.priceInr * 100,
-        isOriginal: true,
+        measurementsJson: measurementsFor(p),
         images: {
           create: imageUrls.map((url, i) => ({
             url,
@@ -506,10 +853,13 @@ async function seedProducts(
           })),
         },
         variants: {
-          create: SIZES.map((size, i) => ({
-            sku: `${p.slug}-${size}`.toUpperCase().slice(0, 40),
+          create: sizeList.map((size, i) => ({
+            sku: `${p.slug}-${size}`
+              .toUpperCase()
+              .replace(/[^A-Z0-9]/g, '')
+              .slice(0, 40),
             size,
-            onHand: 4 + ((i * 3) % 6),
+            onHand: p.freeSize ? 24 : 8 + ((i * 2) % 4),
             reserved: 0,
           })),
         },
@@ -517,41 +867,69 @@ async function seedProducts(
       include: { variants: true },
     });
 
+    await attachProductAttributes(product.id, p, defByKey);
+
+    if (p.badges?.length) {
+      const badgeRows = p.badges
+        .map((slug) => badgeBySlug[slug])
+        .filter(Boolean)
+        .map((b) => ({ productId: product.id, badgeId: b.id }));
+      if (badgeRows.length) {
+        await prisma.productBadge.createMany({ data: badgeRows });
+      }
+    }
+
+    // Every variant in both BLR-01 and DEL-01
     for (const v of product.variants) {
+      const half = Math.max(1, Math.ceil(v.onHand / 2));
+      const rest = Math.max(1, v.onHand - half);
       await prisma.stockLevel.create({
         data: {
-          warehouseId,
+          warehouseId: warehouses.primary.id,
           variantId: v.id,
-          onHand: v.onHand,
+          onHand: half,
           reserved: 0,
         },
       });
+      await prisma.stockLevel.create({
+        data: {
+          warehouseId: warehouses.secondary.id,
+          variantId: v.id,
+          onHand: rest,
+          reserved: 0,
+        },
+      });
+      await prisma.productVariant.update({
+        where: { id: v.id },
+        data: { onHand: half + rest },
+      });
     }
 
+    console.log(`  ${p.slug}: stocked BLR-01 + DEL-01`);
     byPeriod[p.period].push(product.id);
   }
 
-  // Complete the look: kurta/set → bottoms + stole
+  // Complete the look: any companion products (not accessories-only)
   const all = await prisma.product.findMany({
-    select: { id: true, category: true, slug: true },
+    select: { id: true, category: true, slug: true, collection: true },
   });
-  const bottoms = all.filter((p) =>
-    /bottoms|trousers|palazzo|skirt|pants/i.test(`${p.category} ${p.slug}`),
-  );
-  const accessories = all.filter((p) =>
-    /accessories|stole|scarf/i.test(`${p.category} ${p.slug}`),
-  );
-  const hosts = all.filter((p) =>
-    /kurtas|sets|tunics|dresses|tops|outerwear/i.test(p.category),
-  );
-  for (let i = 0; i < hosts.length; i++) {
-    const lookIds = [
-      bottoms[i % Math.max(1, bottoms.length)]?.id,
-      accessories[i % Math.max(1, accessories.length)]?.id,
-    ].filter((id): id is string => Boolean(id) && id !== hosts[i].id);
+  for (let i = 0; i < all.length; i++) {
+    const host = all[i];
+    const samePeriod = all.filter(
+      (p) => p.collection === host.collection && p.id !== host.id,
+    );
+    const others = all.filter((p) => p.id !== host.id);
+    const pool = samePeriod.length >= 2 ? samePeriod : others;
+    const lookIds: string[] = [];
+    for (let j = 0; j < pool.length && lookIds.length < 3; j++) {
+      const candidate = pool[(i + j + 1) % pool.length];
+      if (candidate.id !== host.id && !lookIds.includes(candidate.id)) {
+        lookIds.push(candidate.id);
+      }
+    }
     if (!lookIds.length) continue;
     await prisma.product.update({
-      where: { id: hosts[i].id },
+      where: { id: host.id },
       data: { lookProductIds: lookIds },
     });
   }
@@ -559,71 +937,158 @@ async function seedProducts(
   return byPeriod;
 }
 
+type CollectionSpec = {
+  periodCode: PeriodCode;
+  slug: string;
+  title: string;
+  subtitle: string;
+  navLabel: string;
+  featuredOnHome: boolean;
+  publishAt: Date;
+  /** Reuse existing seed-media/collections/{folder} assets */
+  folder: 'aw26' | 'ss25' | 'aw25';
+  body: string;
+  lookbookTitle: string;
+  lookbookBody: string;
+  lookbookImage: string;
+  mobileHeroImage: string;
+  craftStories: { title: string; body: string; image: string }[];
+};
+
 async function seedCollections(
   s3: S3Client,
-  byPeriod: Record<string, string[]>,
+  byPeriod: Record<PeriodCode, string[]>,
+  fileUrl: Record<string, string>,
 ) {
   const look = {
     accent: '#0A0A0A',
     background: '#FFFFFF',
     typography: 'Calm',
-    ctaLabel: 'Shop the drop',
+    ctaLabel: 'Shop the edit',
     badgeStrip: '',
   };
 
-  const specs = [
+  const specs: CollectionSpec[] = [
     {
-      periodCode: 'AW26',
-      slug: 'aw26-monochrome',
-      title: 'Monochrome Atelier',
-      subtitle: 'Current season — black, white, and quiet structure.',
-      status: CollectionStatus.LIVE,
+      periodCode: 'NATURAL',
+      slug: 'natural-dyed-indian',
+      title: 'Natural Dyed Indian',
+      subtitle: 'Plant indigo, madder, and bandhani on Indian cotton.',
+      navLabel: 'Natural',
       featuredOnHome: true,
-      startsAt: new Date('2025-09-01'),
-      endsAt: new Date('2026-02-28'),
-      publishAt: new Date('2025-09-01'),
+      publishAt: new Date('2026-03-01'),
       folder: 'aw26',
-      body: 'Limited winter drop. Quality over quantity — we do not restock.',
+      body: 'Colour from plants and minerals — indigo vats, madder baths, and hand-tied bandhani. Soft cotton pieces for women and shared unisex cuts, dyed once and never remade.',
+      lookbookTitle: 'Worn in indigo light',
+      lookbookBody:
+        'Shirts, kurtas, and stoles photographed on female and unisex models — colour that softens with every wash.',
+      lookbookImage: 'yyekah-m16-indigo-shirt.png',
+      mobileHeroImage: 'yyekah-m13-madder-set-pose.png',
+      craftStories: [
+        {
+          title: 'Natural dye',
+          body: 'Plant indigo and madder root — colour that deepens and softens with wear.',
+          image: 'yyekah-m16-indigo-shirt.png',
+        },
+        {
+          title: 'Hand block',
+          body: 'Carved blocks pressed by hand — each print slightly irregular, never stamped flat.',
+          image: 'yyekah-p35-rust-block-kurta.png',
+        },
+      ],
     },
     {
-      periodCode: 'SS25',
-      slug: 'ss25-linen-light',
-      title: 'Linen Light',
-      subtitle: 'Prior summer — still open to browse and shop.',
-      status: CollectionStatus.ARCHIVED,
+      periodCode: 'ATELIER',
+      slug: 'embroidered-atelier',
+      title: 'Embroidered Atelier',
+      subtitle: 'Quiet threadwork — festive sets, tunics, and stoles.',
+      navLabel: 'Atelier',
       featuredOnHome: false,
-      startsAt: new Date('2025-02-01'),
-      endsAt: new Date('2025-08-31'),
-      publishAt: new Date('2025-02-01'),
+      publishAt: new Date('2026-03-01'),
       folder: 'ss25',
-      body: 'Earlier edition — shop in-stock sizes or show interest when sold through.',
+      body: 'Needlework done by hand at the atelier — never loud, always considered. Tunics, festive sets, and one-size stoles with thread that catches light without shouting.',
+      lookbookTitle: 'Thread in soft light',
+      lookbookBody:
+        'Photoshoot frames of embroidered necklines and festive colour — crafted for evenings and everyday layering.',
+      lookbookImage: 'yyekah-m14-champagne-dress-pose.png',
+      mobileHeroImage: 'yyekah-m14-champagne-dress-pose.png',
+      craftStories: [
+        {
+          title: 'Hand embroidery',
+          body: 'Quiet threadwork at neck and cuff — measured, never overworked.',
+          image: 'yyekah-p26-olive-tunic.png',
+        },
+        {
+          title: 'Festive colour',
+          body: 'Madder and olive grounds chosen to hold embroidery without glare.',
+          image: 'yyekah-m13-madder-set-pose.png',
+        },
+      ],
     },
     {
-      periodCode: 'AW25',
-      slug: 'aw25-handloom-stories',
+      periodCode: 'HANDLOOM',
+      slug: 'handloom-stories',
       title: 'Handloom Stories',
-      subtitle: 'Craft winter edit — last pieces available.',
-      status: CollectionStatus.ARCHIVED,
+      subtitle: 'Loom rhythm — co-ords, kurtas, and textured layers.',
+      navLabel: 'Handloom',
       featuredOnHome: false,
-      startsAt: new Date('2024-09-01'),
-      endsAt: new Date('2025-01-31'),
-      publishAt: new Date('2024-09-01'),
+      publishAt: new Date('2026-03-01'),
       folder: 'aw25',
-      body: 'Older drop kept open for discovery. Sold-through sizes stay gone.',
+      body: 'Each weave carries the rhythm of the loom — irregular, human, alive. Ivory sets, charcoal khadi, and free-size stoles cut for women and unisex wardrobes.',
+      lookbookTitle: 'From loom to lasting wear',
+      lookbookBody:
+        'Lookbook bands of handloom cotton and linen — pieces meant to soften, not fray.',
+      lookbookImage: 'yyekah-m01-ivory-kurta.png',
+      mobileHeroImage: 'yyekah-m11-sand-palazzo.png',
+      craftStories: [
+        {
+          title: 'Handloom',
+          body: 'Cotton and linen woven slowly — texture you can feel before you see it.',
+          image: 'yyekah-m01-ivory-kurta.png',
+        },
+        {
+          title: 'Shared cuts',
+          body: 'Unisex khadi and jackets styled across models — one pattern, two wardrobes.',
+          image: 'yyekah-m06-olive-jacket.png',
+        },
+      ],
     },
-  ] as const;
+  ];
+
+  async function ensureFile(file: string) {
+    if (!fileUrl[file]) {
+      fileUrl[file] = await uploadLocal(s3, file, `products/${file}`);
+    }
+    return fileUrl[file];
+  }
 
   for (const [i, spec] of specs.entries()) {
     const cover = await uploadLocal(
       s3,
       path.join('collections', spec.folder, 'cover.png'),
-      `collections/${spec.folder}/cover.png`,
+      `collections/${spec.slug}/cover.png`,
     );
     const hero = await uploadLocal(
       s3,
       path.join('collections', spec.folder, 'hero.png'),
-      `collections/${spec.folder}/hero.png`,
+      `collections/${spec.slug}/hero.png`,
     );
+    const mobileHero = await ensureFile(spec.mobileHeroImage);
+    const lookbookUrl = await ensureFile(spec.lookbookImage);
+
+    const craftSections = [];
+    for (const c of spec.craftStories) {
+      const imageUrl = await ensureFile(c.image);
+      craftSections.push({
+        type: 'craft_story' as const,
+        title: c.title,
+        body: c.body,
+        imageUrl,
+        orientation: 'image-left',
+        aspect: '4/5',
+        preset: 'craft-alternate',
+      });
+    }
 
     const productIds = byPeriod[spec.periodCode] || [];
     const collection = await prisma.collection.create({
@@ -631,42 +1096,70 @@ async function seedCollections(
         slug: spec.slug,
         title: spec.title,
         subtitle: spec.subtitle,
-        status: spec.status,
+        status: CollectionStatus.LIVE,
         periodCode: spec.periodCode,
-        startsAt: spec.startsAt,
-        endsAt: spec.endsAt,
         publishAt: spec.publishAt,
+        startsAt: spec.publishAt,
         featuredOnHome: spec.featuredOnHome,
         coverImageUrl: cover,
         heroImageUrl: hero,
-        navLabel: spec.periodCode,
+        mobileHeroImageUrl: mobileHero,
+        navLabel: spec.navLabel,
         sortOrder: i,
-        lookJson: { ...look, badgeStrip: spec.periodCode },
+        lookJson: {
+          ...look,
+          badgeStrip: spec.periodCode,
+          ctaLabel: 'Shop the edit',
+        },
         sectionsJson: [
           {
             type: 'hero',
             title: spec.title,
             body: spec.subtitle,
             imageUrl: hero,
+            mobileImageUrl: mobileHero,
+            aspect: 'full',
+            height: 'full',
+            orientation: 'overlay',
+            align: 'center',
+            titleMode: 'text',
+            titleInImage: true,
+            preset: 'hero-fullbleed',
             ctaLabel: 'Shop the edition',
             ctaHref: `/shop?collection=${encodeURIComponent(spec.periodCode)}`,
           },
           {
             type: 'editorial',
-            title: spec.periodCode,
+            title: spec.navLabel,
             body: spec.body,
             imageUrl: cover,
+            orientation: 'image-right',
+            align: 'left',
+            width: 'contained',
+            preset: 'story-aside',
           },
           {
             type: 'product_rail',
             title: 'The pieces',
-            body: 'In stock — add to bag. Sold through — show interest on the tile.',
+            body: 'Originals and Selects from this edit — scroll the rail.',
           },
           {
-            type: 'quote',
-            title: '',
-            body: 'Buy less. Choose better. Wear longer.',
+            type: 'lookbook',
+            title: spec.lookbookTitle,
+            body: spec.lookbookBody,
+            imageUrl: lookbookUrl,
+            aspect: '21/9',
+            orientation: 'overlay',
+            align: 'center',
+            width: 'full',
+            preset: 'mid-wide',
           },
+          {
+            type: 'product_rail',
+            title: 'More from the edit',
+            body: 'Complete the look with companions across the magazine.',
+          },
+          ...craftSections,
         ],
       },
     });
@@ -681,7 +1174,7 @@ async function seedCollections(
       });
     }
     console.log(
-      `  ${spec.periodCode} ${spec.status} · ${productIds.length} products`,
+      `  ${spec.slug} LIVE · ${productIds.length} products · period ${spec.periodCode}`,
     );
   }
 }
@@ -692,7 +1185,7 @@ async function seedContent() {
       {
         key: 'about_body',
         value:
-          'YYEKAH releases limited seasonal collections in black, white, and quiet craft. We do not restock sold-out pieces.',
+          'YYEKAH releases limited craft magazines in natural dye, hand embroidery, and handloom. Women and unisex pieces — never restocked.',
       },
       {
         key: 'policy_pdp_summary',
@@ -708,16 +1201,16 @@ async function seedContent() {
       brandAccent: '#0A0A0A',
       brandBackground: '#FFFFFF',
       aboutBody:
-        'YYEKAH releases limited seasonal collections. Quality over quantity — never restocked.',
-      announcement: 'AW26 Monochrome Atelier is live',
+        'Indian craft clothing — natural dye, embroidery, handloom. Limited editions for women and unisex.',
+      announcement: 'Natural Dyed Indian, Embroidered Atelier & Handloom Stories are live',
       supportEmail: 'hello@yyekah.com',
     },
     update: {
       brandAccent: '#0A0A0A',
       brandBackground: '#FFFFFF',
       aboutBody:
-        'YYEKAH releases limited seasonal collections. Quality over quantity — never restocked.',
-      announcement: 'AW26 Monochrome Atelier is live',
+        'Indian craft clothing — natural dye, embroidery, handloom. Limited editions for women and unisex.',
+      announcement: 'Natural Dyed Indian, Embroidered Atelier & Handloom Stories are live',
     },
   });
 }
@@ -736,24 +1229,52 @@ async function main() {
     'seed/',
   ]);
 
-  const warehouse = await ensureWarehouse();
+  const warehouses = await ensureWarehouses();
+  console.log(
+    `Warehouses: ${warehouses.primary.code} (primary), ${warehouses.secondary.code}`,
+  );
   console.log('Seeding taxonomy…');
   await seedTaxonomy();
+  console.log('Seeding attributes & size charts…');
+  await seedAttributesAndCharts();
 
   const fileUrl: Record<string, string> = {};
-  console.log('Seeding products…');
-  const byPeriod = await seedProducts(s3, warehouse.id, fileUrl);
+  // Badges/models need a few hero images uploaded first for model portraits
+  for (const file of [
+    'yyekah-m01-ivory-kurta.png',
+    'yyekah-m16-indigo-shirt.png',
+  ]) {
+    fileUrl[file] = await uploadLocal(s3, file, `products/${file}`);
+  }
 
   console.log('Seeding badges & models…');
-  await seedBadgesAndModels(fileUrl);
+  const models = await seedBadgesAndModels(fileUrl);
+
+  console.log('Seeding products…');
+  const byPeriod = await seedProducts(
+    s3,
+    warehouses,
+    fileUrl,
+    models.badgeBySlug,
+  );
+
+  console.log('Linking model references…');
+  await seedProductModelLinks(models);
 
   console.log('Seeding collections…');
-  await seedCollections(s3, byPeriod);
+  await seedCollections(s3, byPeriod, fileUrl);
 
   console.log('Seeding content…');
   await seedContent();
 
-  console.log('Done. AW26 LIVE · SS25/AW25 ARCHIVED · products shoppable.');
+  const counts = {
+    NATURAL: byPeriod.NATURAL.length,
+    ATELIER: byPeriod.ATELIER.length,
+    HANDLOOM: byPeriod.HANDLOOM.length,
+  };
+  console.log(
+    `Done. 3 LIVE magazines · products NATURAL=${counts.NATURAL} ATELIER=${counts.ATELIER} HANDLOOM=${counts.HANDLOOM} (total ${PRODUCTS.length}) · every variant in BLR-01 + DEL-01.`,
+  );
 }
 
 main()

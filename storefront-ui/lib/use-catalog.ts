@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Product } from "@/types";
 import { MOCK_PRODUCTS } from "@/lib/mock-data";
+import { getCatalogMarketHandle, isMarketsEnabled } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
 import {
   CatalogPageParams,
   CatalogPageResult,
@@ -12,9 +14,17 @@ import {
   isApiCatalogEnabled,
 } from "@/lib/catalog";
 
+function resolveCatalogMarket(storeHandle: string): string | undefined {
+  const fromStore = storeHandle?.trim();
+  if (fromStore) return fromStore;
+  return getCatalogMarketHandle();
+}
+
 export function useCatalogProducts(opts?: { enabled?: boolean }) {
   const api = isApiCatalogEnabled();
   const enabled = opts?.enabled ?? true;
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const [products, setProducts] = useState<Product[]>(
     api && enabled ? [] : MOCK_PRODUCTS,
   );
@@ -31,32 +41,45 @@ export function useCatalogProducts(opts?: { enabled?: boolean }) {
       setLoading(false);
       return;
     }
+    if (isMarketsEnabled() && !marketReady) {
+      setProducts([]);
+      setLoading(true);
+      return;
+    }
+
+    const market = resolveCatalogMarket(marketHandle);
     let cancelled = false;
     setLoading(true);
-    getCatalogProducts()
+    setProducts([]);
+
+    getCatalogProducts(market)
       .then((list) => {
         if (!cancelled) {
           setProducts(list);
-          setLoading(false);
         }
       })
       .catch((err) => {
         console.error("[catalog] products load failed", err);
         if (!cancelled) {
           setProducts([]);
-          setLoading(false);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [api, enabled]);
+  }, [api, enabled, marketReady, marketHandle]);
 
   return { products, loading };
 }
 
 export function useCatalogPage(params: CatalogPageParams) {
   const api = isApiCatalogEnabled();
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const [result, setResult] = useState<CatalogPageResult>({
     items: api ? [] : MOCK_PRODUCTS,
     total: api ? 0 : MOCK_PRODUCTS.length,
@@ -72,17 +95,39 @@ export function useCatalogPage(params: CatalogPageParams) {
   const paramsKey = JSON.stringify(params);
 
   useEffect(() => {
+    if (!api) {
+      setLoading(false);
+      return;
+    }
+    if (isMarketsEnabled() && !marketReady) {
+      setResult({
+        items: [],
+        total: 0,
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 24,
+        totalPages: 1,
+      });
+      setLoading(true);
+      return;
+    }
+
+    const market = resolveCatalogMarket(marketHandle);
     let cancelled = false;
     const id = ++requestId.current;
     setLoading(true);
+    setResult({
+      items: [],
+      total: 0,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 24,
+      totalPages: 1,
+    });
 
-    // Debounce rapid filter/URL churn so in-flight requests aren't cancelled mid-flight.
     const timer = window.setTimeout(() => {
-      getCatalogPage(params)
+      getCatalogPage({ ...params, market })
         .then((page) => {
           if (cancelled || id !== requestId.current) return;
           setResult(page);
-          setLoading(false);
         })
         .catch((err) => {
           console.error("[catalog] page load failed", err);
@@ -94,6 +139,9 @@ export function useCatalogPage(params: CatalogPageParams) {
             pageSize: params.pageSize ?? 24,
             totalPages: 1,
           });
+        })
+        .finally(() => {
+          if (cancelled || id !== requestId.current) return;
           setLoading(false);
         });
     }, 80);
@@ -104,7 +152,7 @@ export function useCatalogPage(params: CatalogPageParams) {
     };
     // paramsKey is the stable serialization of params
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramsKey]);
+  }, [paramsKey, marketReady, marketHandle, api]);
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current) return result;
@@ -112,9 +160,11 @@ export function useCatalogPage(params: CatalogPageParams) {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
+      const market = resolveCatalogMarket(marketHandle);
       const next = await getCatalogPage({
         ...params,
         page: result.page + 1,
+        market,
       });
       const merged: CatalogPageResult = {
         ...next,
@@ -126,13 +176,15 @@ export function useCatalogPage(params: CatalogPageParams) {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [params, result]);
+  }, [params, result, marketHandle]);
 
   return { ...result, loading, loadingMore, api, loadMore };
 }
 
 export function useCatalogProduct(id: string) {
   const api = isApiCatalogEnabled();
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const [product, setProduct] = useState<Product | undefined>(() =>
     api ? undefined : MOCK_PRODUCTS.find((p) => p.id === id),
   );
@@ -144,27 +196,37 @@ export function useCatalogProduct(id: string) {
       setLoading(false);
       return;
     }
+    if (isMarketsEnabled() && !marketReady) {
+      setProduct(undefined);
+      setLoading(true);
+      return;
+    }
+
+    const market = resolveCatalogMarket(marketHandle);
     let cancelled = false;
     setLoading(true);
     setProduct(undefined);
-    getCatalogProduct(id)
+
+    getCatalogProduct(id, market)
       .then((p) => {
         if (!cancelled) {
           setProduct(p);
-          setLoading(false);
         }
       })
       .catch((err) => {
         console.error("[catalog] product load failed", err);
         if (!cancelled) {
           setProduct(undefined);
-          setLoading(false);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [id, api]);
+  }, [id, api, marketReady, marketHandle]);
 
   return { product, loading };
 }

@@ -1,0 +1,385 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  FulfillmentPackStatus,
+  OrderStatus,
+  Prisma,
+  RefundStatus,
+  RefundTicketSource,
+  SupportTicketCategory,
+  SupportTicketStatus,
+  SupportTicketType,
+  TicketMessageAuthor,
+} from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { InventoryService } from '../inventory/inventory.service';
+import { AlertsService } from '../alerts/alerts.service';
+import { EligibilityService } from './eligibility.service';
+import { remainingRefundablePaise } from '../orders/refund-remaining.util';
+
+/** Restock / release lines grouped by pack warehouse (multi-WH safe). */
+export async function stockLinesByPackWarehouse(
+  prisma: PrismaService | Prisma.TransactionClient,
+  orderId: string,
+  fulfillmentWarehouseId: string | null,
+): Promise<
+  { warehouseId: string | null; lines: { variantId: string; quantity: number }[] }[]
+> {
+  const packs = await prisma.fulfillmentPack.findMany({
+    where: { orderId },
+    include: {
+      lines: {
+        include: {
+          orderItem: { select: { variantId: true, quantity: true } },
+        },
+      },
+    },
+  });
+
+  if (packs.length === 0) {
+    const items = await prisma.orderItem.findMany({
+      where: { orderId, variantId: { not: null } },
+      select: { variantId: true, quantity: true },
+    });
+    return [
+      {
+        warehouseId: fulfillmentWarehouseId,
+        lines: items
+          .filter((i) => i.variantId)
+          .map((i) => ({
+            variantId: i.variantId as string,
+            quantity: i.quantity,
+          })),
+      },
+    ];
+  }
+
+  const byWh = new Map<string, { variantId: string; quantity: number }[]>();
+  for (const pack of packs) {
+    const wh = pack.warehouseId || fulfillmentWarehouseId || 'PRIMARY';
+    const list = byWh.get(wh) ?? [];
+    for (const pi of pack.lines) {
+      const vid = pi.orderItem?.variantId;
+      if (!vid) continue;
+      const qty = pi.quantity || pi.orderItem.quantity;
+      const hit = list.find((l) => l.variantId === vid);
+      if (hit) hit.quantity += qty;
+      else list.push({ variantId: vid, quantity: qty });
+    }
+    byWh.set(wh, list);
+  }
+  return [...byWh.entries()].map(([wh, lines]) => ({
+    warehouseId: wh === 'PRIMARY' ? fulfillmentWarehouseId : wh,
+    lines,
+  }));
+}
+
+@Injectable()
+export class CancelWorkflowService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly inventory: InventoryService,
+    private readonly alerts: AlertsService,
+    private readonly eligibility: EligibilityService,
+  ) {}
+
+  private async nextTicketNumber(tx: Prisma.TransactionClient | PrismaService) {
+    const n = await tx.supportTicket.count();
+    return `TKT-${String(n + 1).padStart(5, '0')}`;
+  }
+
+  /**
+   * Customer / staff request cancel.
+   * Unpaid → release hold + CANCELLED immediately (no money).
+   * Paid → CANCEL_REQUESTED + Support ticket (no Razorpay).
+   */
+  async requestCancel(params: {
+    userId: string;
+    orderNumber: string;
+    reason?: string;
+  }) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: params.userId },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    const order = await this.prisma.order.findUnique({
+      where: { orderNumber: params.orderNumber },
+      include: { items: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    const owns =
+      order.userId === params.userId ||
+      (user.email &&
+        order.email.toLowerCase() === user.email.toLowerCase());
+    if (!owns) throw new NotFoundException('Order not found');
+
+    if (order.status === OrderStatus.CANCELLED) {
+      return { order, ticket: null, alreadyCancelled: true };
+    }
+
+    const elig = await this.eligibility.forOrder(order);
+    if (!elig.canCancel) {
+      throw new BadRequestException(
+        elig.canCancelReason || 'Order cannot be cancelled',
+      );
+    }
+
+    if (order.status === OrderStatus.PENDING_PAYMENT) {
+      await this.prisma.$transaction(async (tx) => {
+        const groups = await stockLinesByPackWarehouse(
+          tx,
+          order.id,
+          order.fulfillmentWarehouseId,
+        );
+        for (const g of groups) {
+          if (g.lines.length) {
+            await this.inventory.release(tx, g.lines, g.warehouseId);
+          }
+        }
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: OrderStatus.CANCELLED,
+            notes: order.notes
+              ? `${order.notes}\n${params.reason?.trim() || 'Customer cancelled unpaid order'}`
+              : params.reason?.trim() || 'Customer cancelled unpaid order',
+          },
+        });
+        await tx.orderStatusEvent.create({
+          data: {
+            orderId: order.id,
+            status: OrderStatus.CANCELLED,
+            note: params.reason?.trim() || 'Customer cancelled unpaid order',
+          },
+        });
+      });
+      const updated = await this.prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+      return { order: updated, ticket: null, alreadyCancelled: false };
+    }
+
+    const existing = await this.prisma.supportTicket.findFirst({
+      where: {
+        orderId: order.id,
+        category: SupportTicketCategory.CANCEL_ORDER,
+        status: {
+          in: [SupportTicketStatus.OPEN, SupportTicketStatus.IN_PROGRESS],
+        },
+      },
+    });
+    if (existing) {
+      throw new BadRequestException('Cancel already requested for this order');
+    }
+
+    const note =
+      params.reason?.trim() ||
+      'Customer requested cancellation. Awaiting support confirmation before refund.';
+
+    const ticket = await this.prisma.$transaction(async (tx) => {
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          status: OrderStatus.CANCEL_REQUESTED,
+          refundStatus: RefundStatus.PENDING,
+          notes: order.notes ? `${order.notes}\n${note}` : note,
+        },
+      });
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: order.id,
+          status: OrderStatus.CANCEL_REQUESTED,
+          note,
+        },
+      });
+      const ticketNumber = await this.nextTicketNumber(tx);
+      return tx.supportTicket.create({
+        data: {
+          ticketNumber,
+          userId: params.userId,
+          orderId: order.id,
+          type: SupportTicketType.SUPPORT,
+          category: SupportTicketCategory.CANCEL_ORDER,
+          message: note,
+          status: SupportTicketStatus.OPEN,
+          marketId: order.marketId,
+          refundAmountPaise: order.totalPaise,
+          refundSource: RefundTicketSource.CANCEL,
+          messages: {
+            create: {
+              authorKind: TicketMessageAuthor.CUSTOMER,
+              authorUserId: params.userId,
+              body: note,
+            },
+          },
+        },
+      });
+    });
+
+    void this.alerts
+      .emit({
+        type: 'cancel_request',
+        severity: 'warning',
+        title: `Cancel requested · ${order.orderNumber}`,
+        href: `/experience/support?ticket=${ticket.id}&queue=cancels`,
+      })
+      .catch(() => undefined);
+
+    const updated = await this.prisma.order.findUniqueOrThrow({
+      where: { id: order.id },
+    });
+    return { order: updated, ticket, alreadyCancelled: false };
+  }
+
+  /**
+   * Support confirms cancel → CANCELLED + restock + open Finance REFUND_REQUEST.
+   * Never calls Razorpay.
+   */
+  async confirmCancel(params: {
+    ticketId: string;
+    staffUserId?: string;
+    staffLabel?: string;
+  }) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: params.ticketId },
+      include: {
+        order: true,
+      },
+    });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    if (ticket.category !== SupportTicketCategory.CANCEL_ORDER) {
+      throw new BadRequestException('Not a cancel request ticket');
+    }
+    if (
+      ticket.status !== SupportTicketStatus.OPEN &&
+      ticket.status !== SupportTicketStatus.IN_PROGRESS
+    ) {
+      throw new BadRequestException('Cancel request is not open');
+    }
+
+    const order = ticket.order;
+    if (
+      order.status !== OrderStatus.CANCEL_REQUESTED &&
+      order.status !== OrderStatus.PAID &&
+      order.status !== OrderStatus.CONFIRMED
+    ) {
+      throw new BadRequestException(
+        `Order status ${order.status} cannot be confirm-cancelled`,
+      );
+    }
+
+    const existingRefunds = await this.prisma.supportTicket.findMany({
+      where: { orderId: order.id, type: SupportTicketType.REFUND_REQUEST },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        refundAmountPaise: true,
+        razorpayRefundId: true,
+      },
+    });
+    const remaining = remainingRefundablePaise(
+      order.totalPaise,
+      existingRefunds,
+    );
+    const refundPaise = Math.min(order.totalPaise, remaining);
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const groups = await stockLinesByPackWarehouse(
+        tx,
+        order.id,
+        order.fulfillmentWarehouseId,
+      );
+      for (const g of groups) {
+        if (g.lines.length) {
+          await this.inventory.restock(tx, g.lines, g.warehouseId);
+        }
+      }
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          status: OrderStatus.CANCELLED,
+          refundStatus: RefundStatus.PENDING,
+          refundAmountPaise: refundPaise,
+        },
+      });
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: order.id,
+          status: OrderStatus.CANCELLED,
+          note: `Support confirmed cancel${params.staffLabel ? ` (${params.staffLabel})` : ''}`,
+        },
+      });
+
+      await tx.supportTicket.update({
+        where: { id: ticket.id },
+        data: { status: SupportTicketStatus.RESOLVED },
+      });
+      await tx.supportTicketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorKind: TicketMessageAuthor.STAFF,
+          authorUserId: params.staffUserId,
+          body: 'Cancellation confirmed. Inventory restocked. Refund queued for Finance.',
+        },
+      });
+
+      const refundTicketNumber = await this.nextTicketNumber(tx);
+      const refundTicket = await tx.supportTicket.create({
+        data: {
+          ticketNumber: refundTicketNumber,
+          userId: ticket.userId,
+          orderId: order.id,
+          type: SupportTicketType.REFUND_REQUEST,
+          category: SupportTicketCategory.CANCEL_ORDER,
+          message: `Refund for cancelled order ${order.orderNumber}`,
+          status: SupportTicketStatus.OPEN,
+          marketId: order.marketId,
+          refundAmountPaise: refundPaise,
+          refundSource: RefundTicketSource.CANCEL,
+          relatedReturnId: ticket.id,
+          messages: {
+            create: {
+              authorKind: TicketMessageAuthor.STAFF,
+              authorUserId: params.staffUserId,
+              body: `Refund of ${refundPaise} paise queued after cancel confirmation.`,
+            },
+          },
+        },
+      });
+
+      await tx.fulfillmentPack.updateMany({
+        where: {
+          orderId: order.id,
+          status: {
+            notIn: [
+              FulfillmentPackStatus.SHIPPED,
+              FulfillmentPackStatus.DELIVERED,
+              FulfillmentPackStatus.EXCEPTION,
+              FulfillmentPackStatus.CANCELLED,
+            ],
+          },
+        },
+        data: { status: FulfillmentPackStatus.CANCELLED },
+      });
+
+      return refundTicket;
+    });
+
+    void this.alerts
+      .emit({
+        type: 'cancel_confirmed',
+        severity: 'info',
+        title: `Cancel confirmed · ${order.orderNumber} — refund queued`,
+        href: `/finance/refunds`,
+      })
+      .catch(() => undefined);
+
+    return { refundTicketId: result.id, orderId: order.id };
+  }
+}

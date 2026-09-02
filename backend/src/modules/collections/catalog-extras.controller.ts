@@ -6,13 +6,18 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
-import { Public } from '../../common/auth/public.decorator';
+import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
+import {
+  CurrentCustomer,
+  type CustomerUser,
+} from '../../common/auth/current-customer.decorator';
 import { BadgesService, InterestService, ModelsService } from './models.service';
 
 @Controller('admin/models')
@@ -80,18 +85,39 @@ export class AdminDemandController {
   list() {
     return this.interest.listDemand();
   }
+
+  @Get('summary')
+  summary(
+    @Query('collectionId') collectionId?: string,
+    @Query('sort') sort?: 'interest' | 'revenue' | 'recent',
+    @Query('q') q?: string,
+  ) {
+    return this.interest.listDemandSummary({ collectionId, sort, q });
+  }
 }
 
 @Controller('interest')
 export class InterestController {
   constructor(private readonly interest: InterestService) {}
 
-  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('mine')
+  listMine(
+    @CurrentCustomer() customer: CustomerUser,
+    @Query('productId') productId?: string,
+  ) {
+    return this.interest.listForCustomer(
+      customer.userId,
+      productId?.trim() || undefined,
+    );
+  }
+
+  @UseGuards(CustomerAuthGuard)
   @Post()
   create(
+    @CurrentCustomer() customer: CustomerUser,
     @Body()
     body: {
-      email: string;
       productId: string;
       size?: string;
       variantId?: string;
@@ -99,6 +125,6 @@ export class InterestController {
       note?: string;
     },
   ) {
-    return this.interest.create(body);
+    return this.interest.createForCustomer(customer.userId, body);
   }
 }

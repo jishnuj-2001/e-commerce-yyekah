@@ -6,74 +6,108 @@ import { useEffect, useState } from "react";
 import { listCollectionsClient, type PublicCollection } from "@/lib/collections-api";
 import SectionReveal from "@/components/section-reveal";
 import { ProductGridSkeleton } from "@/components/skeletons";
+import { isMarketsEnabled } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
 
 export default function CollectionsIndexPage() {
   const [collections, setCollections] = useState<PublicCollection[] | null>(
     null,
   );
+  const [loading, setLoading] = useState(true);
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
   useEffect(() => {
+    if (isMarketsEnabled() && !marketReady) {
+      setLoading(true);
+      return;
+    }
     let cancelled = false;
-    void listCollectionsClient()
+    setLoading(true);
+    setCollections(null);
+    void listCollectionsClient(marketHandle || undefined)
       .then((rows) => {
         if (!cancelled) setCollections(rows);
       })
       .catch(() => {
         if (!cancelled) setCollections([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [marketReady, marketHandle]);
 
   return (
-    <main className="bg-paper pb-24">
-      <header className="animate-panel-in px-6 pb-6 pt-16 text-center md:pt-24">
-        <h1 className="font-serif text-4xl font-normal tracking-tight text-ink md:text-6xl">
+    <main className="bg-paper pb-20 md:pb-24">
+      <header className="animate-panel-in px-4 pb-4 pt-12 text-center sm:px-6 md:pb-6 md:pt-24">
+        <p className="text-[10px] uppercase tracking-[0.32em] text-ink/35">
+          Editions
+        </p>
+        <h1 className="mt-3 font-serif text-[clamp(2rem,8vw,3.75rem)] font-normal tracking-tight text-ink">
           Collections
         </h1>
-        <p className="mx-auto mt-5 max-w-lg text-sm leading-relaxed text-ink/45">
-          Every edition stays open — shop what is in stock, show interest on
-          sold-through pieces. Earlier seasons remain here.
+        <p className="mx-auto mt-4 max-w-sm text-[13px] leading-relaxed text-ink/45 sm:max-w-lg sm:text-sm">
+          Handloom, dye & embroidery — every season stays open. Shop in stock or
+          show interest on sold-through pieces.
         </p>
       </header>
 
-      {collections === null ? (
-        <div className="mx-auto max-w-[1400px] px-4 pt-10 md:px-8">
+      {loading || collections === null ? (
+        <div className="mx-auto max-w-[1400px] px-0 pt-6 sm:px-4 md:px-8 md:pt-10">
           <ProductGridSkeleton
             count={3}
-            className="grid grid-cols-1 gap-10 sm:grid-cols-2 md:gap-8 lg:grid-cols-3"
+            className="grid grid-cols-1 gap-6 sm:grid-cols-2 sm:gap-6 md:gap-8 lg:grid-cols-3"
           />
         </div>
       ) : collections.length === 0 ? (
         <p className="py-20 text-center text-sm text-ink/40">
-          No editions published yet.
+          No collections published yet.
         </p>
       ) : (
-        <ul className="mx-auto grid max-w-[1400px] grid-cols-1 gap-10 px-4 pt-10 sm:grid-cols-2 sm:gap-6 md:gap-8 md:px-8 lg:grid-cols-3">
+        <ul className="mx-auto flex max-w-[1400px] flex-col gap-8 px-0 pt-6 sm:grid sm:grid-cols-2 sm:gap-6 sm:px-4 md:gap-8 md:px-8 lg:grid-cols-3">
           {collections.map((c, i) => (
             <SectionReveal as="li" key={c.id} delay={i * 50}>
               <Link href={`/collections/${c.slug}`} className="group block">
-                <div className="relative aspect-[4/5] overflow-hidden bg-[#f0f0f0] sm:aspect-[3/4]">
+                <div className="relative aspect-[4/5] overflow-hidden bg-[#f0f0f0] sm:rounded-sm">
                   {c.heroImageUrl || c.coverImageUrl ? (
-                    <Image
-                      src={c.heroImageUrl || c.coverImageUrl || ""}
-                      alt=""
-                      fill
-                      unoptimized
-                      className="object-cover object-[center_38%] transition duration-[800ms] ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-[1.03] sm:object-[center_32%]"
-                      sizes="(max-width:768px) 100vw, 33vw"
-                    />
+                    <>
+                      <Image
+                        src={c.mobileHeroImageUrl || c.coverImageUrl || c.heroImageUrl || ""}
+                        alt=""
+                        fill
+                        unoptimized
+                        className="object-cover object-[center_40%] transition duration-[800ms] ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-[1.02] group-active:scale-[0.99] md:hidden"
+                        sizes="100vw"
+                      />
+                      <Image
+                        src={c.heroImageUrl || c.coverImageUrl || ""}
+                        alt=""
+                        fill
+                        unoptimized
+                        className="hidden object-cover object-[center_32%] transition duration-[800ms] ease-[cubic-bezier(0.2,0,0,1)] group-hover:scale-[1.03] md:block"
+                        sizes="(max-width:768px) 100vw, 33vw"
+                      />
+                    </>
                   ) : null}
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/55 via-ink/20 to-transparent px-5 pb-5 pt-16 sm:from-ink/40 sm:pb-6">
+                    {c.periodCode ? (
+                      <p className="text-[10px] uppercase tracking-[0.28em] text-white/70">
+                        {c.periodCode}
+                      </p>
+                    ) : null}
+                    <h2 className="mt-1 font-serif text-2xl tracking-tight text-white md:text-3xl">
+                      {c.title}
+                    </h2>
+                    {c.subtitle ? (
+                      <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-white/75 sm:text-[13px]">
+                        {c.subtitle}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
-                <h2 className="mt-2 font-serif text-2xl tracking-tight text-ink md:text-3xl">
-                  {c.title}
-                </h2>
-                {c.periodCode ? (
-                  <p className="mt-1 text-[11px] uppercase tracking-[0.2em] text-ink/40">
-                    {c.periodCode}
-                  </p>
-                ) : null}
               </Link>
             </SectionReveal>
           ))}

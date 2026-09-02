@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { SettingsService } from '../settings/settings.service';
+import { MarketDeliveryService } from '../markets/market-delivery.service';
 import { DelhiveryApiService } from './delhivery-api.service';
 import { estimateDeliveryDays } from './eta.util';
 
@@ -34,6 +34,8 @@ export type PlanUnavailableLine = {
   quantity: number;
   code: UnavailableReason;
   message: string;
+  /** Remaining ATP when code is OOS / QTY_EXCEEDS_ATP. */
+  available?: number;
 };
 
 export type PlanPackLine = {
@@ -84,7 +86,7 @@ export class AllocationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly delhiveryApi: DelhiveryApiService,
-    private readonly settings: SettingsService,
+    private readonly marketDelivery: MarketDeliveryService,
   ) {}
 
   private packLabel(seq: number) {
@@ -100,11 +102,14 @@ export class AllocationService {
     lines: PlanLineInput[];
     destPin: string;
     discountPaise?: number;
+    marketId?: string;
     tx?: Prisma.TransactionClient;
   }): Promise<FulfillmentPlanResult> {
     const db = params.tx ?? this.prisma;
     const destPin = (params.destPin || '').replace(/\D/g, '').slice(0, 6);
-    const store = await this.settings.get();
+    const delivery = await this.marketDelivery.resolve({
+      marketId: params.marketId,
+    });
     const discountPaise = Math.max(0, params.discountPaise ?? 0);
     const subtotalPaise = params.lines.reduce(
       (s, l) => s + l.unitPaise * l.quantity,
@@ -220,15 +225,18 @@ export class AllocationService {
         let code: UnavailableReason = 'NO_ELIGIBLE_WAREHOUSE';
         let message =
           'No warehouse can ship this item to your PIN with available stock';
+        let available: number | undefined;
         if (bestPartialQty <= 0) {
           code = 'OOS';
-          message = 'Out of stock';
+          available = 0;
+          message = 'Sold out';
         } else if (bestPartialQty < line.quantity) {
           code = 'QTY_EXCEEDS_ATP';
+          available = bestPartialQty;
           message =
             bestPartialQty === 1
-              ? 'Only 1 available'
-              : `Only ${bestPartialQty} available`;
+              ? `Only 1 left — bag has ${line.quantity}`
+              : `Only ${bestPartialQty} left — bag has ${line.quantity}`;
         } else if (hadStockButUnserviceable) {
           code = 'UNSERVICEABLE';
           message = `In stock but not deliverable to PIN ${destPin}`;
@@ -243,6 +251,7 @@ export class AllocationService {
           quantity: line.quantity,
           code,
           message,
+          ...(available !== undefined ? { available } : {}),
         });
         continue;
       }
@@ -323,7 +332,12 @@ export class AllocationService {
     }
 
     const whById = new Map(warehouses.map((w) => [w.id, w]));
-    const freeShipping = afterDiscountPaise >= store.freeShippingMinPaise;
+    const freeShippingMinMinor = delivery.freeShippingMinMinor;
+    const flatShippingMinor = delivery.flatShippingMinor;
+    const freeShipping = this.marketDelivery.qualifiesForFreeShipping(
+      afterDiscountPaise,
+      freeShippingMinMinor,
+    );
     const packs: PlanPack[] = [];
 
     for (let i = 0; i < packsRaw.length; i++) {
@@ -338,15 +352,15 @@ export class AllocationService {
         // Staging: quote() forces DELHIVERY_ORIGIN_PIN / primary — ignore per-WH pin.
         fromPin: wh.pincode,
         afterDiscountPaise: freeShipping
-          ? store.freeShippingMinPaise
+          ? (freeShippingMinMinor ?? 0)
           : 0,
         weightG,
-        flatShippingPaise: store.flatShippingPaise,
-        freeShippingMinPaise: store.freeShippingMinPaise,
+        flatShippingPaise: flatShippingMinor,
+        freeShippingMinPaise: freeShippingMinMinor ?? 0,
       });
       // When order qualifies for free shipping, zero all pack charges
       const listPaise =
-        quote.listPaise ?? store.flatShippingPaise;
+        quote.listPaise ?? flatShippingMinor;
       const shippingPaise = freeShipping ? 0 : listPaise;
 
       packs.push({
@@ -396,10 +410,15 @@ export class AllocationService {
       );
       const pinOnly = [...codes].every((c) => c === 'UNSERVICEABLE');
       if (stockOnly) {
-        message =
-          unavailable.length === 1
-            ? '1 item is unavailable'
-            : `${unavailable.length} items are unavailable`;
+        if (unavailable.length === 1) {
+          const u = unavailable[0];
+          message =
+            u.code === 'OOS'
+              ? `${u.productName} (size ${u.size}) sold out`
+              : `${u.productName} (size ${u.size}): ${u.message}`;
+        } else {
+          message = `${unavailable.length} items sold out or low on stock — adjust your bag`;
+        }
       } else if (pinOnly) {
         message = `${unavailable.length} item(s) cannot reach this PIN — change address or remove`;
       } else {

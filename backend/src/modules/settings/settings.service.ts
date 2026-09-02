@@ -100,6 +100,7 @@ export class SettingsService implements OnModuleInit {
     checkoutPaused?: boolean;
     awbPaused?: boolean;
     showInterestEnabled?: boolean;
+    reviewsEnabled?: boolean;
     cookieBannerEnabled?: boolean;
   }) {
     const { paymentMethods, navJson, brandAccent, brandBackground, storeName, aboutBody, ...rest } =
@@ -146,54 +147,64 @@ export class SettingsService implements OnModuleInit {
   async ensureSizeChartPresets() {
     const presets = [
       {
-        name: 'Women tops (IN)',
-        unit: 'in',
+        name: 'Women tops',
+        unit: 'cm',
         valuesJson: {
-          XS: { Bust: '32', Waist: '26', Hip: '35' },
-          S: { Bust: '34', Waist: '28', Hip: '37' },
-          M: { Bust: '36', Waist: '30', Hip: '39' },
-          L: { Bust: '38', Waist: '32', Hip: '41' },
-          XL: { Bust: '40', Waist: '34', Hip: '43' },
-          XXL: { Bust: '42', Waist: '36', Hip: '45' },
+          XS: { Bust: '81', Waist: '66', Hip: '89' },
+          S: { Bust: '86', Waist: '71', Hip: '94' },
+          M: { Bust: '91', Waist: '76', Hip: '99' },
+          L: { Bust: '97', Waist: '81', Hip: '104' },
+          XL: { Bust: '102', Waist: '86', Hip: '109' },
+          XXL: { Bust: '107', Waist: '91', Hip: '114' },
         },
       },
       {
-        name: 'Women bottoms (IN)',
-        unit: 'in',
+        name: 'Women bottoms',
+        unit: 'cm',
         valuesJson: {
-          XS: { Waist: '26', Hip: '35' },
-          S: { Waist: '28', Hip: '37' },
-          M: { Waist: '30', Hip: '39' },
-          L: { Waist: '32', Hip: '41' },
-          XL: { Waist: '34', Hip: '43' },
-          XXL: { Waist: '36', Hip: '45' },
+          XS: { Waist: '66', Hip: '89' },
+          S: { Waist: '71', Hip: '94' },
+          M: { Waist: '76', Hip: '99' },
+          L: { Waist: '81', Hip: '104' },
+          XL: { Waist: '86', Hip: '109' },
+          XXL: { Waist: '91', Hip: '114' },
         },
       },
       {
-        name: 'Men tops (IN)',
-        unit: 'in',
+        name: 'Unisex tops',
+        unit: 'cm',
         valuesJson: {
-          XS: { Chest: '36', Waist: '31', Shoulder: '16.5' },
-          S: { Chest: '38', Waist: '33', Shoulder: '17' },
-          M: { Chest: '40', Waist: '35', Shoulder: '17.5' },
-          L: { Chest: '42', Waist: '37', Shoulder: '18' },
-          XL: { Chest: '44', Waist: '39', Shoulder: '18.5' },
-          XXL: { Chest: '46', Waist: '41', Shoulder: '19' },
-        },
-      },
-      {
-        name: 'Men bottoms (IN)',
-        unit: 'in',
-        valuesJson: {
-          XS: { Waist: '28', Hip: '35' },
-          S: { Waist: '30', Hip: '37' },
-          M: { Waist: '32', Hip: '39' },
-          L: { Waist: '34', Hip: '41' },
-          XL: { Waist: '36', Hip: '43' },
-          XXL: { Waist: '38', Hip: '45' },
+          XS: { Chest: '86', Waist: '74', Shoulder: '40' },
+          S: { Chest: '91', Waist: '79', Shoulder: '42' },
+          M: { Chest: '97', Waist: '84', Shoulder: '44' },
+          L: { Chest: '102', Waist: '89', Shoulder: '46' },
+          XL: { Chest: '107', Waist: '94', Shoulder: '48' },
+          XXL: { Chest: '112', Waist: '99', Shoulder: '50' },
         },
       },
     ];
+    const renames: Record<string, string> = {
+      'Women tops (IN)': 'Women tops',
+      'Women bottoms (IN)': 'Women bottoms',
+      'Men tops (IN)': 'Unisex tops',
+      'Men bottoms (IN)': 'Women bottoms',
+    };
+    for (const [oldName, newName] of Object.entries(renames)) {
+      const row = await this.prisma.sizeChartPreset.findFirst({
+        where: { name: oldName },
+      });
+      if (row) {
+        const clash = await this.prisma.sizeChartPreset.findFirst({
+          where: { name: newName, NOT: { id: row.id } },
+        });
+        if (!clash) {
+          await this.prisma.sizeChartPreset.update({
+            where: { id: row.id },
+            data: { name: newName, unit: 'cm' },
+          });
+        }
+      }
+    }
     for (const p of presets) {
       const existing = await this.prisma.sizeChartPreset.findFirst({
         where: { name: p.name },

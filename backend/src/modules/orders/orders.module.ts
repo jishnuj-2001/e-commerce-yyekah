@@ -11,6 +11,7 @@ import { PromotionsModule } from '../promotions/promotions.module';
 import { SettingsModule } from '../settings/settings.module';
 import { ShippingModule } from '../shipping/shipping.module';
 import { SupportModule } from '../support/support.module';
+import { MarketsModule } from '../markets/markets.module';
 import { AdminFulfillmentController } from './admin-fulfillment.controller';
 import { AdminOrdersController } from './admin-orders.controller';
 import { CheckoutController } from './checkout.controller';
@@ -30,6 +31,7 @@ import { OrdersService } from './orders.service';
     SettingsModule,
     ShippingModule,
     FinanceModule,
+    MarketsModule,
     forwardRef(() => SupportModule),
   ],
   controllers: [

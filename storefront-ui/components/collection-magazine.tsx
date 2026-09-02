@@ -1,13 +1,17 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { PublicCollection } from "@/lib/collections-api";
+import { getCollectionBySlugClient } from "@/lib/collections-api";
 import ProductSlideCarousel from "@/components/product-slide-carousel";
 import { FadeImage } from "@/components/fade-image";
-import DualImageAuto from "@/components/dual-image-auto";
+import EditorialProductLink from "@/components/editorial-product-link";
 import SectionReveal from "@/components/section-reveal";
-import { formatINR } from "@/lib/format";
+import { CollectionMagazineSkeleton } from "@/components/skeletons";
 import Link from "next/link";
 import { editionCtaLabel, EDITION_SHOP_HINT } from "@/lib/collection-cta";
+import { isMarketsEnabled } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
 
 function shopHref(periodCode: string | null) {
   if (periodCode?.trim()) {
@@ -23,10 +27,54 @@ function shopHref(periodCode: string | null) {
  * Empty text fields stay empty — no placeholder copy.
  */
 export default function CollectionMagazine({
-  collection,
+  collection: initial,
 }: {
   collection: PublicCollection;
 }) {
+  const [collection, setCollection] = useState(initial);
+  const [contentReady, setContentReady] = useState(!isMarketsEnabled());
+  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+  const marketCurrency = useMarketStore(
+    (s) => s.market?.currencyCode?.toUpperCase() ?? "INR",
+  );
+
+  useEffect(() => {
+    setCollection(initial);
+    if (!isMarketsEnabled()) setContentReady(true);
+  }, [initial]);
+
+  useEffect(() => {
+    if (!isMarketsEnabled()) {
+      setContentReady(true);
+      return;
+    }
+    if (!marketReady || !initial.slug) {
+      setContentReady(false);
+      return;
+    }
+    let cancelled = false;
+    setContentReady(false);
+    void getCollectionBySlugClient(initial.slug, marketHandle || undefined)
+      .then((row) => {
+        if (cancelled) return;
+        if (row) setCollection(row);
+        setContentReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setContentReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initial.slug, marketReady, marketHandle]);
+
+  if (isMarketsEnabled() && !contentReady) {
+    return <CollectionMagazineSkeleton />;
+  }
+
+  const priceCurrency = (code?: string | null) => code || marketCurrency;
+
   const look = collection.look || {};
   const ctaLabel = String(
     look.ctaLabel || "",
@@ -45,28 +93,30 @@ export default function CollectionMagazine({
     (heroSection?.imageUrl as string) ||
     collection.heroImageUrl ||
     "";
+  const heroMobileUrl =
+    collection.mobileHeroImageUrl ||
+    (heroSection?.mobileImageUrl as string) ||
+    heroBannerUrl;
 
   const fullScreenHeroCls =
-    "h-[calc(100svh-5.5rem)] min-h-[70svh] w-full max-h-[calc(100svh-5.5rem)] sm:h-[calc(100dvh-5.5rem)] sm:max-h-[calc(100dvh-5.5rem)]";
+    "relative h-[calc(100svh-var(--storefront-chrome-h,5.25rem))] min-h-[calc(100svh-var(--storefront-chrome-h,5.25rem))] w-full max-h-[calc(100svh-var(--storefront-chrome-h,5.25rem))]";
 
   const tallHero =
     heroAspect === "full" ||
     heroHeight === "full" ||
     heroAspect === "21/9" ||
     heroHeight === "tall" ||
-    heroHeight === "full";
+    heroAspect === "4/5";
 
   const heroFrameCls = tallHero
     ? fullScreenHeroCls
     : heroAspect === "16/9"
-      ? "aspect-video w-full max-h-[72vh]"
+      ? "relative aspect-video w-full max-h-[72vh]"
       : heroAspect === "3/4"
-        ? "aspect-[3/4] mx-auto w-full max-w-5xl max-h-[80vh]"
+        ? "relative aspect-[3/4] mx-auto w-full max-w-5xl max-h-[80vh]"
         : heroAspect === "1/1"
-          ? "aspect-square mx-auto w-full max-w-3xl max-h-[70vh]"
-          : heroAspect === "4/5"
-            ? "aspect-[4/5] w-full max-h-[85svh]"
-            : fullScreenHeroCls;
+          ? "relative aspect-square mx-auto w-full max-w-3xl max-h-[70vh]"
+          : fullScreenHeroCls;
 
   const heroImageCls = "object-cover object-center";
 
@@ -100,15 +150,34 @@ export default function CollectionMagazine({
       String(s.imageUrl) !== heroBannerUrl,
   );
   const midImage = midSection?.imageUrl || null;
+  const midTitle = String(midSection?.title || "").trim();
+  const midBody = String(midSection?.body || "").trim();
   const midAspect = String(midSection?.aspect || "21/9");
   const midFrameCls =
     midAspect === "3/4"
       ? "relative mx-auto aspect-[3/4] w-full max-w-3xl overflow-hidden"
       : midAspect === "1/1"
-        ? "relative mx-auto aspect-square w-full max-w-xl overflow-hidden"
+        ? "relative mx-auto aspect-square w-full max-w-2xl overflow-hidden"
         : midAspect === "16/9"
           ? "relative aspect-video w-full overflow-hidden"
-          : "relative h-[50vh] min-h-[280px] w-full overflow-hidden sm:h-[55vh] lg:h-[70vh]";
+          : "relative h-[42vh] min-h-[240px] w-full overflow-hidden sm:h-[50vh] lg:h-[60vh]";
+
+  /** Extra photoshoot / lookbook bands beyond the first mid image */
+  const photoshootBands = allSections
+    .filter(
+      (s) =>
+        (s.type === "lookbook" || s.type === "lookbook_grid") &&
+        s.imageUrl &&
+        String(s.imageUrl) !== heroBannerUrl &&
+        String(s.imageUrl) !== String(midImage || ""),
+    )
+    .map((s) => ({
+      image: String(s.imageUrl || "").trim(),
+      title: String(s.title || "").trim(),
+      body: String(s.body || "").trim(),
+      aspect: String(s.aspect || "21/9"),
+    }))
+    .filter((b) => b.image);
 
   const storyOrientation = String(storySection?.orientation || "image-right");
   const storyStack = storyOrientation === "stack";
@@ -121,10 +190,14 @@ export default function CollectionMagazine({
   }
 
   const products = collection.products || [];
-  const slideA = products.slice(0, 4);
-  const slideB = products.slice(4, 8);
-  const feature = products[0];
-  const featureB = products[1] || products[0];
+  const withPriceCurrency = products.map((p) => ({
+    ...p,
+    currencyCode: priceCurrency(p.currencyCode),
+  }));
+  const slideA = withPriceCurrency.slice(0, 2);
+  const slideB = withPriceCurrency.slice(2, 4);
+  const feature = withPriceCurrency[0];
+  const featureB = withPriceCurrency[1] || withPriceCurrency[0];
 
   const heroTitle = String(
     (heroSection?.title as string) || "",
@@ -132,22 +205,28 @@ export default function CollectionMagazine({
   const editionShopCta = editionCtaLabel(
     (heroSection?.ctaLabel as string) || ctaLabel || "",
   );
+  /** One hero for all breakpoints — mobile field is optional override only when set */
+  const heroSrc = heroBannerUrl || heroMobileUrl;
 
   return (
     <article className="w-full bg-paper">
-      {heroBannerUrl ? (
-      <header className={`relative overflow-hidden bg-ink ${heroFrameCls}`}>
-        <FadeImage
-          src={heroBannerUrl}
-          alt=""
-          fill
-          priority
-          className={heroImageCls}
-          sizes="100vw"
-        />
-        <div className="absolute inset-0 bg-ink/15" />
+      {heroSrc ? (
+      <header className={`overflow-hidden bg-ink ${heroFrameCls}`}>
+        <div className="absolute inset-0">
+          <FadeImage
+            src={heroSrc}
+            alt=""
+            fill
+            priority
+            showSkeleton
+            skeletonClassName="bg-ink"
+            className={heroImageCls}
+            sizes="100vw"
+          />
+        </div>
+        <div className="pointer-events-none absolute inset-0 bg-ink/15" />
         {heroTitleInImage && heroTitleMode !== "none" ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+          <div className="magazine-hero-copy absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
             {heroTitleMode === "image" && heroSection?.titleImageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -173,15 +252,12 @@ export default function CollectionMagazine({
           </div>
         ) : null}
         {editionShopCta ? (
-          <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-5 px-4 pb-10 sm:pb-12 md:pb-14">
+          <div className="magazine-hero-cta absolute inset-x-0 bottom-0 flex flex-col items-center gap-5 px-4 pb-10 sm:pb-12 md:pb-14">
             <Link
               href={(heroSection?.ctaHref as string) || href}
               className="cta-link-on-dark"
             >
               {editionShopCta}
-            </Link>
-            <Link href="/collections" className="cta-link-on-dark opacity-75">
-              All collections
             </Link>
           </div>
         ) : null}
@@ -191,23 +267,23 @@ export default function CollectionMagazine({
       {storyBody || storyTitle || slideA.length > 0 ? (
       <SectionReveal
         as="section"
-        className={`mx-auto w-full max-w-[1400px] ${
+        className={`magazine-section mx-auto w-full max-w-[1400px] px-4 py-14 sm:px-6 sm:py-16 lg:px-10 lg:py-20 ${
           storyStack
-            ? "flex flex-col"
-            : "grid lg:grid-cols-12 lg:items-center lg:gap-10 lg:px-10 lg:py-24 xl:gap-16"
+            ? "flex flex-col gap-10"
+            : "grid gap-10 lg:grid-cols-12 lg:items-center lg:gap-12 xl:gap-16"
         }`}
       >
         {storyBody || storyTitle ? (
         <div
-          className={`px-6 py-16 lg:px-0 lg:py-0 ${
+          className={`magazine-reveal-text ${
             storyStack ? "" : "lg:col-span-5 xl:col-span-5"
           }`}
         >
           {storyTitle ? (
-            <h2 className="mb-4 font-serif text-2xl text-ink">{storyTitle}</h2>
+            <h2 className="mb-3 font-serif text-xl text-ink sm:mb-4 sm:text-2xl">{storyTitle}</h2>
           ) : null}
           {storyBody ? (
-            <p className="font-serif text-lg font-normal leading-[1.65] tracking-tight text-ink md:text-xl md:leading-[1.6] lg:text-[1.35rem]">
+            <p className="font-serif text-base font-normal leading-[1.65] tracking-tight text-ink sm:text-lg sm:leading-[1.6] md:text-xl lg:text-[1.35rem]">
               {storyBody}
             </p>
           ) : null}
@@ -215,11 +291,11 @@ export default function CollectionMagazine({
         ) : null}
         {slideA.length > 0 ? (
           <div
-            className={`pb-16 lg:pb-0 ${
-              storyStack ? "px-4 sm:px-6" : "lg:col-span-7 xl:col-span-7"
+            className={`magazine-reveal-media flex flex-col items-center ${
+              storyStack ? "" : "lg:col-span-7 lg:items-start xl:col-span-7"
             }`}
           >
-            <p className="mb-6 text-center text-[11px] leading-relaxed text-ink/45 lg:text-left">
+            <p className="mb-6 w-full text-center text-[11px] leading-relaxed text-ink/45 lg:text-left">
               {EDITION_SHOP_HINT}
             </p>
             <ProductSlideCarousel products={slideA} wide />
@@ -228,10 +304,10 @@ export default function CollectionMagazine({
       </SectionReveal>
       ) : null}
 
-      {/* Mid look — preset aspect + CTA */}
+      {/* Mid look — photoshoot + accompanying text */}
       {midImage ? (
-        <SectionReveal as="section" className="relative w-full">
-          <div className={midFrameCls}>
+        <SectionReveal as="section" className="magazine-section relative w-full">
+          <div className={`magazine-reveal-media ${midFrameCls}`}>
             <FadeImage
               src={String(midImage)}
               alt=""
@@ -240,68 +316,101 @@ export default function CollectionMagazine({
               sizes="100vw"
             />
           </div>
+          {(midTitle || midBody) ? (
+            <div className="magazine-reveal-text mx-auto max-w-[720px] px-4 py-10 text-center sm:px-6 sm:py-12">
+              {midTitle ? (
+                <h2 className="font-serif text-2xl tracking-tight text-ink md:text-3xl">
+                  {midTitle}
+                </h2>
+              ) : null}
+              {midBody ? (
+                <p className="mt-4 font-serif text-base leading-[1.7] text-ink/70 md:text-lg">
+                  {midBody}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {editionShopCta ? (
-            <div className="flex flex-col items-center gap-6 px-6 py-12 md:py-16 lg:py-20">
+            <div className="magazine-reveal-text flex flex-col items-center gap-5 px-6 pb-12 pt-2 md:pb-16">
               <Link href={href} className="cta-link">
                 {editionShopCta}
-              </Link>
-              <Link href="/collections" className="cta-link-muted">
-                All collections
               </Link>
             </div>
           ) : null}
         </SectionReveal>
       ) : null}
 
+      {photoshootBands.map((band, i) => (
+        <SectionReveal
+          as="section"
+          key={`shoot-${i}-${band.image}`}
+          className="magazine-section w-full"
+          delay={i * 40}
+        >
+          <div
+            className={
+              band.aspect === "3/4"
+                ? "magazine-reveal-media relative mx-auto aspect-[3/4] w-full max-w-3xl overflow-hidden"
+                : band.aspect === "1/1"
+                  ? "magazine-reveal-media relative mx-auto aspect-square w-full max-w-2xl overflow-hidden"
+                  : "magazine-reveal-media relative h-[40vh] min-h-[220px] w-full overflow-hidden sm:h-[48vh]"
+            }
+          >
+            <FadeImage
+              src={band.image}
+              alt=""
+              fill
+              className="object-cover"
+              sizes="100vw"
+            />
+          </div>
+          {(band.title || band.body) ? (
+            <div className="magazine-reveal-text mx-auto max-w-[720px] px-4 py-10 text-center sm:px-6 sm:py-12">
+              {band.title ? (
+                <h2 className="font-serif text-2xl tracking-tight text-ink md:text-3xl">
+                  {band.title}
+                </h2>
+              ) : null}
+              {band.body ? (
+                <p className="mt-4 font-serif text-base leading-[1.7] text-ink/70 md:text-lg">
+                  {band.body}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </SectionReveal>
+      ))}
+
       {/* Featured pair — vertical phone / horizontal desktop */}
       {feature ? (
         <SectionReveal
           as="section"
-          className="mx-auto grid w-full max-w-[1400px] gap-12 px-4 pb-16 sm:px-6 lg:grid-cols-2 lg:items-end lg:gap-10 lg:px-10 lg:pb-28 xl:gap-16"
+          className="magazine-section magazine-product-stagger mx-auto grid w-full max-w-[1400px] gap-10 px-4 py-12 sm:px-6 sm:py-14 lg:grid-cols-2 lg:items-end lg:justify-items-center lg:gap-x-16 lg:gap-y-10 lg:px-10 lg:py-20 xl:gap-x-20"
         >
-          <Link href={`/product/${feature.id}`} className="group block">
-            <div className="relative aspect-[3/4] overflow-hidden lg:aspect-[4/5]">
-              <DualImageAuto
-                images={feature.images}
-                alt={feature.name}
-                className="absolute inset-0"
-                sizes="(max-width:1024px) 92vw, 50vw"
-              />
-            </div>
-            <div className="mt-4 flex items-baseline justify-between gap-4">
-              <h3 className="truncate font-serif text-[15px] text-ink md:text-base">
-                {feature.name}
-              </h3>
-              <p className="text-[13px] tabular-nums text-ink/60">
-                {formatINR(feature.price)}
-              </p>
-            </div>
-          </Link>
+          <EditorialProductLink
+            id={feature.id}
+            name={feature.name}
+            price={feature.price}
+            currencyCode={feature.currencyCode}
+            images={feature.images}
+            className="magazine-product-slot lg:justify-self-end"
+            frameClassName="magazine-product-frame"
+            sizes="(max-width:1024px) 92vw, 448px"
+          />
 
           {featureB && featureB.id !== feature.id ? (
-            <Link
-              href={`/product/${featureB.id}`}
-              className="group block lg:pb-16"
-            >
-              <div className="relative mx-auto aspect-[3/4] max-w-md overflow-hidden lg:ml-auto lg:mr-0 lg:max-w-lg">
-                <DualImageAuto
-                  images={featureB.images}
-                  alt={featureB.name}
-                  className="absolute inset-0"
-                  sizes="(max-width:1024px) 92vw, 40vw"
-                />
-              </div>
-              <div className="mt-4 flex items-baseline justify-between gap-4 lg:ml-auto lg:max-w-lg">
-                <h3 className="truncate font-serif text-[15px] text-ink md:text-base">
-                  {featureB.name}
-                </h3>
-                <p className="text-[13px] tabular-nums text-ink/60">
-                  {formatINR(featureB.price)}
-                </p>
-              </div>
-            </Link>
+            <EditorialProductLink
+              id={featureB.id}
+              name={featureB.name}
+              price={featureB.price}
+              currencyCode={featureB.currencyCode}
+              images={featureB.images}
+              className="magazine-product-slot lg:justify-self-start"
+              frameClassName="magazine-product-frame"
+              sizes="(max-width:1024px) 92vw, 448px"
+            />
           ) : slideB.length > 0 ? (
-            <div className="lg:pb-8">
+            <div className="magazine-product-slot lg:justify-self-start">
               <ProductSlideCarousel products={slideB} intervalMs={4800} wide />
             </div>
           ) : null}
@@ -311,9 +420,11 @@ export default function CollectionMagazine({
       {slideB.length > 0 && featureB && featureB.id !== feature?.id ? (
         <SectionReveal
           as="section"
-          className="mx-auto max-w-[720px] pb-20 lg:max-w-[900px] lg:pb-28"
+          className="magazine-section mx-auto pb-20 lg:pb-28"
         >
-          <ProductSlideCarousel products={slideB} intervalMs={4800} wide />
+          <div className="magazine-reveal-media magazine-product-slot">
+            <ProductSlideCarousel products={slideB} intervalMs={4800} wide />
+          </div>
         </SectionReveal>
       ) : null}
 
@@ -321,9 +432,9 @@ export default function CollectionMagazine({
       {craftItems.length > 0 ? (
       <SectionReveal
         as="section"
-        className="w-full px-4 pb-8 sm:px-6 md:px-10 lg:px-12 lg:pb-16"
+        className="magazine-section w-full px-4 py-14 sm:px-6 sm:py-16 md:px-10 lg:px-12 lg:py-20"
       >
-        <h2 className="mb-10 text-left font-serif text-2xl font-normal tracking-tight text-ink md:mb-14 md:text-3xl lg:mx-auto lg:mb-20 lg:max-w-[1400px] lg:text-4xl">
+        <h2 className="magazine-reveal-text mb-10 text-left font-serif text-2xl font-normal tracking-tight text-ink md:mb-14 md:text-3xl lg:mx-auto lg:mb-20 lg:max-w-[1400px] lg:text-4xl">
           Our Craft
         </h2>
         <ul className="mx-auto flex max-w-2xl flex-col gap-16 md:gap-24 lg:max-w-[1400px] lg:gap-0">
@@ -343,12 +454,12 @@ export default function CollectionMagazine({
                   as="li"
                   key={`craft-${i}`}
                   delay={i * 60}
-                  className={`mx-auto w-full max-w-xl ${
+                  className={`magazine-section mx-auto w-full max-w-2xl ${
                     i > 0 ? "lg:border-t lg:border-ink/10 lg:pt-16" : ""
                   }`}
                 >
                   {item.image ? (
-                  <div className={`relative overflow-hidden bg-[#f0f0f0] ${aspectCls}`}>
+                  <div className={`magazine-reveal-media relative overflow-hidden bg-[#f0f0f0] ${aspectCls}`}>
                     <FadeImage
                       src={item.image}
                       alt=""
@@ -365,12 +476,12 @@ export default function CollectionMagazine({
                     ) : null}
                   </div>
                   ) : titleDisplay ? (
-                    <p className="text-[13px] font-medium uppercase tracking-[0.4em] text-ink">
+                    <p className="magazine-reveal-text text-[13px] font-medium uppercase tracking-[0.4em] text-ink">
                       {titleDisplay}
                     </p>
                   ) : null}
                   {item.body ? (
-                  <p className="mt-8 font-serif text-base leading-[1.7] text-ink/75 md:text-lg">
+                  <p className="magazine-reveal-text mt-8 font-serif text-base leading-[1.7] text-ink/75 md:text-lg">
                     {item.body}
                   </p>
                   ) : null}
@@ -384,10 +495,10 @@ export default function CollectionMagazine({
                   as="li"
                   key={`craft-${i}`}
                   delay={i * 60}
-                  className="space-y-8"
+                  className="magazine-section space-y-8"
                 >
                   {item.image ? (
-                  <div className={`relative overflow-hidden bg-[#f0f0f0] ${aspectCls}`}>
+                  <div className={`magazine-reveal-media relative overflow-hidden bg-[#f0f0f0] ${aspectCls}`}>
                     <FadeImage
                       src={item.image}
                       alt=""
@@ -405,7 +516,7 @@ export default function CollectionMagazine({
                   </div>
                   ) : null}
                   {item.body ? (
-                  <p className="max-w-md font-serif text-base leading-[1.7] text-ink/75 md:text-lg lg:text-xl">
+                  <p className="magazine-reveal-text max-w-md font-serif text-base leading-[1.7] text-ink/75 md:text-lg lg:text-xl">
                     {item.body}
                   </p>
                   ) : null}
@@ -418,13 +529,13 @@ export default function CollectionMagazine({
                 as="li"
                 key={`craft-${i}`}
                 delay={i * 60}
-                className={`lg:grid lg:grid-cols-12 lg:items-center lg:gap-12 lg:py-16 xl:gap-20 ${
+                className={`magazine-section lg:grid lg:grid-cols-12 lg:items-center lg:gap-12 lg:py-16 xl:gap-20 ${
                   i > 0 ? "lg:border-t lg:border-ink/10" : ""
                 }`}
               >
                 {item.image ? (
                 <div
-                  className={`relative overflow-hidden bg-[#f0f0f0] ${aspectCls} lg:col-span-6 ${
+                  className={`magazine-reveal-media relative overflow-hidden bg-[#f0f0f0] ${aspectCls} lg:col-span-6 ${
                     imageRight ? "lg:col-start-7 lg:row-start-1" : ""
                   }`}
                 >
@@ -445,7 +556,7 @@ export default function CollectionMagazine({
                 </div>
                 ) : null}
                 <div
-                  className={`mt-8 lg:col-span-5 lg:mt-0 ${
+                  className={`magazine-reveal-text mt-8 lg:col-span-5 lg:mt-0 ${
                     imageRight
                       ? "lg:col-start-1 lg:row-start-1 lg:pr-4"
                       : "lg:col-start-8"
@@ -472,10 +583,10 @@ export default function CollectionMagazine({
       {/* Our Values — stack phone / image+copy side-by-side desktop */}
       <SectionReveal
         as="section"
-        className="mt-8 w-full border-t border-ink/10 md:mt-16 lg:mt-8"
+        className="magazine-section mt-8 w-full border-t border-ink/10 md:mt-16 lg:mt-8"
       >
         <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-center lg:gap-12 lg:px-10 lg:py-24 xl:gap-16">
-          <div className="relative aspect-[4/5] w-full overflow-hidden lg:col-span-7 lg:aspect-[5/4]">
+          <div className="magazine-reveal-media relative aspect-[4/5] w-full overflow-hidden lg:col-span-7 lg:aspect-[5/4]">
             <FadeImage
               src="/editorial/values-cotton.png"
               alt=""
@@ -484,7 +595,7 @@ export default function CollectionMagazine({
               sizes="(max-width:1024px) 100vw, 58vw"
             />
           </div>
-          <div className="px-6 py-14 md:py-20 lg:col-span-5 lg:px-0 lg:py-0">
+          <div className="magazine-reveal-text px-6 py-14 md:py-20 lg:col-span-5 lg:px-0 lg:py-0">
             <h2 className="font-serif text-3xl tracking-tight text-ink md:text-4xl">
               Our Values
             </h2>

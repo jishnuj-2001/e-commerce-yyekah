@@ -1,7 +1,8 @@
+import { isApiCatalogEnabled } from "@/lib/catalog";
 import type { Product } from "@/types";
 
 const FREE_ONE_SIZE_RE =
-  /^(free\s*size|one\s*size|onesize|free|os|fs)$/i;
+  /^(free[\s_-]*size|one[\s_-]*size|onesize|freesize|free|os|fs|o\/s)$/i;
 
 /** Fallback order when CatalogOption SIZE sortOrder is unavailable. */
 const DEFAULT_SIZE_RANK: Record<string, number> = {
@@ -35,9 +36,11 @@ export function isFreeOrOneSizeLabel(value: string): boolean {
 }
 
 export function isFreeOrOneSize(product: Product): boolean {
+  if (product.sizes.length !== 1) return false;
+  const s = product.sizes[0];
   return (
-    product.sizes.length === 1 &&
-    isFreeOrOneSizeLabel(product.sizes[0].value)
+    isFreeOrOneSizeLabel(s.value) ||
+    (Boolean(s.label?.trim()) && isFreeOrOneSizeLabel(s.label!))
   );
 }
 
@@ -73,8 +76,15 @@ export function sortProductSizes<T extends { value: string; label?: string }>(
   });
 }
 
-/** Gender / audience from product attributes when present. */
+/** Audience from metadata / attributes when present. */
 export function genderNote(product: Product): string | null {
+  const fromMeta = (product.metaobjects || []).find(
+    (m) => m.type === "audience",
+  );
+  if (fromMeta?.title) {
+    if (/unisex/i.test(fromMeta.title)) return "Unisex";
+    return fromMeta.title;
+  }
   const attr = (product.attributes || []).find(
     (a) =>
       /^(gender|fit_audience|audience)$/i.test(a.key) ||
@@ -98,6 +108,7 @@ function sizeRangeLabel(product: Product): string | null {
 /**
  * Short size line for cards / editorial PLP:
  * "One size" | "Unisex · XS–L" | "Limited sizes"
+ * One-size pieces prefer model reference in the subtitle (see modelNote).
  */
 export function sizeStory(product: Product): string {
   if (!product.sizes?.length) return "Limited sizes";
@@ -112,6 +123,19 @@ export function sizeStory(product: Product): string {
   if (gender) return gender;
   if (product.sizes.length <= 3) return "Limited sizes";
   return range || "Limited sizes";
+}
+
+/** Card / tile subtitle: size story + model reference (always for one-size when available). */
+export function productTileMeta(product: Product): {
+  primary: string;
+  secondary: string | null;
+} {
+  const primary = sizeStory(product);
+  const model = modelNote(product);
+  if (isFreeOrOneSize(product)) {
+    return { primary, secondary: model };
+  }
+  return { primary, secondary: model };
 }
 
 /** Model wearing note for cards when models are attached. */
@@ -150,10 +174,17 @@ export function modelProfileLines(product: Product): string[] {
 /** First in-stock size, preferring free/one-size when that is the only option. */
 export function pickFirstInStockSize(product: Product): string | null {
   if (!product.sizes?.length) return null;
+  const inStock = (size: string) => {
+    const n = product.stock?.[size];
+    if (typeof n !== "number" || Number.isNaN(n)) {
+      return !isApiCatalogEnabled();
+    }
+    return n > 0;
+  };
   if (isFreeOrOneSize(product)) {
     const s = product.sizes[0].value;
-    return (product.stock[s] || 0) > 0 ? s : null;
+    return inStock(s) ? s : null;
   }
-  const hit = product.sizes.find((s) => (product.stock[s.value] || 0) > 0);
+  const hit = product.sizes.find((s) => inStock(s.value));
   return hit?.value ?? null;
 }

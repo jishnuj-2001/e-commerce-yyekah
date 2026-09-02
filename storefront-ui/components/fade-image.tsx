@@ -18,6 +18,7 @@ export function FadeImage({
   priority,
   loading,
   showSkeleton = true,
+  skeletonClassName = "skeleton-shimmer",
 }: {
   src: string;
   alt: string;
@@ -29,6 +30,8 @@ export function FadeImage({
   priority?: boolean;
   loading?: "lazy" | "eager";
   showSkeleton?: boolean;
+  /** Override skeleton surface (e.g. dark hero) */
+  skeletonClassName?: string;
 }) {
   const [ready, setReady] = useState(false);
   const ref = useRef<HTMLImageElement | null>(null);
@@ -49,6 +52,18 @@ export function FadeImage({
     setReady(true);
   }
 
+  if (!src?.trim()) {
+    if (fill) {
+      return (
+        <span
+          className={`absolute inset-0 block overflow-hidden ${skeletonClassName}`}
+          aria-hidden
+        />
+      );
+    }
+    return null;
+  }
+
   const img = (
     <Image
       ref={ref}
@@ -63,6 +78,7 @@ export function FadeImage({
       decoding="async"
       unoptimized
       onLoad={markReady}
+      onError={markReady}
       className={`${className} android-img-load ${
         ready ? "android-img-ready" : "android-img-pending"
       } ${ready ? "" : "opacity-0"}`}
@@ -73,23 +89,23 @@ export function FadeImage({
 
   if (fill) {
     return (
-      <>
+      <span className="relative block h-full w-full overflow-hidden">
         {!ready ? (
           <span
-            className="skeleton-shimmer absolute inset-0 z-[1]"
+            className={`${skeletonClassName} absolute inset-0 z-[1]`}
             aria-hidden
           />
         ) : null}
         {img}
-      </>
+      </span>
     );
   }
 
   return (
-    <span className="relative inline-block">
+    <span className="relative inline-block overflow-hidden">
       {!ready ? (
         <span
-          className="skeleton-shimmer absolute inset-0 z-[1]"
+          className={`${skeletonClassName} absolute inset-0 z-[1]`}
           aria-hidden
         />
       ) : null}

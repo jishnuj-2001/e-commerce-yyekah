@@ -2,6 +2,7 @@
 # Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
 # Source of truth: branch Release_Dev
 # Storefront: workflow input storefront_test_auth (mock OTP vs Cognito email OTP)
+# Markets: NEXT_PUBLIC_MARKETS_ENABLED baked into storefront at build time
 # Console: always Cognito staff pool login
 name: YYEKAH · Deploy · Dev
 
@@ -22,6 +23,14 @@ on:
         default: true
       deploy_web:
         description: "Build & sync storefront + console (Cognito env from stack outputs)"
+        type: boolean
+        default: true
+      markets_enabled:
+        description: "Bake NEXT_PUBLIC_MARKETS_ENABLED into storefront (geo / market switcher)"
+        type: boolean
+        default: true
+      seed_markets:
+        description: "After schema sync — upsert India + intl market seed (idempotent)"
         type: boolean
         default: true
       storefront_test_auth:
@@ -52,6 +61,8 @@ jobs:
       RUN_CDK: ${{ inputs.run_cdk }}
       DEPLOY_API: ${{ inputs.deploy_api }}
       DEPLOY_WEB: ${{ inputs.deploy_web }}
+      MARKETS_ENABLED: ${{ inputs.markets_enabled == true && 'true' || 'false' }}
+      SEED_MARKETS: ${{ inputs.seed_markets == true && 'true' || 'false' }}
       STOREFRONT_TEST_AUTH: ${{ inputs.storefront_test_auth == true && 'true' || 'false' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
@@ -142,6 +153,7 @@ jobs:
               echo "| API | ${API_PUBLIC} |"
               echo ""
               echo "Storefront auth: **${{ inputs.storefront_test_auth == true && 'mock OTP 123456 (test)' || 'Cognito email OTP' }}**"
+              echo "Markets: **${{ inputs.markets_enabled == true && 'enabled' || 'disabled' }}** · seed: \`${SEED_MARKETS}\`"
               echo "Console auth: **Cognito staff pool** (real login)"
               if [ "${{ inputs.storefront_test_auth }}" = "true" ]; then
                 echo ""
@@ -151,7 +163,7 @@ jobs:
                 echo "SES sandbox: verify storefront login email as identity + recipient before testing."
               fi
               echo ""
-              echo "Branch: \`Release_Dev\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
+              echo "Branch: \`Release_Dev\` · SHA: \`${{ github.sha }}\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "storefront_url=" >> "$GITHUB_OUTPUT"

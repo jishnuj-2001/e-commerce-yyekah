@@ -9,11 +9,14 @@ import LoginModal from "@/components/login-modal";
 import BagDrawer from "@/components/bag-drawer";
 import SearchModal from "@/components/search-modal";
 import AuthProvider from "@/components/auth-provider";
-import RouteProgress from "@/components/route-progress";
+import MarketProvider from "@/components/market-provider";
+import ChunkRecovery from "@/components/chunk-recovery";
+import MarketSwitchOverlay from "@/components/market-switch-overlay";
 import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
-import AuthUnauthorizedRedirect from "@/components/auth-unauthorized-redirect";
 import MaintenanceGate from "@/components/maintenance-gate";
+import { isMarketsEnabled } from "@/lib/markets";
+import { marketDeepLinkInlineScript } from "@/lib/market-deep-link-script";
 
 const display = Cormorant_Garamond({
   subsets: ["latin"],
@@ -38,12 +41,11 @@ export const metadata: Metadata = {
   applicationName: "YYEKAH",
   icons: {
     icon: [
-      { url: "/brand/favicon.svg", type: "image/svg+xml" },
-      { url: "/brand/favicon-32.png?v=6", sizes: "32x32", type: "image/png" },
-      { url: "/brand/favicon.png?v=6", sizes: "180x180", type: "image/png" },
+      { url: "/brand/favicon-512.png?v=7", sizes: "512x512", type: "image/png" },
+      { url: "/brand/favicon-32.png?v=7", sizes: "32x32", type: "image/png" },
     ],
-    apple: [{ url: "/brand/apple-touch-icon.png?v=6", sizes: "180x180" }],
-    shortcut: ["/brand/favicon-32.png?v=6"],
+    apple: [{ url: "/brand/favicon-512.png?v=7", sizes: "512x512" }],
+    shortcut: ["/brand/favicon-32.png?v=7"],
   },
 };
 
@@ -55,6 +57,11 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
+        {isMarketsEnabled() ? (
+          <script
+            dangerouslySetInnerHTML={{ __html: marketDeepLinkInlineScript() }}
+          />
+        ) : null}
         <link
           rel="preconnect"
           href="https://d2efygl3g5pghj.cloudfront.net"
@@ -67,14 +74,15 @@ export default function RootLayout({
         suppressHydrationWarning
       >
         <AuthProvider>
-          <RouteProgress />
+          <MarketProvider>
+          <ChunkRecovery />
+          <MarketSwitchOverlay />
           <ToastHost />
-          <AuthUnauthorizedRedirect />
-          <div className="flex min-h-screen flex-col bg-paper">
+          <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip bg-paper">
             <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
-            <div className="relative z-0 flex-1">
+            <div className="relative z-0 min-w-0 flex-1 overflow-x-clip">
               <MaintenanceGate>
                 <PageTransition>{children}</PageTransition>
               </MaintenanceGate>
@@ -86,6 +94,7 @@ export default function RootLayout({
           <Suspense fallback={null}>
             <SearchModal />
           </Suspense>
+          </MarketProvider>
         </AuthProvider>
       </body>
     </html>

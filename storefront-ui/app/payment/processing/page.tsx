@@ -295,11 +295,11 @@ function Content() {
           orderId={orderId}
           subOverride={subOverride}
         />
-        {previewOrder ? (
+        {stage === "placed" && previewOrder ? (
           <OrderConfirmationDetails order={previewOrder} />
-        ) : (
-          <OrderConfirmationDetails loading />
-        )}
+        ) : stage === "placed" ? (
+          <OrderConfirmationDetails loading animate={false} />
+        ) : null}
       </PostPaymentShell>
     </main>
   );

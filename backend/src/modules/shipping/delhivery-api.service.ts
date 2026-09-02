@@ -83,6 +83,10 @@ export class DelhiveryApiService {
     return this.primaryWarehousePin();
   }
 
+  /**
+   * India checkout: quote Express (E) and Surface (S) via invoice_charges,
+   * return the cheapest positive total as paise. Storefront shows one shipping line.
+   */
   async fetchDelhiveryChargePaise(params: {
     fromPin: string;
     toPin: string;
@@ -96,11 +100,36 @@ export class DelhiveryApiService {
     if (oPin.length !== 6 || dPin.length !== 6) return null;
 
     const cgm = Math.max(100, params.weightG ?? 500);
+    const [expressPaise, surfacePaise] = await Promise.all([
+      this.fetchInvoiceChargePaise({ oPin, dPin, cgm, md: 'E', token }),
+      this.fetchInvoiceChargePaise({ oPin, dPin, cgm, md: 'S', token }),
+    ]);
+
+    const positives = [expressPaise, surfacePaise].filter(
+      (p): p is number => p != null && p > 0,
+    );
+    if (positives.length === 0) return null;
+
+    const cheapest = Math.min(...positives);
+    this.logger.debug(
+      `Delhivery charge o=${oPin} d=${dPin} E=${expressPaise ?? 'n/a'} S=${surfacePaise ?? 'n/a'} → ${cheapest}`,
+    );
+    return cheapest;
+  }
+
+  /** Single-mode invoice_charges call. Staging often returns 0 — treat as null. */
+  private async fetchInvoiceChargePaise(params: {
+    oPin: string;
+    dPin: string;
+    cgm: number;
+    md: 'E' | 'S';
+    token: string;
+  }): Promise<number | null> {
     const qs = new URLSearchParams({
-      md: 'E',
-      cgm: String(cgm),
-      o_pin: oPin,
-      d_pin: dPin,
+      md: params.md,
+      cgm: String(params.cgm),
+      o_pin: params.oPin,
+      d_pin: params.dPin,
       ss: 'Delivered',
       pt: 'Pre-paid',
     });
@@ -108,11 +137,13 @@ export class DelhiveryApiService {
 
     try {
       const res = await fetch(url, {
-        headers: { Authorization: `Token ${token}` },
+        headers: { Authorization: `Token ${params.token}` },
       });
       const text = await res.text();
       if (!res.ok) {
-        this.logger.warn(`Delhivery charge API ${res.status}: ${text.slice(0, 200)}`);
+        this.logger.warn(
+          `Delhivery charge API md=${params.md} ${res.status}: ${text.slice(0, 200)}`,
+        );
         return null;
       }
       let parsed: unknown;
@@ -137,7 +168,9 @@ export class DelhiveryApiService {
       if (!Number.isFinite(amount) || amount <= 0) return null;
       return Math.round(amount * 100);
     } catch (e) {
-      this.logger.warn(`Delhivery charge fetch failed: ${(e as Error).message}`);
+      this.logger.warn(
+        `Delhivery charge fetch md=${params.md} failed: ${(e as Error).message}`,
+      );
       return null;
     }
   }

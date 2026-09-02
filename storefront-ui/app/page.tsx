@@ -1,11 +1,18 @@
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { getFeaturedCollection } from "@/lib/collections-api";
-import CollectionMagazine from "@/components/collection-magazine";
+import { getServerMarketHandle } from "@/lib/markets-server";
+import { CollectionMagazineSkeleton } from "@/components/skeletons";
+
+const CollectionMagazine = dynamic(
+  () => import("@/components/collection-magazine"),
+  { loading: () => <CollectionMagazineSkeleton /> },
+);
 
 export default async function HomePage() {
   let featured: Awaited<ReturnType<typeof getFeaturedCollection>> = null;
   try {
-    featured = await getFeaturedCollection();
+    featured = await getFeaturedCollection(await getServerMarketHandle());
   } catch {
     featured = null;
   }

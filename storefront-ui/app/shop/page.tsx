@@ -797,7 +797,7 @@ function ShopInner() {
               }
               writeFilters({ collection: next });
             }}
-            allLabel="All editions"
+            allLabel="All collections"
           />
         </FilterAccordionSection>
       ) : null}
@@ -856,16 +856,19 @@ function ShopInner() {
 
   return (
     <main className="overflow-x-hidden bg-paper pb-24">
-      <header className="animate-panel-in px-4 pt-14 text-center sm:px-6 md:pt-20">
-        <h1 className="font-serif text-4xl font-normal tracking-tight text-ink md:text-5xl lg:text-6xl">
+      <header className="animate-panel-in px-4 pt-10 text-center sm:px-6 md:pt-20">
+        <p className="text-[10px] uppercase tracking-[0.28em] text-ink/35">
+          {collection !== "All" ? "Edition" : "All pieces"}
+        </p>
+        <h1 className="mt-3 font-serif text-[clamp(1.75rem,7vw,3.75rem)] font-normal tracking-tight text-ink">
           {pageTitle}
         </h1>
-        <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-ink/50">
+        <p className="mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:mt-4 sm:max-w-md sm:text-sm">
           {q
-            ? "Matching pieces from limited editions."
+            ? "Matching pieces from our craft collections."
             : collection !== "All"
               ? EDITION_SHOP_HINT
-              : "Limited pieces · made once · no restocks"}
+              : "Handloom · natural dye · embroidery · limited runs"}
         </p>
         {q ? (
           <button
@@ -909,7 +912,7 @@ function ShopInner() {
           </div>
           <div className="flex min-w-0 w-full items-center justify-between gap-3 text-[12px] text-ink/40 sm:w-auto sm:justify-end sm:gap-4">
             <span className="shrink-0 tabular-nums">
-              {loading && products.length === 0 ? "…" : formatPieces(total)}
+              {loading ? "…" : formatPieces(total)}
             </span>
             <div className="min-w-0 max-w-[11rem] shrink sm:max-w-none">
               {sortControl}
@@ -936,9 +939,8 @@ function ShopInner() {
           <>
             <ProductGrid
               products={products}
-              loading={loading || (api && taxonomyLoading && !products.length)}
-              keepPrevious
-              columns="grid-cols-2 gap-x-3 gap-y-14 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24"
+              loading={loading}
+              columns="grid-cols-2 gap-x-2.5 gap-y-10 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24"
             />
             {api ? (
               <div ref={loadMoreRef} className="mt-16">

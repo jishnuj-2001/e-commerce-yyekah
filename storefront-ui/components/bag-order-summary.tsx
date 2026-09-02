@@ -3,16 +3,16 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { CartItem } from "@/types";
-import { formatINR } from "@/lib/format";
+import { useFormatPrice } from "@/lib/use-format-price";
 import { computeBagPricing } from "@/lib/bag-pricing";
 import {
   getDeliveryEstimate,
   type DeliveryEstimate,
 } from "@/lib/delivery-estimate";
-import CouponPanel from "@/components/coupon-panel";
 import CheckoutTrustStrip from "@/components/checkout-trust-strip";
 import { FulfillmentPlanBlocks } from "@/components/fulfillment-plan-blocks";
 import type { FulfillmentPlan, FulfillmentPlanUnavailable } from "@/lib/checkout-api";
+import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
 
 export type DeliverySummary = {
   fullName: string;
@@ -52,13 +52,6 @@ type Props = {
   onRemoveUnavailable?: (line: FulfillmentPlanUnavailable) => void;
   orderEmail?: string | null;
   returnWindowDays?: number;
-  couponInput?: string;
-  onCouponInputChange?: (v: string) => void;
-  onApplyCoupon?: (code: string) => void | Promise<void>;
-  onRemoveCoupon?: () => void;
-  couponPending?: boolean;
-  couponError?: string | null;
-  compactCouponWhenApplied?: boolean;
   editBagHref?: string;
   footer?: React.ReactNode;
   showTrustStrip?: boolean;
@@ -70,6 +63,30 @@ type Props = {
   mode?: "bag" | "checkout";
 };
 
+function AutoOfferBadge({
+  discountPaise,
+  discountLabel,
+  appliedCode,
+  autoApplied,
+}: {
+  discountPaise: number;
+  discountLabel: string | null;
+  appliedCode: string | null;
+  autoApplied: boolean;
+}) {
+  const formatPrice = useFormatPrice();
+  if (discountPaise <= 0) return null;
+  const pctOrAmount = discountLabel?.trim() || appliedCode || "Offer";
+  return (
+    <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border border-ink/15 bg-[#fafafa] px-3 py-1.5 text-[12px] text-ink">
+      <span className="font-medium">
+        {autoApplied ? "Auto offer" : "Offer"} · −{formatPrice(discountPaise / 100)}
+      </span>
+      <span className="truncate text-ink/55">{pctOrAmount}</span>
+    </div>
+  );
+}
+
 function FreeShipBar({
   freeShipAt,
   afterDiscount,
@@ -77,10 +94,11 @@ function FreeShipBar({
   freeShipAt: number;
   afterDiscount: number;
 }) {
+  const formatPrice = useFormatPrice();
   const toFreeShip = Math.max(0, freeShipAt - afterDiscount);
   const progress = Math.min(
     100,
-    Math.round((afterDiscount / freeShipAt) * 100),
+    Math.round((afterDiscount / Math.max(freeShipAt, 1)) * 100),
   );
   if (toFreeShip <= 0) {
     return (
@@ -92,7 +110,7 @@ function FreeShipBar({
       <p className="text-[12px] text-ink/70">
         Add{" "}
         <span className="font-medium text-ink">
-          {formatINR(toFreeShip)}
+          {formatPrice(toFreeShip)}
         </span>{" "}
         for free delivery
       </p>
@@ -174,12 +192,15 @@ function PriceBreakup({
   appliedCode,
   autoApplied,
   payableLabel,
+  taxFootnote,
 }: {
   pricing: ReturnType<typeof computeBagPricing>;
   appliedCode: string | null;
   autoApplied: boolean;
   payableLabel: string;
+  taxFootnote: string | null;
 }) {
+  const formatPrice = useFormatPrice();
   const { mrpTotal, subtotal, productDiscount, couponDiscount, shipping, flatShippingFee, deliverySaving, total, totalSavings } =
     pricing;
   const showMrp = productDiscount > 0;
@@ -191,7 +212,7 @@ function PriceBreakup({
       </p>
       {totalSavings > 0 ? (
         <p className="mt-2 text-[12px] font-medium text-ink">
-          You save {formatINR(totalSavings)} on this order
+          You save {formatPrice(totalSavings)} on this order
         </p>
       ) : null}
       <dl className="mt-3 space-y-2.5 text-[13px]">
@@ -199,7 +220,7 @@ function PriceBreakup({
           <div className="flex justify-between gap-4">
             <dt className="text-ink/50">Total MRP</dt>
             <dd className="tabular-nums text-ink/40 line-through">
-              {formatINR(mrpTotal)}
+              {formatPrice(mrpTotal)}
             </dd>
           </div>
         ) : null}
@@ -207,7 +228,7 @@ function PriceBreakup({
           <div className="flex justify-between gap-4">
             <dt className="text-ink/50">Product discount</dt>
             <dd className="tabular-nums text-ink">
-              −{formatINR(productDiscount)}
+              −{formatPrice(productDiscount)}
             </dd>
           </div>
         ) : null}
@@ -215,7 +236,7 @@ function PriceBreakup({
           <dt className="text-ink/50">
             {showMrp ? "Bag total" : "Subtotal"}
           </dt>
-          <dd className="tabular-nums text-ink">{formatINR(subtotal)}</dd>
+          <dd className="tabular-nums text-ink">{formatPrice(subtotal)}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-ink/50">
@@ -230,7 +251,7 @@ function PriceBreakup({
           <dd
             className={`tabular-nums ${couponDiscount ? "text-ink" : "text-ink/35"}`}
           >
-            {couponDiscount ? `−${formatINR(couponDiscount)}` : "—"}
+            {couponDiscount ? `−${formatPrice(couponDiscount)}` : "—"}
           </dd>
         </div>
         <div className="flex justify-between gap-4">
@@ -238,32 +259,34 @@ function PriceBreakup({
             Delivery
             {flatShippingFee > 0 && shipping === 0 ? (
               <span className="mt-0.5 block text-[10px] text-ink/35 line-through">
-                {formatINR(flatShippingFee)}
+                {formatPrice(flatShippingFee)}
               </span>
             ) : null}
           </dt>
           <dd
             className={`tabular-nums ${shipping === 0 ? "font-medium text-ink" : "text-ink"}`}
           >
-            {shipping === 0 ? "FREE" : formatINR(shipping)}
+            {shipping === 0 ? "FREE" : formatPrice(shipping)}
           </dd>
         </div>
         {deliverySaving > 0 ? (
           <div className="flex justify-between gap-4">
             <dt className="text-ink/50">Delivery saving</dt>
             <dd className="tabular-nums text-ink">
-              −{formatINR(deliverySaving)}
+              −{formatPrice(deliverySaving)}
             </dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-4 border-t border-ink/10 pt-3">
           <dt className="font-serif text-xl text-ink">{payableLabel}</dt>
           <dd className="font-serif text-xl tabular-nums text-ink">
-            {formatINR(total)}
+            {formatPrice(total)}
           </dd>
         </div>
       </dl>
-      <p className="mt-2 text-[11px] text-ink/40">Inclusive of all taxes</p>
+      {taxFootnote ? (
+        <p className="mt-2 text-[11px] text-ink/40">{taxFootnote}</p>
+      ) : null}
     </div>
   );
 }
@@ -296,19 +319,14 @@ export default function BagOrderSummary({
   onRemoveUnavailable,
   orderEmail,
   returnWindowDays,
-  couponInput = "",
-  onCouponInputChange = () => {},
-  onApplyCoupon = () => {},
-  onRemoveCoupon = () => {},
-  couponPending,
-  couponError,
-  compactCouponWhenApplied,
   editBagHref,
   footer,
   showTrustStrip = true,
   paymentMethods,
   mode = "bag",
 }: Props) {
+  const formatPrice = useFormatPrice();
+  const { payableFootnote } = useMarketTaxCopy();
   const deliveryEstimate =
     deliveryPincode &&
     getDeliveryEstimate(deliveryPincode, {
@@ -402,11 +420,11 @@ export default function BagOrderSummary({
                   </p>
                   <div className="mt-1 flex flex-wrap items-baseline gap-2">
                     <p className="tabular-nums text-ink">
-                      {formatINR(linePrice)}
+                      {formatPrice(linePrice, item.product.currencyCode)}
                     </p>
                     {hasSale ? (
                       <p className="tabular-nums text-ink/35 line-through">
-                        {formatINR(lineMrp)}
+                        {formatPrice(lineMrp, item.product.currencyCode)}
                       </p>
                     ) : null}
                   </div>
@@ -429,22 +447,16 @@ export default function BagOrderSummary({
         </div>
       ) : null}
 
-      <div className="border-t border-ink/10 py-5">
-        <CouponPanel
-          subtotalPaise={Math.round(subtotal * 100)}
-          couponInput={couponInput}
-          onCouponInputChange={onCouponInputChange}
-          appliedCode={appliedCode}
-          discountPaise={discountPaise}
-          discountLabel={discountLabel}
-          autoApplied={autoApplied}
-          couponError={couponError}
-          pending={couponPending}
-          onApply={onApplyCoupon}
-          onRemove={onRemoveCoupon}
-          compactWhenApplied={compactCouponWhenApplied}
-        />
-      </div>
+      {(discountPaise > 0 || appliedCode) && (
+        <div className="border-t border-ink/10 py-5">
+          <AutoOfferBadge
+            discountPaise={discountPaise}
+            discountLabel={discountLabel}
+            appliedCode={appliedCode}
+            autoApplied={autoApplied}
+          />
+        </div>
+      )}
 
       {fulfillmentPlan || fulfillmentPlanLoading || fulfillmentPlanError ? (
         <div className="border-t border-ink/10 py-5">
@@ -470,6 +482,7 @@ export default function BagOrderSummary({
           appliedCode={appliedCode}
           autoApplied={autoApplied}
           payableLabel={payableLabel}
+          taxFootnote={payableFootnote}
         />
       </div>
 

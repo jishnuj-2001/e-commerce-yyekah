@@ -279,6 +279,61 @@ export class IamService implements OnModuleInit {
     });
   }
 
+  async createStaff(params: {
+    email: string;
+    name?: string;
+    role: StaffRole;
+    consoleRoleId?: string | null;
+    actor: AuthUser;
+  }) {
+    if (
+      params.actor.role !== StaffRole.OWNER &&
+      params.actor.role !== StaffRole.ADMIN
+    ) {
+      throw new BadRequestException('Not allowed');
+    }
+    const email = params.email.trim().toLowerCase();
+    if (!email) throw new BadRequestException('Email required');
+    if (params.role === StaffRole.CUSTOMER) {
+      throw new BadRequestException('Cannot invite as CUSTOMER');
+    }
+    if (
+      params.actor.role === StaffRole.ADMIN &&
+      (params.role === StaffRole.OWNER || params.role === StaffRole.ADMIN)
+    ) {
+      throw new BadRequestException('ADMIN cannot invite OWNER/ADMIN');
+    }
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new BadRequestException('Email already registered');
+    }
+    if (params.consoleRoleId) {
+      const cr = await this.prisma.consoleRole.findUnique({
+        where: { id: params.consoleRoleId },
+      });
+      if (!cr) throw new NotFoundException('Console role not found');
+    }
+    const user = await this.prisma.user.create({
+      data: {
+        email,
+        name: params.name?.trim() || email.split('@')[0],
+        role: params.role,
+        staffStatus: StaffStatus.ACTIVE,
+        consoleRoleId: params.consoleRoleId ?? null,
+      },
+      select: STAFF_SELECT,
+    });
+    await this.audit.record({
+      actorId: params.actor.sub,
+      actorEmail: params.actor.email,
+      action: 'staff.create',
+      entity: 'User',
+      entityId: user.id,
+      meta: { email, role: user.role },
+    });
+    return user;
+  }
+
   async updateUser(params: {
     userId: string;
     actor: AuthUser;

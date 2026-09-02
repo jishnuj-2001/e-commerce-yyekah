@@ -20,7 +20,7 @@ import {
   saveSession,
   profileFromMe,
 } from "@/lib/auth";
-import { cognitoPasswordLogin, isCognitoAuthMode } from "@/lib/cognito";
+import { isCognitoAuthMode } from "@/lib/auth-mode";
 
 type CognitoLoginResult =
   | { ok: true }
@@ -89,6 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       password: string,
       opts?: { newPassword?: string; session?: string },
     ): Promise<CognitoLoginResult> => {
+      const { cognitoPasswordLogin } = await import("@/lib/cognito");
       const result = await cognitoPasswordLogin(email, password, opts);
       if (result.needsNewPassword) {
         return {

@@ -82,7 +82,13 @@ Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
 if (-not (Test-Path "node_modules")) { npm ci }
 $env:DATABASE_URL = $DbUrl
+npx prisma generate
 npx prisma db push --skip-generate --accept-data-loss
+if ($env:SEED_MARKETS -eq "true") {
+  Write-Host "==> Seed markets"
+  npm run seed:markets
+  if ($LASTEXITCODE -ne 0) { throw "seed:markets failed" }
+}
 Set-Location $Root
 
 $ApiPublic = aws cloudformation describe-stacks `
@@ -215,9 +221,11 @@ Write-Host "==> Build static UIs"
 # .env.local overrides .env.production on build — use .env.production.local for deploy
 $sfProdLocal = Join-Path $Root "storefront-ui\.env.production.local"
 $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
+$MarketsEnabledValue = if ($env:MARKETS_ENABLED) { $env:MARKETS_ENABLED } else { "true" }
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
   "NEXT_PUBLIC_USE_API_CATALOG=true"
+  "NEXT_PUBLIC_MARKETS_ENABLED=$MarketsEnabledValue"
   "NEXT_PUBLIC_STOREFRONT_TEST_AUTH=$StorefrontTestAuthValue"
   "NEXT_PUBLIC_COGNITO_REGION=$Region"
   "NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=$CustomerPoolId"
@@ -234,6 +242,7 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 # Shell env as backup (Next.js also reads process.env when already set)
 $env:NEXT_PUBLIC_API_URL = $ApiPublic
 $env:NEXT_PUBLIC_USE_API_CATALOG = "true"
+$env:NEXT_PUBLIC_MARKETS_ENABLED = $MarketsEnabledValue
 $env:NEXT_PUBLIC_STOREFRONT_TEST_AUTH = $StorefrontTestAuthValue
 $env:NEXT_PUBLIC_COGNITO_REGION = $Region
 $env:NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID = $CustomerPoolId

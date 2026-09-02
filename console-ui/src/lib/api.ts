@@ -16,6 +16,7 @@ async function parseApiError(res: Response) {
         ? err.message.join(", ")
         : `Request failed (${res.status})`;
   const e = new Error(msg) as ApiRequestError;
+  e.status = res.status;
   if (typeof err.code === "string") e.code = err.code;
   if (typeof err.detail === "string") e.detail = err.detail;
   if (typeof err.razorpayRefundId === "string") {
@@ -27,6 +28,7 @@ async function parseApiError(res: Response) {
 
 /** Structured API error body from Nest commerce exceptions. */
 export type ApiRequestError = Error & {
+  status?: number;
   code?: string;
   detail?: string;
   razorpayRefundId?: string;
@@ -289,6 +291,11 @@ export type ApiOrder = {
   status: string;
   paymentMethod: string | null;
   paymentLabel: string;
+  razorpayPaymentId?: string | null;
+  razorpayOrderId?: string | null;
+  marketId?: string | null;
+  marketName?: string | null;
+  presentmentCurrency?: string | null;
   subtotalPaise: number;
   shippingListPaise?: number;
   shippingPaise: number;
@@ -337,6 +344,7 @@ export type ApiOrder = {
     toWarehouse: { id: string; code: string; name: string };
   }[];
   notes: string | null;
+  paymentLinkUrl?: string | null;
   paidAt: string | null;
   deliveredAt?: string | null;
   invoiceUrl?: string | null;
@@ -394,6 +402,11 @@ export type ApiOrder = {
       variantId: string | null;
     }[];
   }[];
+  care?: {
+    returnOpen?: boolean;
+    refundOpen?: boolean;
+    cancelRequested?: boolean;
+  };
 };
 
 export type ApiWarehouse = {
@@ -438,10 +451,15 @@ export type ApiProduct = {
   occasion: string | null;
   fabric: string | null;
   color: string | null;
+  audience?: string | null;
+  fit?: string | null;
   categories?: string[];
   collections?: string[];
   occasions?: string[];
   colors?: string[];
+  fabrics?: string[];
+  audiences?: string[];
+  fits?: string[];
   badge: string | null;
   badges: string[];
   care: string | null;
@@ -474,6 +492,7 @@ export type ApiProduct = {
     id: string;
     modelId: string;
     wearingSize: string | null;
+    fitNote?: string | null;
     sortOrder: number;
     model: ApiModelProfile;
   }[];
@@ -488,11 +507,57 @@ export type ApiProduct = {
     sortOrder: number;
     metaobject: ApiMetaobject;
   }[];
+  collectionLinks?: {
+    id?: string;
+    collectionId: string;
+    sortOrder?: number;
+    collection?: {
+      id: string;
+      slug: string;
+      title: string;
+      status?: string;
+      periodCode?: string | null;
+    };
+  }[];
+  lookProductIds?: string[] | null;
+  hasPendingDraft?: boolean;
+  /** Pending content snapshot while live status is PUBLISHED */
+  draft?: {
+    name?: string;
+    slug?: string;
+    description?: string;
+    categories?: string[];
+    care?: string | null;
+    measurementsJson?: unknown;
+    pricePaise?: number;
+    compareAtPaise?: number | null;
+    hsnCode?: string | null;
+    gstRateBps?: number;
+    isOriginal?: boolean;
+    metaobjectIds?: string[];
+    editionIds?: string[];
+    modelLinks?: {
+      modelId: string;
+      wearingSize?: string | null;
+      fitNote?: string | null;
+      sortOrder?: number;
+    }[];
+    lookProductIds?: string[] | null;
+    imageUrls?: { url: string; sortOrder?: number; alt?: string }[];
+  } | null;
 };
 
 export type CatalogOption = {
   id: string;
-  type: "CATEGORY" | "COLLECTION" | "OCCASION" | "FABRIC" | "COLOR" | "SIZE";
+  type:
+    | "CATEGORY"
+    | "COLLECTION"
+    | "OCCASION"
+    | "FABRIC"
+    | "COLOR"
+    | "SIZE"
+    | "FIT"
+    | "AUDIENCE";
   label: string;
   hex: string | null;
   sortOrder: number;
@@ -552,7 +617,7 @@ export type ApiInventoryRow = {
   lowStockAt: number;
   isLow: boolean;
   imageUrl?: string | null;
-  product: { id: string; name: string; slug: string; status: string };
+  product: { id: string; name: string; slug: string; status: string; isOriginal?: boolean };
 };
 
 export type MediaItem = {
@@ -579,25 +644,109 @@ export type InventoryAdjustment = {
 export const consoleApi = {
   listOrders: (params?: {
     status?: string;
+    statuses?: string[];
     q?: string;
     page?: number;
     pageSize?: number;
     sort?: string;
     warehouseId?: string;
     unassigned?: boolean;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: "paid" | "unpaid" | "refunded";
+    marketId?: string;
   }) => {
     const qs = new URLSearchParams();
-    if (params?.status) qs.set("status", params.status);
+    if (params?.statuses?.length) qs.set("statuses", params.statuses.join(","));
+    else if (params?.status) qs.set("status", params.status);
     if (params?.q) qs.set("q", params.q);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
     if (params?.sort) qs.set("sort", params.sort);
     if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
     if (params?.unassigned) qs.set("unassigned", "1");
+    if (params?.dateFrom) qs.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) qs.set("dateTo", params.dateTo);
+    if (params?.paymentStatus) qs.set("paymentStatus", params.paymentStatus);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
     return api<Paginated<ApiOrder>>(`/admin/orders${q ? `?${q}` : ""}`);
   },
+  exportOrdersCsv: async (params?: {
+    status?: string;
+    statuses?: string[];
+    q?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    paymentStatus?: "paid" | "unpaid" | "refunded";
+    marketId?: string;
+    warehouseId?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.statuses?.length) qs.set("statuses", params.statuses.join(","));
+    else if (params?.status) qs.set("status", params.status);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.dateFrom) qs.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) qs.set("dateTo", params.dateTo);
+    if (params?.paymentStatus) qs.set("paymentStatus", params.paymentStatus);
+    if (params?.marketId) qs.set("marketId", params.marketId);
+    if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
+    const res = await fetch(
+      `${API_URL}/admin/orders/export.csv${qs.toString() ? `?${qs}` : ""}`,
+      { ...API_CREDENTIALS, headers: authHeaders() },
+    );
+    if (!res.ok) await parseApiError(res);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "orders-export.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  },
   getOrder: (id: string) => api<ApiOrder>(`/admin/orders/${id}`),
+  createStaffOrder: (body: {
+    items: {
+      productId: string;
+      size: string;
+      quantity: number;
+      unitPaise?: number;
+    }[];
+    email: string;
+    phone: string;
+    shipping: {
+      name: string;
+      line1: string;
+      line2?: string;
+      city: string;
+      state: string;
+      pincode: string;
+      countryCode?: string;
+    };
+    couponCode?: string;
+    notes?: string;
+    markPaidImmediately?: boolean;
+    paymentMethod?: string;
+    paymentReference?: string;
+    createPaymentLink?: boolean;
+  }) =>
+    api<{ order: ApiOrder; paymentLinkUrl: string | null }>(
+      "/admin/orders",
+      { method: "POST", json: body },
+    ),
+  markOrderPaid: (
+    id: string,
+    body?: { paymentMethod?: string; paymentReference?: string },
+  ) =>
+    api<ApiOrder>(`/admin/orders/${id}/mark-paid`, {
+      method: "POST",
+      json: body ?? {},
+    }),
+  createOrderPaymentLink: (id: string) =>
+    api<{ paymentLinkUrl: string; order: ApiOrder }>(
+      `/admin/orders/${id}/payment-link`,
+      { method: "POST" },
+    ),
   openPackingSlip: async (orderId: string) => {
     const doFetch = () =>
       fetch(`${API_URL}/admin/orders/${orderId}/packing-slip`, {
@@ -879,7 +1028,22 @@ export const consoleApi = {
       method: "PATCH",
       json: body,
     }),
-  orderCounts: () => api<Record<string, number>>("/admin/orders/counts"),
+  orderCounts: (params?: {
+    warehouseId?: string;
+    marketId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
+    if (params?.marketId) qs.set("marketId", params.marketId);
+    if (params?.dateFrom) qs.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) qs.set("dateTo", params.dateTo);
+    const q = qs.toString();
+    return api<Record<string, number>>(
+      `/admin/orders/counts${q ? `?${q}` : ""}`,
+    );
+  },
   listProducts: (params?: {
     status?: string;
     q?: string;
@@ -914,10 +1078,24 @@ export const consoleApi = {
       method: "PATCH",
       json: body,
     }),
-  deleteProduct: (id: string) =>
-    api<{ ok: true; id: string }>(`/admin/catalog/products/${id}`, {
-      method: "DELETE",
+  saveProductDraft: (id: string, body: Record<string, unknown>) =>
+    api<ApiProduct>(`/admin/catalog/products/${id}/draft`, {
+      method: "POST",
+      json: body,
     }),
+  publishProduct: (id: string) =>
+    api<ApiProduct>(`/admin/catalog/products/${id}/publish`, {
+      method: "POST",
+    }),
+  resetProductDraft: (id: string) =>
+    api<ApiProduct>(`/admin/catalog/products/${id}/draft/reset`, {
+      method: "POST",
+    }),
+  deleteProduct: (id: string) =>
+    api<{ ok: true; id: string; deleted: true }>(
+      `/admin/catalog/products/${id}`,
+      { method: "DELETE" },
+    ),
   bulkSetProductStatus: (body: {
     ids: string[];
     status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
@@ -1086,6 +1264,11 @@ export const consoleApi = {
       method: "POST",
       json: body,
     }),
+  deleteVariant: (productId: string, variantId: string) =>
+    api<{ ok: true; id: string }>(
+      `/admin/catalog/products/${productId}/variants/${variantId}`,
+      { method: "DELETE" },
+    ),
   setImages: (
     productId: string,
     images: { url: string; alt?: string; sortOrder?: number }[],
@@ -1346,6 +1529,33 @@ export const consoleApi = {
     saleWindowId?: string | null;
   }) =>
     api("/admin/announcements/send", { method: "POST", json: body }),
+
+  listStorefrontAnnouncements: () =>
+    api<
+      {
+        id: string;
+        kind: string;
+        text: string;
+        link: string | null;
+        priority: number;
+        active: boolean;
+        startsAt: string | null;
+        endsAt: string | null;
+      }[]
+    >("/admin/storefront-announcements"),
+  previewStorefrontBar: () =>
+    api<{
+      lines: { text: string; href: string; kind: string; auto: boolean }[];
+    }>("/admin/storefront-announcements/preview"),
+  createStorefrontAnnouncement: (body: Record<string, unknown>) =>
+    api("/admin/storefront-announcements", { method: "POST", json: body }),
+  updateStorefrontAnnouncement: (id: string, body: Record<string, unknown>) =>
+    api(`/admin/storefront-announcements/${id}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteStorefrontAnnouncement: (id: string) =>
+    api(`/admin/storefront-announcements/${id}`, { method: "DELETE" }),
 
   getEmailSettings: () => consoleApi.getMessageSettings(),
   updateEmailSettings: (body: Record<string, unknown>) =>
@@ -1703,7 +1913,12 @@ export const consoleApi = {
         city: string | null;
         orders: number;
         spentPaise: number;
-        lastOrderAt: string;
+        lastOrderAt: string | null;
+        userId: string | null;
+        registered: boolean;
+        emailVerified: boolean;
+        announceEmailOptIn: boolean | null;
+        source: "account" | "order_only" | "both";
       }>
     >(`/admin/customers${q ? `?${q}` : ""}`);
   },
@@ -1716,6 +1931,19 @@ export const consoleApi = {
       announceEmailOptIn: boolean | null;
       orderCount: number;
       spentPaise: number;
+      addresses?: {
+        id: string;
+        fullName: string;
+        phone: string;
+        line1: string;
+        line2: string | null;
+        city: string;
+        state: string;
+        pincode: string;
+        countryCode: string;
+        type: string;
+        isDefault: boolean;
+      }[];
       orders: {
         id: string;
         orderNumber: string;
@@ -1740,6 +1968,8 @@ export const consoleApi = {
     api<{ id: string; key: string; value: string }[]>("/admin/content"),
   upsertContent: (key: string, value: string) =>
     api("/admin/content", { method: "PUT", json: { key, value } }),
+  bulkUpsertContent: (entries: { key: string; value: string }[]) =>
+    api("/admin/content/bulk", { method: "PUT", json: { entries } }),
 
   listCollections: () => api<ApiCollection[]>("/admin/collections"),
   getCollection: (id: string) =>
@@ -1783,22 +2013,20 @@ export const consoleApi = {
   createModel: (body: {
     name: string;
     imageUrl?: string | null;
-    description?: string | null;
-    badgeLabel?: string | null;
-    presentation?: string | null;
     heightCm?: number | null;
-    profileJson?: Record<string, unknown> | null;
+    customFieldsJson?: { key: string; value: string }[] | null;
+    contactEmail?: string | null;
+    contactPhone?: string | null;
   }) => api<ApiModelProfile>("/admin/models", { method: "POST", json: body }),
   updateModel: (
     id: string,
     body: {
       name?: string;
       imageUrl?: string | null;
-      description?: string | null;
-      badgeLabel?: string | null;
-      presentation?: string | null;
       heightCm?: number | null;
-      profileJson?: Record<string, unknown> | null;
+      customFieldsJson?: { key: string; value: string }[] | null;
+      contactEmail?: string | null;
+      contactPhone?: string | null;
     },
   ) =>
     api<ApiModelProfile>(`/admin/models/${id}`, {
@@ -1811,6 +2039,11 @@ export const consoleApi = {
   listMetaobjectDefinitions: (all?: boolean) =>
     api<ApiMetaobjectDefinition[]>(
       `/admin/catalog/metaobject-definitions${all ? "?all=1" : ""}`,
+    ),
+  ensureMetaobjectDefinitions: () =>
+    api<ApiMetaobjectDefinition[]>(
+      "/admin/catalog/metaobject-definitions/ensure",
+      { method: "POST" },
     ),
   createMetaobjectDefinition: (body: {
     type: string;
@@ -1909,6 +2142,21 @@ export const consoleApi = {
 
   listDemand: () => api<ApiProductInterest[]>("/admin/demand"),
 
+  demandSummary: (params?: {
+    collectionId?: string;
+    sort?: "interest" | "revenue" | "recent";
+    q?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.collectionId) qs.set("collectionId", params.collectionId);
+    if (params?.sort) qs.set("sort", params.sort);
+    if (params?.q) qs.set("q", params.q);
+    const q = qs.toString();
+    return api<{ items: ApiDemandSummaryRow[] }>(
+      `/admin/demand/summary${q ? `?${q}` : ""}`,
+    );
+  },
+
   getSettings: () =>
     api<{
       id: string;
@@ -1938,24 +2186,44 @@ export const consoleApi = {
       checkoutPaused?: boolean;
       awbPaused?: boolean;
       showInterestEnabled?: boolean;
+      reviewsEnabled?: boolean;
       cookieBannerEnabled?: boolean;
+      backupMarketId?: string | null;
+      backupMarket?: { id: string; handle: string; name: string } | null;
+      invoiceNextSeq?: number;
     }>("/admin/settings"),
+  getStorefrontBootstrap: () =>
+    api<{
+      reviewsEnabled?: boolean;
+      showInterestEnabled?: boolean;
+      cookieBannerEnabled?: boolean;
+    }>("/storefront/bootstrap"),
   updateSettings: (body: Record<string, unknown>) =>
     api("/admin/settings", { method: "PATCH", json: body }),
 
   listSupportTickets: (params?: {
     type?: string;
     status?: string;
+    category?: string;
     q?: string;
     page?: number;
     pageSize?: number;
+    marketId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    refundSource?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.type) qs.set("type", params.type);
     if (params?.status) qs.set("status", params.status);
+    if (params?.category) qs.set("category", params.category);
     if (params?.q) qs.set("q", params.q);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    if (params?.marketId) qs.set("marketId", params.marketId);
+    if (params?.dateFrom) qs.set("dateFrom", params.dateFrom);
+    if (params?.dateTo) qs.set("dateTo", params.dateTo);
+    if (params?.refundSource) qs.set("refundSource", params.refundSource);
     const q = qs.toString();
     return api<{
       total: number;
@@ -1967,6 +2235,11 @@ export const consoleApi = {
   },
   getSupportTicket: (id: string) =>
     api<SupportTicketAdmin>(`/admin/support/tickets/${id}`),
+  confirmCancelTicket: (id: string) =>
+    api<SupportTicketAdmin>(`/admin/support/tickets/${id}/confirm-cancel`, {
+      method: "POST",
+      json: {},
+    }),
   replySupportTicket: (
     id: string,
     body: string,
@@ -2040,6 +2313,7 @@ export const consoleApi = {
         hidden: boolean;
         createdAt: string;
         product: { id: string; name: string; slug: string };
+        images?: { id?: string; url: string; alt?: string | null }[];
       }[];
       total: number;
       page: number;
@@ -2050,6 +2324,40 @@ export const consoleApi = {
     api(`/admin/catalog/reviews/${id}`, {
       method: "PATCH",
       json: { hidden },
+    }),
+  listProductQuestions: (params?: {
+    status?: "OPEN" | "ANSWERED" | "REJECTED";
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    const q = qs.toString();
+    return api<{
+      items: ProductQuestionAdmin[];
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+    }>(`/admin/catalog/product-questions${q ? `?${q}` : ""}`);
+  },
+  answerProductQuestion: (
+    id: string,
+    body: {
+      body: string;
+      attachments?: { name: string; contentType: string; dataUrl: string }[];
+    },
+  ) =>
+    api<ProductQuestionAdmin>(`/admin/catalog/product-questions/${id}/answer`, {
+      method: "POST",
+      json: body,
+    }),
+  rejectProductQuestion: (id: string) =>
+    api<ProductQuestionAdmin>(`/admin/catalog/product-questions/${id}/reject`, {
+      method: "POST",
+      json: {},
     }),
   approveRefund: (id: string) =>
     api<SupportTicketAdmin>(`/admin/support/tickets/${id}/approve-refund`, {
@@ -2383,6 +2691,12 @@ export const consoleApi = {
       staffStatus?: string;
     },
   ) => api(`/admin/iam/users/${id}`, { method: "PATCH", json: body }),
+  inviteIamUser: (body: {
+    email: string;
+    name?: string;
+    role: string;
+    consoleRoleId?: string | null;
+  }) => api("/admin/iam/users", { method: "POST", json: body }),
   listAudit: () =>
     api<
       {
@@ -2394,6 +2708,189 @@ export const consoleApi = {
         createdAt: string;
       }[]
     >("/admin/audit"),
+
+  getPaymentsStatus: () =>
+    api<{
+      configured: boolean;
+      paymentsDisabled: boolean;
+      mode: "test" | "live" | null;
+      keyIdPrefix: string | null;
+      maskedKeyId: string | null;
+      webhookSecretConfigured: boolean;
+    }>("/admin/payments/status"),
+
+  getShippingStatus: () =>
+    api<{
+      provider: string;
+      delhiveryTokenConfigured: boolean;
+      baseUrl: string | null;
+    }>("/admin/shipping/status"),
+
+  testShippingPincode: (pincode: string) =>
+    api<{ serviceable: boolean; message?: string }>(
+      "/admin/shipping/test-pincode",
+      { method: "POST", json: { pincode } },
+    ),
+
+  downloadOrderInvoice: async (orderId: string) => {
+    const res = await fetch(`${API_URL}/admin/orders/${orderId}/invoice`, {
+      ...API_CREDENTIALS,
+      headers: authHeaders(),
+    });
+    if (!res.ok) await parseApiError(res);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `invoice-${orderId}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
+  listMarketsAdmin: () => api<ApiMarket[]>("/admin/markets"),
+  getMarketAdmin: (id: string) => api<ApiMarket>(`/admin/markets/${id}`),
+  createMarket: (body: Partial<ApiMarket>) =>
+    api<ApiMarket>("/admin/markets", { method: "POST", json: body }),
+  updateMarket: (
+    id: string,
+    body: Partial<Omit<ApiMarket, "commercePolicy">> & {
+      commercePolicy?: Partial<ApiMarketCommercePolicy> & {
+        freeReturnReasons?: string[];
+      };
+    },
+  ) =>
+    api<ApiMarket>(`/admin/markets/${id}`, { method: "PATCH", json: body }),
+  deleteMarket: (id: string) =>
+    api<{ ok: boolean }>(`/admin/markets/${id}`, { method: "DELETE" }),
+
+  createShippingProfile: (marketId: string, body: { name: string }) =>
+    api<ApiShippingProfile>(`/admin/markets/${marketId}/shipping-profiles`, {
+      method: "POST",
+      json: body,
+    }),
+  createShippingZone: (
+    profileId: string,
+    body: { name: string; countryCodes: string[] },
+  ) =>
+    api(`/admin/markets/shipping-profiles/${profileId}/zones`, {
+      method: "POST",
+      json: body,
+    }),
+  createShippingRate: (
+    zoneId: string,
+    body: { name: string; priceMinor: number; type?: string },
+  ) =>
+    api(`/admin/markets/shipping-zones/${zoneId}/rates`, {
+      method: "POST",
+      json: body,
+    }),
+  updateShippingProfile: (profileId: string, body: { name?: string }) =>
+    api(`/admin/markets/shipping-profiles/${profileId}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteShippingProfile: (profileId: string) =>
+    api(`/admin/markets/shipping-profiles/${profileId}`, { method: "DELETE" }),
+  updateShippingZone: (
+    zoneId: string,
+    body: { name?: string; countryCodes?: string[] },
+  ) =>
+    api(`/admin/markets/shipping-zones/${zoneId}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteShippingZone: (zoneId: string) =>
+    api(`/admin/markets/shipping-zones/${zoneId}`, { method: "DELETE" }),
+  updateShippingRate: (
+    rateId: string,
+    body: { name?: string; priceMinor?: number; type?: string },
+  ) =>
+    api(`/admin/markets/shipping-rates/${rateId}`, {
+      method: "PATCH",
+      json: body,
+    }),
+  deleteShippingRate: (rateId: string) =>
+    api(`/admin/markets/shipping-rates/${rateId}`, { method: "DELETE" }),
+
+  listMarketsPublic: () => api<ApiMarketPublic[]>("/markets"),
+};
+
+export type ApiMarketPublic = {
+  handle: string;
+  name: string;
+  currencyCode: string;
+  countryCodes: string[];
+  isPrimary: boolean;
+};
+
+export type ApiMarketCommercePolicy = {
+  id?: string;
+  marketId?: string;
+  cancelUntilStatus: string;
+  cancelRefundMode?: string;
+  autoRefundMaxMinor?: number | null;
+  returnsEnabled: boolean;
+  returnWindowDays: number;
+  returnShipBackDays: number;
+  reverseMode: "RVP" | "SELF_SHIP" | "DISABLED" | string;
+  reversePickupFeeMinor: number;
+  /** Prisma field name when returned raw from adminGet */
+  freeReturnReasonsJson?: string[] | unknown;
+  freeReturnReasons?: string[];
+  refundOriginalShippingOnFullReturn?: boolean;
+  refundDuties?: boolean;
+  rvpQcEnabled: boolean;
+  exchangePreferred?: boolean;
+  restockingFeeMinor?: number;
+  serialReturnerWindowDays?: number | null;
+  serialReturnerFeeBumpMinor?: number;
+  updatedAt?: string;
+};
+
+export type ApiMarket = {
+  id: string;
+  name: string;
+  handle: string;
+  status: "ACTIVE" | "INACTIVE";
+  isPrimary: boolean;
+  currencyCode: string;
+  countryCodes: string[];
+  pricing?: {
+    strategy: string;
+    fixedRate?: number | null;
+    priceAdjustmentPercent?: number;
+    roundingRule?: string;
+  };
+  tax?: {
+    taxInclusive: boolean;
+    ratePercent: number;
+    dutiesAtDelivery: boolean;
+  };
+  delivery?: {
+    freeShippingMinMinor: number | null;
+    flatShippingMinor: number;
+  };
+  commercePolicy?: ApiMarketCommercePolicy | null;
+  shippingProfiles?: ApiShippingProfile[];
+  _count?: { shippingProfiles?: number; productPrices?: number; orders?: number };
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type ApiShippingProfile = {
+  id: string;
+  name: string;
+  zones: {
+    id: string;
+    name: string;
+    countryCodes: string[];
+    rates: {
+      id: string;
+      name: string;
+      type: string;
+      priceMinor: number;
+    }[];
+  }[];
 };
 
 export type CollectionStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ARCHIVED";
@@ -2504,6 +3001,10 @@ export type ApiModelProfile = {
   presentation?: string | null;
   heightCm?: number | null;
   profileJson?: Record<string, unknown> | null;
+  useGenericAvatar?: boolean;
+  customFieldsJson?: { key: string; value: string }[] | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
   createdAt: string;
   updatedAt: string;
   _count?: { products: number };
@@ -2543,6 +3044,26 @@ export type ApiBadgeDef = {
   createdAt: string;
 };
 
+export type ApiDemandSummaryRow = {
+  productId: string;
+  name: string;
+  slug: string;
+  heroImage: string | null;
+  collectionId: string | null;
+  collectionTitle: string | null;
+  variantId: string | null;
+  sku: string | null;
+  size: string | null;
+  interestCount: number;
+  uniqueEmails: number;
+  lastInterestAt: string;
+  ordersCount: number;
+  unitsSold: number;
+  revenuePaise: number;
+  onHand: number;
+  status: string;
+};
+
 export type ApiProductInterest = {
   id: string;
   email: string;
@@ -2559,6 +3080,26 @@ export type ApiProductInterest = {
     slug: string;
     images: { url: string }[];
   };
+};
+
+export type ProductQuestionAdmin = {
+  id: string;
+  productId: string;
+  product: { id: string; name: string; slug: string };
+  email: string;
+  displayName: string | null;
+  body: string;
+  status: "OPEN" | "ANSWERED" | "REJECTED";
+  attachments: { name: string; contentType: string; dataUrl: string }[] | null;
+  createdAt: string;
+  updatedAt: string;
+  answer: {
+    id: string;
+    body: string;
+    attachments: { name: string; contentType: string; dataUrl: string }[] | null;
+    staffUserId: string | null;
+    createdAt: string;
+  } | null;
 };
 
 export type SupportTicketAdmin = {
@@ -2584,10 +3125,29 @@ export type SupportTicketAdmin = {
     merchandiseNetPaise?: number;
     shippingPaise?: number;
     totalPaise?: number;
+    reverseFeePaise?: number;
+    netRefundPaise?: number;
   } | null;
   returnLabelAwb?: string | null;
   relatedReturnId: string | null;
+  relatedRefundTicket?: {
+    id: string;
+    ticketNumber: string;
+    status: string;
+  } | null;
   razorpayRefundId?: string | null;
+  refundSource?:
+    | "CANCEL"
+    | "RETURN"
+    | "PACK_FAIL"
+    | "RTO"
+    | "OTHER"
+    | string
+    | null;
+  reverseFeePaise?: number | null;
+  rvpStatus?: string | null;
+  marketId?: string | null;
+  market?: { id: string; name: string; handle: string } | null;
   createdAt: string;
   updatedAt: string;
   order: {

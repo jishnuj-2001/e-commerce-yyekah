@@ -114,7 +114,7 @@ export function CollectionProductPicker({
         pair. Order is preserved (first = feature).
       </p>
 
-      <ul className="divide-y divide-line border border-line">
+      <ul className="divide-y divide-line overflow-hidden rounded-[8px] border border-line bg-surface-solid">
         {rows.length === 0 ? (
           <li className="px-3 py-4 text-[12px] text-muted">
             No products yet — search below to add from the catalog.
@@ -172,7 +172,7 @@ export function CollectionProductPicker({
         <p className="text-[11px] text-muted">Searching…</p>
       ) : null}
       {hits.length > 0 ? (
-        <ul className="max-h-48 overflow-y-auto border border-line">
+        <ul className="max-h-48 overflow-y-auto rounded-[8px] border border-line bg-surface-solid">
           {hits.map((p) => {
             const taken = ids.includes(p.id);
             return (
@@ -180,7 +180,7 @@ export function CollectionProductPicker({
                 <button
                   type="button"
                   disabled={taken}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-cream disabled:opacity-40"
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-40"
                   onClick={() => add(p.id)}
                 >
                   <span className="min-w-0 truncate font-medium">{p.name}</span>

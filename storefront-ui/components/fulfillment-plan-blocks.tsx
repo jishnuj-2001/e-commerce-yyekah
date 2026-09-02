@@ -149,12 +149,12 @@ export function FulfillmentPlanBlocks({
             );
             const pinOnly = codes.every((c) => c === "UNSERVICEABLE");
             const title = stockOnly
-              ? "Unavailable"
+              ? "Sold out or low stock"
               : pinOnly
                 ? "Cannot deliver to this address"
                 : "Cannot fulfill";
             const hint = stockOnly
-              ? "Remove these items or lower quantity to continue."
+              ? "Remove sold-out items or lower quantity to continue."
               : pinOnly
                 ? "Remove these items or change delivery address to continue."
                 : "Remove these items, change address, or adjust quantities.";

@@ -8,6 +8,7 @@ const MAP: Record<OrderStatus, string> = {
   FAILED_PAYMENT: "badge-tone-danger",
   PAID: "badge-tone-olive",
   CONFIRMED: "badge-tone-sky",
+  CANCEL_REQUESTED: "badge-tone-amber",
   PACKED: "badge-tone-slate",
   PARTIALLY_SHIPPED: "badge-tone-blue",
   SHIPPED: "badge-tone-blue",
@@ -41,7 +42,7 @@ export function SoftBadge({
     neutral: "badge-tone-slate",
     gold: "badge-tone-amber",
     olive: "badge-tone-olive",
-    terracotta: "badge-tone-terracotta",
+    terracotta: "badge-tone-blue",
     danger: "badge-tone-danger",
   };
   return (

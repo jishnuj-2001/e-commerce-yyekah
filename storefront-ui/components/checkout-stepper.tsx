@@ -16,48 +16,60 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
   }, [current]);
 
   return (
-    <ol className="mb-8 flex max-w-sm items-center gap-0 sm:mb-10">
-      {STEPS.map((label, i) => {
-        const n = i + 1;
-        const done = n < current;
-        const active = n === current;
-        return (
-          <li key={label} className="flex flex-1 items-center min-w-0">
-            {n === 1 ? (
-              <Link href="/cart" className="flex min-w-0 items-center gap-2">
-                <StepMark n={n} done={done} active={active} />
-                <span
-                  className={`truncate text-[10px] font-medium uppercase tracking-[0.16em] ${
-                    active ? "text-ink" : "text-ink/35"
-                  }`}
+    <nav
+      aria-label="Checkout progress"
+      className="mb-8 flex max-w-full justify-center overflow-x-clip px-1 sm:mb-10"
+    >
+      <ol className="inline-flex max-w-full shrink items-center">
+        {STEPS.map((label, i) => {
+          const n = i + 1;
+          const done = n < current;
+          const active = n === current;
+          return (
+            <li key={label} className="flex items-center">
+              {n === 1 ? (
+                <Link
+                  href="/cart"
+                  aria-label={label}
+                  className="flex items-center gap-1.5 sm:gap-2"
                 >
-                  {label}
-                </span>
-              </Link>
-            ) : (
-              <div className="flex min-w-0 items-center gap-2">
-                <StepMark n={n} done={done} active={active} />
-                <span
-                  className={`truncate text-[10px] font-medium uppercase tracking-[0.16em] ${
-                    active ? "text-ink" : "text-ink/35"
-                  }`}
+                  <StepMark n={n} done={done} active={active} />
+                  <span
+                    className={`hidden text-[10px] font-medium uppercase tracking-[0.16em] sm:inline ${
+                      active ? "text-ink" : "text-ink/35"
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </Link>
+              ) : (
+                <div
+                  className="flex items-center gap-1.5 sm:gap-2"
+                  aria-label={label}
                 >
-                  {label}
-                </span>
-              </div>
-            )}
-            {n < 3 ? (
-              <span
-                className={`mx-2 h-px flex-1 min-w-[0.5rem] sm:mx-3 ${
-                  done ? "bg-ink" : "bg-ink/12"
-                }`}
-                aria-hidden
-              />
-            ) : null}
-          </li>
-        );
-      })}
-    </ol>
+                  <StepMark n={n} done={done} active={active} />
+                  <span
+                    className={`hidden text-[10px] font-medium uppercase tracking-[0.16em] sm:inline ${
+                      active ? "text-ink" : "text-ink/35"
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </div>
+              )}
+              {i < STEPS.length - 1 ? (
+                <span
+                  className={`mx-2 h-px w-6 shrink-0 sm:mx-4 sm:w-14 ${
+                    n < current ? "bg-ink" : "bg-ink/12"
+                  }`}
+                  aria-hidden
+                />
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 
@@ -74,8 +86,8 @@ export function PostPaymentShell({
   }, [step]);
 
   return (
-    <div className="container-site page-enter py-8 md:py-12">
-      <div className="confirm-reveal mx-auto max-w-lg">
+    <div className="container-site page-enter overflow-x-clip py-8 md:py-12">
+      <div className="mx-auto min-w-0 max-w-lg overflow-x-clip">
         <CheckoutStepper current={step} />
         {children}
       </div>
@@ -94,7 +106,7 @@ function StepMark({
 }) {
   return (
     <span
-      className={`flex h-5 w-5 items-center justify-center text-[9px] tabular-nums ${
+      className={`flex h-5 w-5 shrink-0 items-center justify-center text-[9px] tabular-nums ${
         done || active ? "bg-ink text-white" : "text-ink/30"
       }`}
       aria-current={active ? "step" : undefined}

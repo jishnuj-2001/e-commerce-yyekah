@@ -65,7 +65,7 @@ export function S3ImageField({
           <img
             src={value}
             alt=""
-            className="h-24 w-18 object-cover border border-line bg-cream"
+            className="h-24 w-18 object-cover border border-line bg-[var(--paper-deep)]"
           />
           <div className="flex flex-col gap-2">
             <Button

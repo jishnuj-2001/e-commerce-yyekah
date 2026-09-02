@@ -1,19 +1,27 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { RequireRole } from "@/components/require-role";
 import {
   Button,
   FieldLabel,
-  FormSkeleton,
-  PageHeader,
   Panel,
   PanelHeader,
+  SoftBadge,
 } from "@/components/ui-kit";
+import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
+import { SettingsPanelStage } from "@/components/ui/settings-panel-stage";
+import { SettingsSaveBar } from "@/components/ui/settings-save-bar";
+import { SettingsSectionHeader } from "@/components/ui/settings-section-header";
+import { SettingsSectionSkeleton } from "@/components/ui/settings-section-skeleton";
 import { useToast } from "@/components/toast";
 import { consoleApi } from "@/lib/api";
+import { ROUTES } from "@/lib/routes";
+import { SettingsContentPanel } from "@/components/panels/settings-content-panel";
+import { ComplianceReadinessPanel } from "@/components/compliance-readiness-panel";
 import {
   EMPTY_SETTINGS_FORM,
   LINK_ONLY_SECTIONS,
@@ -22,8 +30,168 @@ import {
   settingsFromApi,
   settingsToApiPayload,
   type SettingsSectionId,
+  type StoreSettingsApi,
   type StoreSettingsForm,
 } from "../settings-config";
+
+const PaymentsSettingsPanel = dynamic(
+  () =>
+    import("@/components/settings-provider-panels").then(
+      (m) => m.PaymentsSettingsPanel,
+    ),
+  {
+    loading: () => <SettingsSectionSkeleton variant="provider" />,
+  },
+);
+
+const ShippingSettingsPanel = dynamic(
+  () =>
+    import("@/components/settings-provider-panels").then(
+      (m) => m.ShippingSettingsPanel,
+    ),
+  {
+    loading: () => <SettingsSectionSkeleton variant="provider" rows={5} />,
+  },
+);
+
+const InfrastructureSettingsPanel = dynamic(
+  () =>
+    import("@/components/settings-provider-panels").then(
+      (m) => m.InfrastructureSettingsPanel,
+    ),
+  {
+    loading: () => <SettingsSectionSkeleton variant="infra" />,
+  },
+);
+
+const TaxesSettingsPanel = dynamic(
+  () =>
+    import("@/components/taxes-settings-panel").then(
+      (m) => m.TaxesSettingsPanel,
+    ),
+  {
+    loading: () => <SettingsSectionSkeleton variant="table" rows={5} />,
+  },
+);
+
+const SECTION_DIRTY_KEYS: Partial<
+  Record<SettingsSectionId, (keyof StoreSettingsForm)[]>
+> = {
+  general: [
+    "storeName",
+    "supportEmail",
+    "supportPhone",
+    "aboutBody",
+    "brandAccent",
+    "brandBackground",
+    "maintenanceMode",
+    "checkoutPaused",
+    "awbPaused",
+  ],
+  storefront: [
+    "showInterestEnabled",
+    "reviewsEnabled",
+    "cookieBannerEnabled",
+  ],
+  policies: [
+    "grievanceOfficerName",
+    "grievanceOfficerDesignation",
+    "grievanceOfficerEmail",
+    "grievanceOfficerPhone",
+  ],
+  payments: ["paymentMethods"],
+};
+
+function pickSectionFields(
+  form: StoreSettingsForm,
+  keys: (keyof StoreSettingsForm)[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) out[k] = form[k];
+  return out;
+}
+
+function sectionDirty(
+  form: StoreSettingsForm,
+  baseline: StoreSettingsForm,
+  section: SettingsSectionId,
+): boolean {
+  const keys = SECTION_DIRTY_KEYS[section];
+  if (!keys) return false;
+  return (
+    JSON.stringify(pickSectionFields(form, keys)) !==
+    JSON.stringify(pickSectionFields(baseline, keys))
+  );
+}
+
+function emailOk(v: string): boolean {
+  return !v.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+}
+
+function StorefrontStatusPanel({
+  toggles,
+  onVerified,
+}: {
+  toggles: Pick<
+    StoreSettingsForm,
+    "reviewsEnabled" | "showInterestEnabled" | "cookieBannerEnabled"
+  >;
+  onVerified?: (ok: boolean) => void;
+}) {
+  const [announcementCount, setAnnouncementCount] = useState<number | null>(
+    null,
+  );
+  const [bootstrapOk, setBootstrapOk] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    consoleApi
+      .listStorefrontAnnouncements()
+      .then((rows) =>
+        setAnnouncementCount(rows.filter((r) => r.active).length),
+      )
+      .catch(() => setAnnouncementCount(null));
+  }, []);
+
+  useEffect(() => {
+    consoleApi
+      .getStorefrontBootstrap()
+      .then((b) => {
+        const ok =
+          Boolean(b.reviewsEnabled) === toggles.reviewsEnabled &&
+          Boolean(b.showInterestEnabled) === toggles.showInterestEnabled &&
+          Boolean(b.cookieBannerEnabled) === toggles.cookieBannerEnabled;
+        setBootstrapOk(ok);
+        onVerified?.(ok);
+      })
+      .catch(() => {
+        setBootstrapOk(null);
+        onVerified?.(false);
+      });
+  }, [toggles, onVerified]);
+
+  return (
+    <Panel className="border-dashed">
+      <PanelHeader title="Live storefront signals" />
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        <span>
+          Active announcements:{" "}
+          <strong className="text-ink">
+            {announcementCount == null ? "—" : announcementCount}
+          </strong>
+        </span>
+        {bootstrapOk != null ? (
+          <SoftBadge tone={bootstrapOk ? "olive" : "gold"}>
+            {bootstrapOk ? "Bootstrap in sync" : "Bootstrap mismatch — save again"}
+          </SoftBadge>
+        ) : null}
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Feature toggles round-trip via PATCH and affect{" "}
+        <code className="text-xs">GET /storefront/bootstrap</code>.
+      </p>
+    </Panel>
+  );
+}
 
 function ToggleRow({
   label,
@@ -37,40 +205,17 @@ function ToggleRow({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line/70 px-3 py-3">
+    <label className="flex cursor-pointer items-start justify-between gap-4 rounded-[8px] border border-line/70 px-3 py-2.5">
       <div className="min-w-0">
         <FieldLabel info={info}>{label}</FieldLabel>
       </div>
       <input
         type="checkbox"
-        className="mt-1 h-4 w-4 accent-[var(--terracotta)]"
+        className="mt-1 h-4 w-4 accent-[var(--accent)]"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />
     </label>
-  );
-}
-
-function LinkOutPanel({
-  title,
-  description,
-  href,
-  cta,
-}: {
-  title: string;
-  description: string;
-  href: string;
-  cta: string;
-}) {
-  return (
-    <Panel>
-      <PanelHeader title={title} description={description} />
-      <Link href={href}>
-        <Button variant="secondary" size="sm">
-          {cta}
-        </Button>
-      </Link>
-    </Panel>
   );
 }
 
@@ -79,31 +224,97 @@ export default function SettingsSectionClient() {
   const router = useRouter();
   const toast = useToast();
   const raw = String(params.section || "");
-  const section: SettingsSectionId | null = isSettingsSectionId(raw)
-    ? raw
-    : null;
+  const section: SettingsSectionId | null =
+    raw === "notifications"
+      ? "infrastructure"
+      : isSettingsSectionId(raw)
+        ? raw
+        : null;
 
   const meta = SETTINGS_SECTIONS.find((s) => s.id === section);
   const [form, setForm] = useState<StoreSettingsForm>(EMPTY_SETTINGS_FORM);
+  const [baseline, setBaseline] = useState<StoreSettingsForm>(EMPTY_SETTINGS_FORM);
+  const [backupMarket, setBackupMarket] = useState<
+    StoreSettingsApi["backupMarket"] | null
+  >(null);
+  const [invoiceNextSeq, setInvoiceNextSeq] = useState<number | undefined>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const redirected = useRef(false);
+
+  useEffect(() => {
+    if (raw === "notifications" && !redirected.current) {
+      redirected.current = true;
+      router.replace(ROUTES.settingsInfrastructure);
+    }
+  }, [raw, router]);
 
   useEffect(() => {
     if (!section) {
-      router.replace("/settings");
+      router.replace("/settings/general");
       return;
     }
-    if (LINK_ONLY_SECTIONS.includes(section)) {
+    if (section === "markets") {
+      router.replace(ROUTES.markets);
+      return;
+    }
+    if (section === "locations") {
+      router.replace(ROUTES.warehouses);
+      return;
+    }
+    if (section === "users") {
+      router.replace(ROUTES.access);
+      return;
+    }
+  }, [section, router]);
+
+  useEffect(() => {
+    if (section === "content" || section === "infrastructure") {
       setLoading(false);
       return;
     }
+    let cancelled = false;
     setLoading(true);
     consoleApi
       .getSettings()
-      .then((s) => setForm(settingsFromApi(s)))
+      .then(async (s) => {
+        if (cancelled) return;
+        const mapped = settingsFromApi(s);
+        setForm(mapped);
+        setBaseline(mapped);
+        setInvoiceNextSeq(s.invoiceNextSeq);
+        if (s.backupMarket) {
+          setBackupMarket(s.backupMarket);
+        } else if (s.backupMarketId) {
+          const markets = await consoleApi.listMarketsAdmin().catch(() => []);
+          const m = markets.find((row) => row.id === s.backupMarketId);
+          if (m) {
+            setBackupMarket({ id: m.id, handle: m.handle, name: m.name });
+          }
+        } else {
+          setBackupMarket(null);
+        }
+      })
       .catch((e) => toast.error((e as Error).message))
-      .finally(() => setLoading(false));
-  }, [section, router, toast]);
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, toast]);
+
+  const skipGlobalWait =
+    section === "content" ||
+    section === "infrastructure" ||
+    (section !== null && LINK_ONLY_SECTIONS.includes(section));
+
+  const settingsReady = !loading || skipGlobalWait;
+
+  const dirty = section
+    ? sectionDirty(form, baseline, section)
+    : false;
 
   function set<K extends keyof StoreSettingsForm>(
     key: K,
@@ -113,7 +324,21 @@ export default function SettingsSectionClient() {
   }
 
   async function save() {
-    if (!section || LINK_ONLY_SECTIONS.includes(section)) return;
+    if (!section || LINK_ONLY_SECTIONS.includes(section) || section === "content")
+      return;
+
+    if (section === "policies") {
+      if (!emailOk(form.grievanceOfficerEmail)) {
+        toast.error("Grievance officer email format is invalid");
+        return;
+      }
+    }
+
+    if (section === "payments" && !form.paymentMethods.trim()) {
+      toast.error("Payment methods cannot be empty");
+      return;
+    }
+
     setBusy(true);
     try {
       const body = settingsToApiPayload(form, section);
@@ -122,6 +347,8 @@ export default function SettingsSectionClient() {
         return;
       }
       await consoleApi.updateSettings(body);
+      setBaseline(form);
+      setSavedFlash(true);
       toast.success("Settings saved");
     } catch (e) {
       toast.error((e as Error).message);
@@ -135,424 +362,393 @@ export default function SettingsSectionClient() {
   }
 
   const linkOnly = LINK_ONLY_SECTIONS.includes(section);
+  const showHeader = !linkOnly && section !== "infrastructure" && section !== "content";
+  const wide = section === "infrastructure";
 
   return (
     <RequireRole roles={["OWNER", "ADMIN"]}>
-      <PageHeader
-        title={meta.title}
-        description={meta.description}
-        actions={
-          <Link
-            href="/settings"
-            className="interactive text-xs font-medium text-ink-soft hover:text-ink"
-          >
-            â† All settings
-          </Link>
-        }
-      />
+      <SettingsHubShell active={section}>
+        <SettingsPanelStage
+          loading={!settingsReady}
+          loaderLabel={`Loading ${meta.title.toLowerCase()}…`}
+          sectionKey={section}
+          wide={wide}
+        >
+          <div className="space-y-3">
+            {showHeader ? (
+              <SettingsSectionHeader section={section} />
+            ) : null}
 
-      {loading ? (
-        <FormSkeleton rows={5} />
-      ) : (
-        <div className="max-w-3xl space-y-4">
-          {section === "general" ? (
-            <Panel>
-              <PanelHeader title="Store" />
-              <div className="grid gap-4 md:grid-cols-2">
-                <label className="block md:col-span-2">
-                  <FieldLabel>Store name</FieldLabel>
-                  <input
-                    value={form.storeName}
-                    onChange={(e) => set("storeName", e.target.value)}
-                    className="field"
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel info="Used on order emails and invoices.">
-                    Support email
-                  </FieldLabel>
-                  <input
-                    value={form.supportEmail}
-                    onChange={(e) => set("supportEmail", e.target.value)}
-                    className="field"
-                    type="email"
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel>Support phone</FieldLabel>
-                  <input
-                    value={form.supportPhone}
-                    onChange={(e) => set("supportPhone", e.target.value)}
-                    className="field"
-                  />
-                </label>
-                <label className="block md:col-span-2">
-                  <FieldLabel info="Shown on the storefront header. Leave blank to hide.">
-                    Announcement bar
-                  </FieldLabel>
-                  <input
-                    value={form.announcement}
-                    onChange={(e) => set("announcement", e.target.value)}
-                    className="field"
-                    placeholder="Free shipping over â‚¹1,000 Â· New Selects this week"
-                  />
-                </label>
-              </div>
-              <div className="mt-4 space-y-2">
-                <ToggleRow
-                  label="Maintenance mode"
-                  info="Storefront shows maintenance when enabled."
-                  checked={form.maintenanceMode}
-                  onChange={(v) => set("maintenanceMode", v)}
-                />
-                <ToggleRow
-                  label="Pause checkout"
-                  info="Blocks new checkouts without taking the shop offline."
-                  checked={form.checkoutPaused}
-                  onChange={(v) => set("checkoutPaused", v)}
-                />
-                <ToggleRow
-                  label="Pause AWB generation"
-                  info="Stops automatic waybill creation during packing."
-                  checked={form.awbPaused}
-                  onChange={(v) => set("awbPaused", v)}
-                />
-              </div>
-            </Panel>
-          ) : null}
-
-          {section === "brand" ? (
-            <Panel>
-              <PanelHeader title="Look & about" />
-              <div className="grid gap-4 md:grid-cols-2">
-                <label className="block">
-                  <FieldLabel>Accent color</FieldLabel>
-                  <input
-                    value={form.brandAccent}
-                    onChange={(e) => set("brandAccent", e.target.value)}
-                    className="field"
-                    placeholder="#BFCBB3"
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel>Background color</FieldLabel>
-                  <input
-                    value={form.brandBackground}
-                    onChange={(e) => set("brandBackground", e.target.value)}
-                    className="field"
-                    placeholder="#FAFAF8"
-                  />
-                </label>
-                <label className="block md:col-span-2">
-                  <FieldLabel>About body</FieldLabel>
-                  <textarea
-                    value={form.aboutBody}
-                    onChange={(e) => set("aboutBody", e.target.value)}
-                    className="field field-textarea"
-                    rows={6}
-                  />
-                </label>
-              </div>
-            </Panel>
-          ) : null}
-
-          {section === "payments" ? (
-            <Panel>
-              <PanelHeader
-                title="Payment methods"
-                description="Comma-separated labels â€” must match what Razorpay accepts for your account."
-              />
-              <label className="block">
-                <FieldLabel>Supported methods</FieldLabel>
-                <input
-                  value={form.paymentMethods}
-                  onChange={(e) => set("paymentMethods", e.target.value)}
-                  className="field"
-                  placeholder="UPI,Cards,Netbanking,Wallets"
-                />
-              </label>
-            </Panel>
-          ) : null}
-
-          {section === "checkout" ? (
-            <Panel>
-              <PanelHeader title="Checkout behaviour" />
-              <div className="space-y-2">
-                <ToggleRow
-                  label="Show interest / waitlist"
-                  info="Lets shoppers register interest when an item is unavailable."
-                  checked={form.showInterestEnabled}
-                  onChange={(v) => set("showInterestEnabled", v)}
-                />
-                <ToggleRow
-                  label="Pause checkout"
-                  checked={form.checkoutPaused}
-                  onChange={(v) => set("checkoutPaused", v)}
-                />
-              </div>
-            </Panel>
-          ) : null}
-
-          {section === "accounts" ? (
-            <LinkOutPanel
-              title="Customer accounts"
-              description="Browse orders, notes, and profiles under Customers."
-              href="/customers"
-              cta="Open customers"
-            />
-          ) : null}
-
-          {section === "shipping" ? (
-            <Panel>
-              <PanelHeader
-                title="Shipping"
-                description="Amounts in paise (â‚¹1 = 100). Used at checkout."
-              />
-              <div className="grid gap-4 md:grid-cols-2">
-                <label className="block">
-                  <FieldLabel>Default courier</FieldLabel>
-                  <input
-                    value={form.defaultCourier}
-                    onChange={(e) => set("defaultCourier", e.target.value)}
-                    className="field"
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel info="Order subtotal (paise) at or above which shipping is free.">
-                    Free shipping min (paise)
-                  </FieldLabel>
-                  <input
-                    value={form.freeShippingMinPaise}
-                    onChange={(e) =>
-                      set("freeShippingMinPaise", e.target.value)
-                    }
-                    className="field"
-                    inputMode="numeric"
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel info="Flat checkout shipping when below the free-shipping minimum.">
-                    Flat shipping (paise)
-                  </FieldLabel>
-                  <input
-                    value={form.flatShippingPaise}
-                    onChange={(e) => set("flatShippingPaise", e.target.value)}
-                    className="field"
-                    inputMode="numeric"
-                  />
-                </label>
-              </div>
-            </Panel>
-          ) : null}
-
-          {section === "taxes" ? (
-            <Panel>
-              <PanelHeader title="Tax identifiers" />
-              <div className="grid gap-4 md:grid-cols-2">
-                <label className="block">
-                  <FieldLabel info="Printed on invoices.">GSTIN</FieldLabel>
-                  <input
-                    value={form.gstin}
-                    onChange={(e) => set("gstin", e.target.value)}
-                    className="field"
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel>PAN</FieldLabel>
-                  <input
-                    value={form.pan}
-                    onChange={(e) => set("pan", e.target.value)}
-                    className="field"
-                  />
-                </label>
-              </div>
-            </Panel>
-          ) : null}
-
-          {section === "locations" ? (
-            <LinkOutPanel
-              title="Warehouses"
-              description="Manage fulfillment locations and stock nodes."
-              href="/warehouses"
-              cta="Open warehouses"
-            />
-          ) : null}
-
-          {section === "notifications" ? (
-            <>
-              <LinkOutPanel
-                title="Providers"
-                description="SES, Cognito, shipping, and outbound pause controls."
-                href="/providers"
-                cta="Open providers"
-              />
-              <LinkOutPanel
-                title="Emails"
-                description="Transactional templates and send history."
-                href="/emails"
-                cta="Open emails"
-              />
-            </>
-          ) : null}
-
-          {section === "privacy" ? (
-            <Panel>
-              <PanelHeader title="Consent" />
-              <ToggleRow
-                label="Cookie banner"
-                info="Show a cookie consent banner on the storefront."
-                checked={form.cookieBannerEnabled}
-                onChange={(v) => set("cookieBannerEnabled", v)}
-              />
-            </Panel>
-          ) : null}
-
-          {section === "policies" ? (
-            <>
-              <Panel>
-                <PanelHeader
-                  title="Returns"
-                  description="Return window is days after delivery. Ship-back is days after RMA approval."
-                />
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block">
-                    <FieldLabel>Return request window (days)</FieldLabel>
-                    <input
-                      value={form.returnWindowDays}
-                      onChange={(e) => set("returnWindowDays", e.target.value)}
-                      className="field"
-                      inputMode="numeric"
+            {section === "general" ? (
+              <>
+                <ComplianceReadinessPanel />
+                <Panel>
+                  <PanelHeader title="Store" />
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="block md:col-span-2">
+                      <FieldLabel>Store name</FieldLabel>
+                      <input
+                        value={form.storeName}
+                        onChange={(e) => set("storeName", e.target.value)}
+                        className="field"
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel info="Used on order emails and invoices.">
+                        Support email
+                      </FieldLabel>
+                      <input
+                        value={form.supportEmail}
+                        onChange={(e) => set("supportEmail", e.target.value)}
+                        className="field"
+                        type="email"
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Support phone</FieldLabel>
+                      <input
+                        value={form.supportPhone}
+                        onChange={(e) => set("supportPhone", e.target.value)}
+                        className="field"
+                      />
+                    </label>
+                  </div>
+                  <div className="mt-4 space-y-2">
+                    <ToggleRow
+                      label="Maintenance mode"
+                      info="Storefront shows maintenance when enabled."
+                      checked={form.maintenanceMode}
+                      onChange={(v) => set("maintenanceMode", v)}
                     />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Ship-back after approval (days)</FieldLabel>
-                    <input
-                      value={form.returnShipBackDays}
-                      onChange={(e) =>
-                        set("returnShipBackDays", e.target.value)
-                      }
-                      className="field"
-                      inputMode="numeric"
+                    <ToggleRow
+                      label="Pause checkout"
+                      info="Blocks new checkouts without taking the shop offline."
+                      checked={form.checkoutPaused}
+                      onChange={(v) => set("checkoutPaused", v)}
                     />
-                  </label>
+                    <ToggleRow
+                      label="Pause AWB generation"
+                      info="Stops automatic waybill creation during packing."
+                      checked={form.awbPaused}
+                      onChange={(v) => set("awbPaused", v)}
+                    />
+                  </div>
+                </Panel>
+                <Panel>
+                  <PanelHeader
+                    title="Fallback market"
+                    description="Used when the primary market cannot serve a customer. Backend-only — contact engineering to change."
+                  />
+                  <p className="text-sm text-ink">
+                    {backupMarket ? (
+                      <>
+                        <strong>{backupMarket.name}</strong>{" "}
+                        <span className="text-muted">({backupMarket.handle})</span>
+                      </>
+                    ) : (
+                      <span className="text-muted">Not configured</span>
+                    )}
+                  </p>
+                  {backupMarket ? (
+                    <Link
+                      href={ROUTES.marketDetail(backupMarket.id)}
+                      className="mt-2 inline-block text-xs font-medium text-[var(--accent)] hover:underline"
+                    >
+                      View market →
+                    </Link>
+                  ) : (
+                    <Link
+                      href={ROUTES.markets}
+                      className="mt-2 inline-block text-xs font-medium text-[var(--accent)] hover:underline"
+                    >
+                      Markets →
+                    </Link>
+                  )}
+                </Panel>
+                <Panel>
+                  <PanelHeader
+                    title="Brand & about"
+                    description="About page body and brand colors on the storefront."
+                  />
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="block md:col-span-2">
+                      <FieldLabel>About body</FieldLabel>
+                      <textarea
+                        className="field field-textarea"
+                        rows={4}
+                        value={form.aboutBody}
+                        onChange={(e) => set("aboutBody", e.target.value)}
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Brand accent</FieldLabel>
+                      <input
+                        type="color"
+                        className="field h-10 w-full cursor-pointer"
+                        value={form.brandAccent}
+                        onChange={(e) => set("brandAccent", e.target.value)}
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Brand background</FieldLabel>
+                      <input
+                        type="color"
+                        className="field h-10 w-full cursor-pointer"
+                        value={form.brandBackground}
+                        onChange={(e) => set("brandBackground", e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </Panel>
+                <SettingsSaveBar
+                  dirty={dirty}
+                  busy={busy}
+                  savedFlash={savedFlash}
+                  onSave={() => void save()}
+                />
+              </>
+            ) : null}
+
+            {section === "storefront" ? (
+              <>
+                <StorefrontStatusPanel
+                  toggles={{
+                    reviewsEnabled: form.reviewsEnabled,
+                    showInterestEnabled: form.showInterestEnabled,
+                    cookieBannerEnabled: form.cookieBannerEnabled,
+                  }}
+                />
+                <Panel>
+                  <PanelHeader
+                    title="Visibility & features"
+                    description="What shoppers see on the live storefront."
+                  />
+                  <div className="space-y-2">
+                    <ToggleRow
+                      label="Product reviews"
+                      info="Patrons section on product pages."
+                      checked={form.reviewsEnabled}
+                      onChange={(v) => set("reviewsEnabled", v)}
+                    />
+                    <ToggleRow
+                      label="Show interest on sold-through sizes"
+                      info="Signals demand for future collections."
+                      checked={form.showInterestEnabled}
+                      onChange={(v) => set("showInterestEnabled", v)}
+                    />
+                    <ToggleRow
+                      label="Cookie banner"
+                      info="Consent strip for analytics cookies."
+                      checked={form.cookieBannerEnabled}
+                      onChange={(v) => set("cookieBannerEnabled", v)}
+                    />
+                  </div>
+                </Panel>
+                <Panel>
+                  <PanelHeader
+                    title="Announcements & campaigns"
+                    description="Storefront bar messages live under Experience — not the legacy settings announcement field."
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Link href={ROUTES.announcements}>
+                      <Button variant="secondary" size="sm">
+                        Storefront announcements
+                      </Button>
+                    </Link>
+                    <Link href={ROUTES.campaigns}>
+                      <Button variant="secondary" size="sm">
+                        Email campaigns
+                      </Button>
+                    </Link>
+                  </div>
+                </Panel>
+                <SettingsSaveBar
+                  dirty={dirty}
+                  busy={busy}
+                  savedFlash={savedFlash}
+                  onSave={() => void save()}
+                />
+              </>
+            ) : null}
+
+            {section === "content" ? (
+              <Suspense
+                fallback={<SettingsSectionSkeleton variant="table" rows={4} />}
+              >
+                <SettingsContentPanel />
+              </Suspense>
+            ) : null}
+
+            {section === "payments" ? (
+              <PaymentsSettingsPanel
+                paymentMethods={form.paymentMethods}
+                onChangeMethods={(v) => set("paymentMethods", v)}
+                onSave={() => void save()}
+                busy={busy}
+                dirty={dirty}
+                savedFlash={savedFlash}
+              />
+            ) : null}
+
+            {section === "shipping" ? (
+              <>
+                <div className="flex justify-end">
+                  <Link
+                    href={ROUTES.shippingSim}
+                    className="interactive text-xs font-medium text-ink-soft hover:text-ink"
+                  >
+                    Serviceability →
+                  </Link>
                 </div>
-              </Panel>
-              <Panel>
-                <PanelHeader
-                  title="Legal entity"
-                  description="Shown on invoices and the storefront Legal footer."
-                />
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block md:col-span-2">
-                    <FieldLabel>Legal entity name</FieldLabel>
-                    <input
-                      value={form.legalEntityName}
-                      onChange={(e) => set("legalEntityName", e.target.value)}
-                      className="field"
-                    />
-                  </label>
-                  <label className="block md:col-span-2">
-                    <FieldLabel>Registered address</FieldLabel>
-                    <textarea
-                      value={form.registeredAddress}
-                      onChange={(e) =>
-                        set("registeredAddress", e.target.value)
-                      }
-                      className="field field-textarea"
-                      rows={2}
-                    />
-                  </label>
-                </div>
-              </Panel>
-              <Panel>
-                <PanelHeader
-                  title="Grievance officer"
-                  description="Required under Consumer Protection (E-Commerce) Rules."
-                />
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block">
-                    <FieldLabel>Name</FieldLabel>
-                    <input
-                      value={form.grievanceOfficerName}
-                      onChange={(e) =>
-                        set("grievanceOfficerName", e.target.value)
-                      }
-                      className="field"
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Designation</FieldLabel>
-                    <input
-                      value={form.grievanceOfficerDesignation}
-                      onChange={(e) =>
-                        set("grievanceOfficerDesignation", e.target.value)
-                      }
-                      className="field"
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Email</FieldLabel>
-                    <input
-                      value={form.grievanceOfficerEmail}
-                      onChange={(e) =>
-                        set("grievanceOfficerEmail", e.target.value)
-                      }
-                      className="field"
-                      type="email"
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Phone</FieldLabel>
-                    <input
-                      value={form.grievanceOfficerPhone}
-                      onChange={(e) =>
-                        set("grievanceOfficerPhone", e.target.value)
-                      }
-                      className="field"
-                    />
-                  </label>
-                </div>
-              </Panel>
-            </>
-          ) : null}
+                <ShippingSettingsPanel />
+              </>
+            ) : null}
 
-          {section === "navigation" ? (
-            <Panel>
-              <PanelHeader
-                title="Storefront nav"
-                description='JSON array of { "href", "label", "enabled" } entries.'
+            {section === "taxes" ? (
+              <TaxesSettingsPanel
+                gstin={form.gstin}
+                pan={form.pan}
+                legalEntityName={form.legalEntityName}
+                registeredAddress={form.registeredAddress}
+                invoiceNextSeq={invoiceNextSeq}
+                onChange={(key, v) => set(key, v)}
+                onSaveStore={async () => {
+                  const body = settingsToApiPayload(form, "taxes");
+                  await consoleApi.updateSettings(body);
+                  setBaseline((b) => ({ ...b, ...form }));
+                }}
+                busy={busy}
               />
-              <label className="block">
-                <FieldLabel>navJson</FieldLabel>
-                <textarea
-                  value={form.navJson}
-                  onChange={(e) => set("navJson", e.target.value)}
-                  className="field field-textarea font-mono text-xs"
-                  rows={12}
+            ) : null}
+
+            {section === "infrastructure" ? (
+              <InfrastructureSettingsPanel />
+            ) : null}
+
+            {section === "policies" ? (
+              <>
+                <Panel>
+                  <PanelHeader
+                    title="Returns"
+                    description="Return and ship-back windows are configured per market, not store-wide."
+                  />
+                  <p className="text-sm text-ink-soft">
+                    Edit return window days, ship-back days, and reverse pickup
+                    rules on each market.
+                  </p>
+                  <Link
+                    href={ROUTES.markets}
+                    className="mt-3 inline-block text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Markets →
+                  </Link>
+                </Panel>
+                <Panel>
+                  <PanelHeader
+                    title="Legal entity (invoices)"
+                    description="Edit GSTIN, PAN, legal name, and registered address under Taxes."
+                  />
+                  <dl className="grid gap-2 text-sm">
+                    <div>
+                      <dt className="text-[11px] font-medium text-muted">
+                        Entity
+                      </dt>
+                      <dd className="text-ink">
+                        {form.legalEntityName.trim() || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] font-medium text-muted">
+                        Address
+                      </dt>
+                      <dd className="whitespace-pre-line text-ink-soft">
+                        {form.registeredAddress.trim() || "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <Link
+                    href="/settings/taxes"
+                    className="mt-3 inline-block text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Edit under Taxes →
+                  </Link>
+                </Panel>
+                <Panel>
+                  <PanelHeader
+                    title="Grievance officer"
+                    description="Required under Consumer Protection (E-Commerce) Rules."
+                  />
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="block">
+                      <FieldLabel>Name</FieldLabel>
+                      <input
+                        value={form.grievanceOfficerName}
+                        onChange={(e) =>
+                          set("grievanceOfficerName", e.target.value)
+                        }
+                        className="field"
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Designation</FieldLabel>
+                      <input
+                        value={form.grievanceOfficerDesignation}
+                        onChange={(e) =>
+                          set("grievanceOfficerDesignation", e.target.value)
+                        }
+                        className="field"
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Email</FieldLabel>
+                      <input
+                        value={form.grievanceOfficerEmail}
+                        onChange={(e) =>
+                          set("grievanceOfficerEmail", e.target.value)
+                        }
+                        className="field"
+                        type="email"
+                      />
+                      {form.grievanceOfficerEmail.trim() &&
+                      !emailOk(form.grievanceOfficerEmail) ? (
+                        <p className="mt-1 text-[11px] text-[var(--accent)]">
+                          Enter a valid email address
+                        </p>
+                      ) : null}
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Phone</FieldLabel>
+                      <input
+                        value={form.grievanceOfficerPhone}
+                        onChange={(e) =>
+                          set("grievanceOfficerPhone", e.target.value)
+                        }
+                        className="field"
+                      />
+                    </label>
+                  </div>
+                </Panel>
+                <p className="text-xs text-muted">
+                  Changes are recorded in the{" "}
+                  <Link
+                    href="/access?tab=audit"
+                    className="text-[var(--accent)] hover:underline"
+                  >
+                    audit log
+                  </Link>
+                  .
+                </p>
+                <SettingsSaveBar
+                  dirty={dirty}
+                  busy={busy}
+                  savedFlash={savedFlash}
+                  onSave={() => void save()}
                 />
-              </label>
-            </Panel>
-          ) : null}
-
-          {section === "staff" ? (
-            <LinkOutPanel
-              title="Staff & roles"
-              description="Invite and assign OWNER / ADMIN / OPS / VIEWER under Access."
-              href="/access"
-              cta="Open access"
-            />
-          ) : null}
-
-          {!linkOnly ? (
-            <div className="pt-4">
-              <Button loading={busy} onClick={() => void save()}>
-                Save
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      )}
+              </>
+            ) : null}
+          </div>
+        </SettingsPanelStage>
+      </SettingsHubShell>
     </RequireRole>
   );
 }
-

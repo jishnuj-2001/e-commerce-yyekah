@@ -20,7 +20,7 @@ export type ConfirmOptions = {
   cancelLabel?: string;
   /** Optional middle/tertiary action (e.g. Discard while confirm = Save draft) */
   altLabel?: string;
-  /** danger = destructive (delete/cancel); default = primary terracotta */
+  /** danger = destructive (delete/cancel); default = primary accent */
   tone?: "danger" | "default";
   /**
    * Require typing this exact string before Confirm enables
@@ -118,7 +118,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             >
               <button
                 type="button"
-                className="absolute inset-0 bg-ink/35 backdrop-blur-md transition-opacity"
+                className="absolute inset-0 bg-ink/40 transition-opacity"
                 aria-label="Dismiss"
                 onClick={() => close(false)}
               />
@@ -129,7 +129,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 aria-describedby={
                   pending.description ? "confirm-dialog-desc" : undefined
                 }
-                className="confirm-dialog glass-panel relative z-10 w-full max-w-md overflow-hidden !rounded-[22px] !shadow-[0_24px_64px_rgba(15,23,42,0.18)]"
+                className="confirm-dialog relative z-10 w-full max-w-md overflow-hidden rounded-[10px] border border-line bg-surface-solid shadow-lg"
               >
                 <div className="border-b border-line/70 px-5 py-4">
                   <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
@@ -158,7 +158,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                       {pending.requireTextLabel ||
                         `Type ${requireText} to confirm`}
                       <input
-                        className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-terracotta"
+                        className="mt-1.5 w-full rounded-[8px] border border-line bg-white px-3 py-2 text-[13px] text-ink outline-none focus:border-[var(--accent)]"
                         value={typed}
                         onChange={(e) => setTyped(e.target.value)}
                         autoComplete="off"

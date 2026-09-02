@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, Suspense, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import {
   Button,
@@ -204,7 +205,7 @@ function CategoryCard({
   );
 }
 
-export default function CollectionsPage() {
+function CollectionsEditorPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const [rows, setRows] = useState<ApiCollection[]>([]);
@@ -618,7 +619,7 @@ export default function CollectionsPage() {
       <PageHeader
         eyebrow="Catalog"
         title="Collections"
-        description="Edit the fixed magazine used on Home and collection pages — content by section, not free layout."
+        description="Magazine collections for Home and /collections — separate from Shop category filters on the product editor."
         actions={
           <Button size="sm" variant="secondary" onClick={startCreate}>
             New collection
@@ -630,7 +631,7 @@ export default function CollectionsPage() {
         <Panel flush className="overflow-hidden">
           <div className="border-b border-line px-3 py-2.5">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-              Editions
+              Collections
             </p>
           </div>
           {loading ? (
@@ -645,10 +646,12 @@ export default function CollectionsPage() {
                       type="button"
                       onClick={() => void startEdit(c)}
                       className={`flex w-full items-start gap-2.5 px-3 py-3 text-left transition ${
-                        active ? "bg-ink/[0.04]" : "hover:bg-cream-muted/50"
+                        active
+                          ? "bg-[var(--accent-soft)]"
+                          : "hover:bg-[var(--paper-deep)]/50"
                       }`}
                     >
-                      <div className="relative h-12 w-9 shrink-0 overflow-hidden border border-line bg-cream">
+                      <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-[6px] border border-line bg-[var(--paper-deep)]">
                         {c.coverImageUrl || c.heroImageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -701,7 +704,7 @@ export default function CollectionsPage() {
 
         <Panel>
           <PanelHeader
-            title={editingId ? "Edit edition magazine" : "New edition magazine"}
+            title={editingId ? "Edit collection magazine" : "New collection magazine"}
             description="Yes — saving here updates the live Home / collection blog. Layout bands are fixed; fill each category below."
           />
 
@@ -717,7 +720,7 @@ export default function CollectionsPage() {
             <div className="min-w-0 space-y-4">
               <CategoryCard
                 step="Basics"
-                title="Edition identity"
+                title="Collection identity"
                 blurb="Name, period code, publish status — used in nav, shop filters, and the hero."
               >
                 <label className="block">
@@ -893,7 +896,7 @@ export default function CollectionsPage() {
                     className="field"
                     value={String(hero.title ?? "")}
                     onChange={(e) => patchHero({ title: e.target.value })}
-                    placeholder={form.title || "Uses edition title"}
+                    placeholder={form.title || "Uses collection title"}
                   />
                 </label>
                 <label className="block">
@@ -1129,5 +1132,25 @@ export default function CollectionsPage() {
         </Panel>
       </div>
     </RequireRole>
+  );
+}
+
+function CollectionsPageRouter() {
+  const tab = useSearchParams().get("tab");
+  const router = useRouter();
+  useEffect(() => {
+    if (tab === "models") router.replace("/fit-refs");
+  }, [tab, router]);
+  if (tab === "models") {
+    return <TableSkeleton rows={6} />;
+  }
+  return <CollectionsEditorPage />;
+}
+
+export default function CollectionsPage() {
+  return (
+    <Suspense fallback={<TableSkeleton rows={6} />}>
+      <CollectionsPageRouter />
+    </Suspense>
   );
 }
