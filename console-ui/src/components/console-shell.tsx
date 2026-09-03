@@ -102,8 +102,8 @@ const NAV: NavEntry[] = [
           permission: "catalog",
         },
         {
-          href: ROUTES.fitRefs,
-          label: "Fit refs",
+          href: ROUTES.models,
+          label: "Models",
           roles: ["OWNER", "ADMIN"],
           permission: "catalog",
         },
@@ -166,14 +166,8 @@ const NAV: NavEntry[] = [
           permission: "announcements",
         },
         {
-          href: "/experience/support",
+          href: ROUTES.support,
           label: "Support",
-          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
-          permission: "support",
-        },
-        {
-          href: "/experience/support?queue=returns",
-          label: "Returns",
           roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "support",
         },
@@ -300,7 +294,7 @@ function pageTitle(pathname: string, searchParams: URLSearchParams, items: NavIt
   }
   if (pathname.startsWith("/collections")) return "Collections";
   if (pathname.startsWith("/fit-refs") || pathname.startsWith("/models"))
-    return "Fit refs";
+    return "Models";
   if (pathname.startsWith("/badges")) return "Badges";
   if (pathname.startsWith("/demand")) return "Demand";
   if (pathname.startsWith("/reviews")) return "Reviews";
@@ -427,7 +421,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
         if (typeof dash?.openReturns === "number" && dash.openReturns > 0) {
           next.push({
             id: "live-returns",
-            href: "/support",
+            href: ROUTES.support,
             label: `${dash.openReturns} open returns`,
             detail: "Support queue needs action",
           });
@@ -594,6 +588,14 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   }
 
   if (pathname === ROUTES.login) {
+    return <>{children}</>;
+  }
+
+  /** Full-bleed magazine editor (new tab) — skip console chrome. */
+  const isCollectionEditor = /^\/collections\/[^/]+\/editor\/?$/.test(
+    pathname,
+  );
+  if (isCollectionEditor) {
     return <>{children}</>;
   }
 

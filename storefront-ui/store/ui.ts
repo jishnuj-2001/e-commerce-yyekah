@@ -31,12 +31,16 @@ export const useUiStore = create<UiStore>((set, get) => ({
   mobileNav: false,
   coupon: null,
   pendingAfterLogin: null,
-  openLogin: () => set({ loginOpen: true }),
+  openLogin: () => set({ loginOpen: true, mobileNav: false }),
   closeLogin: () => set({ loginOpen: false, pendingAfterLogin: null }),
-  openBag: () => set({ bagOpen: true }),
+  openBag: () => set({ bagOpen: true, mobileNav: false }),
   closeBag: () => set({ bagOpen: false }),
-  toggleBag: () => set((s) => ({ bagOpen: !s.bagOpen })),
-  openSearch: () => set({ searchOpen: true }),
+  toggleBag: () =>
+    set((s) => ({
+      bagOpen: !s.bagOpen,
+      mobileNav: s.bagOpen ? s.mobileNav : false,
+    })),
+  openSearch: () => set({ searchOpen: true, mobileNav: false }),
   closeSearch: () => set({ searchOpen: false }),
   setPendingAfterLogin: (pendingAfterLogin) => set({ pendingAfterLogin }),
   completeLogin: () => {

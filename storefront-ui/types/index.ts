@@ -29,20 +29,23 @@ export interface Product {
     id: string;
     name: string;
     imageUrl: string | null;
-    description: string | null;
-    badgeLabel: string | null;
+    description?: string | null;
+    heightLabel?: string | null;
+    heightCm?: number | null;
     wearingSize: string | null;
     fitNote?: string | null;
+    badgeLabel?: string | null;
     presentation?: string | null;
-    heightCm?: number | null;
     profileJson?: {
       chest?: string;
       waist?: string;
       hips?: string;
-      notes?: string;
-      [k: string]: unknown;
+      [key: string]: unknown;
     } | null;
-    customFieldsJson?: Record<string, unknown> | null;
+    customFieldsJson?:
+      | { key: string; value: string }[]
+      | Record<string, unknown>
+      | null;
     useGenericAvatar?: boolean | null;
   }[];
   metaobjects?: {

@@ -641,6 +641,69 @@ export type InventoryAdjustment = {
   createdAt: string;
 };
 
+export type ApiInwardLine = {
+  id: string;
+  variantId: string;
+  quantity: number;
+  orderItemId?: string | null;
+  qaResult?: "PASS" | "FAIL" | null;
+  failReason?: string | null;
+  variant?: {
+    id: string;
+    sku: string;
+    size: string;
+    product?: {
+      id: string;
+      name: string;
+      images?: { url: string }[];
+    };
+  };
+  orderItem?: {
+    id: string;
+    productName: string;
+    imageUrl: string | null;
+    size: string;
+  } | null;
+};
+
+export type ApiInwardReceipt = {
+  id: string;
+  number: string;
+  source: "PURCHASE" | "RETURN" | "RTO" | "OTHER" | string;
+  status:
+    | "DRAFT"
+    | "RECEIVED"
+    | "QA_PASSED"
+    | "QA_FAILED"
+    | "POSTED"
+    | "CANCELLED"
+    | string;
+  warehouseId: string;
+  supportTicketId?: string | null;
+  orderId?: string | null;
+  note?: string | null;
+  qaNote?: string | null;
+  qaBy?: string | null;
+  postedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  warehouse?: {
+    id: string;
+    code: string;
+    name: string;
+    pincode?: string;
+  };
+  supportTicket?: {
+    id: string;
+    ticketNumber: string;
+    status: string;
+    type: string;
+    refundAmountPaise?: number | null;
+  } | null;
+  order?: { id: string; orderNumber: string } | null;
+  lines: ApiInwardLine[];
+};
+
 export const consoleApi = {
   listOrders: (params?: {
     status?: string;
@@ -841,6 +904,13 @@ export const consoleApi = {
       provider: string;
       simAfterPickup: boolean;
       simPickup?: boolean;
+      delayScale?: number;
+      stages?: {
+        status: string;
+        location?: string;
+        instructions?: string;
+        delayMs: number;
+      }[];
       baseUrl: string;
     }>("/admin/shipping/meta"),
   listDeliverySims: () =>
@@ -1348,6 +1418,60 @@ export const consoleApi = {
       `/admin/inventory/adjustments${q ? `?${q}` : ""}`,
     );
   },
+
+  listInwards: (params?: {
+    status?: string;
+    source?: string;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.source) qs.set("source", params.source);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    const q = qs.toString();
+    return api<Paginated<ApiInwardReceipt>>(
+      `/admin/inventory/inwards${q ? `?${q}` : ""}`,
+    );
+  },
+  getInward: (id: string) =>
+    api<ApiInwardReceipt>(`/admin/inventory/inwards/${id}`),
+  createInward: (body: {
+    warehouseId: string;
+    note?: string;
+    lines: { variantId: string; quantity: number }[];
+  }) =>
+    api<ApiInwardReceipt>("/admin/inventory/inwards", {
+      method: "POST",
+      json: body,
+    }),
+  confirmInwardReceive: (id: string) =>
+    api<ApiInwardReceipt>(`/admin/inventory/inwards/${id}/confirm-receive`, {
+      method: "POST",
+    }),
+  qaInward: (
+    id: string,
+    body: {
+      result: "PASS" | "FAIL";
+      note?: string;
+      lineResults?: {
+        lineId: string;
+        result: "PASS" | "FAIL";
+        failReason?: string;
+      }[];
+    },
+  ) =>
+    api<ApiInwardReceipt>(`/admin/inventory/inwards/${id}/qa`, {
+      method: "POST",
+      json: body,
+    }),
+  postInward: (id: string) =>
+    api<ApiInwardReceipt>(`/admin/inventory/inwards/${id}/post`, {
+      method: "POST",
+    }),
 
   dashboard: () =>
     api<{
@@ -2008,12 +2132,22 @@ export const consoleApi = {
     api<ApiCollection>(`/admin/collections/${id}/clear-edit`, {
       method: "POST",
     }),
+  importCollectionProductsCsv: (id: string, csv: string) =>
+    api<{
+      created: number;
+      productIds: string[];
+      errors: { row: number; message: string }[];
+    }>(`/admin/collections/${id}/products/import-csv`, {
+      method: "POST",
+      json: { csv },
+    }),
 
   listModels: () => api<ApiModelProfile[]>("/admin/models"),
   createModel: (body: {
     name: string;
     imageUrl?: string | null;
     heightCm?: number | null;
+    heightLabel?: string | null;
     customFieldsJson?: { key: string; value: string }[] | null;
     contactEmail?: string | null;
     contactPhone?: string | null;
@@ -2024,6 +2158,7 @@ export const consoleApi = {
       name?: string;
       imageUrl?: string | null;
       heightCm?: number | null;
+      heightLabel?: string | null;
       customFieldsJson?: { key: string; value: string }[] | null;
       contactEmail?: string | null;
       contactPhone?: string | null;
@@ -2900,30 +3035,107 @@ export type CollectionSectionType =
   | "editorial"
   | "lookbook_grid"
   | "craft_story"
+  | "craft_notes"
   | "product_rail"
   | "quote"
   | "video"
   | "divider"
-  | "values";
+  | "values"
+  | "photoshoot"
+  | "overview"
+  | "spotlight"
+  | "cta_band";
+
+export type CollectionCraftCard = {
+  imageUrl?: string;
+  title?: string;
+  body?: string;
+};
+
+export type CollectionTextSlide = {
+  heading?: string;
+  body?: string;
+};
+
+export type CollectionGradientSides = {
+  top?: boolean;
+  bottom?: boolean;
+  left?: boolean;
+  right?: boolean;
+  intensity?: number;
+};
+
+export type CollectionReveal =
+  | "fade-up"
+  | "fade-down"
+  | "fade-left"
+  | "fade-right"
+  | "fade"
+  | "none";
 
 export type CollectionSection = {
   type: CollectionSectionType | string;
+  /** Stable template section key (hero, photoshoot, …). */
+  key?: string;
+  /** Show/hide without deleting content. */
+  visible?: boolean;
   title?: string;
   body?: string;
   imageUrl?: string;
+  /** Phone crop override (hero / lookbook). */
+  mobileImageUrl?: string;
   /** Layout — Shopify-like light controls */
   height?: "full" | "tall" | "medium" | "short" | "auto";
+  /** Viewport height as % of screen (hero / tall bands). */
+  viewportHeightPct?: number;
   aspect?: "full" | "21/9" | "16/9" | "4/5" | "3/4" | "1/1" | "auto";
   orientation?: "image-left" | "image-right" | "stack" | "overlay";
   /** Named layout preset — aspect/orientation/align come from the preset. */
   preset?: string;
   width?: "full" | "contained" | "narrow";
   align?: "left" | "center" | "right";
+  /** Overlay content placement on image bands. */
+  contentPosition?:
+    | "left"
+    | "center"
+    | "right"
+    | "top-left"
+    | "top-center"
+    | "top-right"
+    | "bottom-left"
+    | "bottom-center"
+    | "bottom-right"
+    | string;
+  imageFit?: "cover" | "contain" | string;
+  imagePosition?:
+    | "center"
+    | "top"
+    | "bottom"
+    | "left"
+    | "right"
+    | string;
+  videoUrl?: string;
+  mobileVideoUrl?: string;
+  galleryUrls?: string[];
+  gradientSides?: CollectionGradientSides;
+  cards?: CollectionCraftCard[];
+  textSlides?: CollectionTextSlide[];
+  craftMode?: "auto" | "manual" | string;
   titleMode?: "text" | "image" | "none";
   titleImageUrl?: string;
   titleInImage?: boolean;
   ctaLabel?: string;
   ctaHref?: string;
+  /** Multiple CTAs (hero / closing band). */
+  buttons?: { label: string; href: string }[];
+  /** Ordered product ids for product_rail / photoshoot / spotlight. */
+  productIds?: string[];
+  /** Enter animation for the whole section wrapper. */
+  reveal?: CollectionReveal | string;
+  /** Text enter animation (defaults to section reveal). */
+  revealText?: CollectionReveal | string;
+  /** Image/media enter animation (defaults to section reveal). */
+  revealMedia?: CollectionReveal | string;
   [key: string]: unknown;
 };
 
@@ -2933,6 +3145,14 @@ export type CollectionLook = {
   typography?: string;
   ctaLabel?: string;
   badgeStrip?: string;
+  /** default (and future template ids) */
+  templateId?: string;
+  /** Ordered subset for carousels / featured pair. */
+  featuredProductIds?: string[];
+  /** When featured on home: show auto announcement bar line. */
+  announcementEnabled?: boolean;
+  /** Optional override for the featured announcement text. */
+  announcementText?: string;
   [key: string]: unknown;
 };
 
@@ -2953,6 +3173,7 @@ export type ApiCollection = {
   featuredOnHome: boolean;
   coverImageUrl: string | null;
   heroImageUrl: string | null;
+  mobileHeroImageUrl?: string | null;
   sectionsJson: CollectionSection[] | unknown;
   lookJson: CollectionLook | unknown;
   navLabel: string | null;
@@ -2985,6 +3206,7 @@ export type CollectionWriteBody = {
   featuredOnHome?: boolean;
   coverImageUrl?: string | null;
   heroImageUrl?: string | null;
+  mobileHeroImageUrl?: string | null;
   sectionsJson?: CollectionSection[] | unknown;
   lookJson?: CollectionLook | unknown;
   navLabel?: string | null;
@@ -3000,6 +3222,7 @@ export type ApiModelProfile = {
   badgeLabel: string | null;
   presentation?: string | null;
   heightCm?: number | null;
+  heightLabel?: string | null;
   profileJson?: Record<string, unknown> | null;
   useGenericAvatar?: boolean;
   customFieldsJson?: { key: string; value: string }[] | null;

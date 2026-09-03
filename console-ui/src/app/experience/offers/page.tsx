@@ -171,6 +171,7 @@ export default function OffersPage() {
             value: p.id,
             label: p.name,
             detail: p.slug || p.variants[0]?.sku || undefined,
+            imageUrl: p.images[0]?.url ?? null,
           }));
         } else if (form.appliesTo === "COLLECTION") {
           const rows = await consoleApi.listCollections();

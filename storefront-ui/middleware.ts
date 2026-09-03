@@ -4,17 +4,8 @@ import { MARKET_COOKIE } from "@/lib/markets";
 
 const MARKET_HANDLE_PATTERN = /^[a-z0-9-]{1,32}$/;
 
-function marketsEnabled(): boolean {
-  return (
-    process.env.NEXT_PUBLIC_MARKETS_ENABLED === "true" ||
-    process.env.NEXT_PUBLIC_MARKETS_ENABLED === "1"
-  );
-}
-
 /** Dev / Node hosting: set cookie and strip ?market= before HTML (static export uses inline script). */
 export function middleware(request: NextRequest) {
-  if (!marketsEnabled()) return NextResponse.next();
-
   const raw = request.nextUrl.searchParams.get("market");
   const handle = raw?.trim().toLowerCase();
   if (!handle || !MARKET_HANDLE_PATTERN.test(handle)) {

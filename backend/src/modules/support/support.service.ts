@@ -21,6 +21,7 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RefundOperationException } from '../../common/errors/commerce.exceptions';
 import { InventoryService } from '../inventory/inventory.service';
+import { InwardService } from '../inventory/inward.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PaymentsService } from '../payments/payments.service';
 import { SettingsService } from '../settings/settings.service';
@@ -32,7 +33,6 @@ import {
   EligibilityService,
   requiresReturnPhotos,
 } from './eligibility.service';
-import { stockLinesByPackWarehouse } from './cancel-workflow.service';
 import {
   allocateReturnRefundNamed,
   formatRefundBreakupText,
@@ -55,6 +55,7 @@ export class SupportService {
     private readonly finance: FinanceService,
     private readonly notifications: NotificationsService,
     private readonly inventory: InventoryService,
+    private readonly inward: InwardService,
     private readonly alerts: AlertsService,
     private readonly shipping: ShippingService,
     private readonly eligibility: EligibilityService,
@@ -1144,14 +1145,26 @@ export class SupportService {
           ticketId,
           authorKind: TicketMessageAuthor.SYSTEM,
           authorUserId: staffUserId,
-          body: 'Parcel marked as received. Awaiting inspection.',
+          body: 'Parcel marked as received. Awaiting Inventory Inward QA.',
         },
       });
     });
+    try {
+      await this.inward.ensureReturnInward(ticketId);
+    } catch (e) {
+      // Non-fatal: ops can retry from Inventory; ticket is already RECEIVED.
+      await this.prisma.supportTicketMessage.create({
+        data: {
+          ticketId,
+          authorKind: TicketMessageAuthor.SYSTEM,
+          body: `Could not auto-create inward: ${(e as Error).message}`,
+        },
+      });
+    }
     void this.mailTicketStatus(
       ticketId,
       'SUPPORT_RECEIVED',
-      'Parcel marked as received. Awaiting inspection.',
+      'Parcel marked as received. Awaiting warehouse QA.',
     );
     return this.getTicket(ticketId);
   }
@@ -1175,174 +1188,9 @@ export class SupportService {
     note?: string;
     staffUserId?: string;
   }) {
-    const ticket = await this.prisma.supportTicket.findUnique({
-      where: { id: params.ticketId },
-      include: { order: { include: { items: true } } },
-    });
-    if (!ticket) throw new NotFoundException('Ticket not found');
-    if (ticket.type !== SupportTicketType.RETURN) {
-      throw new BadRequestException('Not a return ticket');
-    }
-    if (ticket.status !== SupportTicketStatus.RECEIVED) {
-      throw new BadRequestException('Mark received before inspection');
-    }
-
-    const lines = (ticket.itemsJson as TicketItemLine[] | null) ?? [];
-
-    const refundTicketId = await this.prisma.$transaction(async (tx) => {
-      if (params.disposition === InspectDisposition.RESTOCK) {
-        const linesForStock = lines
-          .map((line) => {
-            const item = ticket.order.items.find(
-              (i) => i.id === line.orderItemId,
-            );
-            if (!item?.variantId) return null;
-            return {
-              variantId: item.variantId,
-              quantity: line.quantity,
-            };
-          })
-          .filter((x): x is { variantId: string; quantity: number } => !!x);
-        if (linesForStock.length) {
-          // Prefer pack warehouse for each line when available
-          const groups = await stockLinesByPackWarehouse(
-            tx,
-            ticket.orderId,
-            ticket.order.fulfillmentWarehouseId,
-          );
-          const wanted = new Map(
-            linesForStock.map((l) => [l.variantId, l.quantity]),
-          );
-          for (const g of groups) {
-            const partial = g.lines
-              .map((l) => {
-                const q = wanted.get(l.variantId);
-                if (!q) return null;
-                const take = Math.min(q, l.quantity);
-                wanted.set(l.variantId, q - take);
-                return take > 0
-                  ? { variantId: l.variantId, quantity: take }
-                  : null;
-              })
-              .filter((x): x is { variantId: string; quantity: number } => !!x);
-            if (partial.length) {
-              await this.inventory.restock(tx, partial, g.warehouseId);
-            }
-          }
-          const leftover = [...wanted.entries()]
-            .filter(([, q]) => q > 0)
-            .map(([variantId, quantity]) => ({ variantId, quantity }));
-          if (leftover.length) {
-            await this.inventory.restock(
-              tx,
-              leftover,
-              ticket.order.fulfillmentWarehouseId,
-            );
-          }
-        }
-      }
-
-      await tx.supportTicket.update({
-        where: { id: ticket.id },
-        data: {
-          disposition: params.disposition,
-          inspectedAt: new Date(),
-          status: SupportTicketStatus.RESOLVED,
-        },
-      });
-      await tx.supportTicketMessage.create({
-        data: {
-          ticketId: ticket.id,
-          authorKind: TicketMessageAuthor.SYSTEM,
-          authorUserId: params.staffUserId,
-          body:
-            params.note?.trim() ||
-            `Inspection complete · ${params.disposition}${
-              params.disposition === InspectDisposition.RESTOCK
-                ? ' · inventory restocked'
-                : ''
-            }`,
-        },
-      });
-
-      if (params.disposition !== InspectDisposition.REJECTED) {
-        const breakup = this.returnBreakup(ticket.order, lines);
-        const siblings = await tx.supportTicket.findMany({
-          where: { orderId: ticket.orderId },
-          select: {
-            id: true,
-            type: true,
-            status: true,
-            refundAmountPaise: true,
-            razorpayRefundId: true,
-          },
-        });
-        const remaining = remainingRefundablePaise(
-          ticket.order.totalPaise,
-          siblings,
-        );
-        const amount = Math.min(
-          ticket.refundAmountPaise ?? breakup.totalPaise,
-          remaining,
-        );
-        if (amount <= 0) {
-          throw new BadRequestException(
-            'Nothing left to refund on this order after inspection',
-          );
-        }
-        const refundNumber = await this.nextTicketNumber(
-          ticket.order.orderNumber,
-        );
-        const refundTicket = await tx.supportTicket.create({
-          data: {
-            ticketNumber: refundNumber,
-            userId: ticket.userId,
-            orderId: ticket.orderId,
-            type: SupportTicketType.REFUND_REQUEST,
-            category: SupportTicketCategory.RETURN_REFUND,
-            message: `Refund after return ${ticket.ticketNumber}`,
-            status: SupportTicketStatus.OPEN,
-            refundAmountPaise: amount,
-            refundBreakupJson: {
-              ...breakup,
-              totalPaise: amount,
-              reverseFeePaise: ticket.reverseFeePaise ?? 0,
-              note: formatRefundBreakupText(breakup),
-            } as unknown as Prisma.InputJsonValue,
-            relatedReturnId: ticket.id,
-            reverseFeePaise: ticket.reverseFeePaise,
-            marketId: ticket.marketId ?? ticket.order.marketId,
-            refundSource: RefundTicketSource.RETURN,
-          },
-        });
-        await tx.supportTicketMessage.create({
-          data: {
-            ticketId: refundTicket.id,
-            authorKind: TicketMessageAuthor.SYSTEM,
-            body: `Refund request opened from return ${ticket.ticketNumber} (${formatRefundBreakupText({ ...breakup, totalPaise: amount })}). Awaiting money approval.`,
-          },
-        });
-        return refundTicket.id;
-      }
-      return null;
-    });
-
-    void this.mailTicketStatus(
-      params.ticketId,
-      'SUPPORT_RESOLVED',
-      params.note?.trim() ||
-        `Inspection complete · ${params.disposition}.`,
+    throw new BadRequestException(
+      'Warehouse QA and restock moved to Inventory → Inward. Mark the parcel received, then complete QA on the inward receipt.',
     );
-    if (refundTicketId) {
-      void this.mailTicketStatus(
-        refundTicketId,
-        'SUPPORT_REFUND_PENDING',
-        'A refund was requested and is awaiting Finance approval. We’ll email again when payment is completed.',
-        'Refund awaiting approval',
-      );
-    }
-
-    return this.getTicket(params.ticketId);
   }
 
   async approveRefund(params: {
@@ -1367,6 +1215,32 @@ export class SupportService {
         message: 'This ticket is not a refund request',
         retryable: false,
       });
+    }
+
+    if (ticket.refundSource === RefundTicketSource.RETURN) {
+      if (!ticket.relatedReturnId) {
+        throw new RefundOperationException({
+          code: 'REFUND_NOT_ELIGIBLE',
+          message: 'Return refund is missing its related return ticket',
+          retryable: false,
+        });
+      }
+      const inward = await this.prisma.inwardReceipt.findFirst({
+        where: {
+          supportTicketId: ticket.relatedReturnId,
+          source: 'RETURN',
+          status: { in: ['QA_PASSED', 'POSTED'] },
+        },
+        select: { id: true, number: true, status: true },
+      });
+      if (!inward) {
+        throw new RefundOperationException({
+          code: 'REFUND_NOT_ELIGIBLE',
+          message:
+            'Return refunds require Inventory Inward QA pass before payout',
+          retryable: false,
+        });
+      }
     }
 
     if (

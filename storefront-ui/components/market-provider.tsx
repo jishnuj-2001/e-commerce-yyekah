@@ -13,7 +13,7 @@ export default function MarketProvider({
   children: React.ReactNode;
 }) {
   const hydrate = useMarketStore((s) => s.hydrate);
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const marketCurrency = useMarketStore(
     (s) => s.market?.currencyCode?.toUpperCase() ?? "",

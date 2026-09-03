@@ -8,6 +8,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { Thumb } from "@/components/thumb";
 import { Button } from "@/components/ui-kit";
 
 export function ListPagination({
@@ -68,6 +69,8 @@ export type ListSelectOption = {
   label: string;
   /** Optional secondary line (truncated) */
   detail?: string;
+  /** Optional product / media thumbnail */
+  imageUrl?: string | null;
 };
 
 export function ListSelect({
@@ -229,6 +232,13 @@ export function ListSelect({
                           setOpen(false);
                         }}
                       >
+                        {o.imageUrl ? (
+                          <Thumb
+                            src={o.imageUrl}
+                            alt=""
+                            className="!h-8 !w-7"
+                          />
+                        ) : null}
                         <span className="min-w-0 flex-1 text-left">
                           <span className="block truncate">{o.label}</span>
                           {o.detail ? (
@@ -437,6 +447,13 @@ export function ListMultiSelect({
                         className={`select-option ${active ? "is-active" : ""}`}
                         onClick={() => toggle(o.value)}
                       >
+                        {o.imageUrl ? (
+                          <Thumb
+                            src={o.imageUrl}
+                            alt=""
+                            className="!h-8 !w-7"
+                          />
+                        ) : null}
                         <span className="min-w-0 flex-1 text-left">
                           <span className="block truncate">{o.label}</span>
                           {o.detail ? (

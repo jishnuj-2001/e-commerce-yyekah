@@ -21,7 +21,8 @@ function PageTransitionInner({ children }: { children: React.ReactNode }) {
   const [phase, setPhase] = useState<"enter" | "idle">("enter");
   const flushTop =
     pathname === "/" ||
-    /^\/collections\/[^/]+$/.test(pathname);
+    /^\/collections\/[^/]+$/.test(pathname) ||
+    (pathname === "/shop" && Boolean(searchParams.get("collection")));
 
   // Full page remount animation on pathname only (filters keep DOM, soft scroll)
   useEffect(() => {

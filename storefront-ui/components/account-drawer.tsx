@@ -40,7 +40,7 @@ export default function AccountDrawer({
       onClose={onClose}
       variant="drawer"
       labelledBy="account-drawer-title"
-      panelClassName="bg-white max-sm:h-[min(88dvh,100%)]"
+      panelClassName="max-sm:h-[min(88dvh,100%)]"
     >
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-ink/10 px-5 py-5">

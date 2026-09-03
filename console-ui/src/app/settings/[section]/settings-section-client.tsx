@@ -731,7 +731,7 @@ export default function SettingsSectionClient() {
                 <p className="text-xs text-muted">
                   Changes are recorded in the{" "}
                   <Link
-                    href="/access?tab=audit"
+                    href="/access?view=audit"
                     className="text-[var(--accent)] hover:underline"
                   >
                     audit log

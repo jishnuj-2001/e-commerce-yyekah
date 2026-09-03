@@ -17,7 +17,7 @@ export default function CollectionSlugClient() {
   const [collection, setCollection] = useState<
     PublicCollection | null | undefined
   >(undefined);
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
   useEffect(() => {

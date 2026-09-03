@@ -4,6 +4,7 @@ import {
   CollectionsController,
 } from './collections.controller';
 import { CollectionsService } from './collections.service';
+import { CollectionsJobsService } from './collections-jobs.service';
 import { ModelsService } from './models.service';
 import { MarketsModule } from '../markets/markets.module';
 import { BadgesService } from './badges.service';
@@ -27,6 +28,7 @@ import {
   ],
   providers: [
     CollectionsService,
+    CollectionsJobsService,
     ModelsService,
     BadgesService,
     InterestService,

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useRouter, useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import {
   ListPagination,
@@ -14,21 +15,32 @@ import {
   Panel,
   SoftBadge,
   TableSkeleton,
-  SegmentedControl,
+  Tabs,
 } from "@/components/ui-kit";
+import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
+import { SectionLoader } from "@/components/loader";
 import { Thumb } from "@/components/thumb";
 import { useToast } from "@/components/toast";
 import {
   consoleApi,
+  type ApiInwardReceipt,
   type ApiInventoryRow,
+  type ApiProduct,
   type InventoryAdjustment,
 } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
 
 const PAGE_SIZE = 25;
 const HISTORY_PAGE_SIZE = 10;
+const INWARD_PAGE_SIZE = 30;
 
-type Tab = "stock" | "adjustments" | "goods-in";
+type Tab = "stock" | "adjustments" | "inward";
+
+function resolveInventoryView(raw: string | null): Tab {
+  if (raw === "adjustments" || raw === "inward" || raw === "stock") return raw;
+  if (raw === "goods-in" || raw === "goods_in") return "inward";
+  return "stock";
+}
 
 function reasonLabel(reason: string) {
   const map: Record<string, string> = {
@@ -41,9 +53,13 @@ function reasonLabel(reason: string) {
   return map[reason] || reason;
 }
 
-export default function InventoryPage() {
+function InventoryPageInner() {
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>("stock");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() =>
+    resolveInventoryView(searchParams.get("view") || searchParams.get("tab")),
+  );
   const [rows, setRows] = useState<ApiInventoryRow[]>([]);
   /** Pending draft deltas keyed by variantId (not yet applied). */
   const [drafts, setDrafts] = useState<Record<string, number>>({});
@@ -71,11 +87,36 @@ export default function InventoryPage() {
   const [globalAdjTotal, setGlobalAdjTotal] = useState(0);
   const [globalAdjLoading, setGlobalAdjLoading] = useState(false);
 
-  const [goodsVariantId, setGoodsVariantId] = useState("");
-  const [goodsQty, setGoodsQty] = useState("1");
-  const [goodsNote, setGoodsNote] = useState("");
-  const [goodsBusy, setGoodsBusy] = useState(false);
-  const [skuOptions, setSkuOptions] = useState<ApiInventoryRow[]>([]);
+  const [inwards, setInwards] = useState<ApiInwardReceipt[]>([]);
+  const [inwardLoading, setInwardLoading] = useState(false);
+  const [inwardStatus, setInwardStatus] = useState("ALL");
+  const [inwardSource, setInwardSource] = useState("ALL");
+  const [inwardQ, setInwardQ] = useState("");
+  const [inwardQDebounced, setInwardQDebounced] = useState("");
+  const [inwardPage, setInwardPage] = useState(1);
+  const [inwardTotal, setInwardTotal] = useState(0);
+  const [inwardTotalPages, setInwardTotalPages] = useState(1);
+  const [selectedInwardId, setSelectedInwardId] = useState<string | null>(
+    () => searchParams.get("inward") || null,
+  );
+  const [inwardDetail, setInwardDetail] = useState<ApiInwardReceipt | null>(
+    null,
+  );
+  const [inwardBusy, setInwardBusy] = useState<string | null>(null);
+  const [showCreateInward, setShowCreateInward] = useState(false);
+  const [createNote, setCreateNote] = useState("");
+  const [createLines, setCreateLines] = useState<
+    {
+      variantId: string;
+      quantity: number;
+      label: string;
+      imageUrl?: string | null;
+    }[]
+  >([]);
+  const [productQ, setProductQ] = useState("");
+  const [productHits, setProductHits] = useState<ApiProduct[]>([]);
+  const [productSearching, setProductSearching] = useState(false);
+
   const [warehouses, setWarehouses] = useState<
     { id: string; code: string; name: string; isPrimary: boolean }[]
   >([]);
@@ -102,20 +143,37 @@ export default function InventoryPage() {
     }
   }
 
-  async function loadSkuOptions() {
+  async function loadInwards(p = inwardPage) {
+    setInwardLoading(true);
     try {
-      const res = await consoleApi.listInventory({
-        page: 1,
-        pageSize: 100,
-        sort: "sku",
-        warehouseId: warehouseId || undefined,
+      const res = await consoleApi.listInwards({
+        status: inwardStatus === "ALL" ? undefined : inwardStatus,
+        source: inwardSource === "ALL" ? undefined : inwardSource,
+        q: inwardQDebounced || undefined,
+        page: p,
+        pageSize: INWARD_PAGE_SIZE,
       });
-      setSkuOptions(res.items);
-      if (!goodsVariantId && res.items[0]) {
-        setGoodsVariantId(res.items[0].id);
+      setInwards(res.items);
+      setInwardTotal(res.total);
+      setInwardTotalPages(res.totalPages);
+      setInwardPage(res.page);
+      if (!selectedInwardId && res.items[0]) {
+        setSelectedInwardId(res.items[0].id);
       }
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setInwardLoading(false);
+    }
+  }
+
+  async function loadInwardDetail(id: string) {
+    try {
+      const row = await consoleApi.getInward(id);
+      setInwardDetail(row);
+    } catch (e) {
+      toast.error((e as Error).message);
+      setInwardDetail(null);
     }
   }
 
@@ -149,7 +207,26 @@ export default function InventoryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => setPortalReady(true), []);
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
+
+  useEffect(() => {
+    const next = resolveInventoryView(
+      searchParams.get("view") || searchParams.get("tab"),
+    );
+    setTab(next);
+  }, [searchParams]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams(searchParams.toString());
+    if (tab === "stock") qs.delete("view");
+    else qs.set("view", tab);
+    qs.delete("tab");
+    const href = qs.toString() ? `/inventory?${qs.toString()}` : "/inventory";
+    router.replace(href, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   useEffect(() => {
     if (!historyRow) return;
@@ -173,8 +250,17 @@ export default function InventoryPage() {
   }, [q]);
 
   useEffect(() => {
+    const t = setTimeout(() => setInwardQDebounced(inwardQ), 250);
+    return () => clearTimeout(t);
+  }, [inwardQ]);
+
+  useEffect(() => {
     setPage(1);
   }, [qDebounced, lowOnly, sort, warehouseId]);
+
+  useEffect(() => {
+    setInwardPage(1);
+  }, [inwardStatus, inwardSource, inwardQDebounced]);
 
   useEffect(() => {
     setDrafts({});
@@ -187,9 +273,55 @@ export default function InventoryPage() {
 
   useEffect(() => {
     if (tab === "adjustments") void loadGlobalAdjustments(1);
-    if (tab === "goods-in" && warehouseId) void loadSkuOptions();
+    if (tab === "inward") void loadInwards(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, warehouseId]);
+  }, [tab, inwardStatus, inwardSource, inwardQDebounced, warehouseId]);
+
+  useEffect(() => {
+    if (tab !== "inward") return;
+    if (!selectedInwardId) {
+      setInwardDetail(null);
+      return;
+    }
+    void loadInwardDetail(selectedInwardId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedInwardId, tab]);
+
+  useEffect(() => {
+    if (tab !== "inward" || !showCreateInward) {
+      setProductHits([]);
+      return;
+    }
+    const term = productQ.trim();
+    if (term.length < 2) {
+      setProductHits([]);
+      return;
+    }
+    let cancelled = false;
+    setProductSearching(true);
+    const t = window.setTimeout(() => {
+      void consoleApi
+        .listProducts({ q: term, pageSize: 12 })
+        .then((res) => {
+          if (!cancelled) setProductHits(res.items || []);
+        })
+        .catch(() => {
+          if (!cancelled) setProductHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setProductSearching(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [productQ, showCreateInward, tab]);
+
+  useEffect(() => {
+    const fromUrl = searchParams.get("inward");
+    if (fromUrl) setSelectedInwardId(fromUrl);
+  }, [searchParams]);
 
   function bumpDraft(variantId: string, step: number, row: ApiInventoryRow) {
     setDrafts((prev) => {
@@ -328,40 +460,79 @@ export default function InventoryPage() {
     setHistoryRow(null);
   }
 
-  async function submitGoodsIn() {
-    const qty = Number(goodsQty);
-    if (!warehouseId) {
-      toast.error("Select a warehouse for goods-in");
-      return;
-    }
-    if (!goodsVariantId || !Number.isFinite(qty) || qty <= 0) {
-      toast.error("Choose a SKU and enter a positive quantity");
-      return;
-    }
-    setGoodsBusy(true);
+  async function runInward(
+    key: string,
+    action: () => Promise<ApiInwardReceipt>,
+  ) {
+    setInwardBusy(key);
     try {
-      const option = skuOptions.find((r) => r.id === goodsVariantId);
-      const sku = option?.sku || goodsVariantId;
-      await consoleApi.adjustInventory({
-        variantId: goodsVariantId,
-        delta: Math.floor(qty),
-        reason: "received",
-        note: goodsNote.trim() || undefined,
-        warehouseId,
-        expectedOnHand: option?.onHand ?? 0,
-        expectedReserved: option?.reserved ?? 0,
-      });
-      toast.success(`Received +${Math.floor(qty)} on ${sku}`);
-      setGoodsQty("1");
-      setGoodsNote("");
-      await loadSkuOptions();
-      if (tab === "stock") await load(true);
+      const row = await action();
+      setInwardDetail(row);
+      await loadInwards(inwardPage);
+      toast.success("Updated");
     } catch (e) {
       toast.error((e as Error).message);
-      await loadSkuOptions();
     } finally {
-      setGoodsBusy(false);
+      setInwardBusy(null);
     }
+  }
+
+  async function createPurchaseDraft() {
+    if (!warehouseId) {
+      toast.error("Select a warehouse");
+      return;
+    }
+    if (!createLines.length) {
+      toast.error("Add at least one line");
+      return;
+    }
+    setInwardBusy("create");
+    try {
+      const row = await consoleApi.createInward({
+        warehouseId,
+        note: createNote.trim() || undefined,
+        lines: createLines.map((l) => ({
+          variantId: l.variantId,
+          quantity: l.quantity,
+        })),
+      });
+      toast.success(`Draft ${row.number} created`);
+      setShowCreateInward(false);
+      setCreateNote("");
+      setCreateLines([]);
+      setProductQ("");
+      setSelectedInwardId(row.id);
+      await loadInwards(1);
+      setInwardDetail(row);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setInwardBusy(null);
+    }
+  }
+
+  function addCreateLine(p: ApiProduct, variantId: string, size: string) {
+    const v = p.variants.find((x) => x.id === variantId);
+    if (!v) return;
+    setCreateLines((prev) => {
+      const existing = prev.find((l) => l.variantId === variantId);
+      if (existing) {
+        return prev.map((l) =>
+          l.variantId === variantId
+            ? { ...l, quantity: l.quantity + 1 }
+            : l,
+        );
+      }
+      return [
+        ...prev,
+        {
+          variantId,
+          quantity: 1,
+          label: `${p.name} · ${size} · ${v.sku}`,
+          imageUrl: p.images[0]?.url ?? null,
+        },
+      ];
+    });
   }
 
   const activeWarehouseCode =
@@ -369,72 +540,121 @@ export default function InventoryPage() {
 
   return (
     <RequireRole roles={["OWNER", "ADMIN", "OPS"]}>
-      <PageHeader
-        eyebrow="Stock"
-        title="Inventory"
-        description="On-hand, reserved, available — plus goods-in for studio receives."
-      />
-
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <ListSelect
-          label="Warehouse"
-          value={warehouseId}
-          onChange={setWarehouseId}
-          options={warehouses.map((w) => ({
-            value: w.id,
-            label: `${w.code}${w.isPrimary ? " (primary)" : ""}`,
-          }))}
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Stock"
+          title="Inventory"
+          description="On-hand, reserved, available — plus Inward receipts with QA before stock post."
         />
-      </div>
 
-      <SegmentedControl
-        className="mb-4"
-        value={tab}
-        onChange={(v) => setTab(v as Tab)}
-        options={[
-          { value: "stock", label: "Stock" },
-          { value: "adjustments", label: "Adjustments" },
-          { value: "goods-in", label: "Goods in" },
-        ]}
-      />
+        <Panel flush className="overflow-hidden">
+          <Tabs
+            className="px-2 sm:px-3"
+            value={tab}
+            onChange={(v) => setTab(v as Tab)}
+            options={[
+              { value: "stock", label: "Stock" },
+              { value: "inward", label: "Inward" },
+              { value: "adjustments", label: "Adjustments" },
+            ]}
+          />
 
-      {tab === "stock" && (
-        <>
-          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <SegmentedControl
-                value={lowOnly ? "low" : "all"}
-                onChange={(v) => setLowOnly(v === "low")}
-                options={[
-                  { value: "all", label: "All" },
-                  { value: "low", label: "Low stock" },
-                ]}
-              />
-              <ListSelect
-                label="Sort"
-                value={sort}
-                onChange={setSort}
-                options={[
-                  { value: "name", label: "Product" },
-                  { value: "sku", label: "SKU" },
-                  { value: "available_asc", label: "Available ↑" },
-                  { value: "available_desc", label: "Available ↓" },
-                ]}
-              />
+          <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              {tab !== "inward" || showCreateInward ? (
+                <ListSelect
+                  label="Warehouse"
+                  value={warehouseId}
+                  onChange={setWarehouseId}
+                  options={warehouses.map((w) => ({
+                    value: w.id,
+                    label: `${w.code}${w.isPrimary ? " (primary)" : ""}`,
+                  }))}
+                />
+              ) : null}
+              {tab === "stock" ? (
+                <>
+                  <ListSelect
+                    label="Stock"
+                    value={lowOnly ? "low" : "all"}
+                    onChange={(v) => setLowOnly(v === "low")}
+                    options={[
+                      { value: "all", label: "All" },
+                      { value: "low", label: "Low stock" },
+                    ]}
+                  />
+                  <ListSelect
+                    label="Sort"
+                    value={sort}
+                    onChange={setSort}
+                    options={[
+                      { value: "name", label: "Product" },
+                      { value: "sku", label: "SKU" },
+                      { value: "available_asc", label: "Available ↑" },
+                      { value: "available_desc", label: "Available ↓" },
+                    ]}
+                  />
+                  <ListSearch
+                    value={q}
+                    onChange={setQ}
+                    placeholder="SKU or product…"
+                  />
+                </>
+              ) : null}
+              {tab === "inward" ? (
+                <>
+                  <ListSelect
+                    label="Status"
+                    value={inwardStatus}
+                    onChange={setInwardStatus}
+                    options={[
+                      { value: "ALL", label: "All statuses" },
+                      { value: "DRAFT", label: "Draft" },
+                      { value: "RECEIVED", label: "Received" },
+                      { value: "QA_PASSED", label: "QA passed" },
+                      { value: "QA_FAILED", label: "QA failed" },
+                      { value: "POSTED", label: "Posted" },
+                    ]}
+                  />
+                  <ListSelect
+                    label="Source"
+                    value={inwardSource}
+                    onChange={setInwardSource}
+                    options={[
+                      { value: "ALL", label: "All sources" },
+                      { value: "PURCHASE", label: "Purchase" },
+                      { value: "RETURN", label: "Return" },
+                      { value: "RTO", label: "RTO" },
+                      { value: "OTHER", label: "Other" },
+                    ]}
+                  />
+                  <ListSearch
+                    value={inwardQ}
+                    onChange={setInwardQ}
+                    placeholder="Number, ticket, order…"
+                  />
+                  <Button
+                    size="sm"
+                    variant={showCreateInward ? "secondary" : "primary"}
+                    onClick={() => setShowCreateInward((v) => !v)}
+                  >
+                    {showCreateInward ? "Close draft" : "New purchase draft"}
+                  </Button>
+                </>
+              ) : null}
             </div>
-            <ListSearch
-              value={q}
-              onChange={setQ}
-              placeholder="SKU or product…"
-            />
           </div>
 
-          <Panel flush>
+      {tab === "stock" && (
+        <PanelLoaderStage
+          loading={loading}
+          loaderLabel="Loading inventory…"
+          stageKey={`stock-${page}-${qDebounced}-${warehouseId}`}
+          minHeight={420}
+          dimContent={loading && rows.length > 0}
+        >
             <div className="overflow-x-auto">
-              {loading ? (
-                <TableSkeleton rows={8} />
-              ) : (
-                <table className="console-table min-w-[720px]">
+              <table className="console-table console-table--dense min-w-[720px]">
                   <thead>
                     <tr>
                       <th className="w-14" />
@@ -561,7 +781,7 @@ export default function InventoryPage() {
                         </tr>
                       );
                     })}
-                    {rows.length === 0 && (
+                    {!loading && rows.length === 0 && (
                       <tr>
                         <td
                           colSpan={8}
@@ -573,7 +793,6 @@ export default function InventoryPage() {
                     )}
                   </tbody>
                 </table>
-              )}
             </div>
             <ListPagination
               page={page}
@@ -582,9 +801,7 @@ export default function InventoryPage() {
               pageSize={PAGE_SIZE}
               onPageChange={setPage}
             />
-          </Panel>
-
-        </>
+        </PanelLoaderStage>
       )}
 
       {portalReady &&
@@ -733,12 +950,13 @@ export default function InventoryPage() {
         )}
 
       {tab === "adjustments" && (
-        <Panel flush>
-          {globalAdjLoading ? (
-            <TableSkeleton rows={6} />
-          ) : (
-            <>
-              <table className="console-table">
+        <PanelLoaderStage
+          loading={globalAdjLoading}
+          loaderLabel="Loading adjustments…"
+          stageKey={`adj-${globalAdjPage}`}
+          minHeight={320}
+        >
+              <table className="console-table console-table--dense">
                 <thead>
                   <tr>
                     <th>When</th>
@@ -775,7 +993,7 @@ export default function InventoryPage() {
                       <td className="text-muted">{a.createdBy || "—"}</td>
                     </tr>
                   ))}
-                  {globalAdj.length === 0 && (
+                  {!globalAdjLoading && globalAdj.length === 0 && (
                     <tr>
                       <td colSpan={6} className="!py-10 text-center text-muted">
                         No adjustments yet.
@@ -791,79 +1009,337 @@ export default function InventoryPage() {
                 pageSize={HISTORY_PAGE_SIZE}
                 onPageChange={(p) => void loadGlobalAdjustments(p)}
               />
-            </>
-          )}
-        </Panel>
+        </PanelLoaderStage>
       )}
 
-      {tab === "goods-in" && (
-        <Panel className="max-w-lg">
-          <h2 className="text-base font-semibold text-ink">Receive stock</h2>
-          <p className="mt-1 text-xs text-muted">
-            Records an inventory adjustment into the selected warehouse with
-            reason <code>received</code>.
-          </p>
-          <label className="mt-4 block">
-            <span className="text-xs font-medium text-muted">Warehouse</span>
-            <ListSelect
-              className="mt-1 w-full"
-              value={warehouseId}
-              onChange={setWarehouseId}
-              options={warehouses.map((w) => ({
-                value: w.id,
-                label: `${w.code} — ${w.name}`,
-              }))}
-            />
-          </label>
-          <label className="mt-4 block">
-            <span className="text-xs font-medium text-muted">
-              SKU
-            </span>
-            <ListSelect
-              className="mt-1 w-full"
-              value={goodsVariantId}
-              onChange={setGoodsVariantId}
-              searchable
-              options={skuOptions.map((r) => ({
-                value: r.id,
-                label: r.sku,
-                detail: `${r.product.name} (${r.size}) · on hand ${r.onHand}`,
-              }))}
-            />
-          </label>
-          <label className="mt-3 block">
-            <span className="text-xs font-medium text-muted">
-              Quantity
-            </span>
-            <input
-              className="field mt-1"
-              type="number"
-              min={1}
-              step={1}
-              value={goodsQty}
-              onChange={(e) => setGoodsQty(e.target.value)}
-            />
-          </label>
-          <label className="mt-3 block">
-            <span className="text-xs font-medium text-muted">
-              Note (optional)
-            </span>
-            <input
-              className="field mt-1"
-              placeholder="PO ref, batch, vendor…"
-              value={goodsNote}
-              onChange={(e) => setGoodsNote(e.target.value)}
-            />
-          </label>
-          <Button
-            className="mt-4"
-            loading={goodsBusy}
-            onClick={() => void submitGoodsIn()}
-          >
-            Receive into stock
-          </Button>
-        </Panel>
+      {tab === "inward" && (
+        <div className="console-split console-split--action-wide border-t border-line">
+          <div className="min-h-[28rem] border-b border-line lg:border-b-0">
+            <PanelLoaderStage
+              loading={inwardLoading}
+              loaderLabel="Loading inwards…"
+              stageKey={`${inwardStatus}-${inwardSource}-${inwardPage}`}
+              minHeight={360}
+            >
+              {inwards.length === 0 && !inwardLoading ? (
+                <p className="p-6 text-sm text-muted">No inward receipts.</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {inwards.map((row) => (
+                    <li key={row.id}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInwardId(row.id)}
+                        className={`block w-full px-4 py-3 text-left transition ${
+                          selectedInwardId === row.id
+                            ? "bg-[rgba(196,92,62,0.08)]"
+                            : "hover:bg-[rgba(148,163,184,0.08)]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-mono text-[11px] text-muted">
+                            {row.number}
+                          </p>
+                          <SoftBadge
+                            tone={
+                              row.status === "QA_PASSED" ||
+                              row.status === "POSTED"
+                                ? "olive"
+                                : row.status === "QA_FAILED"
+                                  ? "danger"
+                                  : undefined
+                            }
+                          >
+                            {row.status}
+                          </SoftBadge>
+                        </div>
+                        <p className="mt-1 text-sm font-medium text-ink">
+                          {row.source}
+                          {row.warehouse?.code
+                            ? ` · ${row.warehouse.code}`
+                            : ""}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted">
+                          {formatDate(row.createdAt)}
+                          {row.supportTicket?.ticketNumber
+                            ? ` · ${row.supportTicket.ticketNumber}`
+                            : ""}
+                          {row.order?.orderNumber
+                            ? ` · ${row.order.orderNumber}`
+                            : ""}
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <ListPagination
+                page={inwardPage}
+                totalPages={inwardTotalPages}
+                total={inwardTotal}
+                pageSize={INWARD_PAGE_SIZE}
+                onPageChange={(p) => void loadInwards(p)}
+              />
+            </PanelLoaderStage>
+          </div>
+
+          <div className="min-w-0 p-4">
+            {showCreateInward ? (
+              <div className="space-y-3">
+                <h2 className="text-sm font-semibold text-ink">
+                  New purchase draft
+                </h2>
+                <p className="text-xs text-muted">
+                  Creates a DRAFT inward for the selected warehouse. Confirm
+                  receive → QA → post to add stock.
+                </p>
+                <label className="block">
+                  <span className="text-xs font-medium text-muted">Note</span>
+                  <input
+                    className="field mt-1"
+                    value={createNote}
+                    onChange={(e) => setCreateNote(e.target.value)}
+                    placeholder="PO ref, vendor…"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-muted">
+                    Add product / variant
+                  </span>
+                  <input
+                    className="field mt-1"
+                    value={productQ}
+                    onChange={(e) => setProductQ(e.target.value)}
+                    placeholder="Search products…"
+                  />
+                </label>
+                {productSearching ? (
+                  <p className="text-[11px] text-muted">Searching…</p>
+                ) : null}
+                {productHits.length > 0 ? (
+                  <ul className="max-h-48 overflow-y-auto rounded-[8px] border border-line">
+                    {productHits.map((p) => (
+                      <li
+                        key={p.id}
+                        className="border-b border-line px-2.5 py-2 last:border-0"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Thumb
+                            src={p.images[0]?.url}
+                            alt=""
+                            className="!h-9 !w-7"
+                          />
+                          <p className="min-w-0 flex-1 truncate text-sm font-medium">
+                            {p.name}
+                          </p>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {p.variants.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              className="rounded-[6px] border border-line px-2 py-1 text-[11px] hover:border-[var(--accent)]"
+                              onClick={() => addCreateLine(p, v.id, v.size)}
+                            >
+                              {v.size} · {v.sku}
+                            </button>
+                          ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {createLines.length > 0 ? (
+                  <ul className="divide-y divide-line rounded-[8px] border border-line">
+                    {createLines.map((l) => (
+                      <li
+                        key={l.variantId}
+                        className="flex items-center gap-2 px-3 py-2 text-xs"
+                      >
+                        <Thumb src={l.imageUrl} alt="" className="!h-8 !w-6" />
+                        <span className="min-w-0 flex-1 truncate">{l.label}</span>
+                        <input
+                          className="field !w-16 !py-1 text-center"
+                          type="number"
+                          min={1}
+                          value={l.quantity}
+                          onChange={(e) => {
+                            const n = Math.max(1, Number(e.target.value) || 1);
+                            setCreateLines((prev) =>
+                              prev.map((x) =>
+                                x.variantId === l.variantId
+                                  ? { ...x, quantity: n }
+                                  : x,
+                              ),
+                            );
+                          }}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setCreateLines((prev) =>
+                              prev.filter((x) => x.variantId !== l.variantId),
+                            )
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <Button
+                  loading={inwardBusy === "create"}
+                  onClick={() => void createPurchaseDraft()}
+                >
+                  Create draft
+                </Button>
+              </div>
+            ) : !inwardDetail ? (
+              <p className="text-sm text-muted">Select an inward receipt.</p>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-mono text-sm font-semibold">
+                      {inwardDetail.number}
+                    </h2>
+                    <p className="mt-1 text-xs text-muted">
+                      {inwardDetail.source} ·{" "}
+                      {inwardDetail.warehouse?.code || "—"} ·{" "}
+                      {formatDate(inwardDetail.createdAt)}
+                    </p>
+                  </div>
+                  <SoftBadge>{inwardDetail.status}</SoftBadge>
+                </div>
+                {inwardDetail.note ? (
+                  <p className="text-xs text-muted">{inwardDetail.note}</p>
+                ) : null}
+                {inwardDetail.supportTicket?.ticketNumber ? (
+                  <p className="text-xs text-muted">
+                    Ticket {inwardDetail.supportTicket.ticketNumber}
+                  </p>
+                ) : null}
+
+                <ul className="divide-y divide-line rounded-[8px] border border-line">
+                  {inwardDetail.lines.map((line) => {
+                    const img =
+                      line.orderItem?.imageUrl ||
+                      line.variant?.product?.images?.[0]?.url;
+                    const name =
+                      line.orderItem?.productName ||
+                      line.variant?.product?.name ||
+                      "Line";
+                    return (
+                      <li
+                        key={line.id}
+                        className="flex items-center gap-2 px-3 py-2 text-xs"
+                      >
+                        <Thumb src={img} alt="" className="!h-9 !w-7" />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium text-ink">{name}</p>
+                          <p className="font-mono text-[10px] text-muted">
+                            {line.variant?.sku || line.variantId}
+                            {line.variant?.size
+                              ? ` · ${line.variant.size}`
+                              : ""}{" "}
+                            · qty {line.quantity}
+                            {line.qaResult ? ` · QA ${line.qaResult}` : ""}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div className="flex flex-wrap gap-2">
+                  {inwardDetail.status === "DRAFT" ? (
+                    <Button
+                      size="sm"
+                      loading={inwardBusy === "receive"}
+                      onClick={() =>
+                        void runInward("receive", () =>
+                          consoleApi.confirmInwardReceive(inwardDetail.id),
+                        )
+                      }
+                    >
+                      Confirm receive
+                    </Button>
+                  ) : null}
+                  {inwardDetail.status === "RECEIVED" ? (
+                    <>
+                      <Button
+                        size="sm"
+                        loading={inwardBusy === "qa-pass"}
+                        onClick={() =>
+                          void runInward("qa-pass", () =>
+                            consoleApi.qaInward(inwardDetail.id, {
+                              result: "PASS",
+                            }),
+                          )
+                        }
+                      >
+                        QA Pass
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={inwardBusy === "qa-fail"}
+                        onClick={() =>
+                          void runInward("qa-fail", () =>
+                            consoleApi.qaInward(inwardDetail.id, {
+                              result: "FAIL",
+                            }),
+                          )
+                        }
+                      >
+                        QA Fail
+                      </Button>
+                    </>
+                  ) : null}
+                  {inwardDetail.status === "QA_PASSED" ? (
+                    <Button
+                      size="sm"
+                      loading={inwardBusy === "post"}
+                      onClick={() =>
+                        void runInward("post", () =>
+                          consoleApi.postInward(inwardDetail.id),
+                        )
+                      }
+                    >
+                      Post to stock
+                    </Button>
+                  ) : null}
+                </div>
+                {inwardDetail.qaNote ? (
+                  <p className="text-[11px] text-muted">
+                    QA note: {inwardDetail.qaNote}
+                    {inwardDetail.qaBy ? ` · ${inwardDetail.qaBy}` : ""}
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </div>
       )}
+        </Panel>
+      </div>
     </RequireRole>
+  );
+}
+
+export default function InventoryPage() {
+  return (
+    <Suspense
+      fallback={
+        <SectionLoader
+          label="Loading inventory…"
+          minHeightClass="min-h-[480px]"
+        />
+      }
+    >
+      <InventoryPageInner />
+    </Suspense>
   );
 }

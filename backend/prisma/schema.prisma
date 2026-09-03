@@ -428,6 +428,8 @@ model ModelProfile {
   /// Presentation for lookbook pairing: male | female | unisex (legacy; unused on Fit refs)
   presentation     String?
   heightCm         Int?
+  /// Free-text height for storefront (e.g. "172 cm" / "5'8\"")
+  heightLabel      String?
   /// Extra profile: { chest, waist, hips, shoes, notes } (legacy)
   profileJson      Json?
   /// Show gender-neutral silhouette when no imageUrl (legacy)
@@ -755,6 +757,7 @@ model ProductVariant {
   orderItems  OrderItem[]
   adjustments InventoryAdjustment[]
   stockLevels StockLevel[]
+  inwardLines InwardLine[]
 
   @@unique([productId, size])
 }
@@ -792,6 +795,7 @@ model Warehouse {
   orderItems           OrderItem[]  @relation("OrderItemWarehouse")
   warehouseReassignmentsFrom WarehouseReassignment[] @relation("ReassignFrom")
   warehouseReassignmentsTo   WarehouseReassignment[] @relation("ReassignTo")
+  inwardReceipts             InwardReceipt[]
 }
 
 model StockLevel {
@@ -821,6 +825,69 @@ model InventoryAdjustment {
   createdAt   DateTime       @default(now())
 
   @@index([warehouseId])
+}
+
+enum InwardSource {
+  PURCHASE
+  RETURN
+  RTO
+  OTHER
+}
+
+enum InwardStatus {
+  DRAFT
+  RECEIVED
+  QA_PASSED
+  QA_FAILED
+  POSTED
+  CANCELLED
+}
+
+enum InwardLineQa {
+  PASS
+  FAIL
+}
+
+/// Goods receipt / return inward with QA before stock post.
+model InwardReceipt {
+  id              String       @id @default(cuid())
+  number          String       @unique
+  source          InwardSource @default(PURCHASE)
+  status          InwardStatus @default(DRAFT)
+  warehouseId     String
+  warehouse       Warehouse    @relation(fields: [warehouseId], references: [id])
+  supportTicketId String?
+  supportTicket   SupportTicket? @relation(fields: [supportTicketId], references: [id], onDelete: SetNull)
+  orderId         String?
+  order           Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  note            String?
+  qaNote          String?
+  qaBy            String?
+  postedAt        DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  lines           InwardLine[]
+
+  @@index([status, source, createdAt])
+  @@index([warehouseId])
+  @@index([supportTicketId])
+  @@index([orderId])
+}
+
+model InwardLine {
+  id          String        @id @default(cuid())
+  receiptId   String
+  receipt     InwardReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  variantId   String
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  quantity    Int
+  orderItemId String?
+  orderItem   OrderItem?    @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  qaResult    InwardLineQa?
+  failReason  String?
+
+  @@index([receiptId])
+  @@index([variantId])
 }
 
 enum ShipmentStatus {
@@ -1019,6 +1086,7 @@ model Order {
   fulfillmentPacks  FulfillmentPack[]
   warehouseReassignments WarehouseReassignment[]
   fulfillmentSessions    FulfillmentSession[]
+  inwardReceipts         InwardReceipt[]
 
   @@index([fulfillmentWarehouseId, status])
   @@index([status, createdAt])
@@ -1196,6 +1264,7 @@ model OrderItem {
   fulfillmentWarehouseId String?
   fulfillmentWarehouse   Warehouse? @relation("OrderItemWarehouse", fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
   packLines   PackLine[]
+  inwardLines InwardLine[]
 
   @@index([fulfillmentWarehouseId])
 }
@@ -1374,6 +1443,7 @@ model SupportTicket {
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
   messages        SupportTicketMessage[]
+  inwardReceipts  InwardReceipt[]
 
   @@index([userId, createdAt])
   @@index([orderId])

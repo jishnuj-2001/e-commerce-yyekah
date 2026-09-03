@@ -23,10 +23,12 @@ import {
   consoleApi,
   type ApiCollection,
   type ApiMetaobjectDefinition,
+  type ApiModelProfile,
   type CatalogOption,
   type MeasurementFieldDef,
   type SizeChartPreset,
 } from "@/lib/api";
+import { ROUTES } from "@/lib/routes";
 import { DEFAULT_SIZE_LABELS, isFreeOrOneSize } from "@/lib/catalog-taxonomy";
 import SizeChartSpreadsheet from "@/components/product-editor/size-chart-spreadsheet";
 import {
@@ -49,6 +51,7 @@ const SECTIONS = [
   { id: "sizes", label: "Sizes" },
   { id: "size-guide", label: "Size guide" },
   { id: "details", label: "Details" },
+  { id: "models", label: "Models" },
   { id: "look", label: "Look" },
 ] as const;
 
@@ -88,6 +91,7 @@ export function ProductEditor({
   const [options, setOptions] = useState<CatalogOption[]>([]);
   const [metaDefs, setMetaDefs] = useState<ApiMetaobjectDefinition[]>([]);
   const [editions, setEditions] = useState<ApiCollection[]>([]);
+  const [modelProfiles, setModelProfiles] = useState<ApiModelProfile[]>([]);
   const [measureFields, setMeasureFields] = useState<MeasurementFieldDef[]>([]);
   const [sizeCharts, setSizeCharts] = useState<SizeChartPreset[]>([]);
   const [taxonomyDraft, setTaxonomyDraft] = useState<{ category?: string }>(
@@ -97,6 +101,7 @@ export function ProductEditor({
   const [metaDraft, setMetaDraft] = useState<
     Record<string, { title: string; wearingSize?: string }>
   >({});
+  const [addModelId, setAddModelId] = useState("");
 
   const byType = useCallback(
     (type: CatalogOption["type"]) =>
@@ -128,16 +133,18 @@ export function ProductEditor({
 
   const refreshMeta = useCallback(async () => {
     await consoleApi.ensureMetaobjectDefinitions().catch(() => undefined);
-    const [opts, fields, charts, meta, cols] = await Promise.all([
+    const [opts, fields, charts, meta, cols, models] = await Promise.all([
       consoleApi.listCatalogOptions(),
       consoleApi.listMeasurementFields(),
       consoleApi.listSizeCharts(),
       consoleApi.listMetaobjectDefinitions(true),
       consoleApi.listCollections().catch(() => [] as ApiCollection[]),
+      consoleApi.listModels().catch(() => [] as ApiModelProfile[]),
     ]);
     setOptions(opts);
     setMetaDefs(meta);
     setEditions(cols);
+    setModelProfiles(models);
     setMeasureFields(fields);
     setSizeCharts(
       charts.map((c) => ({
@@ -408,7 +415,11 @@ export function ProductEditor({
         bySize: isFreeSizeProduct ? {} : form.measurements.bySize,
       },
       // Omit badgeIds so backend preserves existing badge links (sending [] wipes them).
-      // Fit refs are ops-only — do not sync modelLinks from the editor.
+      modelLinks: form.modelLinks.map((l, i) => ({
+        modelId: l.modelId,
+        fitNote: l.fitNote.trim() || null,
+        sortOrder: i,
+      })),
       metaobjectIds: form.metaobjectIds,
       editionIds: form.editionIds.slice(0, 1),
       lookProductIds: form.lookProductIds.length ? form.lookProductIds : null,
@@ -1145,7 +1156,7 @@ export function ProductEditor({
                         <p className="text-sm text-muted">
                           No metadata types yet.{" "}
                           <Link
-                            href="/catalog?tab=metadata"
+                            href={ROUTES.catalogMetadata}
                             className="underline"
                           >
                             Open Metadata
@@ -1223,6 +1234,149 @@ export function ProductEditor({
                             </div>
                           );
                         })
+                      )}
+                    </div>
+                  </Panel>
+                ) : null}
+
+                {section === "models" ? (
+                  <Panel>
+                    <PanelHeader
+                      title="Models"
+                      info="Link storefront model profiles. Fit note is per product (e.g. wearing M · relaxed)."
+                      actions={
+                        <Link
+                          href={ROUTES.models}
+                          className="text-xs text-[var(--accent)] hover:underline"
+                        >
+                          Manage models
+                        </Link>
+                      }
+                    />
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-end gap-2">
+                        <div className="min-w-[12rem] flex-1">
+                          <FieldLabel>Add model</FieldLabel>
+                          <ListSelect
+                            className="mt-1.5 w-full"
+                            value={addModelId}
+                            onChange={setAddModelId}
+                            options={[
+                              { value: "", label: "Select…" },
+                              ...modelProfiles
+                                .filter(
+                                  (m) =>
+                                    !form.modelLinks.some(
+                                      (l) => l.modelId === m.id,
+                                    ),
+                                )
+                                .map((m) => ({
+                                  value: m.id,
+                                  label: m.name,
+                                })),
+                            ]}
+                          />
+                        </div>
+                        <Button
+                          size="sm"
+                          disabled={!addModelId}
+                          onClick={() => {
+                            if (!addModelId) return;
+                            setForm((f) => ({
+                              ...f,
+                              modelLinks: [
+                                ...f.modelLinks,
+                                {
+                                  modelId: addModelId,
+                                  fitNote: "",
+                                  sortOrder: f.modelLinks.length,
+                                },
+                              ],
+                            }));
+                            setAddModelId("");
+                          }}
+                        >
+                          Add
+                        </Button>
+                      </div>
+                      {form.modelLinks.length === 0 ? (
+                        <p className="text-sm text-muted">
+                          No models linked. Create profiles under Models, then
+                          add them here.
+                        </p>
+                      ) : (
+                        <ul className="space-y-3">
+                          {form.modelLinks.map((link, idx) => {
+                            const profile = modelProfiles.find(
+                              (m) => m.id === link.modelId,
+                            );
+                            return (
+                              <li
+                                key={link.modelId}
+                                className="rounded-[8px] border border-line p-3"
+                              >
+                                <div className="flex items-start gap-3">
+                                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-line bg-paper-deep">
+                                    {profile?.imageUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={profile.imageUrl}
+                                        alt=""
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="flex h-full w-full items-center justify-center text-[10px] text-muted">
+                                        {(
+                                          profile?.name?.[0] || "M"
+                                        ).toUpperCase()}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1 space-y-2">
+                                    <p className="text-sm font-medium text-ink">
+                                      {profile?.name || link.modelId}
+                                    </p>
+                                    <div>
+                                      <FieldLabel>Fit note</FieldLabel>
+                                      <input
+                                        className="field mt-1.5"
+                                        value={link.fitNote}
+                                        placeholder="e.g. Wearing M · relaxed"
+                                        onChange={(e) => {
+                                          const fitNote = e.target.value;
+                                          setForm((f) => ({
+                                            ...f,
+                                            modelLinks: f.modelLinks.map(
+                                              (l, i) =>
+                                                i === idx
+                                                  ? { ...l, fitNote }
+                                                  : l,
+                                            ),
+                                          }));
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="text-[var(--danger)]"
+                                    onClick={() =>
+                                      setForm((f) => ({
+                                        ...f,
+                                        modelLinks: f.modelLinks.filter(
+                                          (_, i) => i !== idx,
+                                        ),
+                                      }))
+                                    }
+                                  >
+                                    Remove
+                                  </Button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
                       )}
                     </div>
                   </Panel>
@@ -1397,16 +1551,16 @@ export function ProductEditor({
                     Media →
                   </Link>
                   <Link
-                    href="/catalog?tab=metadata"
+                    href={ROUTES.catalogMetadata}
                     className="text-[var(--accent)] hover:underline"
                   >
                     Metadata →
                   </Link>
                   <Link
-                    href="/collections?tab=models"
+                    href={ROUTES.models}
                     className="text-[var(--accent)] hover:underline"
                   >
-                    Profiles →
+                    Models →
                   </Link>
                 </div>
               </Panel>

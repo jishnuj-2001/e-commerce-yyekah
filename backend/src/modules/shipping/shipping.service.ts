@@ -658,10 +658,13 @@ export class ShippingService {
   }
 
   shippingMeta() {
+    const cfg = this.deliverySim.simConfig();
     return {
       provider: this.provider.name,
-      simAfterPickup: this.deliverySim.simEnabled(),
+      simAfterPickup: cfg.enabled,
       simPickup: this.simPickupEnabled(),
+      delayScale: cfg.delayScale,
+      stages: cfg.stages,
       baseUrl:
         this.config.get<string>('DELHIVERY_BASE_URL') ||
         'https://staging-express.delhivery.com',

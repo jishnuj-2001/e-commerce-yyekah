@@ -19,15 +19,18 @@ export const ROUTES = {
   marketDetail: (id: string) => `/markets/${id}`,
   warehouses: "/warehouses",
   access: "/access",
-  accessAudit: "/access?tab=audit",
+  accessAudit: "/access?view=audit",
   demand: "/demand",
   reviews: "/reviews",
   catalog: "/catalog",
-  catalogMetadata: "/catalog?tab=metadata",
+  catalogMetadata: "/catalog/metadata",
   collections: "/collections",
-  fitRefs: "/fit-refs",
-  /** @deprecated use fitRefs */
-  collectionsModels: "/fit-refs",
+  collectionEditor: (id: string) => `/collections/${id}/editor`,
+  models: "/models",
+  /** @deprecated use models */
+  fitRefs: "/models",
+  /** @deprecated use models */
+  collectionsModels: "/models",
   inventory: "/inventory",
   media: "/media",
   orders: "/orders",
@@ -38,7 +41,8 @@ export const ROUTES = {
   campaigns: "/experience/campaigns",
   announcements: "/experience/announcements",
   support: "/experience/support",
-  returns: "/experience/support?queue=returns",
+  /** @deprecated use support — returns live in Support queues */
+  returns: "/experience/support",
   productQuestions: "/experience/product-questions",
   profile: "/profile",
   finance: "/finance",

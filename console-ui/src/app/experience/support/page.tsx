@@ -1,19 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import { ListSearch, ListSelect } from "@/components/list-controls";
 import {
   Button,
   PageHeader,
   Panel,
-  SegmentedControl,
   SoftBadge,
+  Tabs,
 } from "@/components/ui-kit";
 import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
-import { CircleLoader } from "@/components/loader";
+import { CircleLoader, SectionLoader } from "@/components/loader";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { consoleApi, type SupportTicketAdmin } from "@/lib/api";
@@ -21,10 +21,9 @@ import { formatDate, formatINR } from "@/lib/mock-data";
 import { useAuth } from "@/components/auth-provider";
 
 const QUEUES = [
-  { id: "CANCELS", label: "Cancels" },
-  { id: "RETURN", label: "Returns" },
-  { id: "REFUND_REQUEST", label: "Refunds" },
-  { id: "SUPPORT", label: "Other" },
+  { id: "RETURN", label: "Returns", view: "returns" },
+  { id: "CANCELS", label: "Cancels", view: "cancels" },
+  { id: "SUPPORT", label: "Tickets", view: "tickets" },
 ] as const;
 
 type QueueId = (typeof QUEUES)[number]["id"];
@@ -33,9 +32,12 @@ function queueFromParam(raw: string | null): QueueId {
   if (raw === "cancels" || raw === "CANCELS" || raw === "CANCEL_ORDER")
     return "CANCELS";
   if (raw === "returns" || raw === "RETURN") return "RETURN";
-  if (raw === "refunds" || raw === "REFUND_REQUEST") return "REFUND_REQUEST";
-  if (raw === "other" || raw === "SUPPORT") return "SUPPORT";
+  if (raw === "other" || raw === "SUPPORT" || raw === "tickets") return "SUPPORT";
   return "RETURN";
+}
+
+function viewParamForQueue(queue: QueueId): string {
+  return QUEUES.find((q) => q.id === queue)?.view ?? "returns";
 }
 
 function listParamsForQueue(queue: QueueId) {
@@ -43,7 +45,6 @@ function listParamsForQueue(queue: QueueId) {
     return { type: "SUPPORT", category: "CANCEL_ORDER" };
   }
   if (queue === "RETURN") return { type: "RETURN" };
-  if (queue === "REFUND_REQUEST") return { type: "REFUND_REQUEST" };
   return { type: "SUPPORT" };
 }
 
@@ -325,16 +326,17 @@ function AttachmentViewer({
   );
 }
 
-export default function SupportPage() {
+function SupportPageInner() {
   const toast = useToast();
   const confirm = useConfirm();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const canAct = user?.role === "OWNER" || user?.role === "ADMIN" || user?.role === "OPS";
   const canPayRefunds = user?.role === "OWNER";
 
   const [queue, setQueue] = useState<QueueId>(() =>
-    queueFromParam(searchParams.get("queue")),
+    queueFromParam(searchParams.get("view") || searchParams.get("queue")),
   );
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [page, setPage] = useState(1);
@@ -354,7 +356,7 @@ export default function SupportPage() {
   const [statusNote, setStatusNote] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
-  const [disposition, setDisposition] = useState("RESTOCK");
+  const [linkedInwardId, setLinkedInwardId] = useState<string | null>(null);
   const [viewingAttachment, setViewingAttachment] =
     useState<TicketAttachment | null>(null);
   const skipClear = useRef(!!searchParams.get("ticket"));
@@ -375,6 +377,38 @@ export default function SupportPage() {
   }, [queue, statusFilter, qDebounced]);
 
   useEffect(() => {
+    const view = searchParams.get("view") || searchParams.get("queue");
+    if (view === "refunds" || view === "REFUND_REQUEST") {
+      const ticket = searchParams.get("ticket");
+      const href = ticket
+        ? `/finance/refunds?ticket=${encodeURIComponent(ticket)}`
+        : "/finance/refunds";
+      router.replace(href);
+    }
+  }, [searchParams, router]);
+
+  useEffect(() => {
+    const next = queueFromParam(
+      searchParams.get("view") || searchParams.get("queue"),
+    );
+    setQueue(next);
+  }, [searchParams]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams(searchParams.toString());
+    const view = viewParamForQueue(queue);
+    if (qs.get("view") === view && !qs.has("queue") && !qs.has("tab")) return;
+    qs.set("view", view);
+    qs.delete("queue");
+    qs.delete("tab");
+    const href = qs.toString()
+      ? `/experience/support?${qs.toString()}`
+      : "/experience/support";
+    router.replace(href, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue]);
+
+  useEffect(() => {
     const ticketId = searchParams.get("ticket");
     if (!ticketId) return;
     let cancelled = false;
@@ -382,7 +416,7 @@ export default function SupportPage() {
       try {
         const t = await consoleApi.getSupportTicket(ticketId);
         if (cancelled) return;
-        const qParam = searchParams.get("queue");
+        const qParam = searchParams.get("view") || searchParams.get("queue");
         skipClear.current = true;
         if (qParam) {
           setQueue(queueFromParam(qParam));
@@ -391,7 +425,10 @@ export default function SupportPage() {
         } else if (t.type === "RETURN") {
           setQueue("RETURN");
         } else if (t.type === "REFUND_REQUEST") {
-          setQueue("REFUND_REQUEST");
+          router.replace(
+            `/finance/refunds?ticket=${encodeURIComponent(t.id)}`,
+          );
+          return;
         } else {
           setQueue("SUPPORT");
         }
@@ -447,19 +484,35 @@ export default function SupportPage() {
       setDetail(null);
       setDetailLoading(false);
       setStatusNote("");
+      setLinkedInwardId(null);
       return;
     }
     let cancelled = false;
     setDetailLoading(true);
     setDetail(null);
     setStatusNote("");
+    setLinkedInwardId(null);
     setViewingAttachment(null);
     consoleApi
       .getSupportTicket(selectedId)
-      .then((t) => {
-        if (!cancelled) {
-          setDetail(t);
-          setStatusDraft(t.status);
+      .then(async (t) => {
+        if (cancelled) return;
+        setDetail(t);
+        setStatusDraft(t.status);
+        if (t.type === "RETURN") {
+          try {
+            const res = await consoleApi.listInwards({
+              source: "RETURN",
+              q: t.ticketNumber,
+              pageSize: 5,
+            });
+            const hit =
+              res.items.find((r) => r.supportTicketId === t.id) ||
+              res.items[0];
+            if (!cancelled && hit) setLinkedInwardId(hit.id);
+          } catch {
+            /* ignore */
+          }
         }
       })
       .catch((e) => {
@@ -495,171 +548,167 @@ export default function SupportPage() {
 
   return (
     <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
-      <PageHeader
-        eyebrow="Operations"
-        title="Support"
-        description="Cancel requests, returns, and support tickets. Owner pays refunds in Finance; here you review and close tickets."
-      />
-
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <SegmentedControl
-          value={queue}
-          onChange={(v) => setQueue(v as QueueId)}
-          options={QUEUES.map((x) => ({
-            value: x.id,
-            label:
-              x.id === queue && typeTotal > 0
-                ? `${x.label} (${typeTotal})`
-                : x.label,
-          }))}
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Operations"
+          title="Support"
+          description="Returns, cancel requests, and support tickets. QA for returns is on Inventory Inward; Owner pays refunds in Finance."
         />
-        <div className="min-w-[200px] flex-1">
-          <ListSearch value={q} onChange={setQ} placeholder="Ticket, order, email…" />
-        </div>
-      </div>
 
-      <div className="mb-4 flex flex-wrap gap-1.5">
-        {STATUS_CHIPS.map((chip) => {
-          const count =
-            chip.id === "ALL"
-              ? typeTotal
-              : statusCounts[chip.id] ?? 0;
-          const active = statusFilter === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setStatusFilter(chip.id)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                active
-                  ? "bg-ink text-cream"
-                  : "bg-[rgba(148,163,184,0.12)] text-ink/70 hover:bg-[rgba(148,163,184,0.2)]"
-              }`}
-            >
-              {chip.label}
-              <span className="ml-1 tabular-nums opacity-80">{count}</span>
-            </button>
-          );
-        })}
-      </div>
+        <Panel flush className="overflow-hidden">
+          <Tabs
+            className="px-2 sm:px-3"
+            value={queue}
+            onChange={(v) => setQueue(v as QueueId)}
+            options={QUEUES.map((x) => ({
+              value: x.id,
+              label: x.label,
+              count: x.id === queue && typeTotal > 0 ? typeTotal : undefined,
+            }))}
+          />
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <Panel flush className="min-h-[28rem] overflow-hidden !p-0">
-          <PanelLoaderStage
-            loading={loading}
-            loaderLabel="Loading tickets…"
-            stageKey={`${queue}-${statusFilter}-${page}`}
-            minHeight={360}
-          >
-            {list.length === 0 && !loading ? (
-              <p className="p-6 text-sm text-muted">No tickets in this queue.</p>
-            ) : (
-              <ul className="divide-y divide-line">
-                {list.map((t) => (
-                  <li key={t.id}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedId(t.id)}
-                      className={`block w-full px-4 py-3.5 text-left transition ${
-                        selectedId === t.id
-                          ? "bg-[rgba(196,92,62,0.08)]"
-                          : "hover:bg-[rgba(148,163,184,0.08)]"
-                      }`}
+          <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <ListSearch
+                value={q}
+                onChange={setQ}
+                placeholder="Ticket, order, email…"
+              />
+              <ListSelect
+                label="Status"
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={STATUS_CHIPS.map((chip) => {
+                  const count =
+                    chip.id === "ALL"
+                      ? typeTotal
+                      : statusCounts[chip.id] ?? 0;
+                  return {
+                    value: chip.id,
+                    label: `${chip.label} (${count})`,
+                  };
+                })}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:divide-x lg:divide-line">
+            <div className="min-h-[28rem]">
+              <PanelLoaderStage
+                loading={loading}
+                loaderLabel="Loading tickets…"
+                stageKey={`${queue}-${statusFilter}-${page}`}
+                minHeight={360}
+              >
+                {list.length === 0 && !loading ? (
+                  <p className="p-6 text-sm text-muted">No tickets in this queue.</p>
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {list.map((t) => (
+                      <li key={t.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(t.id)}
+                          className={`block w-full px-4 py-3.5 text-left transition ${
+                            selectedId === t.id
+                              ? "bg-[rgba(196,92,62,0.08)]"
+                              : "hover:bg-[rgba(148,163,184,0.08)]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-[11px] text-muted">{t.ticketNumber}</p>
+                              <p className="mt-0.5 truncate text-sm font-medium text-ink">
+                                {t.order.orderNumber} ·{" "}
+                                {t.user.email || t.user.name || "Customer"}
+                              </p>
+                              <p className="mt-1 line-clamp-1 text-xs text-muted">
+                                {t.message}
+                              </p>
+                              {t.market?.name ? (
+                                <p className="mt-1 text-[10px] text-muted">
+                                  {t.market.name}
+                                </p>
+                              ) : null}
+                              {asAttachments(t.attachmentsJson).length > 0 ? (
+                                <p className="mt-1 text-[10px] uppercase tracking-[0.1em] text-terracotta">
+                                  {asAttachments(t.attachmentsJson).length} photo
+                                  {asAttachments(t.attachmentsJson).length === 1
+                                    ? ""
+                                    : "s"}
+                                </p>
+                              ) : null}
+                            </div>
+                            <SoftBadge>{t.status.replace(/_/g, " ")}</SoftBadge>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </PanelLoaderStage>
+              {!loading && total > 0 ? (
+                <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2">
+                  <p className="text-[11px] text-muted">
+                    {total} ticket{total === 1 ? "" : "s"} · page {page}/{pageCount}
+                  </p>
+                  <div className="flex gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-[11px] text-muted">{t.ticketNumber}</p>
-                          <p className="mt-0.5 truncate text-sm font-medium text-ink">
-                            {t.order.orderNumber} ·{" "}
-                            {t.user.email || t.user.name || "Customer"}
-                          </p>
-                          <p className="mt-1 line-clamp-1 text-xs text-muted">
-                            {t.message}
-                          </p>
-                          {t.market?.name ? (
-                            <p className="mt-1 text-[10px] text-muted">
-                              {t.market.name}
-                            </p>
-                          ) : null}
-                          {asAttachments(t.attachmentsJson).length > 0 ? (
-                            <p className="mt-1 text-[10px] uppercase tracking-[0.1em] text-terracotta">
-                              {asAttachments(t.attachmentsJson).length} photo
-                              {asAttachments(t.attachmentsJson).length === 1
-                                ? ""
-                                : "s"}
-                            </p>
-                          ) : null}
-                        </div>
-                        <SoftBadge>{t.status.replace(/_/g, " ")}</SoftBadge>
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </PanelLoaderStage>
-          {!loading && total > 0 ? (
-            <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2">
-              <p className="text-[11px] text-muted">
-                {total} ticket{total === 1 ? "" : "s"} · page {page}/{pageCount}
-              </p>
-              <div className="flex gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  Prev
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={page >= pageCount}
-                  onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </Panel>
-
-        <Panel className="min-h-[28rem]">
-          {detailLoading ? (
-            <div
-              className="flex min-h-[20rem] items-center justify-center"
-              aria-busy="true"
-              aria-label="Loading ticket"
-            >
-              <CircleLoader label="Loading ticket…" />
-            </div>
-          ) : !detail ? (
-            <p className="text-sm text-muted">Select a ticket.</p>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted">
-                    {detail.ticketNumber} ·{" "}
-                    {detail.category === "CANCEL_ORDER"
-                      ? "Cancel"
-                      : detail.type.replace(/_/g, " ")}
-                  </p>
-                  <h2 className="mt-1 text-lg font-semibold tracking-tight text-ink">
-                    {detail.order.orderNumber}
-                  </h2>
-                  <p className="text-sm text-muted">
-                    {detail.user.email} · {formatDate(detail.createdAt)}
-                  </p>
+                      Prev
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={page >= pageCount}
+                      onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                    >
+                      Next
+                    </Button>
+                  </div>
                 </div>
-                <Link
-                  href={`/orders/${detail.order.id}`}
-                  className="interactive text-xs font-medium text-terracotta hover:underline"
+              ) : null}
+            </div>
+
+            <div className="min-h-[28rem] border-t border-line p-4 lg:border-t-0">
+              {detailLoading ? (
+                <div
+                  className="flex min-h-[20rem] items-center justify-center"
+                  aria-busy="true"
+                  aria-label="Loading ticket"
                 >
-                  Open order
-                </Link>
-              </div>
+                  <CircleLoader label="Loading ticket…" />
+                </div>
+              ) : !detail ? (
+                <p className="text-sm text-muted">Select a ticket.</p>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted">
+                        {detail.ticketNumber} ·{" "}
+                        {detail.category === "CANCEL_ORDER"
+                          ? "Cancel"
+                          : detail.type.replace(/_/g, " ")}
+                      </p>
+                      <h2 className="mt-1 text-lg font-semibold tracking-tight text-ink">
+                        {detail.order.orderNumber}
+                      </h2>
+                      <p className="text-sm text-muted">
+                        {detail.user.email} · {formatDate(detail.createdAt)}
+                      </p>
+                    </div>
+                    <Link
+                      href={`/orders/${detail.order.id}`}
+                      className="interactive text-xs font-medium text-terracotta hover:underline"
+                    >
+                      Open order
+                    </Link>
+                  </div>
 
               {(detail.market?.name ||
                 detail.reverseFeePaise != null ||
@@ -791,11 +840,6 @@ export default function SupportPage() {
                   </>
                 );
               })()}
-
-              <AttachmentViewer
-                attachment={viewingAttachment}
-                onClose={() => setViewingAttachment(null)}
-              />
 
               {detail.type === "RETURN" ? (
                 <ReturnTicketStepper detail={detail} />
@@ -974,40 +1018,25 @@ export default function SupportPage() {
                     </div>
                   ) : null}
 
-                  {detail.type === "RETURN" && detail.status === "RECEIVED" ? (
-                    <div className="flex flex-wrap items-end gap-2">
-                      <label className="block">
-                        <span className="mb-1 block text-xs text-muted">
-                          Disposition
-                        </span>
-                        <ListSelect
-                          className="w-full min-w-[180px]"
-                          value={disposition}
-                          onChange={setDisposition}
-                          options={[
-                            { value: "RESTOCK", label: "Restock" },
-                            { value: "DAMAGED", label: "Damaged" },
-                            {
-                              value: "REJECTED",
-                              label: "Rejected (no refund)",
-                            },
-                          ]}
-                        />
-                      </label>
-                      <Button
-                        size="sm"
-                        loading={busyKey === "inspect"}
-                        disabled={!!busyKey && busyKey !== "inspect"}
-                        onClick={() =>
-                          void run("inspect", () =>
-                            consoleApi.inspectReturn(detail.id, {
-                              disposition,
-                            }),
-                          )
+                  {detail.type === "RETURN" &&
+                  (detail.status === "RECEIVED" ||
+                    detail.status === "RESOLVED" ||
+                    !!detail.receivedAt) ? (
+                    <div className="rounded-lg border border-line bg-[rgba(148,163,184,0.08)] px-3 py-2 text-xs text-muted">
+                      <p>
+                        QA is on Inventory Inward — complete pass/fail there
+                        before return refunds appear in Finance.
+                      </p>
+                      <Link
+                        href={
+                          linkedInwardId
+                            ? `/inventory?view=inward&inward=${encodeURIComponent(linkedInwardId)}`
+                            : "/inventory?view=inward"
                         }
+                        className="mt-1 inline-block font-medium text-terracotta underline-offset-2 hover:underline"
                       >
-                        Complete inspection
-                      </Button>
+                        Open Inventory → Inward
+                      </Link>
                     </div>
                   ) : null}
 
@@ -1024,15 +1053,15 @@ export default function SupportPage() {
                               href="/finance/refunds"
                               className="font-medium text-terracotta underline-offset-2 hover:underline"
                             >
-                              Finance ΓåÆ Refunds
+                              Finance → Refunds
                             </Link>
-                            . After it is paid, the ticket becomes Resolved ΓÇö
+                            . After it is paid, the ticket becomes Resolved —
                             then close it here.
                           </>
                         ) : (
                           <>
                             Owner pays this refund in Finance. After payout the
-                            ticket becomes Resolved ΓÇö then close it here.
+                            ticket becomes Resolved — then close it here.
                           </>
                         )}
                       </p>
@@ -1063,9 +1092,27 @@ export default function SupportPage() {
                 <p className="text-xs text-muted">View only.</p>
               )}
             </div>
-          )}
+              )}
+            </div>
+          </div>
         </Panel>
+        <AttachmentViewer
+          attachment={viewingAttachment}
+          onClose={() => setViewingAttachment(null)}
+        />
       </div>
     </RequireRole>
+  );
+}
+
+export default function SupportPage() {
+  return (
+    <Suspense
+      fallback={
+        <SectionLoader label="Loading support…" minHeightClass="min-h-[480px]" />
+      }
+    >
+      <SupportPageInner />
+    </Suspense>
   );
 }

@@ -17,8 +17,15 @@ type Props = {
   /** Only animate once when first visible */
   once?: boolean;
   as?: ElementType;
-  /** Slight horizontal slide instead of rise */
-  variant?: "rise" | "fade" | "slide";
+  /** Enter motion */
+  variant?:
+    | "rise"
+    | "fade"
+    | "fade-up"
+    | "slide"
+    | "fade-down"
+    | "fade-left"
+    | "fade-right";
   style?: CSSProperties;
 };
 
@@ -49,6 +56,14 @@ export default function SectionReveal({
       return;
     }
 
+    // Eager: if already near viewport on mount, show immediately (avoids blank bands).
+    const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    if (rect.top < vh * 0.92 && rect.bottom > vh * 0.08) {
+      setInView(true);
+      if (once) return;
+    }
+
     const io = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -58,7 +73,7 @@ export default function SectionReveal({
           setInView(false);
         }
       },
-      { rootMargin: "0px 0px -6% 0px", threshold: 0.08 },
+      { rootMargin: "18% 0px 18% 0px", threshold: 0.01 },
     );
     io.observe(el);
     return () => io.disconnect();

@@ -6,10 +6,10 @@ import {
   fetchActiveMarkets,
   findMarket,
   getMarketCookie,
-  isMarketsEnabled,
-  resolveMarketHandle,
   setClientMarketHandle,
   setMarketCookie,
+  setMultiMarketActive,
+  resolveMarketHandle,
   type MarketPublic,
 } from "@/lib/markets";
 import {
@@ -33,7 +33,7 @@ interface MarketStore {
 }
 
 export const useMarketStore = create<MarketStore>((set, get) => ({
-  enabled: isMarketsEnabled(),
+  enabled: false,
   ready: false,
   switching: false,
   switchExiting: false,
@@ -43,14 +43,35 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   market: null,
 
   hydrate: async () => {
-    if (!isMarketsEnabled()) {
-      set({ ready: true, markets: [], market: null });
-      return;
-    }
     applyMarketQueryFromLocation();
     const cookie = getMarketCookie();
     if (cookie) setClientMarketHandle(cookie);
     const markets = await fetchActiveMarkets();
+    const multi = markets.length >= 2;
+    setMultiMarketActive(multi);
+
+    if (!multi) {
+      const primary =
+        markets.find((m) => m.isPrimary) ?? markets[0] ?? null;
+      if (primary) {
+        setMarketCookie(primary.handle);
+        setClientMarketHandle(primary.handle);
+      } else {
+        setClientMarketHandle(null);
+      }
+      set({
+        enabled: false,
+        markets,
+        market: primary,
+        ready: true,
+        switching: false,
+        switchExiting: false,
+        switchMode: null,
+        switchingTo: null,
+      });
+      return;
+    }
+
     const handle = resolveMarketHandle(markets, cookie);
     const market = findMarket(markets, handle);
     if (handle && market) {
@@ -58,6 +79,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       setClientMarketHandle(market.handle);
     }
     set({
+      enabled: true,
       markets,
       market,
       ready: true,

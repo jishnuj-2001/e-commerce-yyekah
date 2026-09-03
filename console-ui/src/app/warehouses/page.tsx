@@ -137,7 +137,7 @@ export default function WarehousesPage() {
       <PageHeader
         eyebrow="Settings"
         title="Locations"
-        description="Fulfillment origins for inventory and shipping. Delhivery pickup facility IDs live here."
+        description="Fulfillment origins for inventory and shipping. Delhivery location keys live here."
         actions={
           <Button size="sm" onClick={startCreate}>
             Add location
@@ -146,7 +146,7 @@ export default function WarehousesPage() {
       />
 
       <SettingsHubShell active="locations">
-      <div className="console-split">
+      <div className="console-split console-split--action-wide">
         <Panel flush>
           {loading ? (
             <TableSkeleton rows={4} />
@@ -157,28 +157,30 @@ export default function WarehousesPage() {
                   <th>Code</th>
                   <th>Name</th>
                   <th>City</th>
-                  <th>Flags</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {rows.map((w) => (
-                  <tr key={w.id}>
-                    <td className="font-mono text-[11px]">{w.code}</td>
-                    <td>{w.name}</td>
-                    <td className="text-muted">
-                      {w.city} · {w.pincode}
-                    </td>
-                    <td>
-                      <div className="flex flex-wrap gap-1">
+                  <tr
+                    key={w.id}
+                    className={
+                      editingId === w.id
+                        ? "bg-[rgba(196,92,62,0.06)]"
+                        : undefined
+                    }
+                  >
+                    <td className="font-mono text-[11px]">
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        {w.code}
                         {w.isPrimary ? (
                           <SoftBadge tone="terracotta">Primary</SoftBadge>
                         ) : null}
-                        {!w.isActive ? (
-                          <SoftBadge>Inactive</SoftBadge>
-                        ) : null}
-                      </div>
+                        {!w.isActive ? <SoftBadge>Off</SoftBadge> : null}
+                      </span>
                     </td>
+                    <td className="text-sm">{w.name}</td>
+                    <td className="text-muted text-sm">{w.city}</td>
                     <td className="text-right">
                       <Button
                         size="sm"
@@ -192,7 +194,7 @@ export default function WarehousesPage() {
                 ))}
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="!py-8 text-center text-muted">
+                    <td colSpan={4} className="!py-8 text-center text-muted">
                       No warehouses yet.
                     </td>
                   </tr>
@@ -205,7 +207,7 @@ export default function WarehousesPage() {
         <Panel>
           <PanelHeader
             title={editingId ? "Edit warehouse" : "New warehouse"}
-            description="Delhivery Facility name must match Delhivery One exactly (case-sensitive). One facility name per warehouse — duplicates are rejected."
+            description="Location key and pincode must match Delhivery ClientWarehouse exactly."
           />
           <div className="grid gap-3">
             {!editingId ? (
@@ -231,6 +233,53 @@ export default function WarehousesPage() {
                 }
               />
             </label>
+
+            <div className="rounded-[10px] border border-[var(--accent)]/35 bg-[rgba(196,92,62,0.06)] p-3">
+              <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                Delhivery matching
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block sm:col-span-2">
+                  <FieldLabel>Delhivery location key</FieldLabel>
+                  <input
+                    className="field border-[var(--accent)]/40 font-medium"
+                    value={form.shiprocketPickupName}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        shiprocketPickupName: e.target.value,
+                      }))
+                    }
+                    placeholder="Must match ClientWarehouse name"
+                  />
+                  <p className="mt-1 text-[11px] text-muted">
+                    Must match Delhivery ClientWarehouse exactly (case-sensitive,
+                    spaces preserved).
+                  </p>
+                </label>
+                <label className="block">
+                  <FieldLabel>Pincode</FieldLabel>
+                  <input
+                    className="field border-[var(--accent)]/40 font-mono font-medium"
+                    value={form.pincode}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, pincode: e.target.value }))
+                    }
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>City</FieldLabel>
+                  <input
+                    className="field"
+                    value={form.city}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, city: e.target.value }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+
             <label className="block">
               <FieldLabel>Address line 1</FieldLabel>
               <input
@@ -251,38 +300,16 @@ export default function WarehousesPage() {
                 }
               />
             </label>
-            <div className="grid gap-3 md:grid-cols-3">
-              <label className="block">
-                <FieldLabel>City</FieldLabel>
-                <input
-                  className="field"
-                  value={form.city}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, city: e.target.value }))
-                  }
-                />
-              </label>
-              <label className="block">
-                <FieldLabel>State</FieldLabel>
-                <input
-                  className="field"
-                  value={form.state}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, state: e.target.value }))
-                  }
-                />
-              </label>
-              <label className="block">
-                <FieldLabel>Pincode</FieldLabel>
-                <input
-                  className="field"
-                  value={form.pincode}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, pincode: e.target.value }))
-                  }
-                />
-              </label>
-            </div>
+            <label className="block">
+              <FieldLabel>State</FieldLabel>
+              <input
+                className="field"
+                value={form.state}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, state: e.target.value }))
+                }
+              />
+            </label>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="block">
                 <FieldLabel>Phone</FieldLabel>
@@ -295,25 +322,6 @@ export default function WarehousesPage() {
                 />
               </label>
               <label className="block">
-                <FieldLabel>Delhivery pickup location name</FieldLabel>
-                <input
-                  className="field"
-                  value={form.shiprocketPickupName}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      shiprocketPickupName: e.target.value,
-                    }))
-                  }
-                  placeholder="e.g. Test Warehouse"
-                />
-                <p className="mt-1 text-[11px] text-muted">
-                  Exact Delhivery One Facility name (spaces preserved).
-                </p>
-              </label>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="block">
                 <FieldLabel>Email</FieldLabel>
                 <input
                   className="field"
@@ -323,6 +331,8 @@ export default function WarehousesPage() {
                   }
                 />
               </label>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
               <label className="block">
                 <FieldLabel>Contact person</FieldLabel>
                 <input
@@ -336,17 +346,17 @@ export default function WarehousesPage() {
                   }
                 />
               </label>
+              <label className="block">
+                <FieldLabel>Registered business name (optional)</FieldLabel>
+                <input
+                  className="field"
+                  value={form.registeredName}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, registeredName: e.target.value }))
+                  }
+                />
+              </label>
             </div>
-            <label className="block">
-              <FieldLabel>Registered business name (optional)</FieldLabel>
-              <input
-                className="field"
-                value={form.registeredName}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, registeredName: e.target.value }))
-                }
-              />
-            </label>
             <label className="inline-flex items-center gap-2 text-sm">
               <input
                 type="checkbox"

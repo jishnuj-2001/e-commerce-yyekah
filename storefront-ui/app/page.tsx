@@ -15,7 +15,7 @@ export default function HomePage() {
   const [featured, setFeatured] = useState<PublicCollection | null | undefined>(
     undefined,
   );
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
   useEffect(() => {

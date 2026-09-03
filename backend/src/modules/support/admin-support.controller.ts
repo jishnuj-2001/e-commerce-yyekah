@@ -225,6 +225,7 @@ export class AdminSupportController {
 
   @Post('support/tickets/:id/approve-refund')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  @RequirePermission('finance')
   async approveRefund(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,

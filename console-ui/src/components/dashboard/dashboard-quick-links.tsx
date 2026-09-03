@@ -11,7 +11,7 @@ const LINKS = [
   { href: ROUTES.markets, label: "Markets", desc: "Regions & delivery" },
   { href: ROUTES.demand, label: "Demand", desc: "Interest signals" },
   { href: ROUTES.finance, label: "Finance", desc: "GST & settlements" },
-  { href: "/support", label: "Support", desc: "Returns & tickets" },
+  { href: ROUTES.support, label: "Support", desc: "Returns & tickets" },
   { href: ROUTES.settingsTaxes, label: "Taxes", desc: "GST settings" },
   { href: ROUTES.settingsShipping, label: "Shipping", desc: "Delhivery & zones" },
   { href: ROUTES.inventory, label: "Inventory", desc: "Stock levels" },

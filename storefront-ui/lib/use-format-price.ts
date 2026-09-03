@@ -24,7 +24,7 @@ function normalizeAmountCurrency(code?: string | null): string | null {
  * symbol with INR majors while catalog/bag catch up after market hydrate.
  */
 export function useFormatPrice() {
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketCurrency = useMarketStore(
     (s) => s.market?.currencyCode?.toUpperCase() ?? "INR",
   );
@@ -51,7 +51,7 @@ export function useFormatPrice() {
 
 /** Format checkout/API totals already in minor units (market presentment). */
 export function useFormatMoneyMinor() {
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const currency = useMarketStore(
     (s) => s.market?.currencyCode?.toUpperCase() ?? "INR",
   );

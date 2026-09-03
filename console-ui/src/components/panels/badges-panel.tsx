@@ -138,7 +138,7 @@ export function BadgesPanel() {
           New craft
         </Button>
       </div>
-      <div className="console-split">
+      <div className="console-split console-split--action-wide">
         <Panel flush>
           {loading ? (
             <TableSkeleton rows={5} />

@@ -718,7 +718,7 @@ export function CollectionMagazineSkeleton() {
     <main className="bg-paper pb-24" aria-busy="true" aria-label="Loading collection">
       <Skeleton
         tone="dark"
-        className="h-[calc(100svh-var(--storefront-chrome-h,5.25rem))] min-h-[calc(100svh-var(--storefront-chrome-h,5.25rem))] w-full max-h-[calc(100svh-var(--storefront-chrome-h,5.25rem))] rounded-none"
+        className="h-[100svh] min-h-[100svh] w-full max-h-[100svh] rounded-none"
       />
       <div className="mx-auto max-w-[1400px] px-4 pt-16 md:px-8">
         <div className="mx-auto max-w-xl space-y-3 text-center">

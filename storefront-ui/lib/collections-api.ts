@@ -5,20 +5,45 @@ const API_URL =
 
 export type CollectionSection = {
   type: string;
+  key?: string;
+  visible?: boolean;
   title?: string;
   body?: string;
   imageUrl?: string;
+  mobileImageUrl?: string;
+  videoUrl?: string;
+  mobileVideoUrl?: string;
+  galleryUrls?: string[];
   height?: "full" | "tall" | "medium" | "short" | "auto";
+  viewportHeightPct?: number;
   aspect?: "full" | "21/9" | "16/9" | "4/5" | "3/4" | "1/1" | "auto";
   orientation?: "image-left" | "image-right" | "stack" | "overlay";
   width?: "full" | "contained" | "narrow";
   align?: "left" | "center" | "right";
+  contentPosition?: string;
+  imageFit?: string;
+  imagePosition?: string;
   titleMode?: "text" | "image" | "none";
   titleImageUrl?: string;
   titleInImage?: boolean;
   ctaLabel?: string;
   ctaHref?: string;
+  buttons?: { label: string; href: string }[];
   preset?: string;
+  productIds?: string[];
+  reveal?: string;
+  revealText?: string;
+  revealMedia?: string;
+  gradientSides?: {
+    top?: boolean;
+    bottom?: boolean;
+    left?: boolean;
+    right?: boolean;
+    intensity?: number;
+  };
+  cards?: { imageUrl?: string; title?: string; body?: string }[];
+  textSlides?: { heading?: string; body?: string }[];
+  craftMode?: string;
   [key: string]: unknown;
 };
 
@@ -41,6 +66,10 @@ export type PublicCollection = {
     typography?: string;
     ctaLabel?: string;
     badgeStrip?: string;
+    templateId?: string;
+    featuredProductIds?: string[];
+    announcementEnabled?: boolean;
+    announcementText?: string;
   };
   navLabel: string;
   products: {

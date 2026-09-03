@@ -29,8 +29,7 @@ export default function AccountSidebar() {
 
   return (
     <div className="lg:sticky lg:top-28">
-      {/* Desktop identity */}
-      <div className="mb-8 hidden lg:block">
+      <div className="mb-5 hidden account-glass-rail p-5 lg:mb-6 lg:block">
         <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
           Account
         </p>
@@ -44,12 +43,11 @@ export default function AccountSidebar() {
         ) : null}
       </div>
 
-      {/* Mobile: sticky text tabs */}
       <nav
-        className="sticky top-16 z-30 -mx-4 mb-8 border-b border-ink/10 bg-paper/95 px-4 backdrop-blur-sm lg:static lg:mx-0 lg:mb-0 lg:border-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none"
+        className="account-glass-tabs sticky top-16 z-30 -mx-4 mb-6 lg:static lg:mx-0 lg:mb-0 lg:overflow-hidden"
         aria-label="Account"
       >
-        <ul className="flex gap-0 overflow-x-auto lg:flex-col lg:gap-1">
+        <ul className="flex gap-0 overflow-x-auto lg:flex-col lg:gap-0.5 lg:p-1.5">
           {ITEMS.map((item) => {
             const href = `/account?tab=${item.id}`;
             const active =
@@ -58,17 +56,9 @@ export default function AccountSidebar() {
               <li key={item.id} className="shrink-0 lg:w-full">
                 <Link
                   href={href}
-                  className={`relative block px-3 py-3.5 text-[11px] font-medium uppercase tracking-[0.18em] transition lg:px-0 lg:py-2.5 lg:text-[12px] ${
-                    active ? "text-ink" : "text-ink/40 hover:text-ink/70"
-                  }`}
+                  className={`account-tab-link ${active ? "is-active" : ""}`}
                 >
                   {item.label}
-                  {active ? (
-                    <span
-                      className="absolute inset-x-3 bottom-0 h-px bg-ink lg:inset-x-auto lg:bottom-auto lg:left-0 lg:top-1/2 lg:h-3 lg:w-px lg:-translate-y-1/2"
-                      aria-hidden
-                    />
-                  ) : null}
                 </Link>
               </li>
             );

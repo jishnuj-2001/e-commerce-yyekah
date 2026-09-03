@@ -107,27 +107,26 @@ export default function DemandPage() {
         }
       />
 
-      <div className="console-toolbar">
-        <div className="console-toolbar-actions">
-          <ListSearch
-            value={q}
-            onChange={setQ}
-            placeholder="Search products…"
-          />
-          <ListSelect
-            label="Sort"
-            value={sort}
-            onChange={(v) => setSort(v as typeof sort)}
-            options={[
-              { value: "interest", label: "Most interest" },
-              { value: "revenue", label: "Best sellers" },
-              { value: "recent", label: "Recent" },
-            ]}
-          />
+      <Panel flush className="overflow-hidden">
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <ListSearch
+              value={q}
+              onChange={setQ}
+              placeholder="Search products…"
+            />
+            <ListSelect
+              label="Sort"
+              value={sort}
+              onChange={(v) => setSort(v as typeof sort)}
+              options={[
+                { value: "interest", label: "Interest" },
+                { value: "revenue", label: "Revenue" },
+                { value: "recent", label: "Recent" },
+              ]}
+            />
+          </div>
         </div>
-      </div>
-
-      <Panel flush>
         {loading ? (
           <TableSkeleton rows={6} />
         ) : summary.length === 0 ? (

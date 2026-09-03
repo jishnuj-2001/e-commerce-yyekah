@@ -11,9 +11,9 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
-  SegmentedControl,
   SoftBadge,
   TableSkeleton,
+  Tabs,
 } from "@/components/ui-kit";
 import { ListSelect } from "@/components/list-controls";
 import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
@@ -130,7 +130,7 @@ export default function MarketDetailView() {
   const [savedCountryCodes, setSavedCountryCodes] = useState<string[]>([]);
 
   useEffect(() => {
-    const t = searchParams.get("tab");
+    const t = searchParams.get("view") || searchParams.get("tab");
     if (
       t === "taxes" ||
       t === "delivery" ||
@@ -410,18 +410,20 @@ export default function MarketDetailView() {
         }
       />
       <SettingsHubShell active="markets">
-        <SegmentedControl
-          className="mb-3"
-          value={tab}
-          onChange={(v) => setTab(v as Tab)}
-          options={[
-            { value: "overview", label: "Overview" },
-            { value: "pricing", label: "Pricing" },
-            { value: "taxes", label: "Taxes" },
-            { value: "delivery", label: "Delivery offers" },
-            { value: "returns", label: "Returns & cancel" },
-          ]}
-        />
+        <Panel flush className="overflow-hidden">
+          <Tabs
+            className="px-2 sm:px-3"
+            value={tab}
+            onChange={(v) => setTab(v as Tab)}
+            options={[
+              { value: "overview", label: "Overview" },
+              { value: "pricing", label: "Pricing" },
+              { value: "taxes", label: "Taxes" },
+              { value: "delivery", label: "Delivery offers" },
+              { value: "returns", label: "Returns & cancel" },
+            ]}
+          />
+          <div className="space-y-3 p-3 sm:p-4">
 
         {tab === "overview" ? (
           <>
@@ -503,7 +505,7 @@ export default function MarketDetailView() {
                   GST identity →
                 </Link>
               ) : (
-                <Link href={`/markets/${market.id}?tab=taxes`} className="text-[var(--accent)] hover:underline">
+                <Link href={`/markets/${market.id}?view=taxes`} className="text-[var(--accent)] hover:underline">
                   Market taxes →
                 </Link>
               )}
@@ -1051,6 +1053,8 @@ export default function MarketDetailView() {
             )}
           </Panel>
         ) : null}
+          </div>
+        </Panel>
       </SettingsHubShell>
     </RequireRole>
   );

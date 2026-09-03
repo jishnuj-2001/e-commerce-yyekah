@@ -69,10 +69,37 @@ export class DeliverySimService implements OnModuleDestroy {
   ) {}
 
   simEnabled() {
+    const provider = (
+      this.config.get<string>('SHIPPING_PROVIDER') || 'simulator'
+    ).toLowerCase();
+    if (provider === 'simulator') return true;
     const v = (
       this.config.get<string>('DELHIVERY_SIM_AFTER_PICKUP') || 'false'
     ).toLowerCase();
     return v === 'true' || v === '1' || v === 'yes';
+  }
+
+  /** Delay multiplier for sim steps (1 = ~5 min happy path). */
+  delayScale() {
+    const raw = Number(this.config.get<string>('DELHIVERY_SIM_DELAY_SCALE') || '1');
+    if (!Number.isFinite(raw) || raw <= 0) return 1;
+    return Math.min(10, Math.max(0.05, raw));
+  }
+
+  simConfig() {
+    return {
+      enabled: this.simEnabled(),
+      provider: (
+        this.config.get<string>('SHIPPING_PROVIDER') || 'simulator'
+      ).toLowerCase(),
+      delayScale: this.delayScale(),
+      stages: SIM_STEPS.map((s) => ({
+        status: s.status,
+        location: s.location,
+        instructions: s.instructions,
+        delayMs: Math.round(s.delayMs * this.delayScale()),
+      })),
+    };
   }
 
   onModuleDestroy() {
@@ -111,12 +138,13 @@ export class DeliverySimService implements OnModuleDestroy {
       },
     });
 
+    const scale = this.delayScale();
     const timers: NodeJS.Timeout[] = [];
     for (let i = 0; i < SIM_STEPS.length; i++) {
       const step = SIM_STEPS[i];
       const timer = setTimeout(() => {
         void this.applyStep(run.id, params.shipmentId, params.awbCode, i);
-      }, step.delayMs);
+      }, Math.round(step.delayMs * scale));
       timers.push(timer);
     }
     this.timers.set(params.shipmentId, timers);

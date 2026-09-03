@@ -18,7 +18,7 @@ type CustomFieldRow = { key: string; value: string };
 const emptyForm = {
   name: "",
   imageUrl: "",
-  heightCm: "",
+  heightLabel: "",
   contactEmail: "",
   contactPhone: "",
   customFields: [] as CustomFieldRow[],
@@ -35,7 +35,13 @@ function parseCustomFields(raw: unknown): CustomFieldRow[] {
     .filter((r) => r.key || r.value);
 }
 
-export function FitRefsPanel() {
+function displayHeight(m: ApiModelProfile): string {
+  if (m.heightLabel?.trim()) return m.heightLabel.trim();
+  if (m.heightCm != null) return `${m.heightCm} cm`;
+  return "No height";
+}
+
+export function ModelsPanel() {
   const toast = useToast();
   const confirm = useConfirm();
   const [rows, setRows] = useState<ApiModelProfile[]>([]);
@@ -71,7 +77,9 @@ export function FitRefsPanel() {
     setForm({
       name: m.name,
       imageUrl: m.imageUrl || "",
-      heightCm: m.heightCm != null ? String(m.heightCm) : "",
+      heightLabel:
+        m.heightLabel?.trim() ||
+        (m.heightCm != null ? `${m.heightCm} cm` : ""),
       contactEmail: m.contactEmail || "",
       contactPhone: m.contactPhone || "",
       customFields: parseCustomFields(m.customFieldsJson),
@@ -82,7 +90,7 @@ export function FitRefsPanel() {
     const presign = await consoleApi.presignMedia({
       contentType: "image/jpeg",
       folder: "models",
-      filename: `fit-ref-${Date.now()}.jpg`,
+      filename: `model-${Date.now()}.jpg`,
     });
     if (!presign.uploadUrl) throw new Error("Upload URL missing");
     const put = await fetch(presign.uploadUrl, {
@@ -110,19 +118,18 @@ export function FitRefsPanel() {
       const body = {
         name: form.name.trim(),
         imageUrl: form.imageUrl.trim() || null,
-        heightCm: form.heightCm.trim()
-          ? Math.round(Number(form.heightCm))
-          : null,
+        heightLabel: form.heightLabel.trim() || null,
+        heightCm: null as number | null,
         contactEmail: form.contactEmail.trim() || null,
         contactPhone: form.contactPhone.trim() || null,
         customFieldsJson: customFieldsJson.length ? customFieldsJson : null,
       };
       if (editingId) {
         await consoleApi.updateModel(editingId, body);
-        toast.success("Fit ref updated");
+        toast.success("Model updated");
       } else {
         await consoleApi.createModel(body);
-        toast.success("Fit ref created");
+        toast.success("Model created");
       }
       startCreate();
       await load();
@@ -135,8 +142,8 @@ export function FitRefsPanel() {
 
   async function remove(m: ApiModelProfile) {
     const ok = await confirm({
-      title: "Delete fit ref?",
-      description: `Remove “${m.name}”? This is ops-only and not shown on the storefront.`,
+      title: "Delete model?",
+      description: `Remove “${m.name}”? Contact details stay internal; storefront only shows public profile fields.`,
       confirmLabel: "Delete",
       tone: "danger",
     });
@@ -155,11 +162,11 @@ export function FitRefsPanel() {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
+    <div className="console-split console-split--action-wide">
       <Panel>
         <PanelHeader
-          title="Fit refs"
-          info="Ops-only reference people for sizing. Not shown on the storefront."
+          title="Models"
+          info="Reusable profiles for PDP “On model”. Contacts are ops-only."
           actions={
             <Button size="sm" variant="ghost" onClick={startCreate}>
               New
@@ -167,59 +174,43 @@ export function FitRefsPanel() {
           }
         />
         {loading ? (
-          <TableSkeleton rows={4} cols={3} />
+          <TableSkeleton rows={4} cols={2} />
         ) : rows.length === 0 ? (
-          <p className="text-sm text-muted">No fit refs yet.</p>
+          <p className="text-sm text-muted">No models yet.</p>
         ) : (
           <ul className="divide-y divide-line">
             {rows.map((m) => (
-              <li
-                key={m.id}
-                className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
-              >
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md border border-line bg-paper-deep">
-                  {m.imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={m.imageUrl}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-full w-full items-center justify-center text-[11px] text-muted">
-                      —
-                    </span>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-ink">
-                    {m.name}
-                  </p>
-                  <p className="text-[11px] text-muted">
-                    {m.heightCm != null ? `${m.heightCm} cm` : "No height"}
-                    {m.contactEmail || m.contactPhone
-                      ? ` · ${[m.contactEmail, m.contactPhone].filter(Boolean).join(" · ")}`
-                      : ""}
-                  </p>
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => startEdit(m)}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-[var(--danger)]"
-                    disabled={busy}
-                    onClick={() => void remove(m)}
-                  >
-                    Delete
-                  </Button>
-                </div>
+              <li key={m.id}>
+                <button
+                  type="button"
+                  onClick={() => startEdit(m)}
+                  className={`flex w-full items-center gap-2.5 py-2.5 text-left first:pt-0 last:pb-0 ${
+                    editingId === m.id ? "opacity-100" : "hover:opacity-90"
+                  }`}
+                >
+                  <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md border border-line bg-paper-deep">
+                    {m.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={m.imageUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-[10px] text-muted">
+                        {(m.name?.[0] || "M").toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-ink">
+                      {m.name}
+                    </p>
+                    <p className="truncate text-[11px] text-muted">
+                      {displayHeight(m)}
+                    </p>
+                  </div>
+                </button>
               </li>
             ))}
           </ul>
@@ -228,11 +219,27 @@ export function FitRefsPanel() {
 
       <Panel>
         <PanelHeader
-          title={editingId ? "Edit fit ref" : "New fit ref"}
-          info="Name, height, square photo, optional contacts, and custom attributes."
+          title={editingId ? "Edit model" : "New model"}
+          info="Name, height, square photo, optional contacts (internal), and attributes shown on storefront."
+          actions={
+            editingId ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-[var(--danger)]"
+                disabled={busy}
+                onClick={() => {
+                  const m = rows.find((r) => r.id === editingId);
+                  if (m) void remove(m);
+                }}
+              >
+                Delete
+              </Button>
+            ) : null
+          }
         />
-        <div className="space-y-4">
-          <div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
             <FieldLabel>Name</FieldLabel>
             <input
               className="field mt-1.5"
@@ -241,22 +248,24 @@ export function FitRefsPanel() {
               placeholder="e.g. Ananya"
             />
           </div>
-          <div>
-            <FieldLabel>Height (cm)</FieldLabel>
+          <div className="sm:col-span-2">
+            <FieldLabel>Height</FieldLabel>
             <input
               className="field mt-1.5"
-              inputMode="numeric"
-              value={form.heightCm}
+              value={form.heightLabel}
               onChange={(e) =>
-                setForm((f) => ({ ...f, heightCm: e.target.value }))
+                setForm((f) => ({ ...f, heightLabel: e.target.value }))
               }
-              placeholder="168"
+              placeholder={`172 cm or 5'8"`}
             />
+            <p className="mt-1 text-[11px] text-muted">
+              Free text as shown on the storefront.
+            </p>
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <FieldLabel>Photo (square)</FieldLabel>
             <div className="mt-1.5 flex items-start gap-3">
-              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-md border border-line bg-paper-deep">
+              <div className="h-24 w-24 shrink-0 overflow-hidden rounded-md border border-line bg-paper-deep">
                 {form.imageUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -264,7 +273,11 @@ export function FitRefsPanel() {
                     alt=""
                     className="h-full w-full object-cover"
                   />
-                ) : null}
+                ) : (
+                  <span className="flex h-full w-full items-center justify-center text-xs text-muted">
+                    Avatar
+                  </span>
+                )}
               </div>
               <div className="flex flex-col gap-1.5">
                 <Button
@@ -288,7 +301,7 @@ export function FitRefsPanel() {
             </div>
           </div>
           <div>
-            <FieldLabel>Contact email (optional)</FieldLabel>
+            <FieldLabel>Contact email (internal)</FieldLabel>
             <input
               className="field mt-1.5"
               type="email"
@@ -300,7 +313,7 @@ export function FitRefsPanel() {
             />
           </div>
           <div>
-            <FieldLabel>Contact phone (optional)</FieldLabel>
+            <FieldLabel>Contact phone (internal)</FieldLabel>
             <input
               className="field mt-1.5"
               value={form.contactPhone}
@@ -310,7 +323,7 @@ export function FitRefsPanel() {
               placeholder="+91…"
             />
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <div className="mb-1.5 flex items-center justify-between">
               <FieldLabel>Custom attributes</FieldLabel>
               <Button
@@ -329,7 +342,7 @@ export function FitRefsPanel() {
             </div>
             {form.customFields.length === 0 ? (
               <p className="text-[11px] text-muted">
-                Optional key/value rows (not name or height).
+                Optional key/value rows shown on storefront (not name or height).
               </p>
             ) : (
               <div className="space-y-2">
@@ -383,7 +396,7 @@ export function FitRefsPanel() {
               </div>
             )}
           </div>
-          <div className="flex gap-2 pt-1">
+          <div className="flex gap-2 pt-1 sm:col-span-2">
             <Button loading={busy} onClick={() => void save()}>
               {editingId ? "Save" : "Create"}
             </Button>
@@ -417,6 +430,7 @@ export function FitRefsPanel() {
   );
 }
 
-/** @deprecated use FitRefsPanel */
-export const ProfilesPanel = FitRefsPanel;
-export const ModelsPanel = FitRefsPanel;
+/** @deprecated */
+export const FitRefsPanel = ModelsPanel;
+/** @deprecated */
+export const ProfilesPanel = ModelsPanel;

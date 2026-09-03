@@ -119,11 +119,28 @@ export default function MediaPage() {
         <p className="mb-3 text-xs text-muted">{mockMessage}</p>
       )}
 
-      {loading ? (
-        <MediaGridSkeleton />
-      ) : (
-        <Panel flush>
-          {items.length === 0 ? (
+      <Panel flush className="overflow-hidden">
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <p className="text-xs text-muted">
+              Library prefix <code className="font-mono">{PREFIX}</code>
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={uploading}
+              onClick={() => fileRef.current?.click()}
+            >
+              Upload image
+            </Button>
+          </div>
+        </div>
+        {loading ? (
+          <div className="p-4">
+            <MediaGridSkeleton />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="p-6">
             <EmptyState
               title="No images yet"
               description={`Nothing under ${PREFIX} — upload one to get started.`}
@@ -137,7 +154,8 @@ export default function MediaPage() {
                 </Button>
               }
             />
-          ) : (
+          </div>
+        ) : (
             <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {items.map((item) => (
                 <div
@@ -178,9 +196,8 @@ export default function MediaPage() {
                 </div>
               ))}
             </div>
-          )}
-        </Panel>
-      )}
+        )}
+      </Panel>
     </RequireRole>
   );
 }

@@ -154,68 +154,73 @@ export default function CustomersPage() {
         description="Storefront accounts (email login) and order history."
       />
 
-      <div className="console-toolbar">
-        <div className="console-toolbar-actions">
-          <ListSearch
-            value={q}
-            onChange={setQ}
-            placeholder="Search email, phone, name…"
-          />
-          <ListSelect
-            label="Sort"
-            value={sort}
-            onChange={setSort}
-            options={[
-              { value: "recent", label: "Recent" },
-              { value: "spent", label: "Spent" },
-              { value: "orders", label: "Orders" },
-            ]}
-          />
-        </div>
-        {actionEmails.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void copyEmails(actionEmails)}
-            >
-              Copy {actionEmails.length} email{actionEmails.length === 1 ? "" : "s"}
-            </Button>
-            <a
-              className="inline-flex"
-              href={`mailto:?bcc=${encodeURIComponent(actionEmails.join(","))}`}
-            >
-              <Button size="sm" variant="ghost">
-                Email
-              </Button>
-            </a>
-            {actionEmails.length === 1 ? (
-              <>
-                <Link href={`/support?q=${encodeURIComponent(actionEmails[0])}`}>
-                  <Button size="sm" variant="ghost">
-                    Tickets
-                  </Button>
-                </Link>
-                <Link href={`/orders?q=${encodeURIComponent(actionEmails[0])}`}>
-                  <Button size="sm" variant="ghost">
-                    Orders
-                  </Button>
-                </Link>
-              </>
-            ) : (
-              <Link
-                href={`/experience/campaigns?to=${encodeURIComponent(actionEmails.join(","))}`}
-              >
-                <Button size="sm" variant="ghost">
-                  Announce
+      <Panel flush className="overflow-hidden">
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <ListSearch
+              value={q}
+              onChange={setQ}
+              placeholder="Search email, phone, name…"
+            />
+            <ListSelect
+              label="Sort"
+              value={sort}
+              onChange={setSort}
+              options={[
+                { value: "recent", label: "Recent" },
+                { value: "spent", label: "Spent" },
+                { value: "orders", label: "Orders" },
+              ]}
+            />
+            {actionEmails.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void copyEmails(actionEmails)}
+                >
+                  Copy {actionEmails.length} email
+                  {actionEmails.length === 1 ? "" : "s"}
                 </Button>
-              </Link>
-            )}
+                <a
+                  className="inline-flex"
+                  href={`mailto:?bcc=${encodeURIComponent(actionEmails.join(","))}`}
+                >
+                  <Button size="sm" variant="ghost">
+                    Email
+                  </Button>
+                </a>
+                {actionEmails.length === 1 ? (
+                  <>
+                    <Link
+                      href={`/experience/support?q=${encodeURIComponent(actionEmails[0])}`}
+                    >
+                      <Button size="sm" variant="ghost">
+                        Tickets
+                      </Button>
+                    </Link>
+                    <Link
+                      href={`/orders?q=${encodeURIComponent(actionEmails[0])}`}
+                    >
+                      <Button size="sm" variant="ghost">
+                        Orders
+                      </Button>
+                    </Link>
+                  </>
+                ) : (
+                  <Link
+                    href={`/experience/campaigns?to=${encodeURIComponent(actionEmails.join(","))}`}
+                  >
+                    <Button size="sm" variant="ghost">
+                      Announce
+                    </Button>
+                  </Link>
+                )}
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
+        </div>
 
-      <Panel flush>
           {loading ? (
             <TableSkeleton rows={8} />
           ) : loadError ? (
@@ -314,7 +319,7 @@ export default function CustomersPage() {
             pageSize={PAGE_SIZE}
             onPageChange={setPage}
           />
-        </Panel>
+      </Panel>
     </RequireRole>
   );
 }

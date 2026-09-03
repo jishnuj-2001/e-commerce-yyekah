@@ -41,6 +41,11 @@ export class DelhiveryApiService {
     );
   }
 
+  /** True when live Delhivery APIs are in use (not the local simulator). */
+  usesLiveDelhivery() {
+    return this.isDelhivery();
+  }
+
   /**
    * Staging TEST accounts usually have a single registered ClientWarehouse.
    * When set, pickup_location and charge o_pin ignore per-warehouse DB names/pins.

@@ -189,7 +189,7 @@ export default function StaffCollectionPreviewClient() {
           Authenticated draft · not the public store link
         </span>
       </div>
-      <CollectionMagazine collection={collection} />
+      <CollectionMagazine collection={collection} previewMode />
     </div>
   );
 }

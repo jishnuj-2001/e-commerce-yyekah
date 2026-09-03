@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/skeletons";
 export default function HeaderFallback() {
   return (
     <header
-      className="sticky top-0 z-[100] isolate bg-paper"
+      className="sticky top-0 z-[100] isolate"
       aria-busy="true"
       aria-label="Loading header"
     >
@@ -20,7 +20,7 @@ export default function HeaderFallback() {
         />
       </div>
 
-      <div className="site-chrome-bar relative border-b border-ink/10 bg-paper">
+      <div className="site-chrome-bar nav-liquid-glass relative">
         <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 md:px-8 lg:px-10">
           <Skeleton
             tone="surface"

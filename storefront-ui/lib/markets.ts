@@ -38,11 +38,16 @@ export type MarketPublic = {
 
 let clientMarketHandle: string | null = null;
 
+/** Set after public markets hydrate — true when 2+ ACTIVE markets (console-controlled). */
+let multiMarketActive = false;
+
+/** Whether multi-market UX is on (picker, currency switch). Driven by ACTIVE markets from API, not env. */
 export function isMarketsEnabled(): boolean {
-  return (
-    process.env.NEXT_PUBLIC_MARKETS_ENABLED === "true" ||
-    process.env.NEXT_PUBLIC_MARKETS_ENABLED === "1"
-  );
+  return multiMarketActive;
+}
+
+export function setMultiMarketActive(active: boolean) {
+  multiMarketActive = active;
 }
 
 export function setClientMarketHandle(handle: string | null) {
@@ -141,7 +146,6 @@ export function applyMarketQueryFromLocation(): string | null {
 }
 
 export async function fetchActiveMarkets(): Promise<MarketPublic[]> {
-  if (!isMarketsEnabled()) return [];
   try {
     const res = await fetch(`${API_URL}/markets`, { cache: "no-store" });
     if (!res.ok) return [];

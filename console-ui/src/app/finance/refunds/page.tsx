@@ -6,16 +6,16 @@ import { useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import {
   Button,
+  EmptyState,
   PageHeader,
   Panel,
-  PanelHeader,
-  SegmentedControl,
   SoftBadge,
-  EmptyState,
+  Tabs,
 } from "@/components/ui-kit";
 import { ListSelect } from "@/components/list-controls";
 import { DateFilter } from "@/components/date-range-picker";
 import { CircleLoader } from "@/components/loader";
+import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { InfoTip } from "@/components/tooltip";
@@ -138,8 +138,13 @@ function FinanceRefundsPageInner() {
   const confirm = useConfirm();
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
+  const initialView =
+    searchParams.get("view") === "history" ||
+    searchParams.get("tab") === "history"
+      ? "history"
+      : "queue";
 
-  const [view, setView] = useState<RefundView>("queue");
+  const [view, setView] = useState<RefundView>(initialView);
   const [pendingRefunds, setPendingRefunds] = useState<SupportTicketAdmin[]>(
     [],
   );
@@ -301,68 +306,78 @@ function FinanceRefundsPageInner() {
 
   return (
     <RequireRole roles={["OWNER"]}>
-      <PageHeader
-        eyebrow="Owner · Finance"
-        title="Refunds"
-        info={FINANCE_REFUNDS_PAGE_INFO}
-        actions={
-          <Link
-            href="/finance"
-            className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
-          >
-            ← Books
-          </Link>
-        }
-      />
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Owner · Finance"
+          title="Refunds"
+          info={FINANCE_REFUNDS_PAGE_INFO}
+          description="Return refunds appear only after Inward QA pass."
+          actions={
+            <Link
+              href="/finance"
+              className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
+            >
+              ← Books
+            </Link>
+          }
+        />
 
-      <div className="mb-4 overflow-x-auto pb-0.5">
-        <SegmentedControl
-          options={[...REFUND_VIEWS]}
-          value={view}
-          onChange={(v) => switchView(v as RefundView)}
-        />
-      </div>
-
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <DateFilter
-          from={dateFrom}
-          to={dateTo}
-          onChange={({ from, to }) => {
-            setDateFrom(from);
-            setDateTo(to);
-          }}
-        />
-        <ListSelect
-          label="Market"
-          value={marketFilter}
-          onChange={setMarketFilter}
-          options={[
-            { value: "ALL", label: "All markets" },
-            ...markets.map((m) => ({ value: m.id, label: m.name })),
-          ]}
-        />
-        <ListSelect
-          label="Source"
-          value={sourceFilter}
-          onChange={setSourceFilter}
-          options={[...SOURCE_OPTIONS]}
-        />
-      </div>
-
-      {loading ? (
-        <div className="flex min-h-[12rem] items-center justify-center py-10">
-          <CircleLoader label="Loading refunds…" />
-        </div>
-      ) : (
-        <Panel>
-          <PanelHeader
-            title={isHistory ? "Refund history" : "Pending refunds"}
-            info={
-              isHistory
-                ? FINANCE_REFUNDS_HISTORY_INFO
-                : FINANCE_REFUNDS_QUEUE_INFO
-            }
+        <Panel flush className="overflow-hidden">
+          <Tabs
+            className="px-2 sm:px-3"
+            options={[...REFUND_VIEWS]}
+            value={view}
+            onChange={(v) => switchView(v as RefundView)}
           />
+
+          <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <DateFilter
+                from={dateFrom}
+                to={dateTo}
+                onChange={({ from, to }) => {
+                  setDateFrom(from);
+                  setDateTo(to);
+                }}
+              />
+              <ListSelect
+                label="Market"
+                value={marketFilter}
+                onChange={setMarketFilter}
+                options={[
+                  { value: "ALL", label: "All markets" },
+                  ...markets.map((m) => ({ value: m.id, label: m.name })),
+                ]}
+              />
+              <ListSelect
+                label="Source"
+                value={sourceFilter}
+                onChange={setSourceFilter}
+                options={[...SOURCE_OPTIONS]}
+              />
+            </div>
+          </div>
+
+          <PanelLoaderStage
+            loading={loading}
+            loaderLabel="Loading refunds…"
+            stageKey={view}
+            minHeight={360}
+          >
+            <div className="border-b border-line px-4 py-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-sm font-semibold text-ink">
+                  {isHistory ? "Refund history" : "Pending refunds"}
+                </h2>
+                <InfoTip
+                  content={
+                    isHistory
+                      ? FINANCE_REFUNDS_HISTORY_INFO
+                      : FINANCE_REFUNDS_QUEUE_INFO
+                  }
+                />
+              </div>
+            </div>
           {activeList.length === 0 ? (
             <EmptyState
               title={
@@ -375,7 +390,7 @@ function FinanceRefundsPageInner() {
               }
             />
           ) : (
-            <div className="console-split mt-2">
+            <div className="console-split p-3">
               <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
                 {activeList.map((t) => {
                   const selected = t.id === selectedId;
@@ -476,7 +491,7 @@ function FinanceRefundsPageInner() {
                           Open order →
                         </Link>
                         <Link
-                          href={`/experience/support?ticket=${ticket.id}&queue=refunds`}
+                          href={`/experience/support?ticket=${ticket.id}&view=refunds`}
                           className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                         >
                           Open ticket →
@@ -743,8 +758,9 @@ function FinanceRefundsPageInner() {
               </div>
             </div>
           )}
+          </PanelLoaderStage>
         </Panel>
-      )}
+      </div>
     </RequireRole>
   );
 }

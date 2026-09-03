@@ -15,7 +15,6 @@ import MarketSwitchOverlay from "@/components/market-switch-overlay";
 import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
 import MaintenanceGate from "@/components/maintenance-gate";
-import { isMarketsEnabled } from "@/lib/markets";
 import { marketDeepLinkInlineScript } from "@/lib/market-deep-link-script";
 
 const display = Cormorant_Garamond({
@@ -57,11 +56,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
-        {isMarketsEnabled() ? (
-          <script
-            dangerouslySetInnerHTML={{ __html: marketDeepLinkInlineScript() }}
-          />
-        ) : null}
+        <script
+          dangerouslySetInnerHTML={{ __html: marketDeepLinkInlineScript() }}
+        />
         <link
           rel="preconnect"
           href="https://d2efygl3g5pghj.cloudfront.net"

@@ -1,41 +1,92 @@
 "use client";
 
+import type { ReactNode } from "react";
 import type { CollectionSection } from "@/lib/api";
 
-type PreviewMode = "desktop" | "mobile";
+type PreviewMode = "desktop" | "tablet" | "mobile";
 
-type ProductPreview = {
+export type PreviewProduct = {
+  id: string;
   name: string;
   priceLabel?: string;
   imageUrl?: string;
+  status?: string;
 };
 
-function aspectHero(aspect?: string, mode?: PreviewMode) {
-  if (aspect === "full") {
-    return mode === "mobile" ? "h-[320px]" : "h-[280px]";
+function revealClass(token?: string | null): string {
+  const r = String(token || "fade-up");
+  if (r === "none") return "mag-prev-reveal mag-prev-reveal--none";
+  if (r === "fade") return "mag-prev-reveal mag-prev-reveal--fade";
+  if (r === "fade-down") return "mag-prev-reveal mag-prev-reveal--fade-down";
+  if (r === "fade-left") return "mag-prev-reveal mag-prev-reveal--fade-left";
+  if (r === "fade-right") return "mag-prev-reveal mag-prev-reveal--fade-right";
+  return "mag-prev-reveal mag-prev-reveal--fade-up";
+}
+
+function inheritReveal(
+  section: CollectionSection,
+  which: "text" | "media",
+): string {
+  const base = String(section.reveal || "fade-up");
+  if (which === "text") {
+    return String(section.revealText || base);
   }
-  if (aspect === "16/9") {
-    return mode === "mobile" ? "aspect-[4/5]" : "aspect-video";
+  return String(section.revealMedia || base);
+}
+
+function DeadLink({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      role="link"
+      aria-disabled="true"
+      className={`cursor-default ${className || ""}`}
+      onClick={(e) => e.preventDefault()}
+    >
+      {children}
+    </span>
+  );
+}
+
+function Placeholder({ label }: { label: string }) {
+  return (
+    <div className="flex h-full min-h-[120px] w-full items-center justify-center border border-dashed border-line bg-[var(--paper-deep)]/60 px-4 text-center text-[11px] text-muted">
+      {label}
+    </div>
+  );
+}
+
+function heroFrame(aspect?: string, mode?: PreviewMode) {
+  if (aspect === "full" || aspect === "21/9") {
+    return mode === "mobile" ? "h-[340px]" : "h-[420px]";
   }
-  if (aspect === "3/4") return "aspect-[3/4] max-w-xl mx-auto";
-  if (aspect === "1/1") return "aspect-square max-w-md mx-auto";
-  // default 21/9 cinematic (phone still 4/5 like storefront)
-  return mode === "mobile" ? "aspect-[4/5]" : "aspect-[21/9]";
+  if (aspect === "16/9") return "aspect-video";
+  if (aspect === "3/4") return "aspect-[3/4] mx-auto max-w-xl";
+  if (aspect === "1/1") return "aspect-square mx-auto max-w-md";
+  if (aspect === "4/5") return "aspect-[4/5] mx-auto max-w-lg";
+  return mode === "mobile" ? "h-[340px]" : "h-[380px]";
 }
 
 /**
- * Preview mirrors storefront CollectionMagazine structure (home + /collections/[slug]).
- * Not a free-form page builder — same fixed blog bands as the live site.
+ * Live magazine canvas for the collection editor.
+ * Walks sections in order (same as storefront). Blog mode — links do not navigate.
  */
 export function CollectionMagazinePreview({
   title,
   subtitle,
   periodCode,
   heroImageUrl,
+  mobileHeroImageUrl,
   coverImageUrl,
   ctaLabel,
   sections,
   products = [],
+  featuredProductIds = [],
   mode,
   onModeChange,
 }: {
@@ -43,337 +94,442 @@ export function CollectionMagazinePreview({
   subtitle: string;
   periodCode: string;
   heroImageUrl: string;
+  mobileHeroImageUrl?: string;
   coverImageUrl: string;
   ctaLabel: string;
   sections: CollectionSection[];
-  products?: ProductPreview[];
+  products?: PreviewProduct[];
+  featuredProductIds?: string[];
   mode: PreviewMode;
   onModeChange: (m: PreviewMode) => void;
 }) {
-  const hero =
-    sections.find((s) => s.type === "hero") ||
-    ({
-      type: "hero",
-      title,
-      imageUrl: heroImageUrl || coverImageUrl,
-      aspect: "21/9",
-      titleMode: "text",
-      titleInImage: true,
-      ctaLabel,
-    } as CollectionSection);
+  const byId = new Map(products.map((p) => [p.id, p]));
 
-  const heroSrc = String(
-    hero.imageUrl || heroImageUrl || coverImageUrl || "",
-  );
-  const heroAspect = String(hero.aspect || "21/9");
+  function productsForRail(section: CollectionSection): PreviewProduct[] {
+    const railIds = Array.isArray(section.productIds)
+      ? (section.productIds as string[]).filter(Boolean)
+      : [];
+    if (railIds.length) {
+      return railIds.map((id) => byId.get(id)).filter(Boolean) as PreviewProduct[];
+    }
+    if (featuredProductIds.length) {
+      const ordered = featuredProductIds
+        .map((id) => byId.get(id))
+        .filter(Boolean) as PreviewProduct[];
+      return ordered.length ? ordered : products;
+    }
+    return products;
+  }
 
-  const story =
-    sections.find(
-      (s) =>
-        s.type === "editorial" &&
-        (s.body || s.title) &&
-        (!s.imageUrl || String(s.imageUrl) !== heroSrc),
-    ) || null;
-  const storyBody =
-    String(story?.body || "").trim() ||
-    subtitle ||
-    "Opening story appears beside the first product slides.";
+  function renderHero(section: CollectionSection, key: string) {
+    const desktop =
+      String(section.imageUrl || heroImageUrl || coverImageUrl || "").trim();
+    const mobile =
+      String(
+        section.mobileImageUrl || mobileHeroImageUrl || desktop || "",
+      ).trim();
+    const src = mode === "mobile" && mobile ? mobile : desktop;
+    const heroTitle = String(section.title || title || "").trim();
+    const heroSub = String(section.body || subtitle || "").trim();
+    const sectionCta = String(section.ctaLabel || ctaLabel || "Shop the edit").trim();
+    const titleMode = String(section.titleMode || "text");
+    const aspect = String(section.aspect || "21/9");
 
-  const midSrc =
-    String(
-      sections.find(
-        (s) =>
-          (s.type === "editorial" ||
-            s.type === "lookbook" ||
-            s.type === "lookbook_grid") &&
-          s.imageUrl &&
-          String(s.imageUrl) !== heroSrc,
-      )?.imageUrl || "",
-    ) || "";
-
-  const crafts = sections.filter((s) => s.type === "craft_story").slice(0, 4);
-  const craftItems =
-    crafts.length > 0
-      ? crafts.map((s, i) => ({
-          title: String(s.title || `Craft ${i + 1}`).toUpperCase(),
-          body: String(s.body || "Craft description…"),
-          image: String(s.imageUrl || ""),
-        }))
-      : [
-          { title: "DYEING", body: "Fallback craft copy on the live site.", image: "" },
-          { title: "HANDLOOM", body: "Fallback craft copy on the live site.", image: "" },
-          { title: "EMBROIDERY", body: "Fallback craft copy on the live site.", image: "" },
-        ];
-
-  const slideA = products.slice(0, 4);
-  const feature = products[0];
-  const featureB = products[1];
-  const shopCta = (ctaLabel || "Shop the collection").toUpperCase();
-
-  const frame =
-    mode === "mobile"
-      ? "mx-auto w-[300px] max-w-full overflow-hidden border-[5px] border-ink bg-white shadow-lg"
-      : "w-full overflow-hidden border border-ink/15 bg-white shadow-sm";
-
-  return (
-    <div className="border border-ink/10 bg-[#f4f4f4] p-3">
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/45">
-            Storefront preview
-          </p>
-          <p className="mt-0.5 text-[11px] text-ink/50">
-            Same magazine layout as Home &amp; collection pages
-          </p>
+    return (
+      <header
+        key={key}
+        className={`relative overflow-hidden bg-ink ${heroFrame(aspect, mode)}`}
+      >
+        {src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center bg-ink/90">
+            <Placeholder label="Add hero image — required on the live site" />
+          </div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8">
+          {periodCode ? (
+            <p className="magazine-hero-copy text-[10px] uppercase tracking-[0.2em] text-white/70">
+              {periodCode}
+            </p>
+          ) : null}
+          {titleMode === "image" && section.titleImageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={String(section.titleImageUrl)}
+              alt={heroTitle || title}
+              className="magazine-hero-copy mt-2 max-h-16 w-auto max-w-[70%]"
+            />
+          ) : titleMode !== "none" ? (
+            <h1 className="magazine-hero-copy mt-1 font-serif text-2xl tracking-tight text-white sm:text-3xl">
+              {heroTitle || "Untitled collection"}
+            </h1>
+          ) : null}
+          {heroSub ? (
+            <p className="magazine-hero-copy mt-2 max-w-md text-[13px] leading-relaxed text-white/80">
+              {heroSub}
+            </p>
+          ) : null}
+          <DeadLink className="magazine-hero-cta mt-4 inline-block border border-white/80 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-white">
+            {sectionCta}
+          </DeadLink>
         </div>
-        <div className="flex border border-ink/15 bg-white p-0.5">
-          {(["desktop", "mobile"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => onModeChange(m)}
-              className={`px-2.5 py-1 text-[10px] font-medium uppercase tracking-wide transition ${
-                mode === m
-                  ? "bg-ink text-white"
-                  : "text-ink/45 hover:text-ink"
-              }`}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-      </div>
+      </header>
+    );
+  }
 
-      <div className={frame}>
+  function renderEditorial(section: CollectionSection, key: string) {
+    const img = String(section.imageUrl || "").trim();
+    const t = String(section.title || "").trim();
+    const body = String(section.body || "").trim();
+    const orient = String(section.orientation || "image-left");
+    const flip = orient === "image-right";
+    const rail = productsForRail(section).slice(0, 4);
+
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-4 py-10 sm:px-6 ${revealClass(section.reveal)}`}
+      >
         <div
-          className={`bg-paper ${
-            mode === "mobile"
-              ? "max-h-[640px] overflow-y-auto"
-              : "max-h-[560px] overflow-y-auto"
+          className={`mx-auto grid max-w-5xl gap-6 ${
+            flip ? "md:grid-cols-[1.1fr_0.9fr]" : "md:grid-cols-[0.9fr_1.1fr]"
           }`}
         >
-          {/* 1 · Hero */}
           <div
-            className={`relative w-full overflow-hidden bg-ink ${aspectHero(
-              heroAspect,
-              mode,
-            )}`}
+            className={`${flip ? "md:order-2" : ""} ${revealClass(inheritReveal(section, "media"))}`}
           >
-            {heroSrc ? (
+            {img ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={heroSrc}
-                alt=""
-                className="absolute inset-0 h-full w-full object-cover"
-              />
+              <img src={img} alt="" className="aspect-[4/5] w-full object-cover" />
             ) : (
-              <div className="absolute inset-0 bg-ink/80" />
+              <Placeholder label="Add story image (optional)" />
             )}
-            <div className="absolute inset-0 bg-ink/15" />
-            {hero.titleInImage !== false &&
-            (hero.titleMode ?? "text") !== "none" ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center text-white">
-                {(hero.titleMode ?? "text") === "image" &&
-                hero.titleImageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={String(hero.titleImageUrl)}
-                    alt=""
-                    className="max-h-12 object-contain"
-                  />
-                ) : (
-                  <p
-                    className={`font-serif leading-tight ${
-                      mode === "mobile" ? "text-2xl" : "text-3xl"
-                    }`}
-                  >
-                    {String(hero.title || title || "Collection")}
-                  </p>
-                )}
-                {subtitle ? (
-                  <p className="mt-2 max-w-[16rem] text-[10px] leading-relaxed text-white/75">
-                    {subtitle}
-                  </p>
-                ) : null}
-                {periodCode ? (
-                  <p className="mt-3 text-[8px] uppercase tracking-[0.35em] text-white/55">
-                    {periodCode}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="absolute inset-x-0 bottom-4 flex justify-center">
-              <span className="border border-white/40 bg-white/15 px-3 py-1.5 text-[8px] uppercase tracking-[0.22em] text-white backdrop-blur-sm">
-                {String(hero.ctaLabel || shopCta)}
-              </span>
-            </div>
           </div>
-
-          {/* 2 · Story + slides */}
           <div
-            className={`border-t border-ink/10 ${
-              mode === "desktop" ? "grid grid-cols-12 gap-3 p-4" : "p-4"
-            }`}
+            className={`flex flex-col justify-center ${flip ? "md:order-1" : ""} ${revealClass(inheritReveal(section, "text"))}`}
           >
-            <p
-              className={`font-serif leading-relaxed text-ink ${
-                mode === "desktop"
-                  ? "col-span-5 text-[12px]"
-                  : "text-[12px] mb-4"
-              }`}
-            >
-              {storyBody}
-            </p>
-            <div
-              className={`${
-                mode === "desktop" ? "col-span-7" : ""
-              } grid grid-cols-2 gap-1.5`}
-            >
-              {(slideA.length
-                ? slideA
-                : Array.from({ length: 4 }).map((_, i) => ({
-                    name: `Product ${i + 1}`,
-                    imageUrl: "",
-                  }))
-              ).map((p, i) => (
-                <div
-                  key={i}
-                  className="aspect-[3/4] overflow-hidden bg-[#eee]"
-                >
-                  {p.imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={p.imageUrl}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full items-end p-1.5">
-                      <span className="text-[8px] text-ink/35">{p.name}</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 3 · Mid look */}
-          {midSrc ? (
-            <div className="border-t border-ink/10">
-              <div className="relative h-36 w-full overflow-hidden bg-[#eee] sm:h-44">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={midSrc}
-                  alt=""
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-              </div>
-              <div className="flex justify-center py-4">
-                <span className="text-[9px] uppercase tracking-[0.2em] text-ink underline underline-offset-4">
-                  Shop {periodCode || "the edition"}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="border-t border-dashed border-ink/20 px-4 py-6 text-center text-[10px] text-ink/40">
-              Mid look image — empty until you set category 3
-            </div>
-          )}
-
-          {/* 4 · Featured pair */}
-          {(feature || featureB) && (
-            <div
-              className={`border-t border-ink/10 p-4 ${
-                mode === "desktop" ? "grid grid-cols-2 gap-3" : "space-y-4"
-              }`}
-            >
-              {[feature, featureB].filter(Boolean).map((p, i) => (
-                <div key={i}>
-                  <div className="aspect-[3/4] overflow-hidden bg-[#eee]">
-                    {p?.imageUrl ? (
+            {t ? (
+              <h2 className="font-serif text-2xl tracking-tight text-ink">{t}</h2>
+            ) : (
+              <p className="text-[11px] text-muted">Add a story title</p>
+            )}
+            {body ? (
+              <p className="mt-3 text-[13px] leading-relaxed text-ink/70 whitespace-pre-wrap">
+                {body}
+              </p>
+            ) : (
+              <p className="mt-2 text-[11px] text-muted">Add story body</p>
+            )}
+            {rail.length > 0 ? (
+              <div className="mt-6 flex gap-2 overflow-x-auto">
+                {rail.map((p) => (
+                  <DeadLink
+                    key={p.id}
+                    className="w-20 shrink-0"
+                  >
+                    {p.imageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={p.imageUrl}
                         alt=""
-                        className="h-full w-full object-cover"
+                        className="aspect-[3/4] w-full object-cover"
                       />
-                    ) : null}
-                  </div>
-                  <div className="mt-1.5 flex justify-between gap-2 text-[10px]">
-                    <span className="truncate font-serif text-ink">
-                      {p?.name}
-                    </span>
-                    {p?.priceLabel ? (
-                      <span className="tabular-nums text-ink/50">
-                        {p.priceLabel}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 5 · Our Craft */}
-          <div className="border-t border-ink/10 px-4 py-5">
-            <p className="mb-4 font-serif text-lg text-ink">Our Craft</p>
-            <ul className="space-y-6">
-              {craftItems.map((item, i) => (
-                <li
-                  key={item.title}
-                  className={
-                    mode === "desktop"
-                      ? `grid grid-cols-12 items-center gap-3 ${
-                          i > 0 ? "border-t border-ink/10 pt-5" : ""
-                        }`
-                      : "space-y-2"
-                  }
-                >
-                  <div
-                    className={`relative aspect-square overflow-hidden bg-[#eee] ${
-                      mode === "desktop"
-                        ? `col-span-6 ${i % 2 === 1 ? "col-start-7" : ""}`
-                        : ""
-                    }`}
-                  >
-                    {item.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={item.image}
-                        alt=""
-                        className="absolute inset-0 h-full w-full object-cover"
-                      />
-                    ) : null}
-                    <div className="absolute inset-0 flex items-center justify-center bg-ink/10">
-                      <span className="text-[9px] uppercase tracking-[0.3em] text-white">
-                        {item.title}
-                      </span>
-                    </div>
-                  </div>
-                  <p
-                    className={`font-serif text-[11px] leading-relaxed text-ink/65 ${
-                      mode === "desktop"
-                        ? `col-span-5 ${
-                            i % 2 === 1 ? "col-start-1 row-start-1" : "col-start-8"
-                          }`
-                        : ""
-                    }`}
-                  >
-                    {item.body}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Values — fixed on live site */}
-          <div className="border-t border-ink/10 px-4 py-5">
-            <p className="font-serif text-lg text-ink">Our Values</p>
-            <p className="mt-2 text-[10px] leading-relaxed text-ink/50">
-              Fixed copy on the live site (not edited here).
-            </p>
+                    ) : (
+                      <div className="aspect-[3/4] bg-[var(--paper-deep)]" />
+                    )}
+                    <p className="mt-1 truncate text-[10px]">{p.name}</p>
+                  </DeadLink>
+                ))}
+              </div>
+            ) : null}
           </div>
         </div>
+      </section>
+    );
+  }
+
+  function renderLookbook(section: CollectionSection, key: string) {
+    const img = String(section.imageUrl || "").trim();
+    const t = String(section.title || "").trim();
+    const body = String(section.body || "").trim();
+    const shop = String(ctaLabel || "Shop the look").trim();
+
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line py-8 ${revealClass(section.reveal)}`}
+      >
+        <div className={`relative mx-auto max-w-5xl overflow-hidden ${revealClass(inheritReveal(section, "media"))}`}>
+          {img ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={img} alt="" className="aspect-[21/9] w-full object-cover" />
+          ) : (
+            <Placeholder label="Add lookbook image" />
+          )}
+          {(t || body) && (
+            <div
+              className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent p-5 ${revealClass(inheritReveal(section, "text"))}`}
+            >
+              {t ? (
+                <h2 className="font-serif text-xl text-white">{t}</h2>
+              ) : null}
+              {body ? (
+                <p className="mt-1 text-[12px] text-white/80">{body}</p>
+              ) : null}
+              <DeadLink className="mt-3 inline-block text-[11px] uppercase tracking-wide text-white underline">
+                {shop}
+              </DeadLink>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  function renderCraft(
+    items: CollectionSection[],
+    key: string,
+  ) {
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-4 py-10 sm:px-6 ${revealClass(items[0]?.reveal)}`}
+      >
+        <h2 className={`mb-8 font-serif text-2xl text-ink ${revealClass(inheritReveal(items[0] || {}, "text"))}`}>
+          Our Craft
+        </h2>
+        <ul className="mx-auto flex max-w-3xl flex-col gap-10">
+          {items.map((section, i) => {
+            const img = String(section.imageUrl || "").trim();
+            const t = String(section.title || "").trim();
+            const body = String(section.body || "").trim();
+            const flip = i % 2 === 1;
+            return (
+              <li
+                key={`craft-${i}`}
+                className={`grid gap-4 md:grid-cols-2 md:items-center ${flip ? "md:[&>*:first-child]:order-2" : ""}`}
+              >
+                <div className={revealClass(inheritReveal(section, "media"))}>
+                  {img ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={img}
+                      alt=""
+                      className="aspect-[4/5] w-full object-cover"
+                    />
+                  ) : (
+                    <Placeholder label="Add craft image" />
+                  )}
+                </div>
+                <div className={revealClass(inheritReveal(section, "text"))}>
+                  {t ? (
+                    <h3 className="font-serif text-xl text-ink">{t}</h3>
+                  ) : (
+                    <p className="text-[11px] text-muted">Craft title</p>
+                  )}
+                  {body ? (
+                    <p className="mt-2 text-[13px] leading-relaxed text-ink/70 whitespace-pre-wrap">
+                      {body}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-muted">Craft body</p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  }
+
+  function renderRail(section: CollectionSection, key: string) {
+    const rail = productsForRail(section);
+    const t = String(section.title || "").trim();
+    const body = String(section.body || "").trim();
+
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-4 py-10 sm:px-6 ${revealClass(section.reveal)}`}
+      >
+        <div className={revealClass(inheritReveal(section, "text"))}>
+          {t ? (
+            <h2 className="font-serif text-2xl text-ink">{t}</h2>
+          ) : (
+            <p className="text-[11px] text-muted">Product rail title</p>
+          )}
+          {body ? (
+            <p className="mt-2 max-w-xl text-[13px] text-ink/70">{body}</p>
+          ) : null}
+        </div>
+        {rail.length === 0 ? (
+          <div className="mt-6">
+            <Placeholder label="Add collection products (Products tab)" />
+          </div>
+        ) : (
+          <div className={`mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 ${revealClass(inheritReveal(section, "media"))}`}>
+            {rail.slice(0, 6).map((p) => (
+              <DeadLink key={p.id} className="block">
+                {p.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={p.imageUrl}
+                    alt=""
+                    className="aspect-[3/4] w-full object-cover"
+                  />
+                ) : (
+                  <div className="aspect-[3/4] bg-[var(--paper-deep)]" />
+                )}
+                <p className="mt-1.5 truncate text-[12px] font-medium">{p.name}</p>
+                {p.priceLabel ? (
+                  <p className="text-[11px] text-muted">{p.priceLabel}</p>
+                ) : null}
+              </DeadLink>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function renderQuote(section: CollectionSection, key: string) {
+    const body = String(section.body || "").trim();
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-6 py-14 text-center ${revealClass(section.reveal)}`}
+      >
+        <blockquote
+          className={`mx-auto max-w-2xl font-serif text-xl leading-relaxed text-ink ${revealClass(inheritReveal(section, "text"))}`}
+        >
+          {body || (
+            <span className="text-muted text-[13px] not-italic font-sans">
+              Add a quote
+            </span>
+          )}
+        </blockquote>
+      </section>
+    );
+  }
+
+  function renderDivider(key: string) {
+    return (
+      <div key={key} className="px-8 py-6">
+        <hr className="border-line" />
+      </div>
+    );
+  }
+
+  function renderValues(key: string) {
+    return (
+      <section
+        key={key}
+        className={`magazine-section px-4 py-12 sm:px-6 ${revealClass("fade-up")}`}
+      >
+        <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-2 md:items-center">
+          <Placeholder label="Our Values (auto)" />
+          <div>
+            <h2 className="font-serif text-2xl text-ink">Our Values</h2>
+            <p className="mt-3 text-[13px] leading-relaxed text-ink/70">
+              We produce once per season. When a size sells through, it stays
+              gone.
+            </p>
+            <DeadLink className="mt-4 inline-block text-[11px] uppercase tracking-wide underline">
+              Read more
+            </DeadLink>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const blocks: ReactNode[] = [];
+  let craftBucket: CollectionSection[] = [];
+  let craftI = 0;
+
+  function flushCraft() {
+    if (!craftBucket.length) return;
+    const items = craftBucket;
+    craftBucket = [];
+    blocks.push(renderCraft(items, `craft-g-${craftI++}`));
+  }
+
+  const list = sections.length
+    ? sections
+    : [
+        {
+          type: "hero",
+          title,
+          body: subtitle,
+          imageUrl: heroImageUrl || coverImageUrl,
+          reveal: "fade-up",
+        } as CollectionSection,
+      ];
+
+  list.forEach((section, index) => {
+    const type = String(section.type || "");
+    if (type === "craft_story") {
+      craftBucket.push(section);
+      return;
+    }
+    flushCraft();
+    const key = `sec-${index}-${type}`;
+    if (type === "hero") blocks.push(renderHero(section, key));
+    else if (type === "editorial") blocks.push(renderEditorial(section, key));
+    else if (type === "lookbook" || type === "lookbook_grid")
+      blocks.push(renderLookbook(section, key));
+    else if (type === "product_rail") blocks.push(renderRail(section, key));
+    else if (type === "quote") blocks.push(renderQuote(section, key));
+    else if (type === "divider") blocks.push(renderDivider(key));
+    else if (type === "values") blocks.push(renderValues(key));
+  });
+  flushCraft();
+
+  if (!list.some((s) => s.type === "values")) {
+    blocks.push(renderValues("values-default"));
+  }
+
+  if (blocks.length === 0) {
+    blocks.push(
+      <div key="empty" className="p-10">
+        <Placeholder label="Add a Hero section to start the magazine" />
+      </div>,
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-white">
+      <div className="flex shrink-0 items-center justify-center gap-1 border-b border-line px-2 py-1.5">
+        {(
+          [
+            ["desktop", "Desktop"],
+            ["tablet", "Tablet"],
+            ["mobile", "Mobile"],
+          ] as const
+        ).map(([w, label]) => (
+          <button
+            key={w}
+            type="button"
+            onClick={() => onModeChange(w)}
+            className={`rounded-[6px] px-2.5 py-1 text-[11px] font-medium ${
+              mode === w ? "bg-ink text-white" : "text-muted hover:text-ink"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="ml-2 text-[10px] text-muted">Blog preview · links off</span>
+      </div>
+      <div className="mag-prev-root min-h-0 flex-1 overflow-y-auto">
+        <article className="bg-white text-ink">{blocks}</article>
       </div>
     </div>
   );

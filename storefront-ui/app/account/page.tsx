@@ -67,7 +67,7 @@ function OrderCard({
       : null;
 
   return (
-    <article className="group border border-ink/10 bg-white transition duration-300 hover:border-ink/20">
+    <article className="account-glass-card group transition duration-300">
       <Link href={`/account/orders/${order.orderNumber}`} className="block p-4 sm:p-5">
         <div className="flex gap-4 sm:gap-5">
           <div className="flex shrink-0 -space-x-2.5">
@@ -418,7 +418,7 @@ function AccountContent() {
 
   return (
     <div>
-      <header className="mb-6 lg:mb-10">
+      <header className="account-panel-heading">
         <h1 className="font-serif text-[1.85rem] tracking-tight text-ink sm:text-3xl lg:text-4xl">
           {titles[tab] || titles.orders}
         </h1>
@@ -449,8 +449,11 @@ function AccountContent() {
       )}
 
       {tab === "profile" && (
-        <section key="profile" className="tab-panel space-y-10 sm:space-y-12">
-          <div ref={emailSectionRef} className="space-y-4">
+        <section key="profile" className="tab-panel space-y-6 sm:space-y-8">
+          <div
+            ref={emailSectionRef}
+            className="account-glass-card liquid-glass-form space-y-4 p-5 sm:p-6"
+          >
             {needEmail && !hasVerifiedEmail(user) ? (
               <p className="text-sm text-ink/70">
                 Add a verified email for ticket replies and announcements — you
@@ -521,7 +524,7 @@ function AccountContent() {
             </label>
           </div>
 
-          <div className="space-y-5">
+          <div className="account-glass-card space-y-5 p-5 sm:p-6">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/40">
@@ -541,7 +544,7 @@ function AccountContent() {
               >
                 + Add
               </button>
-                </div>
+            </div>
 
             {(user.addresses || []).length === 0 ? (
               <div className="py-12 text-center sm:py-16">
@@ -549,7 +552,7 @@ function AccountContent() {
                 <p className="mt-2 text-sm text-ink/50">
                   Save one for faster checkout.
                 </p>
-                  <button
+                <button
                   type="button"
                   className="cta-link mt-6 inline-flex"
                   onClick={() => {
@@ -759,7 +762,7 @@ function AccountContent() {
                     {contactOtpDigits.map((d, i) => (
                       <input
                         key={i}
-                        className="h-11 w-10 border border-line bg-white text-center text-lg tabular-nums outline-none focus:border-ink sm:w-11"
+                        className="otp-digit-glass"
                         inputMode="numeric"
                         maxLength={1}
                         value={d}
@@ -826,6 +829,7 @@ function AccountContent() {
 
       {tab === "support" && (
         <section key="support" className="tab-panel space-y-6">
+          <div className="account-glass-card p-5 sm:p-6">
           {!hasVerifiedEmail(user) ? (
             <p className="text-sm text-ink/65">
               Ticket replies are emailed.{" "}
@@ -843,6 +847,7 @@ function AccountContent() {
               by email.
             </p>
           )}
+          </div>
           {loadingTickets ? (
             <OrdersListSkeleton />
           ) : tickets.length === 0 ? (

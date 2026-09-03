@@ -89,19 +89,25 @@ export default function ReviewsPage() {
         title="Reviews"
         description="Moderate product reviews. Hidden reviews disappear from the storefront and stop counting toward rating."
       />
-      <div className="mb-4 max-w-md">
-        <ListSearch value={q} onChange={setQ} placeholder="Search reviews…" />
-      </div>
-      <Panel>
+      <Panel flush className="overflow-hidden">
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="px-3 py-2">
+            <ListSearch value={q} onChange={setQ} placeholder="Search reviews…" />
+          </div>
+        </div>
         {loading ? (
-          <TableSkeleton rows={6} />
+          <div className="p-4">
+            <TableSkeleton rows={6} />
+          </div>
         ) : items.length === 0 ? (
-          <EmptyState
-            title="No reviews yet"
-            description="Customer reviews will appear here for moderation."
-          />
+          <div className="p-6">
+            <EmptyState
+              title="No reviews yet"
+              description="Customer reviews will appear here for moderation."
+            />
+          </div>
         ) : (
-          <ul className="divide-y divide-line">
+          <ul className="divide-y divide-line px-4">
             {items.map((row) => (
               <li
                 key={row.id}

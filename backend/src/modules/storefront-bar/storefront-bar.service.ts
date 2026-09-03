@@ -228,35 +228,34 @@ export class StorefrontBarService {
     });
 
     if (featured) {
-
-      const code = featured.periodCode?.trim();
-
-      const title = featured.title?.trim() || 'Latest collection';
-
-      const label = code ? `${code} · ${title}` : title;
-
-      const href = code
-
-        ? `/shop?collection=${encodeURIComponent(code)}`
-
-        : featured.slug
-
-          ? `/collections/${featured.slug}`
-
-          : '/collections';
-
-      lines.push({
-
-        text: `Now showing · ${label}`,
-
-        href,
-
-        kind: StorefrontAnnouncementKind.EDITION,
-
-        auto: true,
-
-      });
-
+      const look =
+        featured.lookJson && typeof featured.lookJson === 'object'
+          ? (featured.lookJson as Record<string, unknown>)
+          : {};
+      const announcementEnabled =
+        look.announcementEnabled === undefined
+          ? true
+          : Boolean(look.announcementEnabled);
+      if (announcementEnabled) {
+        const code = featured.periodCode?.trim();
+        const title = featured.title?.trim() || 'Latest collection';
+        const label = code ? `${code} · ${title}` : title;
+        const custom =
+          typeof look.announcementText === 'string'
+            ? look.announcementText.trim()
+            : '';
+        const href = code
+          ? `/shop?collection=${encodeURIComponent(code)}`
+          : featured.slug
+            ? `/collections/${featured.slug}`
+            : '/collections';
+        lines.push({
+          text: custom || `Now showing · ${label}`,
+          href,
+          kind: StorefrontAnnouncementKind.EDITION,
+          auto: true,
+        });
+      }
     }
 
 

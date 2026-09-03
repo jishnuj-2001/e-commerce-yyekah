@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -83,6 +84,17 @@ export class AdminCollectionsController {
   @Post(':id/clear-edit')
   clearEdit(@Param('id') id: string) {
     return this.collections.clearEditSession(id);
+  }
+
+  @Post(':id/products/import-csv')
+  importCsv(
+    @Param('id') id: string,
+    @Body() body: { csv?: string },
+  ) {
+    if (!body?.csv?.trim()) {
+      throw new BadRequestException('csv text required');
+    }
+    return this.collections.importProductsCsv(id, body.csv);
   }
 
   @Patch(':id')

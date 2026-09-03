@@ -129,7 +129,7 @@ export default function BagDrawer() {
       open={bagOpen}
       onClose={closeBag}
       variant="drawer"
-      panelClassName="bg-white max-sm:h-[min(88dvh,100%)]"
+      panelClassName="max-sm:h-[min(88dvh,100%)]"
       labelledBy="bag-drawer-title"
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -290,7 +290,7 @@ export default function BagDrawer() {
         </div>
 
         {_hasHydrated && items.length > 0 ? (
-          <div className="shrink-0 border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
+          <div className="shrink-0 drawer-footer-glass px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
             <div className="flex items-baseline justify-between">
               <span className="text-[11px] uppercase tracking-[0.14em] text-muted">
                 Subtotal

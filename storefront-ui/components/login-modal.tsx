@@ -27,8 +27,7 @@ function emptyDigits(len: number): string[] {
   return Array(len).fill("");
 }
 
-const OTP_DIGIT_CLASS =
-  "h-11 w-10 border border-line bg-white text-center text-lg tabular-nums text-ink outline-none transition focus:border-ink disabled:opacity-60 sm:h-12 sm:w-11";
+const OTP_DIGIT_CLASS = "otp-digit-glass";
 
 export default function LoginModal() {
   const { loginOpen, closeLogin, completeLogin } = useUiStore();
@@ -237,7 +236,7 @@ export default function LoginModal() {
       open={loginOpen}
       onClose={closeLogin}
       variant="drawer"
-      panelClassName="bg-white max-sm:h-[min(88dvh,100%)]"
+      panelClassName="max-sm:h-[min(88dvh,100%)]"
       labelledBy="login-drawer-title"
     >
       <div className="flex h-full min-h-0 flex-col">

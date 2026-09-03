@@ -15,7 +15,7 @@ import { consoleApi, type ApiDeliverySim, type ApiShipmentScan } from "@/lib/api
 import { delhiveryPublicTrackUrl } from "@/lib/delhivery-track";
 import { formatDate } from "@/lib/mock-data";
 
-const STAGES = [
+const FALLBACK_STAGES = [
   "Manifested",
   "In Transit",
   "At hub",
@@ -27,12 +27,29 @@ function scanTime(sc: ApiShipmentScan & { scannedAt?: string }) {
   return sc.at || sc.scannedAt || "";
 }
 
+function stageLabel(status: string) {
+  const s = status.toLowerCase();
+  if (s.includes("manifest")) return "Manifested";
+  if (s.includes("transit")) return "In Transit";
+  if (s.includes("hub") || s.includes("warehouse")) return "At hub";
+  if (s.includes("out for") || s.includes("ofd")) return "Out for delivery";
+  if (s.includes("deliver")) return "Delivered";
+  return status;
+}
+
 export default function DeliverySimPage() {
   const toast = useToast();
   const [meta, setMeta] = useState<{
     provider: string;
     simAfterPickup: boolean;
     simPickup: boolean;
+    delayScale?: number;
+    stages?: {
+      status: string;
+      location?: string;
+      instructions?: string;
+      delayMs: number;
+    }[];
   } | null>(null);
   const [active, setActive] = useState<ApiDeliverySim[]>([]);
   const [completed, setCompleted] = useState<ApiDeliverySim[]>([]);
@@ -53,7 +70,9 @@ export default function DeliverySimPage() {
       setMeta({
         provider: m.provider,
         simAfterPickup: m.simAfterPickup,
-        simPickup: Boolean((m as { simPickup?: boolean }).simPickup),
+        simPickup: Boolean(m.simPickup),
+        delayScale: m.delayScale,
+        stages: m.stages,
       });
       setActive(a);
       setCompleted(c);
@@ -101,7 +120,18 @@ export default function DeliverySimPage() {
     [selected?.shipment?.scans],
   );
   const step = selected?.stepIndex ?? 0;
-  const total = selected?.totalSteps ?? STAGES.length;
+  const total = selected?.totalSteps ?? FALLBACK_STAGES.length;
+  const stageLabels = useMemo(() => {
+    if (meta?.stages?.length) {
+      return meta.stages.map((s) => stageLabel(s.status));
+    }
+    return FALLBACK_STAGES;
+  }, [meta?.stages]);
+
+  const simOn =
+    meta?.simAfterPickup ||
+    (meta?.provider || "").toLowerCase() === "simulator";
+  const providerName = meta?.provider || "—";
 
   async function forceNext(id: string) {
     setBusy(`next-${id}`);
@@ -144,19 +174,33 @@ export default function DeliverySimPage() {
       <PageHeader
         eyebrow="Testing"
         title="Delivery simulator"
-        description="After Ready for pickup, we play Delhivery-shaped scan webhooks for about 5 minutes so you can check customer tracking and emails."
+        description="After Ready for pickup, we play Delhivery-shaped scan webhooks so you can check customer tracking and emails."
       />
 
-      <p className="mb-4 text-xs text-muted">
-        {meta?.simAfterPickup
-          ? "Sim scans are on — not live Delhivery push."
-          : "Sim is off. Set DELHIVERY_SIM_AFTER_PICKUP=true to use this desk."}{" "}
-        <Link href="/pick-pack" className="text-[var(--accent)] hover:underline">
-          Back to Pick & Pack
-        </Link>
-      </p>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
+        <SoftBadge tone={simOn ? "olive" : "terracotta"}>
+          Provider {providerName}
+        </SoftBadge>
+        <SoftBadge>
+          {meta?.simAfterPickup ? "Post-pickup sim on" : "Post-pickup sim off"}
+        </SoftBadge>
+        {meta?.simPickup ? <SoftBadge>Pickup sim on</SoftBadge> : null}
+        {!simOn ? (
+          <p className="text-muted">
+            Sim is off. Set{" "}
+            <code className="rounded bg-[var(--paper-deep)] px-1 py-0.5 font-mono text-[11px]">
+              SHIPPING_PROVIDER=simulator
+            </code>{" "}
+            (and enable post-pickup sim if needed).
+          </p>
+        ) : (
+          <Link href="/pick-pack" className="text-[var(--accent)] hover:underline">
+            Back to Pick & Pack
+          </Link>
+        )}
+      </div>
 
-      <div className="console-split">
+      <div className="console-split console-split--action-wide">
         <Panel flush>
           {loading ? (
             <TableSkeleton rows={5} />
@@ -186,7 +230,7 @@ export default function DeliverySimPage() {
                         </span>
                       </span>
                       <SoftBadge>
-                        {s.stepIndex + 1}/{s.totalSteps ?? STAGES.length}
+                        {s.stepIndex + 1}/{s.totalSteps ?? stageLabels.length}
                       </SoftBadge>
                     </button>
                   </li>
@@ -221,7 +265,30 @@ export default function DeliverySimPage() {
 
         <Panel>
           {!selected ? (
-            <p className="text-sm text-muted">Select a running simulation.</p>
+            <div className="space-y-4">
+              <p className="text-sm text-muted">Select a running simulation.</p>
+              {meta ? (
+                <div className="rounded-[10px] border border-line bg-[var(--paper-deep)]/50 p-3 text-xs">
+                  <p className="font-semibold text-ink">Sim config</p>
+                  <p className="mt-1 text-muted">
+                    delayScale:{" "}
+                    <span className="font-mono text-ink">
+                      {meta.delayScale ?? "—"}
+                    </span>
+                  </p>
+                  {meta.stages?.length ? (
+                    <ul className="mt-2 space-y-1 text-muted">
+                      {meta.stages.map((s, i) => (
+                        <li key={`${s.status}-${i}`}>
+                          {stageLabel(s.status)} ·{" "}
+                          {Math.round(s.delayMs / 1000)}s
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : (
             <>
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -258,20 +325,24 @@ export default function DeliverySimPage() {
                 </div>
               </div>
 
-              <ol className="mt-4 grid grid-cols-5 gap-1">
-                {STAGES.map((label, i) => {
+              <ol className="sim-stage-rail mt-5 flex gap-1">
+                {stageLabels.map((label, i) => {
                   const done = i < step || selected.status === "COMPLETED";
                   const here = i === step && selected.status === "RUNNING";
                   return (
-                    <li key={label} className="min-w-0 text-center">
+                    <li key={`${label}-${i}`} className="min-w-0 flex-1 text-center">
                       <div
-                        className={`h-1.5 w-full rounded-full ${
-                          done || here ? "bg-[var(--accent)]" : "bg-line"
+                        className={`sim-stage-bar h-2 w-full rounded-full ${
+                          done
+                            ? "bg-[var(--accent)]"
+                            : here
+                              ? "sim-stage-bar--pulse bg-[var(--accent)]"
+                              : "bg-line"
                         }`}
                       />
                       <p
-                        className={`mt-1 truncate text-[9px] uppercase tracking-wide ${
-                          here ? "text-ink" : "text-muted"
+                        className={`mt-1.5 truncate text-[9px] uppercase tracking-wide ${
+                          here ? "font-semibold text-ink" : "text-muted"
                         }`}
                       >
                         {label}
@@ -283,9 +354,27 @@ export default function DeliverySimPage() {
               <p className="mt-2 text-[11px] text-muted">
                 Step {Math.min(step + 1, total)} of {total}
                 {selected.status === "RUNNING"
-                  ? " · auto-advances over ~5 minutes"
+                  ? " · auto-advances on delay scale"
                   : ""}
               </p>
+
+              {meta ? (
+                <div className="mt-3 rounded-[8px] border border-line px-3 py-2 text-[11px] text-muted">
+                  delayScale{" "}
+                  <span className="font-mono text-ink">
+                    {meta.delayScale ?? "—"}
+                  </span>
+                  {meta.stages?.[step] ? (
+                    <>
+                      {" "}
+                      · next delay{" "}
+                      <span className="font-mono text-ink">
+                        {Math.round(meta.stages[step].delayMs / 1000)}s
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
 
               <ol className="mt-4 max-h-72 space-y-2 overflow-y-auto border-t border-line pt-3">
                 {scans.length === 0 ? (

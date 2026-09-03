@@ -43,7 +43,7 @@ export default function MarketSelector({
       open={open}
       onClose={() => setOpen(false)}
       variant="drawer"
-      panelClassName="bg-white max-sm:h-[min(88dvh,100%)]"
+      panelClassName="max-sm:h-[min(88dvh,100%)]"
       labelledBy={titleId}
     >
       <div className="flex h-full min-h-0 flex-col">

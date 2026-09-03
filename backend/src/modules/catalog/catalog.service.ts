@@ -75,12 +75,12 @@ export type CatalogProductDto = {
     id: string;
     name: string;
     imageUrl: string | null;
-    description: string | null;
-    badgeLabel: string | null;
-    wearingSize: string | null;
-    presentation?: string | null;
+    heightLabel?: string | null;
     heightCm?: number | null;
-    profileJson?: unknown;
+    wearingSize: string | null;
+    fitNote?: string | null;
+    badgeLabel?: string | null;
+    customFieldsJson?: { key: string; value: string }[] | unknown;
   }[];
   metaobjects?: {
     id: string;
@@ -1530,12 +1530,15 @@ export class CatalogService {
       }[];
       modelLinks?: {
         wearingSize: string | null;
+        fitNote?: string | null;
         model: {
           id: string;
           name: string;
           imageUrl: string | null;
-          description: string | null;
-          badgeLabel: string | null;
+          heightLabel?: string | null;
+          heightCm?: number | null;
+          badgeLabel?: string | null;
+          customFieldsJson?: unknown;
         };
       }[];
       badgeLinks?: {
@@ -1654,7 +1657,17 @@ export class CatalogService {
       measurements,
       attributes,
       isOriginal: product.isOriginal,
-      models: [],
+      models: (product.modelLinks ?? []).map((l) => ({
+        id: l.model.id,
+        name: l.model.name,
+        imageUrl: l.model.imageUrl,
+        heightLabel: l.model.heightLabel ?? null,
+        heightCm: l.model.heightCm ?? null,
+        wearingSize: l.wearingSize,
+        fitNote: l.fitNote ?? null,
+        badgeLabel: l.model.badgeLabel ?? null,
+        customFieldsJson: l.model.customFieldsJson ?? null,
+      })),
       craftBadges: (() => {
         const fromMeta = (
           (product as {

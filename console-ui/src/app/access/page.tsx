@@ -42,9 +42,11 @@ function asPerms(raw: unknown): string[] {
 function AccessPageInner() {
   const toast = useToast();
   const params = useSearchParams();
-  const [tab, setTab] = useState(() =>
-    params.get("tab") === "audit" ? "audit" : "users",
-  );
+  const [tab, setTab] = useState(() => {
+    const v = params.get("view") || params.get("tab");
+    if (v === "audit" || v === "roles") return v;
+    return "users";
+  });
   const [loading, setLoading] = useState(true);
   const [catalog, setCatalog] = useState<{ key: string; label: string; group: string }[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
@@ -126,6 +128,7 @@ function AccessPageInner() {
 
   return (
     <RequireRole roles={["OWNER", "ADMIN"]} permission="iam">
+      <div className="animate-fade-up">
       <PageHeader
         eyebrow="Settings"
         title="Users and permissions"
@@ -133,7 +136,7 @@ function AccessPageInner() {
       />
       <SettingsHubShell active="users">
       <Tabs
-        className="mb-4"
+        className="mb-4 px-0"
         value={tab}
         onChange={setTab}
         options={[
@@ -363,6 +366,7 @@ function AccessPageInner() {
         </div>
       )}
       </SettingsHubShell>
+      </div>
     </RequireRole>
   );
 }

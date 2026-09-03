@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Area,
   AreaChart,
@@ -19,12 +20,14 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
-  SegmentedControl,
   SoftBadge,
   StatTile,
   EmptyState,
   TableSkeleton,
+  Tabs,
 } from "@/components/ui-kit";
+import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
+import { SectionLoader } from "@/components/loader";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { InfoTip } from "@/components/tooltip";
@@ -54,6 +57,22 @@ const TABS = [
   { value: "expenses", label: "Expenses" },
   { value: "ledger", label: "Ledger" },
 ] as const;
+
+type FinanceTab = (typeof TABS)[number]["value"];
+
+function resolveFinanceView(raw: string | null): FinanceTab {
+  if (
+    raw === "payments" ||
+    raw === "settlements" ||
+    raw === "tax" ||
+    raw === "expenses" ||
+    raw === "ledger" ||
+    raw === "overview"
+  ) {
+    return raw;
+  }
+  return "overview";
+}
 
 const EXPENSE_CATEGORIES = [
   { value: "OTHER", label: "Other" },
@@ -244,10 +263,14 @@ const GST_CA_EXPORTS: {
   },
 ];
 
-export default function FinancePage() {
+function FinancePageInner() {
   const toast = useToast();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<(typeof TABS)[number]["value"]>("overview");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<FinanceTab>(() =>
+    resolveFinanceView(searchParams.get("view") || searchParams.get("tab")),
+  );
   const [gstExportBusy, setGstExportBusy] = useState<string | null>(null);
   const [preset, setPreset] = useState<DatePreset>("30");
   const [applied, setApplied] = useState(() => rangeForPreset("30"));
@@ -393,6 +416,22 @@ export default function FinancePage() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    setTab(
+      resolveFinanceView(searchParams.get("view") || searchParams.get("tab")),
+    );
+  }, [searchParams]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams(searchParams.toString());
+    if (tab === "overview") qs.delete("view");
+    else qs.set("view", tab);
+    qs.delete("tab");
+    const href = qs.toString() ? `/finance?${qs.toString()}` : "/finance";
+    router.replace(href, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   useEffect(() => {
     void reload();
@@ -568,53 +607,60 @@ export default function FinancePage() {
 
   return (
     <RequireRole roles={["OWNER"]}>
-      <PageHeader
-        eyebrow="Owner · Finance"
-        title="Books"
-        info={FINANCE_BOOKS_INFO}
-        actions={
-          <Link
-            href="/finance/refunds"
-            className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
-          >
-            Open refunds →
-          </Link>
-        }
-      />
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Owner · Finance"
+          title="Books"
+          info={FINANCE_BOOKS_INFO}
+          actions={
+            <Link
+              href="/finance/refunds"
+              className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
+            >
+              Open refunds →
+            </Link>
+          }
+        />
 
-      <div className="mb-4 flex flex-col gap-3">
-        <div className="overflow-x-auto pb-0.5">
-          <SegmentedControl
+        <Panel flush className="overflow-hidden">
+          <Tabs
+            className="px-2 sm:px-3"
             options={[...TABS]}
             value={tab}
-            onChange={(v) => setTab(v as (typeof TABS)[number]["value"])}
+            onChange={(v) => setTab(v as FinanceTab)}
           />
-        </div>
-        <DateRangePicker
-          from={applied.from}
-          to={applied.to}
-          preset={preset}
-          onPreset={(next, range) => {
-            setPreset(next);
-            setApplied(range);
-          }}
-          onApply={(range) => {
-            setPreset("custom");
-            setApplied(range);
-          }}
-        />
-        <p className="flex items-center gap-1.5 text-xs text-muted">
-          <span className="font-medium text-ink/80">
-            {TABS.find((t) => t.value === tab)?.label}
-          </span>
-          <InfoTip content={FINANCE_TAB_INFO[tab]} />
-        </p>
-      </div>
 
-      {loading ? (
-        <TableSkeleton rows={4} />
-      ) : (
-        <div className="space-y-4">
+          <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <DateRangePicker
+                from={applied.from}
+                to={applied.to}
+                preset={preset}
+                onPreset={(next, range) => {
+                  setPreset(next);
+                  setApplied(range);
+                }}
+                onApply={(range) => {
+                  setPreset("custom");
+                  setApplied(range);
+                }}
+              />
+              <p className="flex items-center gap-1.5 text-xs text-muted">
+                <span className="font-medium text-ink/80">
+                  {TABS.find((t) => t.value === tab)?.label}
+                </span>
+                <InfoTip content={FINANCE_TAB_INFO[tab]} />
+              </p>
+            </div>
+          </div>
+
+          <PanelLoaderStage
+            loading={loading}
+            loaderLabel="Loading books…"
+            stageKey={tab}
+            minHeight={420}
+          >
+            <div className="space-y-4 p-3 sm:p-4">
           {tab === "overview" ? (
             <>
               <Panel>
@@ -1725,8 +1771,25 @@ export default function FinancePage() {
               </Panel>
             </div>
           ) : null}
-        </div>
-      )}
+            </div>
+          </PanelLoaderStage>
+        </Panel>
+      </div>
     </RequireRole>
+  );
+}
+
+export default function FinancePage() {
+  return (
+    <Suspense
+      fallback={
+        <SectionLoader
+          label="Loading books…"
+          minHeightClass="min-h-[480px]"
+        />
+      }
+    >
+      <FinancePageInner />
+    </Suspense>
   );
 }

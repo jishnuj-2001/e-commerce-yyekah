@@ -88,7 +88,7 @@ export default function SearchModal() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { searchOpen, closeSearch } = useUiStore();
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const formatPrice = useFormatPrice();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -186,7 +186,7 @@ export default function SearchModal() {
       open={searchOpen}
       onClose={closeSearch}
       variant="drawer"
-      panelClassName="bg-white max-sm:h-[min(88dvh,100%)]"
+      panelClassName="max-sm:h-[min(88dvh,100%)]"
       labelledBy="search-drawer-title"
     >
       <div className="flex h-full min-h-0 flex-col">

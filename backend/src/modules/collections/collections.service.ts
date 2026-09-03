@@ -358,6 +358,10 @@ export class CollectionsService {
     return this.getAdmin(id);
   }
 
+  /**
+   * Publish all linked (non-archived) products when collection goes LIVE/SCHEDULED.
+   * DRAFT → PUBLISHED; already PUBLISHED left alone; ARCHIVED skipped.
+   */
   private async publishCollectionProducts(
     collectionId: string,
     productIds?: string[],
@@ -374,10 +378,211 @@ export class CollectionsService {
     await this.prisma.product.updateMany({
       where: {
         id: { in: ids },
-        status: { not: ProductStatus.ARCHIVED },
+        status: {
+          in: [ProductStatus.DRAFT, ProductStatus.PUBLISHED],
+        },
       },
       data: { status: ProductStatus.PUBLISHED },
     });
+  }
+
+  /**
+   * Lock slug after first LIVE (or SCHEDULED go-live). Prevents public URL churn.
+   */
+  private isSlugLocked(status: CollectionStatus) {
+    return (
+      status === CollectionStatus.LIVE ||
+      status === CollectionStatus.SCHEDULED ||
+      status === CollectionStatus.ARCHIVED
+    );
+  }
+
+  /**
+   * CSV import: create DRAFT products and link to collection.
+   * Columns: name,slug,price,compareAt,sizes,category,fabric,description,imageUrl
+   */
+  async importProductsCsv(collectionId: string, csv: string) {
+    await this.getAdmin(collectionId);
+    const lines = csv
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      throw new BadRequestException('CSV needs a header row and at least one data row');
+    }
+
+    const header = this.parseCsvLine(lines[0]).map((h) =>
+      h.trim().toLowerCase(),
+    );
+    const idx = (name: string) => header.indexOf(name);
+
+    const createdIds: string[] = [];
+    const errors: { row: number; message: string }[] = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const cols = this.parseCsvLine(lines[i]);
+      const get = (name: string) => {
+        const j = idx(name);
+        return j >= 0 ? (cols[j] ?? '').trim() : '';
+      };
+      try {
+        const name = get('name');
+        if (!name) throw new Error('name is required');
+        const category = get('category') || 'Uncategorized';
+        const priceRaw = get('price');
+        const pricePaise = Math.round(Number(priceRaw) * 100);
+        if (!Number.isFinite(pricePaise) || pricePaise < 0) {
+          throw new Error('price must be a number (INR)');
+        }
+        const compareRaw = get('compareat') || get('compare_at');
+        const compareAtPaise = compareRaw
+          ? Math.round(Number(compareRaw) * 100)
+          : null;
+        const sizesRaw = get('sizes') || 'M';
+        const sizes = sizesRaw
+          .split(/[,|]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!sizes.length) throw new Error('sizes required');
+
+        let slug =
+          get('slug') ||
+          name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '');
+        if (!slug) slug = `product-${Date.now()}-${i}`;
+
+        const existing = await this.prisma.product.findUnique({
+          where: { slug },
+          select: { id: true },
+        });
+        if (existing) {
+          throw new Error(`slug already exists: ${slug}`);
+        }
+
+        const imageUrl = get('imageurl') || get('image_url');
+        const fabric = get('fabric') || null;
+        const description = get('description') || '';
+
+        const product = await this.prisma.product.create({
+          data: {
+            slug,
+            name,
+            description,
+            category,
+            categories: [category],
+            fabric,
+            fabrics: fabric ? [fabric] : [],
+            status: ProductStatus.DRAFT,
+            pricePaise,
+            compareAtPaise:
+              compareAtPaise != null && Number.isFinite(compareAtPaise)
+                ? compareAtPaise
+                : null,
+            variants: {
+              create: sizes.map((size) => ({
+                size,
+                sku: `${slug}-${size}`.toUpperCase().slice(0, 64),
+                onHand: 0,
+                reserved: 0,
+                lowStockAt: 2,
+              })),
+            },
+            ...(imageUrl
+              ? {
+                  images: {
+                    create: [{ url: imageUrl, alt: name, sortOrder: 0 }],
+                  },
+                }
+              : {}),
+          },
+        });
+        createdIds.push(product.id);
+      } catch (e) {
+        errors.push({
+          row: i + 1,
+          message: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+
+    if (createdIds.length) {
+      const existing = await this.prisma.collectionProduct.findMany({
+        where: { collectionId },
+        select: { productId: true, sortOrder: true },
+        orderBy: { sortOrder: 'asc' },
+      });
+      const start = existing.length
+        ? Math.max(...existing.map((e) => e.sortOrder)) + 1
+        : 0;
+      await this.prisma.collectionProduct.createMany({
+        data: createdIds.map((productId, i) => ({
+          collectionId,
+          productId,
+          sortOrder: start + i,
+        })),
+        skipDuplicates: true,
+      });
+
+      // Merge into draftJson.productIds when a draft exists
+      const row = await this.prisma.collection.findUnique({
+        where: { id: collectionId },
+        select: { draftJson: true, products: { select: { productId: true } } },
+      });
+      if (row?.draftJson && typeof row.draftJson === 'object') {
+        const draft = row.draftJson as CollectionDraftPayload;
+        const prior =
+          draft.productIds ||
+          row.products.map((p) => p.productId);
+        const merged = [...prior];
+        for (const id of createdIds) {
+          if (!merged.includes(id)) merged.push(id);
+        }
+        await this.prisma.collection.update({
+          where: { id: collectionId },
+          data: {
+            draftJson: {
+              ...(draft as object),
+              productIds: merged,
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+    }
+
+    return { created: createdIds.length, productIds: createdIds, errors };
+  }
+
+  private parseCsvLine(line: string): string[] {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
   }
 
   async create(data: {
@@ -488,6 +693,15 @@ export class CollectionsService {
     },
   ) {
     const existing = await this.getAdmin(id);
+    if (
+      data.slug !== undefined &&
+      data.slug.trim() !== existing.slug &&
+      this.isSlugLocked(existing.status)
+    ) {
+      throw new BadRequestException(
+        'Slug is locked after the collection first goes LIVE',
+      );
+    }
     if (data.featuredOnHome) {
       await this.prisma.collection.updateMany({
         where: { featuredOnHome: true, NOT: { id } },
@@ -653,7 +867,8 @@ export class CollectionsService {
     return this.toPublic(row, { marketHandle });
   }
 
-  private async promoteDueScheduled() {
+  /** Cron + public reads — promote due SCHEDULED → LIVE. */
+  async promoteDueScheduled(): Promise<number> {
     const due = await this.prisma.collection.findMany({
       where: {
         status: CollectionStatus.SCHEDULED,
@@ -668,6 +883,7 @@ export class CollectionsService {
       });
       await this.publishCollectionProducts(row.id);
     }
+    return due.length;
   }
 
   private publicInclude() {

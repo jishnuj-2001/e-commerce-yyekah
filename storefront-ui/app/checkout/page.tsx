@@ -143,7 +143,7 @@ export default function CheckoutPage() {
   const market = useMarketStore((s) => s.market);
   const markets = useMarketStore((s) => s.markets);
   const setMarket = useMarketStore((s) => s.setMarket);
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketPrimary = isMarketsEnabled()
     ? marketPrimaryCountry(market)
     : "IN";

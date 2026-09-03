@@ -199,7 +199,7 @@ export function CampaignsPanel() {
         </p>
       ) : null}
 
-      <div className="console-split">
+      <div className="console-split console-split--action-wide">
         <div className="space-y-4">
           <Panel>
             <PanelHeader

@@ -562,7 +562,7 @@ export default function OrderView() {
                     const isRefund = t.type === "REFUND_REQUEST";
                     const isReturn = t.type === "RETURN";
                     const isCancel = t.category === "CANCEL_ORDER";
-                    const supportHref = `/experience/support?ticket=${t.id}&queue=${supportQueueForTicket(t)}`;
+                    const supportHref = `/experience/support?ticket=${t.id}&view=${supportQueueForTicket(t)}`;
                     return (
                       <li
                         key={t.id}

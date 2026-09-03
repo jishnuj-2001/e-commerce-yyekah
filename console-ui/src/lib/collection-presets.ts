@@ -180,8 +180,11 @@ export function applyPreset(
     title: section.title,
     body: section.body,
     imageUrl: section.imageUrl,
+    mobileImageUrl: section.mobileImageUrl,
     titleImageUrl: section.titleImageUrl,
     ctaLabel: section.ctaLabel,
     ctaHref: section.ctaHref,
+    productIds: section.productIds,
+    reveal: section.reveal,
   };
 }

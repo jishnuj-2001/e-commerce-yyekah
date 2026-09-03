@@ -13,7 +13,6 @@
 #   RUN_CDK               true|false (default: false in CI, set true to deploy stacks)
 #   DEPLOY_API            true|false (default: true)
 #   DEPLOY_WEB            true|false (default: true)
-#   MARKETS_ENABLED       true|false — NEXT_PUBLIC_MARKETS_ENABLED for storefront build (default: true)
 #   SEED_MARKETS          true|false — run npm run seed:markets after schema sync (default: false)
 #   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET
 #                         if set, updates Secrets Manager razorpay JSON
@@ -30,7 +29,6 @@ AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-103731055251}"
 RUN_CDK="${RUN_CDK:-false}"
 DEPLOY_API="${DEPLOY_API:-true}"
 DEPLOY_WEB="${DEPLOY_WEB:-true}"
-MARKETS_ENABLED="${MARKETS_ENABLED:-true}"
 SEED_MARKETS="${SEED_MARKETS:-false}"
 STOREFRONT_TEST_AUTH="${STOREFRONT_TEST_AUTH:-true}"
 
@@ -39,7 +37,7 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
   exit 1
 fi
 
-echo "==> YYEKAH deploy · env=${ENV_NAME} · region=${AWS_REGION} · markets=${MARKETS_ENABLED} · seed_markets=${SEED_MARKETS} · storefront_test_auth=${STOREFRONT_TEST_AUTH}"
+echo "==> YYEKAH deploy · env=${ENV_NAME} · region=${AWS_REGION} · seed_markets=${SEED_MARKETS} · storefront_test_auth=${STOREFRONT_TEST_AUTH}"
 aws sts get-caller-identity --region "$AWS_REGION"
 
 SECRET_NAME="yyekah/${ENV_NAME}/neon-database-url"
@@ -153,7 +151,6 @@ API_PUBLIC=${API_PUBLIC}
 STOREFRONT_URL=${SF_URL}
 CONSOLE_URL=${CO_URL}
 STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
-MARKETS_ENABLED=${MARKETS_ENABLED}
 SEED_MARKETS=${SEED_MARKETS}
 EOF
 
@@ -260,7 +257,6 @@ if [[ "$DEPLOY_WEB" == "true" ]]; then
   echo "==> Build and sync storefront"
   export NEXT_PUBLIC_API_URL="$API_PUBLIC"
   export NEXT_PUBLIC_USE_API_CATALOG=true
-  export NEXT_PUBLIC_MARKETS_ENABLED="$MARKETS_ENABLED"
   export NEXT_PUBLIC_STOREFRONT_TEST_AUTH="$STOREFRONT_TEST_AUTH"
   export NEXT_PUBLIC_COGNITO_REGION="$AWS_REGION"
   export NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID="$CUSTOMER_POOL_ID"
@@ -268,7 +264,6 @@ if [[ "$DEPLOY_WEB" == "true" ]]; then
   cat > "$ROOT/storefront-ui/.env.production.local" <<EOF
 NEXT_PUBLIC_API_URL=${API_PUBLIC}
 NEXT_PUBLIC_USE_API_CATALOG=true
-NEXT_PUBLIC_MARKETS_ENABLED=${MARKETS_ENABLED}
 NEXT_PUBLIC_STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
 NEXT_PUBLIC_COGNITO_REGION=${AWS_REGION}
 NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=${CUSTOMER_POOL_ID}

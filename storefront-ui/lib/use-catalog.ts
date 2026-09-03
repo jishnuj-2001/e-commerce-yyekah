@@ -23,7 +23,7 @@ function resolveCatalogMarket(storeHandle: string): string | undefined {
 export function useCatalogProducts(opts?: { enabled?: boolean }) {
   const api = isApiCatalogEnabled();
   const enabled = opts?.enabled ?? true;
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const [products, setProducts] = useState<Product[]>(
     api && enabled ? [] : MOCK_PRODUCTS,
@@ -78,7 +78,7 @@ export function useCatalogProducts(opts?: { enabled?: boolean }) {
 
 export function useCatalogPage(params: CatalogPageParams) {
   const api = isApiCatalogEnabled();
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const [result, setResult] = useState<CatalogPageResult>({
     items: api ? [] : MOCK_PRODUCTS,
@@ -183,7 +183,7 @@ export function useCatalogPage(params: CatalogPageParams) {
 
 export function useCatalogProduct(id: string) {
   const api = isApiCatalogEnabled();
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const [product, setProduct] = useState<Product | undefined>(() =>
     api ? undefined : MOCK_PRODUCTS.find((p) => p.id === id),

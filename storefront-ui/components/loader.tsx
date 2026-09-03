@@ -150,9 +150,11 @@ function BusyContentInner({
 export default function Loader({ className = "" }: { className?: string }) {
   return (
     <div
-      className={`flex flex-col items-center justify-center gap-3 ${className}`}
+      className={`flex flex-col items-center justify-center gap-4 ${className}`}
     >
-      <Spinner className="h-10 w-10" tone="dark" />
+      <div className="liquid-glass liquid-loader-disc">
+        <Spinner className="h-7 w-7" tone="dark" />
+      </div>
       <p className="text-[10px] uppercase tracking-[0.22em] text-muted">
         Loading…
       </p>

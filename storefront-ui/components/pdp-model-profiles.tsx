@@ -11,37 +11,21 @@ function customFieldEntries(
   model: Model,
 ): { label: string; value: string }[] {
   const out: { label: string; value: string }[] = [];
-  const profile = model.profileJson;
-  if (profile && typeof profile === "object") {
-    if (profile.chest) out.push({ label: "Chest", value: String(profile.chest) });
-    if (profile.waist) out.push({ label: "Waist", value: String(profile.waist) });
-    if (profile.hips) out.push({ label: "Hips", value: String(profile.hips) });
-    if (profile.notes) out.push({ label: "Notes", value: String(profile.notes) });
-    for (const [k, v] of Object.entries(profile)) {
-      if (
-        [
-          "note",
-          "wearingSize",
-          "heightCm",
-          "chest",
-          "waist",
-          "hips",
-          "notes",
-        ].includes(k)
-      ) {
-        continue;
-      }
-      if (v == null || v === "") continue;
-      if (
-        typeof v === "string" ||
-        typeof v === "number" ||
-        typeof v === "boolean"
-      ) {
-        out.push({ label: k, value: String(v) });
-      }
-    }
-  }
   const custom = model.customFieldsJson;
+  if (Array.isArray(custom)) {
+    for (const row of custom) {
+      if (!row || typeof row !== "object") continue;
+      const key = typeof row.key === "string" ? row.key.trim() : "";
+      const value =
+        typeof row.value === "string"
+          ? row.value.trim()
+          : row.value != null
+            ? String(row.value).trim()
+            : "";
+      if (key && value) out.push({ label: key, value });
+    }
+    return out;
+  }
   if (custom && typeof custom === "object") {
     for (const [k, v] of Object.entries(custom)) {
       if (v == null || v === "") continue;
@@ -57,6 +41,12 @@ function customFieldEntries(
   return out;
 }
 
+function heightDisplay(model: Model): string | null {
+  if (model.heightLabel?.trim()) return model.heightLabel.trim();
+  if (model.heightCm != null) return `${model.heightCm} cm`;
+  return null;
+}
+
 function ModelAvatar({
   model,
   size = 36,
@@ -65,7 +55,7 @@ function ModelAvatar({
   size?: number;
 }) {
   const src = model.imageUrl?.trim();
-  if (src && !model.useGenericAvatar) {
+  if (src) {
     return (
       <Image
         src={src}
@@ -99,6 +89,7 @@ function ModelDetailDrawer({
 }) {
   if (!model) return null;
   const fields = customFieldEntries(model);
+  const height = heightDisplay(model);
 
   return (
     <Modal
@@ -140,12 +131,12 @@ function ModelDetailDrawer({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 text-sm leading-relaxed text-ink/70">
           <dl className="space-y-3">
-            {model.heightCm ? (
+            {height ? (
               <div>
                 <dt className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
                   Height
                 </dt>
-                <dd className="mt-1 text-ink">{model.heightCm} cm</dd>
+                <dd className="mt-1 text-ink">{height}</dd>
               </div>
             ) : null}
             {model.wearingSize ? (
@@ -154,14 +145,6 @@ function ModelDetailDrawer({
                   Wearing
                 </dt>
                 <dd className="mt-1 text-ink">{model.wearingSize}</dd>
-              </div>
-            ) : null}
-            {model.presentation ? (
-              <div>
-                <dt className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
-                  Presentation
-                </dt>
-                <dd className="mt-1 text-ink">{model.presentation}</dd>
               </div>
             ) : null}
             {fields.map((f) => (
@@ -173,11 +156,6 @@ function ModelDetailDrawer({
               </div>
             ))}
           </dl>
-          {model.description?.trim() ? (
-            <p className="mt-6 whitespace-pre-line text-ink/65">
-              {model.description.trim()}
-            </p>
-          ) : null}
         </div>
       </div>
     </Modal>

@@ -5,6 +5,8 @@ import { Button, FieldLabel } from "@/components/ui-kit";
 import { consoleApi } from "@/lib/api";
 import { useToast } from "@/components/toast";
 
+import { cropImageFileToRatio } from "@/lib/crop-image";
+
 /**
  * Upload-only image field — no URL paste. Stores returned S3 public URL.
  */
@@ -14,12 +16,15 @@ export function S3ImageField({
   folder = "collections",
   onChange,
   hint = "Upload to S3 — URLs are filled automatically.",
+  cropRatio,
 }: {
   label: string;
   value: string;
   folder?: string;
   onChange: (url: string) => void;
   hint?: string;
+  /** If set, center-crop to this width:height before upload (e.g. [3, 4]). */
+  cropRatio?: [number, number];
 }) {
   const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -28,11 +33,15 @@ export function S3ImageField({
   async function upload(file: File) {
     setBusy(true);
     try {
-      const contentType = file.type || "image/jpeg";
+      let toSend = file;
+      if (cropRatio) {
+        toSend = await cropImageFileToRatio(file, cropRatio[0], cropRatio[1]);
+      }
+      const contentType = toSend.type || "image/jpeg";
       const presign = await consoleApi.presignMedia({
         contentType,
         folder,
-        filename: file.name || `upload-${Date.now()}.jpg`,
+        filename: toSend.name || `upload-${Date.now()}.jpg`,
       });
       if (presign.mock || !presign.uploadUrl) {
         throw new Error(
@@ -43,7 +52,7 @@ export function S3ImageField({
       const put = await fetch(presign.uploadUrl, {
         method: "PUT",
         headers: { "Content-Type": contentType },
-        body: file,
+        body: toSend,
       });
       if (!put.ok) throw new Error(`Upload failed (${put.status})`);
       onChange(presign.publicUrl);

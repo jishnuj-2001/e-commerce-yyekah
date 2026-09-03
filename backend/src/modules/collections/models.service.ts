@@ -48,10 +48,17 @@ export class ModelsService {
     return v || null;
   }
 
+  private normalizeHeightLabel(raw: string | null | undefined) {
+    if (raw === undefined) return undefined;
+    const v = (raw || '').trim();
+    return v || null;
+  }
+
   async create(data: {
     name: string;
     imageUrl?: string | null;
     heightCm?: number | null;
+    heightLabel?: string | null;
     customFieldsJson?: unknown;
     contactEmail?: string | null;
     contactPhone?: string | null;
@@ -59,6 +66,7 @@ export class ModelsService {
     const name = data.name?.trim();
     if (!name) throw new BadRequestException('Name required');
     const customFields = this.normalizeCustomFields(data.customFieldsJson);
+    const heightLabel = this.normalizeHeightLabel(data.heightLabel);
     return this.prisma.modelProfile.create({
       data: {
         name,
@@ -67,6 +75,7 @@ export class ModelsService {
           typeof data.heightCm === 'number' && Number.isFinite(data.heightCm)
             ? Math.round(data.heightCm)
             : null,
+        heightLabel,
         customFieldsJson: customFields ?? Prisma.DbNull,
         contactEmail: this.normalizeContactEmail(data.contactEmail) ?? null,
         contactPhone: this.normalizeContactPhone(data.contactPhone) ?? null,
@@ -86,6 +95,7 @@ export class ModelsService {
       name?: string;
       imageUrl?: string | null;
       heightCm?: number | null;
+      heightLabel?: string | null;
       customFieldsJson?: unknown;
       contactEmail?: string | null;
       contactPhone?: string | null;
@@ -108,6 +118,9 @@ export class ModelsService {
                   ? null
                   : Math.round(Number(data.heightCm)),
             }
+          : {}),
+        ...(data.heightLabel !== undefined
+          ? { heightLabel: this.normalizeHeightLabel(data.heightLabel) }
           : {}),
         ...(data.customFieldsJson !== undefined
           ? {

@@ -14,7 +14,7 @@ export default function CollectionsIndexPage() {
     null,
   );
   const [loading, setLoading] = useState(true);
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
   useEffect(() => {
@@ -92,7 +92,7 @@ export default function CollectionsIndexPage() {
                       />
                     </>
                   ) : null}
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/55 via-ink/20 to-transparent px-5 pb-5 pt-16 sm:from-ink/40 sm:pb-6">
+                  <div className="absolute inset-x-3 bottom-3 liquid-glass-ink px-4 py-4 sm:inset-x-4 sm:bottom-4 sm:px-5 sm:py-5">
                     {c.periodCode ? (
                       <p className="text-[10px] uppercase tracking-[0.28em] text-white/70">
                         {c.periodCode}

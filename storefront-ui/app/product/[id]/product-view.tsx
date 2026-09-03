@@ -137,7 +137,7 @@ export default function ProductView() {
   const id = pathname.split("/").filter(Boolean).pop() || "";
   const router = useRouter();
   const { product, loading } = useCatalogProduct(id);
-  const marketReady = useMarketStore((s) => !s.enabled || s.ready);
+  const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const addItem = useCartStore((s) => s.addItem);
   const openBag = useUiStore((s) => s.openBag);

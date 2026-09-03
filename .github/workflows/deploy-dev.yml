@@ -1,8 +1,9 @@
 # YYEKAH · Deploy · Dev
 # Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
 # Source of truth: branch Release_Dev
-# Storefront: workflow input storefront_test_auth (mock OTP vs Cognito email OTP)
-# Markets: NEXT_PUBLIC_MARKETS_ENABLED baked into storefront at build time
+# Storefront: workflow input storefront_test_auth (mock OTP 123456 vs Cognito email OTP)
+# Markets: activate/deactivate international markets in console (no build-time env flag)
+# Delivery (dev): Delhivery staging + DELHIVERY_SIM_PICKUP/AFTER_PICKUP via CDK (non-prod)
 # Console: always Cognito staff pool login
 name: YYEKAH · Deploy · Dev
 
@@ -23,10 +24,6 @@ on:
         default: true
       deploy_web:
         description: "Build & sync storefront + console (Cognito env from stack outputs)"
-        type: boolean
-        default: true
-      markets_enabled:
-        description: "Bake NEXT_PUBLIC_MARKETS_ENABLED into storefront (geo / market switcher)"
         type: boolean
         default: true
       seed_markets:
@@ -61,7 +58,6 @@ jobs:
       RUN_CDK: ${{ inputs.run_cdk }}
       DEPLOY_API: ${{ inputs.deploy_api }}
       DEPLOY_WEB: ${{ inputs.deploy_web }}
-      MARKETS_ENABLED: ${{ inputs.markets_enabled == true && 'true' || 'false' }}
       SEED_MARKETS: ${{ inputs.seed_markets == true && 'true' || 'false' }}
       STOREFRONT_TEST_AUTH: ${{ inputs.storefront_test_auth == true && 'true' || 'false' }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -153,7 +149,8 @@ jobs:
               echo "| API | ${API_PUBLIC} |"
               echo ""
               echo "Storefront auth: **${{ inputs.storefront_test_auth == true && 'mock OTP 123456 (test)' || 'Cognito email OTP' }}**"
-              echo "Markets: **${{ inputs.markets_enabled == true && 'enabled' || 'disabled' }}** · seed: \`${SEED_MARKETS}\`"
+              echo "Markets: **console-controlled** (activate/deactivate in Console → Markets) · seed: \`${SEED_MARKETS}\`"
+              echo "Delivery: **Delhivery staging + simulator** (DELHIVERY_SIM_PICKUP / AFTER_PICKUP on for non-prod)"
               echo "Console auth: **Cognito staff pool** (real login)"
               if [ "${{ inputs.storefront_test_auth }}" = "true" ]; then
                 echo ""

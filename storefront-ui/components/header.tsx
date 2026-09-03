@@ -80,6 +80,8 @@ export default function Header() {
     openBag,
     openSearch,
     closeSearch,
+    bagOpen,
+    loginOpen,
   } = useUiStore();
   const { user, isLoggedIn } = useAuthStore();
   const {
@@ -91,6 +93,8 @@ export default function Header() {
   const [mobileNavLeaving, setMobileNavLeaving] = useState(false);
   const loggedIn = isLoggedIn();
   const accountLabel = loggedIn && user ? displayFirstName(user) : "Sign in";
+  const chromeRecessed =
+    bagOpen || loginOpen || accountOpen || mobileNavVisible;
   const [announcement, setAnnouncement] = useState<string | null>(
     bootAnnouncement,
   );
@@ -103,6 +107,30 @@ export default function Header() {
   useEffect(() => {
     resetStaleStickyChromeDom();
   }, []);
+
+  useEffect(() => {
+    const el = document.querySelector<HTMLElement>("[data-sticky-chrome]");
+    if (!el) return;
+    const apply = () => {
+      // Freeze measured height while chrome is recessed — avoids layout flash.
+      if (el.classList.contains("chrome-recessed")) return;
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) {
+        document.documentElement.style.setProperty(
+          "--storefront-chrome-h",
+          `${h}px`,
+        );
+      }
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    window.addEventListener("resize", apply);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", apply);
+    };
+  }, [announcement, taxonomyLoading, chromeRecessed]);
 
   useEffect(() => {
     setMobileNav(false);
@@ -149,19 +177,23 @@ export default function Header() {
   return (
     <>
       <header
-        className="sticky top-0 z-[100] isolate overflow-x-clip bg-paper"
+        className={`sticky top-0 z-[100] isolate ${
+          chromeRecessed ? "chrome-recessed" : ""
+        }`}
         data-sticky-chrome
       >
         <MarketGeoHint />
-        <AnnouncementBar
-          announcement={announcement}
-          loading={taxonomyLoading}
-        />
-        <div className="route-progress-anchor">
-          <RouteProgress />
-        </div>
+        <div className="chrome-stack">
+          <div className="chrome-stack-inner min-h-0 overflow-hidden">
+          <AnnouncementBar
+            announcement={announcement}
+            loading={taxonomyLoading}
+          />
+          <div className="route-progress-anchor">
+            <RouteProgress />
+          </div>
 
-        <div className="site-chrome-bar relative border-b border-ink/10 bg-paper">
+          <div className="site-chrome-bar nav-liquid-glass relative">
           <div className="relative mx-auto flex h-16 w-full max-w-[1400px] items-center px-4 sm:px-6 lg:px-8 xl:px-10">
             <div className="flex min-w-0 items-center gap-2 lg:hidden">
               <IconBtn
@@ -262,6 +294,8 @@ export default function Header() {
               </button>
             </div>
           </div>
+          </div>
+          </div>
         </div>
       </header>
 
@@ -282,7 +316,7 @@ export default function Header() {
             onClick={() => setMobileNav(false)}
           />
           <nav
-            className={`absolute inset-y-0 left-0 flex w-[min(100%,19rem)] flex-col bg-paper shadow-card ${
+            className={`nav-liquid-glass-panel absolute inset-y-0 left-0 flex w-[min(100%,19rem)] flex-col shadow-card ${
               mobileNavLeaving
                 ? "mobile-nav-panel-out"
                 : "mobile-nav-panel-in"

@@ -163,8 +163,9 @@ export class AllocationService {
       eligible: Eligible[];
     }[] = [];
 
-    // Delhivery serviceability = token + destination PIN only (one check for the order).
+    // Dest serviceability once (Delhivery filter_codes is dest PIN only).
     let destServiceable: boolean | undefined;
+    const liveDelhivery = this.delhiveryApi.usesLiveDelhivery();
 
     for (const line of params.lines) {
       if (!line.variantId || line.quantity < 1) {
@@ -185,8 +186,27 @@ export class AllocationService {
       const eligible: Eligible[] = [];
       let bestPartialQty = 0;
       let hadStockButUnserviceable = false;
+      let hadStockButMissingLocationKey = false;
 
       for (const wh of warehouses) {
+        if (liveDelhivery && !wh.shiprocketPickupName?.trim()) {
+          const levelSkip = await db.stockLevel.findUnique({
+            where: {
+              warehouseId_variantId: {
+                warehouseId: wh.id,
+                variantId: line.variantId,
+              },
+            },
+          });
+          const availSkip = levelSkip
+            ? Math.max(0, levelSkip.onHand - levelSkip.reserved)
+            : 0;
+          if (availSkip >= line.quantity) {
+            hadStockButMissingLocationKey = true;
+          }
+          continue;
+        }
+
         const level = await db.stockLevel.findUnique({
           where: {
             warehouseId_variantId: {
@@ -204,16 +224,21 @@ export class AllocationService {
         if (available < line.quantity) continue;
 
         if (destServiceable === undefined) {
-          const lane = await this.delhiveryApi.isLaneServiceable({
-            toPin: destPin,
-          });
-          destServiceable = lane.serviceable;
+          if (!liveDelhivery) {
+            destServiceable = true;
+          } else {
+            const lane = await this.delhiveryApi.isLaneServiceable({
+              toPin: destPin,
+            });
+            destServiceable = lane.serviceable;
+          }
         }
         if (!destServiceable) {
           hadStockButUnserviceable = true;
           continue;
         }
 
+        // Origin = this warehouse's pin for ETA (and quote o_pin elsewhere).
         eligible.push({
           warehouseId: wh.id,
           days: estimateDeliveryDays(wh.pincode, destPin),
@@ -226,11 +251,11 @@ export class AllocationService {
         let message =
           'No warehouse can ship this item to your PIN with available stock';
         let available: number | undefined;
-        if (bestPartialQty <= 0) {
+        if (bestPartialQty <= 0 && !hadStockButMissingLocationKey) {
           code = 'OOS';
           available = 0;
           message = 'Sold out';
-        } else if (bestPartialQty < line.quantity) {
+        } else if (bestPartialQty < line.quantity && bestPartialQty > 0) {
           code = 'QTY_EXCEEDS_ATP';
           available = bestPartialQty;
           message =
@@ -240,6 +265,10 @@ export class AllocationService {
         } else if (hadStockButUnserviceable) {
           code = 'UNSERVICEABLE';
           message = `In stock but not deliverable to PIN ${destPin}`;
+        } else if (hadStockButMissingLocationKey) {
+          code = 'NO_ELIGIBLE_WAREHOUSE';
+          message =
+            'Warehouse stock exists but Delhivery location key is not configured';
         }
         unavailable.push({
           key: line.key,

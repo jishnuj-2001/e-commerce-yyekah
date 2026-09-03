@@ -11,6 +11,7 @@ import {
   SingleSelectChips,
 } from "@/components/facet-control";
 import { ShopSortControl } from "@/components/shop-sort-control";
+import { ShopCollectionBanner } from "@/components/shop-collection-banner";
 import Modal from "@/components/modal";
 import {
   getCatalogPage,
@@ -22,8 +23,14 @@ import {
 import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
 import { useCatalogPage, useCatalogProducts } from "@/lib/use-catalog";
 import { EDITION_SHOP_HINT } from "@/lib/collection-cta";
+import { isMarketsEnabled } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
 import { Product } from "@/types";
 import { ProductGridSkeleton } from "@/components/skeletons";
+import {
+  listCollectionsClient,
+  type PublicCollection,
+} from "@/lib/collections-api";
 
 const PAGE_SIZE = 24;
 const DEFAULT_MIN_PRICE = 0;
@@ -175,6 +182,34 @@ function ShopInner() {
     loading: taxonomyLoading,
   } = useNavTaxonomy();
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const [edition, setEdition] = useState<PublicCollection | null>(null);
+  const marketReady = useMarketStore((s) => s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+
+  useEffect(() => {
+    if (collection === "All") {
+      setEdition(null);
+      return;
+    }
+    if (isMarketsEnabled() && !marketReady) return;
+    let cancelled = false;
+    void listCollectionsClient(marketHandle || undefined)
+      .then((rows) => {
+        if (cancelled) return;
+        const code = collection.trim().toLowerCase();
+        const match =
+          rows.find((c) => String(c.periodCode || "").toLowerCase() === code) ||
+          rows.find((c) => c.slug.toLowerCase() === code) ||
+          null;
+        setEdition(match);
+      })
+      .catch(() => {
+        if (!cancelled) setEdition(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [collection, marketReady, marketHandle]);
 
   // Bounds used when serializing URL (updated after facets load via writeFilters callers).
   const priceFloorRef = useRef(DEFAULT_MIN_PRICE);
@@ -856,32 +891,36 @@ function ShopInner() {
 
   return (
     <main className="overflow-x-hidden bg-paper pb-24">
-      <header className="animate-panel-in px-4 pt-10 text-center sm:px-6 md:pt-20">
-        <p className="text-[10px] uppercase tracking-[0.28em] text-ink/35">
-          {collection !== "All" ? "Edition" : "All pieces"}
-        </p>
-        <h1 className="mt-3 font-serif text-[clamp(1.75rem,7vw,3.75rem)] font-normal tracking-tight text-ink">
-          {pageTitle}
-        </h1>
-        <p className="mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:mt-4 sm:max-w-md sm:text-sm">
-          {q
-            ? "Matching pieces from our craft collections."
-            : collection !== "All"
-              ? EDITION_SHOP_HINT
-              : "Handloom · natural dye · embroidery · limited runs"}
-        </p>
-        {q ? (
-          <button
-            type="button"
-            onClick={() => writeFilters({ q: "" })}
-            className="mt-4 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
-          >
-            Clear search
-          </button>
-        ) : null}
-      </header>
+      {edition && collection !== "All" && !q ? (
+        <ShopCollectionBanner collection={edition} />
+      ) : (
+        <header className="animate-panel-in px-4 pt-10 text-center sm:px-6 md:pt-20">
+          <p className="text-[10px] uppercase tracking-[0.28em] text-ink/35">
+            {collection !== "All" ? "Edition" : "All pieces"}
+          </p>
+          <h1 className="mt-3 font-serif text-[clamp(1.75rem,7vw,3.75rem)] font-normal tracking-tight text-ink">
+            {pageTitle}
+          </h1>
+          <p className="mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:mt-4 sm:max-w-md sm:text-sm">
+            {q
+              ? "Matching pieces from our craft collections."
+              : collection !== "All"
+                ? EDITION_SHOP_HINT
+                : "Handloom · natural dye · embroidery · limited runs"}
+          </p>
+          {q ? (
+            <button
+              type="button"
+              onClick={() => writeFilters({ q: "" })}
+              className="mt-4 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
+            >
+              Clear search
+            </button>
+          ) : null}
+        </header>
+      )}
 
-      <div className="mx-auto mt-12 w-full max-w-[1400px] px-4 sm:px-6 md:mt-16">
+      <div className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 ${edition && collection !== "All" && !q ? "mt-8 md:mt-10" : "mt-12 md:mt-16"}`}>
         <div className="flex w-full min-w-0 flex-col gap-3 border-t border-ink/10 pt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div className="flex w-full justify-center sm:w-auto sm:justify-start">
           <button

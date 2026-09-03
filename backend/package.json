@@ -28,6 +28,7 @@
     "seed:fresh:legacy": "ts-node --transpile-only prisma/seed-fresh.ts",
     "seed:reviews": "ts-node --transpile-only prisma/seed-reviews.ts",
     "seed:markets": "ts-node --transpile-only prisma/seed-markets.ts",
+    "seed:demo-collections": "ts-node --transpile-only prisma/seed-demo-collections.ts",
     "audit:products": "ts-node --transpile-only scripts/audit-product-compliance.ts",
     "warehouse:sync-delhivery": "ts-node --transpile-only prisma/scripts/sync-delhivery-warehouse.ts"
   },

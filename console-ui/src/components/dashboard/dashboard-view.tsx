@@ -20,7 +20,13 @@ import {
 import { DemandHighlightsPanel } from "@/components/dashboard/demand-highlights";
 import { InfrastructureAlertBanner } from "@/components/infrastructure/infrastructure-alert-banner";
 import { useToast } from "@/components/toast";
-import { Button, DashboardSkeleton, PageHeader } from "@/components/ui-kit";
+import {
+  Button,
+  DashboardSkeleton,
+  PageHeader,
+  Panel,
+  Tabs,
+} from "@/components/ui-kit";
 import { consoleApi } from "@/lib/api";
 import { rangeForPreset, type DatePreset } from "@/lib/date-range";
 import { formatINR } from "@/lib/mock-data";
@@ -28,9 +34,9 @@ import { ROUTES } from "@/lib/routes";
 
 type Tab = "overview" | "analytics";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "analytics", label: "Analytics" },
+const TABS: { value: Tab; label: string }[] = [
+  { value: "overview", label: "Overview" },
+  { value: "analytics", label: "Analytics" },
 ];
 
 export function DashboardView() {
@@ -174,12 +180,27 @@ export function DashboardView() {
   const showSkeleton = !ops || chartsLoading || !data || !k;
 
   return (
-    <>
+    <div className="animate-fade-up">
       <PageHeader
         eyebrow="Console"
         title="Dashboard"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <Link href={ROUTES.pickPack}>
+            <Button size="sm">Pick & pack</Button>
+          </Link>
+        }
+      />
+
+      <Panel flush className="overflow-hidden">
+        <Tabs
+          className="px-2 sm:px-3"
+          value={tab}
+          onChange={(v) => setTab(v as Tab)}
+          options={TABS}
+        />
+
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
             <DateRangePicker
               from={applied.from}
               to={applied.to}
@@ -193,30 +214,10 @@ export function DashboardView() {
                 setApplied(next);
               }}
             />
-            <Link href={ROUTES.pickPack}>
-              <Button size="sm">Pick & pack</Button>
-            </Link>
           </div>
-        }
-      />
+        </div>
 
-      <nav className="mb-4 flex flex-wrap gap-1 border-b border-line">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`interactive border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-              tab === t.id
-                ? "border-[var(--accent)] text-ink"
-                : "border-transparent text-muted hover:text-ink"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
+        <div className="p-3 sm:p-4">
       {showSkeleton ? (
         <DashboardSkeleton />
       ) : tab === "overview" ? (
@@ -308,6 +309,8 @@ export function DashboardView() {
           insights={data.insights}
         />
       ) : null}
-    </>
+        </div>
+      </Panel>
+    </div>
   );
 }
