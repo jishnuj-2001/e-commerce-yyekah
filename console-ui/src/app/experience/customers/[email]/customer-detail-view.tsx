@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { RequireRole } from "@/components/require-role";
 import { useAuth } from "@/components/auth-provider";
@@ -21,11 +21,17 @@ type CustomerDetail = Awaited<ReturnType<typeof consoleApi.getCustomer>>;
 
 export default function CustomerDetailView() {
   const params = useParams();
+  const pathname = usePathname();
   const router = useRouter();
   const { user } = useAuth();
   const canWriteOrders = canPermission(user, "orders.write");
   const toast = useToast();
-  const email = decodeURIComponent(String(params.email || ""));
+  const emailFromPath = pathname.split("/").filter(Boolean).pop() || "";
+  const email = decodeURIComponent(
+    emailFromPath && emailFromPath !== "_"
+      ? emailFromPath
+      : String(params.email || "").replace(/^_$/, ""),
+  );
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState("");

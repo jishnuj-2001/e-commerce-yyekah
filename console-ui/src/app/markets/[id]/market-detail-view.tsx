@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { RequireRole } from "@/components/require-role";
 import {
@@ -87,8 +87,13 @@ function previewMinorUnits(amount: string, currencyCode: string): string | null 
 
 export default function MarketDetailView() {
   const params = useParams();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
-  const id = String(params.id || "");
+  const idFromPath = pathname.split("/").filter(Boolean).pop() || "";
+  const id =
+    idFromPath && idFromPath !== "_"
+      ? idFromPath
+      : String(params.id || "").replace(/^_$/, "");
   const toast = useToast();
   const [market, setMarket] = useState<ApiMarket | null>(null);
   const [loading, setLoading] = useState(true);

@@ -22,6 +22,11 @@ function handler(event) {
     request.uri = '/c/_.html';
     return request;
   }
+  // Console collection editor (must be before /collections/:id below).
+  if (/^\/collections\/[^/]+\/editor$/.test(cleaned)) {
+    request.uri = '/collections/_/editor.html';
+    return request;
+  }
   if (/^\/collections\/[^/]+$/.test(cleaned)) {
     request.uri = '/collections/_.html';
     return request;
@@ -32,6 +37,19 @@ function handler(event) {
   }
   if (/^\/orders\/[^/]+$/.test(cleaned)) {
     request.uri = '/orders/_.html';
+    return request;
+  }
+  // Console dynamic detail routes (static export placeholder `_`).
+  if (/^\/markets\/[^/]+$/.test(cleaned)) {
+    request.uri = '/markets/_.html';
+    return request;
+  }
+  if (/^\/catalog\/[^/]+$/.test(cleaned)) {
+    request.uri = '/catalog/_.html';
+    return request;
+  }
+  if (/^\/experience\/customers\/[^/]+$/.test(cleaned)) {
+    request.uri = '/experience/customers/_.html';
     return request;
   }
 

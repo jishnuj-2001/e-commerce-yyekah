@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import { Button, FieldLabel, SoftBadge } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
@@ -894,7 +894,16 @@ function CollectionEditorInner({ id }: { id: string }) {
 
 export default function CollectionEditorPage() {
   const params = useParams();
-  const id = String(params?.id || "");
+  const pathname = usePathname();
+  // Static export serves /collections/_/editor.html; CloudFront keeps the real URL.
+  // Prefer pathname so hard-refresh on deployed console loads the real collection id.
+  const parts = pathname.split("/").filter(Boolean);
+  const idFromPath =
+    parts[0] === "collections" && parts[2] === "editor" ? parts[1] : "";
+  const id =
+    idFromPath && idFromPath !== "_"
+      ? idFromPath
+      : String(params?.id || "").replace(/^_$/, "");
   return (
     <RequireRole roles={["OWNER", "ADMIN"]}>
       {id ? <CollectionEditorInner id={id} /> : null}
