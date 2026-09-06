@@ -321,6 +321,7 @@ export class ApiStack extends cdk.Stack {
       assignPublicIp: true,
       securityGroups: [svcSg],
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      circuitBreaker: { rollback: true },
       // Allow first deploy before/while image is pushed; avoid CFN rollback loops
       minHealthyPercent: 0,
       maxHealthyPercent: 200,

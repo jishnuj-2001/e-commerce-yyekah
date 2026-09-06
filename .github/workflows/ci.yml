@@ -143,8 +143,11 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Synth (dev + assets.dev.yyekah.com)
-        run: npx cdk synth -c env=dev -c rootDomain=yyekah.com
+      # Full `cdk synth -c rootDomain=yyekah.com` needs AWS (cross-region ACM).
+      # CI only typechecks + unit-tests hosts (assets.dev.yyekah.com).
+      - name: Synth (no custom domain, no AWS lookups)
+        run: npx cdk synth -c env=dev --lookups=false
         env:
           CDK_DEFAULT_ACCOUNT: "103731055251"
           CDK_DEFAULT_REGION: ap-south-1
+          AWS_EC2_METADATA_DISABLED: "true"
