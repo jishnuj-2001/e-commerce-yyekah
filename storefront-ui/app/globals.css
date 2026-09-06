@@ -37,7 +37,8 @@ html {
   scroll-behavior: smooth;
   /* Reserve scrollbar lane so modal lock doesn’t jump page content */
   scrollbar-gutter: stable;
-  overflow-x: hidden;
+  /* clip (not hidden): hidden on html+body makes overflow-y compute to auto on both → two scrollbars */
+  overflow-x: clip;
   max-width: 100%;
 }
 
@@ -75,7 +76,7 @@ body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100%;
 }
 
@@ -1393,7 +1394,7 @@ body {
   z-index: 0;
   min-width: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   padding-bottom: clamp(2.5rem, 2rem + 1.5vw, 4rem);
 }
 
