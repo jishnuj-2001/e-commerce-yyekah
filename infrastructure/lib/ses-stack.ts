@@ -103,7 +103,8 @@ const SES_TEMPLATE_DEFS = [
     text: 'Your YYEKAH code is {{code}} (valid 10 minutes).',
   },
   {
-    id: 'EmailOtpLegacy',
+    // Construct id must stay `EmailOtp` — the live stack already owns yyekah-email-otp.
+    id: 'EmailOtp',
     name: 'yyekah-email-otp',
     subject: 'Your YYEKAH code',
     html: brandShell(
