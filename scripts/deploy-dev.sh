@@ -64,6 +64,13 @@ if [[ "$RUN_CDK" == "true" ]]; then
   echo "    If EdgeCert is PENDING_VALIDATION: ACM us-east-1 → add Hostinger DNS CNAMEs (see docs/infrastructure/custom-domain-dev.md)"
   cd "$ROOT/infrastructure"
   if [[ ! -d node_modules ]]; then npm ci; fi
+  export CDK_DEFAULT_ACCOUNT="${AWS_ACCOUNT_ID}"
+  export CDK_DEFAULT_REGION="${AWS_REGION}"
+  # CloudFront ACM lives in us-east-1 — bootstrap that region once (idempotent).
+  if [[ -n "${ROOT_DOMAIN}" ]]; then
+    echo "==> CDK bootstrap aws://${AWS_ACCOUNT_ID}/us-east-1 (EdgeCert)"
+    npx cdk bootstrap "aws://${AWS_ACCOUNT_ID}/us-east-1"
+  fi
   CDK_ARGS=(-c "env=${ENV_NAME}" --require-approval never)
   if [[ -n "${ROOT_DOMAIN}" ]]; then
     CDK_ARGS+=(-c "rootDomain=${ROOT_DOMAIN}")

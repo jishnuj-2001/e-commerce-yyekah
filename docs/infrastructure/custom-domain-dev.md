@@ -14,6 +14,13 @@ Cert: primary `dev.yyekah.com` + SAN `*.dev.yyekah.com`.
 
 ## Deploy
 
+0. **One-time:** CDK must be bootstrapped in **us-east-1** (EdgeCert). Deploy scripts do this automatically; manually:
+
+   ```bash
+   cd infrastructure
+   npx cdk bootstrap aws://103731055251/us-east-1
+   ```
+
 1. Push to `Release_Dev`.
 2. Run **YYEKAH · Deploy · Dev** with **`run_cdk=true`** (and web/API as needed).
    - Scripts pass `-c rootDomain=yyekah.com` by default (`ROOT_DOMAIN` / `-RootDomain`).

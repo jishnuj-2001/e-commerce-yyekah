@@ -49,9 +49,16 @@ if ($SkipCdk) {
 } else {
 Set-Location (Join-Path $Root "infrastructure")
 if (-not (Test-Path "node_modules")) { npm ci }
+$env:CDK_DEFAULT_ACCOUNT = $Account
+$env:CDK_DEFAULT_REGION = $Region
+if ($RootDomain) {
+  Write-Host "==> CDK bootstrap aws://${Account}/us-east-1 (EdgeCert / ACM)"
+  & npx cdk bootstrap "aws://${Account}/us-east-1"
+  if ($LASTEXITCODE -ne 0) { throw "cdk bootstrap us-east-1 failed" }
+  Write-Host "    rootDomain=$RootDomain (ACM us-east-1 — add Hostinger validation CNAMEs if PENDING)"
+}
 $cdkArgs = @("deploy", "--all", "-c", "env=$EnvName", "--require-approval", "never")
 if ($RootDomain) {
-  Write-Host "    rootDomain=$RootDomain (ACM us-east-1 — add Hostinger validation CNAMEs if PENDING)"
   $cdkArgs += @("-c", "rootDomain=$RootDomain")
 }
 & npx cdk @cdkArgs
