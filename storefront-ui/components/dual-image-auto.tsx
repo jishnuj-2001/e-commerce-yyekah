@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { FadeImage } from "@/components/fade-image";
 
 /**
- * Auto-loops between the first two images (Android-style crossfade).
- * Shop tiles only — magazine slides use a single image.
+ * Dissolves between the first two images. The first photo stays fully
+ * opaque underneath so the swap never drops through to a white flash.
  */
 export default function DualImageAuto({
   images,
@@ -29,6 +29,7 @@ export default function DualImageAuto({
 
   useEffect(() => {
     if (!b) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const t = window.setInterval(() => {
       setShowSecond((v) => !v);
     }, intervalMs);
@@ -36,33 +37,26 @@ export default function DualImageAuto({
   }, [b, intervalMs]);
 
   if (!a) {
-    return <div className={`bg-[#f0f0f0] ${className}`} aria-hidden />;
+    return <div className={`bg-ink/5 ${className}`} aria-hidden />;
   }
 
-  const layer =
-    "absolute inset-0 transition-opacity duration-[480ms] ease-[cubic-bezier(0.2,0,0,1)]";
-
   return (
-    <div
-      className={`relative h-full w-full overflow-hidden bg-[#f0f0f0] ${className}`}
-    >
-      <div
-        className={`${layer} ${b && showSecond ? "opacity-0" : "opacity-100"}`}
-        aria-hidden={Boolean(b && showSecond)}
-      >
-        <FadeImage
-          src={a}
-          alt={alt}
-          fill
-          priority={priority}
-          loading={priority ? "eager" : "lazy"}
-          className="object-cover"
-          sizes={sizes}
-        />
-      </div>
+    <div className={`relative h-full w-full overflow-hidden ${className}`}>
+      <FadeImage
+        src={a}
+        alt={alt}
+        fill
+        priority={priority}
+        loading={priority ? "eager" : "lazy"}
+        className="object-cover"
+        sizes={sizes}
+        showSkeleton={false}
+        settle={false}
+      />
       {b ? (
         <div
-          className={`${layer} ${showSecond ? "opacity-100" : "opacity-0"}`}
+          className="absolute inset-0 transition-opacity duration-[1100ms] ease-in-out"
+          style={{ opacity: showSecond ? 1 : 0 }}
           aria-hidden={!showSecond}
         >
           <FadeImage
@@ -72,6 +66,8 @@ export default function DualImageAuto({
             loading="lazy"
             className="object-cover"
             sizes={sizes}
+            showSkeleton={false}
+            settle={false}
           />
         </div>
       ) : null}

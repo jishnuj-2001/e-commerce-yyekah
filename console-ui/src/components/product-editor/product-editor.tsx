@@ -241,9 +241,10 @@ export function ProductEditor({
   }
 
   async function uploadBlob(blob: Blob) {
+    const slug = form.slug.trim() || slugify(form.name) || "draft";
     const presign = await consoleApi.presignMedia({
       contentType: "image/jpeg",
-      folder: "products",
+      folder: `products/${slug}`,
       filename: `crop-${Date.now()}.jpg`,
     });
     if (presign.mock || !presign.uploadUrl) {
@@ -418,6 +419,7 @@ export function ProductEditor({
       modelLinks: form.modelLinks.map((l, i) => ({
         modelId: l.modelId,
         fitNote: l.fitNote.trim() || null,
+        wearingSize: l.wearingSize.trim() || null,
         sortOrder: i,
       })),
       metaobjectIds: form.metaobjectIds,
@@ -1289,6 +1291,7 @@ export function ProductEditor({
                                 {
                                   modelId: addModelId,
                                   fitNote: "",
+                                  wearingSize: "",
                                   sortOrder: f.modelLinks.length,
                                 },
                               ],
@@ -1337,11 +1340,31 @@ export function ProductEditor({
                                       {profile?.name || link.modelId}
                                     </p>
                                     <div>
+                                      <FieldLabel>Wearing size</FieldLabel>
+                                      <input
+                                        className="field mt-1.5"
+                                        value={link.wearingSize}
+                                        placeholder="e.g. M"
+                                        onChange={(e) => {
+                                          const wearingSize = e.target.value;
+                                          setForm((f) => ({
+                                            ...f,
+                                            modelLinks: f.modelLinks.map(
+                                              (l, i) =>
+                                                i === idx
+                                                  ? { ...l, wearingSize }
+                                                  : l,
+                                            ),
+                                          }));
+                                        }}
+                                      />
+                                    </div>
+                                    <div>
                                       <FieldLabel>Fit note</FieldLabel>
                                       <input
                                         className="field mt-1.5"
                                         value={link.fitNote}
-                                        placeholder="e.g. Wearing M · relaxed"
+                                        placeholder="e.g. relaxed drape"
                                         onChange={(e) => {
                                           const fitNote = e.target.value;
                                           setForm((f) => ({

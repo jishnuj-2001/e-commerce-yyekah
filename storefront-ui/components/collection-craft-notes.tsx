@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FadeImage } from "@/components/fade-image";
+import { MagazineSectionHeader } from "@/components/magazine-section-header";
 import SectionReveal from "@/components/section-reveal";
 import type { CollectionSection } from "@/lib/collections-api";
 
@@ -27,12 +28,6 @@ function wrapDelta(i: number, active: number, count: number) {
   return d;
 }
 
-function copyClass(i: number, active: number, leaving: number | null) {
-  if (i === active) return "magazine-craft-copy-item is-enter";
-  if (leaving != null && i === leaving) return "magazine-craft-copy-item is-leave";
-  return "magazine-craft-copy-item is-wait";
-}
-
 function slideClass(i: number, active: number, leaving: number | null) {
   if (i === active) return "magazine-craft-slide is-enter";
   if (leaving != null && i === leaving) return "magazine-craft-slide is-leave";
@@ -44,12 +39,24 @@ export function CollectionCraftNotes({
 }: {
   section: CollectionSection;
 }) {
-  const rawCards = (Array.isArray(section.cards) ? section.cards : []).filter(
-    (c) =>
-      String(c.imageUrl || "").trim() ||
-      String(c.title || "").trim() ||
-      String(c.body || "").trim(),
-  );
+  const extras = [
+    String(section.imageUrl || "").trim(),
+    ...(Array.isArray(section.galleryUrls) ? section.galleryUrls : []).map((u) =>
+      String(u || "").trim(),
+    ),
+  ].filter(Boolean);
+  const rawCards = (Array.isArray(section.cards) ? section.cards : [])
+    .map((c, i) => ({
+      ...c,
+      imageUrl:
+        String(c.imageUrl || "").trim() || extras[i] || extras[0] || "",
+    }))
+    .filter(
+      (c) =>
+        String(c.imageUrl || "").trim() ||
+        String(c.title || "").trim() ||
+        String(c.body || "").trim(),
+    );
   const authoredSlides = (Array.isArray(section.textSlides) ? section.textSlides : [])
     .map((s) => ({
       heading: String(s.heading || "").trim(),
@@ -70,16 +77,13 @@ export function CollectionCraftNotes({
             body: String(c.body || "").trim(),
           }))
           .filter((s) => s.heading || s.body);
-  const manual = String(section.craftMode || "auto") === "manual";
   const [index, setIndex] = useState(0);
-  const [textIndex, setTextIndex] = useState(0);
   const [leaving, setLeaving] = useState<number | null>(null);
-  const [textLeaving, setTextLeaving] = useState<number | null>(null);
   const [reduce, setReduce] = useState(false);
   const [paused, setPaused] = useState(false);
   const prev = useRef(0);
-  const prevText = useRef(0);
   const dragX = useRef<number | null>(null);
+  const cycle = Math.max(cards.length, slides.length, 1);
 
   useEffect(() => {
     setReduce(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -89,46 +93,34 @@ export function CollectionCraftNotes({
     if (prev.current === index) return;
     setLeaving(prev.current);
     prev.current = index;
-    const t = window.setTimeout(() => setLeaving(null), 480);
+    const t = window.setTimeout(() => setLeaving(null), 500);
     return () => window.clearTimeout(t);
   }, [index]);
 
-  useEffect(() => {
-    if (prevText.current === textIndex) return;
-    setTextLeaving(prevText.current);
-    prevText.current = textIndex;
-    const t = window.setTimeout(() => setTextLeaving(null), 500);
-    return () => window.clearTimeout(t);
-  }, [textIndex]);
-
   const go = useCallback(
     (next: number) => {
-      if (!cards.length) return;
-      const n = ((next % cards.length) + cards.length) % cards.length;
+      if (cycle < 2) return;
+      const n = ((next % cycle) + cycle) % cycle;
       setIndex(n);
     },
-    [cards.length],
+    [cycle],
   );
 
   useEffect(() => {
-    if (reduce || manual || paused || cards.length < 2) return;
+    if (reduce || paused || cycle < 2) return;
     const t = window.setInterval(() => {
-      setIndex((i) => (i + 1) % cards.length);
-    }, 5400);
+      setIndex((i) => (i + 1) % cycle);
+    }, 5000);
     return () => window.clearInterval(t);
-  }, [cards.length, manual, paused, reduce]);
-
-  useEffect(() => {
-    if (reduce || slides.length < 2) return;
-    const t = window.setInterval(() => {
-      setTextIndex((i) => (i + 1) % slides.length);
-    }, 4800);
-    return () => window.clearInterval(t);
-  }, [slides.length, reduce]);
+  }, [cycle, paused, reduce]);
 
   if (!cards.length && !slides.length) return null;
 
   const variant = revealVariant(section);
+  const cardI = cards.length ? index % cards.length : 0;
+  const slideI = slides.length ? index % slides.length : 0;
+  const slideLeaving =
+    leaving != null && slides.length ? leaving % slides.length : null;
 
   function onPointerDown(e: React.PointerEvent) {
     dragX.current = e.clientX;
@@ -149,8 +141,12 @@ export function CollectionCraftNotes({
     <SectionReveal
       as="section"
       variant={variant || "fade"}
-      className="magazine-section magazine-band magazine-craft mx-auto w-full"
+      className="magazine-section magazine-band magazine-craft mx-auto w-full py-8 sm:py-12 lg:py-16"
     >
+      <MagazineSectionHeader
+        eyebrow="Craft"
+        className="mb-8 sm:mb-10"
+      />
       <div className="magazine-craft-notes-row">
         {cards.length ? (
           <div className="magazine-reveal-media flex flex-col items-center">
@@ -164,14 +160,14 @@ export function CollectionCraftNotes({
               }}
             >
               {cards.map((card, i) => {
-                const d = wrapDelta(i, index, cards.length);
+                const d = wrapDelta(i, cardI, cards.length);
                 const abs = Math.abs(d);
                 const hidden = abs > 2;
                 const src = String(card.imageUrl || "").trim();
                 return (
                   <div
                     key={`${src}-${i}`}
-                    className={`magazine-craft-card ${i === index ? "is-front" : ""}`}
+                    className={`magazine-craft-card ${i === cardI ? "is-front" : ""}`}
                     style={{
                       zIndex: cards.length - abs,
                       opacity: hidden ? 0 : 1 - abs * 0.16,
@@ -179,7 +175,7 @@ export function CollectionCraftNotes({
                       filter: abs ? "brightness(0.72)" : "brightness(1)",
                       pointerEvents: "none",
                     }}
-                    aria-hidden={i !== index}
+                    aria-hidden={i !== cardI}
                   >
                     {src ? (
                       <FadeImage
@@ -193,37 +189,10 @@ export function CollectionCraftNotes({
                   </div>
                 );
               })}
-              <div className="magazine-craft-copy" style={{ zIndex: 40 }}>
-                <div className="relative min-h-[4.75rem]">
-                  {cards.map((card, i) => {
-                    const title = String(card.title || "").trim();
-                    const body = String(card.body || "").trim();
-                    if (!title && !body) return null;
-                    return (
-                      <div
-                        key={`copy-${i}`}
-                        className={copyClass(i, index, leaving)}
-                        aria-hidden={i !== index}
-                      >
-                        {title ? (
-                          <h3 className="font-serif text-lg tracking-tight text-white">
-                            {title}
-                          </h3>
-                        ) : null}
-                        {body ? (
-                          <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-white/85">
-                            {body}
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
-            {cards.length > 1 ? (
+            {cycle > 1 ? (
               <div className="magazine-craft-dots" role="tablist" aria-label="Cards">
-                {cards.map((_, i) => (
+                {Array.from({ length: cycle }, (_, i) => (
                   <button
                     key={i}
                     type="button"
@@ -245,12 +214,12 @@ export function CollectionCraftNotes({
 
         {slides.length ? (
           <div className="magazine-reveal-text w-full max-w-sm lg:flex-1">
-            <div className="magazine-craft-copy-panel liquid-glass mx-auto">
+            <div className="magazine-craft-copy-panel mx-auto">
               {slides.map((s, i) => (
                 <div
                   key={`${s.heading}-${i}`}
-                  className={slideClass(i, textIndex, textLeaving)}
-                  aria-hidden={i !== textIndex}
+                  className={slideClass(i, slideI, slideLeaving)}
+                  aria-hidden={i !== slideI}
                 >
                   {s.heading ? (
                     <h3 className="font-serif text-2xl tracking-tight text-ink md:text-[1.65rem]">

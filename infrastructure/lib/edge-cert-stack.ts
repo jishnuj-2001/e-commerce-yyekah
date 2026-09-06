@@ -40,6 +40,9 @@ export class EdgeCertStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ApiHost', {
       value: this.hosts.api,
     });
+    new cdk.CfnOutput(this, 'AssetsHost', {
+      value: this.hosts.assets,
+    });
     new cdk.CfnOutput(this, 'DnsValidationHint', {
       value:
         'ACM console (us-east-1) → certificate → create Hostinger CNAMEs for Domain validation',

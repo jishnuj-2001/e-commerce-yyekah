@@ -21,6 +21,7 @@ export interface ApiStackProps extends cdk.StackProps {
   customerClientId: string;
   mediaBucket: s3.IBucket;
   mediaDistributionDomain: string;
+  mediaCloudFrontDistributionId?: string;
   /** Extra browser origins allowed by CORS (CloudFront UI URLs). */
   extraCorsOrigins?: string[];
   /** us-east-1 ACM cert for CloudFront custom domain. */
@@ -215,6 +216,7 @@ export class ApiStack extends cdk.Stack {
       environment: {
         PORT: '4000',
         NODE_ENV: 'production',
+        ENV_NAME: props.envName,
         CORS_ORIGINS: corsOrigins,
         AUTH_DISABLED: 'false',
         PAYMENTS_DISABLED: 'false',
@@ -227,16 +229,19 @@ export class ApiStack extends cdk.Stack {
         AWS_REGION: this.region,
         MEDIA_BUCKET: props.mediaBucket.bucketName,
         MEDIA_CDN_DOMAIN: props.mediaDistributionDomain,
+        ...(props.mediaCloudFrontDistributionId
+          ? { MEDIA_CLOUDFRONT_DIST_ID: props.mediaCloudFrontDistributionId }
+          : {}),
         CUSTOMER_JWT_ACCESS_TTL: '1h',
         CUSTOMER_JWT_REFRESH_TTL: '90d',
         // Storefront/console CloudFront hosts ≠ API host → need SameSite=None
         COOKIE_SAMESITE: 'none',
         EMAIL_TRANSPORT: 'ses',
         EMAIL_FROM_AUTH: 'hello@yyekah.com',
-        EMAIL_FROM_ORDERS: 'orders@yyekah.com',
-        EMAIL_FROM_SUPPORT: 'support@yyekah.com',
+        EMAIL_FROM_ORDERS: 'hello@yyekah.com',
+        EMAIL_FROM_SUPPORT: 'hello@yyekah.com',
         EMAIL_FROM_ANNOUNCEMENTS: 'hello@yyekah.com',
-        SES_REPLY_TO_SUPPORT: 'support@yyekah.com',
+        SES_REPLY_TO_SUPPORT: 'hello@yyekah.com',
         EMAIL_OTP_MAX_PER_HOUR: '3',
         EMAIL_OTP_MAX_PER_DAY: '10',
         EMAIL_LOGO_URL: emailLogoUrl,
@@ -405,6 +410,10 @@ export class ApiStack extends cdk.Stack {
       value: props.mediaBucket.bucketName,
     });
     new cdk.CfnOutput(this, 'MediaCdnDomain', {
+      value: props.mediaDistributionDomain,
+      description: 'MEDIA_CDN_DOMAIN on ECS (custom assets host when rootDomain is set)',
+    });
+    new cdk.CfnOutput(this, 'MediaAssetsHost', {
       value: props.mediaDistributionDomain,
     });
   }

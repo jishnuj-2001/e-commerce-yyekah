@@ -21,13 +21,21 @@ function cognitoConfig() {
   return { region, userPoolId, clientId };
 }
 
-export const COGNITO_EMAIL_OTP_LEN = 8;
+/** Shopper Cognito custom-auth OTP (SES branded) — 4 digits. */
+export const COGNITO_EMAIL_OTP_LEN = 4;
 export const TEST_OTP_LEN = 6;
 
 export function isStorefrontTestAuthMode(): boolean {
+  const api = (process.env.NEXT_PUBLIC_API_URL || "").toLowerCase();
+  const prodHost =
+    /(?:^|\/\/)api\.yyekah\.com/.test(api) &&
+    !/api\.(dev|qa|staging)\./.test(api);
+  if (!prodHost) return true;
   const raw = (
-    process.env.NEXT_PUBLIC_STOREFRONT_TEST_AUTH ?? "true"
-  ).trim().toLowerCase();
+    process.env.NEXT_PUBLIC_STOREFRONT_TEST_AUTH ?? "false"
+  )
+    .trim()
+    .toLowerCase();
   return raw === "true" || raw === "1" || raw === "yes";
 }
 
@@ -70,46 +78,23 @@ async function signUpCustomer(
   }
 }
 
-async function initiateEmailOtpChallenge(
+async function initiateCustomOtpChallenge(
   client: CognitoIdentityProviderClient,
   clientId: string,
   username: string,
 ): Promise<{ session: string }> {
   const res = await client.send(
     new InitiateAuthCommand({
-      AuthFlow: "USER_AUTH",
+      AuthFlow: "CUSTOM_AUTH",
       ClientId: clientId,
       AuthParameters: {
         USERNAME: username,
-        PREFERRED_CHALLENGE: "EMAIL_OTP",
       },
     }),
   );
 
-  if (res.ChallengeName === "EMAIL_OTP" && res.Session) {
+  if (res.ChallengeName === "CUSTOM_CHALLENGE" && res.Session) {
     return { session: res.Session };
-  }
-
-  if (res.ChallengeName === "SELECT_CHALLENGE" && res.Session) {
-    const pick = await client.send(
-      new RespondToAuthChallengeCommand({
-        ClientId: clientId,
-        ChallengeName: "SELECT_CHALLENGE",
-        Session: res.Session,
-        ChallengeResponses: {
-          USERNAME: username,
-          ANSWER: "EMAIL_OTP",
-        },
-      }),
-    );
-    if (pick.ChallengeName === "EMAIL_OTP" && pick.Session) {
-      return { session: pick.Session };
-    }
-    throw new Error(
-      pick.ChallengeName
-        ? `Unexpected Cognito challenge: ${pick.ChallengeName}`
-        : "Cognito email OTP failed",
-    );
   }
 
   throw new Error(
@@ -132,12 +117,12 @@ export async function startCognitoEmailOtp(email: string): Promise<{
   const username = email.trim().toLowerCase();
 
   try {
-    return await initiateEmailOtpChallenge(client, clientId, username);
+    return await initiateCustomOtpChallenge(client, clientId, username);
   } catch (err) {
     const name = cognitoErrorName(err);
     if (name === "UserNotFoundException") {
       await signUpCustomer(client, clientId, username);
-      return await initiateEmailOtpChallenge(client, clientId, username);
+      return await initiateCustomOtpChallenge(client, clientId, username);
     }
     if (name === "UserNotConfirmedException") {
       throw new Error(
@@ -163,11 +148,11 @@ export async function verifyCognitoEmailOtp(
   const res = await client.send(
     new RespondToAuthChallengeCommand({
       ClientId: clientId,
-      ChallengeName: "EMAIL_OTP",
+      ChallengeName: "CUSTOM_CHALLENGE",
       Session: session,
       ChallengeResponses: {
         USERNAME: username,
-        EMAIL_OTP_CODE: code.trim(),
+        ANSWER: code.trim(),
       },
     }),
   );

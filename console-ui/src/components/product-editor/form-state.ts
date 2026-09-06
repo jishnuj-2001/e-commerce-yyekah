@@ -39,6 +39,7 @@ export type MeasureState = {
 export type ModelLinkRow = {
   modelId: string;
   fitNote: string;
+  wearingSize: string;
   sortOrder: number;
 };
 
@@ -394,6 +395,7 @@ export function fromProduct(p: ApiProduct): FormState {
     .map((l, i) => ({
       modelId: l.modelId || l.model?.id || "",
       fitNote: typeof l.fitNote === "string" ? l.fitNote : "",
+      wearingSize: typeof l.wearingSize === "string" ? l.wearingSize : "",
       sortOrder: typeof l.sortOrder === "number" ? l.sortOrder : i,
     }))
     .filter((l) => l.modelId);
@@ -456,6 +458,11 @@ export function fromProduct(p: ApiProduct): FormState {
             .map((l, i) => ({
               modelId: String(l.modelId || "").trim(),
               fitNote: typeof l.fitNote === "string" ? l.fitNote : "",
+              wearingSize:
+                typeof (l as { wearingSize?: unknown }).wearingSize ===
+                "string"
+                  ? (l as { wearingSize: string }).wearingSize
+                  : "",
               sortOrder: typeof l.sortOrder === "number" ? l.sortOrder : i,
             }))
             .filter((l) => l.modelId)

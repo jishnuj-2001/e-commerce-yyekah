@@ -19,6 +19,7 @@ export function FadeImage({
   loading,
   showSkeleton = true,
   skeletonClassName = "skeleton-shimmer",
+  settle = true,
 }: {
   src: string;
   alt: string;
@@ -32,6 +33,8 @@ export function FadeImage({
   showSkeleton?: boolean;
   /** Override skeleton surface (e.g. dark hero) */
   skeletonClassName?: string;
+  /** Blur/opacity settle on decode. Off for stacked crossfades. */
+  settle?: boolean;
 }) {
   const [ready, setReady] = useState(false);
   const ref = useRef<HTMLImageElement | null>(null);
@@ -79,9 +82,13 @@ export function FadeImage({
       unoptimized
       onLoad={markReady}
       onError={markReady}
-      className={`${className} android-img-load ${
-        ready ? "android-img-ready" : "android-img-pending"
-      } ${ready ? "" : "opacity-0"}`}
+      className={`${className} ${
+        settle
+          ? `android-img-load ${
+              ready ? "android-img-ready" : "android-img-pending"
+            } ${ready ? "" : "opacity-0"}`
+          : ""}
+      }`}
     />
   );
 

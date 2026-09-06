@@ -86,11 +86,13 @@ export function CollectionSectionInspector({
   onChange,
   members,
   templateId,
+  mediaFolder = "collections",
 }: {
   section: CollectionSection;
   onChange: (next: CollectionSection) => void;
   members: Member[];
   templateId?: string;
+  mediaFolder?: string;
 }) {
   const type = String(section.type || "");
   const key = String(section.key || "");
@@ -149,26 +151,28 @@ export function CollectionSectionInspector({
           <S3VideoField
             label="Hero video (desktop)"
             kind="desktop"
+            folder={mediaFolder}
             value={String(section.videoUrl || "")}
             onChange={(url) => patch({ videoUrl: url })}
           />
           <S3VideoField
             label="Hero video (mobile, optional)"
             kind="mobile"
+            folder={mediaFolder}
             value={String(section.mobileVideoUrl || "")}
             onChange={(url) => patch({ mobileVideoUrl: url })}
           />
           <S3ImageField
             label="Fallback image (desktop)"
             value={String(section.imageUrl || "")}
-            folder="collections"
+            folder={mediaFolder}
             onChange={(url) => patch({ imageUrl: url })}
             hint="Shown before video loads, or if video is empty."
           />
           <S3ImageField
             label="Fallback image (mobile, optional)"
             value={String(section.mobileImageUrl || "")}
-            folder="collections"
+            folder={mediaFolder}
             onChange={(url) => patch({ mobileImageUrl: url })}
             hint="Leave empty to reuse the desktop still."
           />
@@ -273,15 +277,15 @@ export function CollectionSectionInspector({
               Overview images (wide)
             </p>
             <Hint>
-              Landscape stills for the ~75% width auto carousel. Empty falls
-              back to product images on the storefront.
+              Staggered still grid. Empty falls back to product images on the
+              storefront.
             </Hint>
             {gallery.map((url, i) => (
               <div key={`${url}-${i}`} className="rounded-[8px] border border-line p-2">
                 <S3ImageField
                   label={`Image ${i + 1}`}
                   value={url}
-                  folder="collections"
+                  folder={mediaFolder}
                   cropRatio={[16, 10]}
                   hint="Wide crop preferred."
                   onChange={(next) => {
@@ -312,24 +316,96 @@ export function CollectionSectionInspector({
         </>
       ) : null}
 
-      {type === "photoshoot" ? (
+      {type === "stories" ? (
         <>
+          <label className="block">
+            <FieldLabel>Title</FieldLabel>
+            <input
+              className="field mt-1"
+              value={String(section.title || "")}
+              onChange={(e) => patch({ title: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            <FieldLabel>Essay</FieldLabel>
+            <textarea
+              className="field mt-1 min-h-[5rem]"
+              value={String(section.body || "")}
+              onChange={(e) => patch({ body: e.target.value })}
+            />
+            <Hint>Shown to the left of the looks carousel. Empty uses the collection subtitle.</Hint>
+          </label>
           <div className="space-y-3">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-              Photoshoot images (3:4)
+              Looks (4:5 carousel, up to 3)
+            </p>
+            <Hint>Instagram portraits. Auto-advance on the storefront.</Hint>
+            {cards.slice(0, 3).map((card, i) => (
+              <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
+                <S3ImageField
+                  label={`Look ${i + 1} still`}
+                  value={String(card.imageUrl || "")}
+                  folder={mediaFolder}
+                  cropRatio={[4, 5]}
+                  onChange={(imageUrl) => {
+                    const next = [...cards];
+                    next[i] = { ...card, imageUrl };
+                    patch({ cards: next });
+                  }}
+                />
+                <input
+                  className="field"
+                  placeholder="Caption"
+                  value={String(card.title || "")}
+                  onChange={(e) => {
+                    const next = [...cards];
+                    next[i] = { ...card, title: e.target.value };
+                    patch({ cards: next });
+                  }}
+                />
+              </div>
+            ))}
+            {cards.length < 3 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                patch({ cards: [...cards, { imageUrl: "", title: "" }] })
+              }
+            >
+              Add look
+            </Button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
+      {type === "photoshoot" || type === "lookbook" ? (
+        <>
+          <label className="block">
+            <FieldLabel>Title</FieldLabel>
+            <input
+              className="field mt-1"
+              value={String(section.title || "")}
+              onChange={(e) => patch({ title: e.target.value })}
+            />
+          </label>
+          <div className="space-y-3">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              Instant stills (up to 6)
             </p>
             <Hint>
-              Center-cropped to portrait 3:4 on upload. Auto-carousel on the
-              live page.
+              Abstract polaroid scatter — pictures only, no product tiles. 4:5
+              stills.
             </Hint>
-            {gallery.map((url, i) => (
+            {gallery.slice(0, 6).map((url, i) => (
               <div key={`${url}-${i}`} className="rounded-[8px] border border-line p-2">
                 <S3ImageField
-                  label={`Image ${i + 1}`}
+                  label={`Still ${i + 1}`}
                   value={url}
-                  folder="collections"
-                  cropRatio={[3, 4]}
-                  hint="3:4 crop applied on upload."
+                  folder={mediaFolder}
+                  cropRatio={[4, 5]}
+                  hint="4:5 crop applied on upload."
                   onChange={(next) => {
                     const g = [...gallery];
                     g[i] = next;
@@ -347,38 +423,127 @@ export function CollectionSectionInspector({
                 </Button>
               </div>
             ))}
+            {gallery.length < 6 ? (
             <Button
               size="sm"
               variant="secondary"
               onClick={() => patch({ galleryUrls: [...gallery, ""] })}
             >
-              Add image
+              Add still
             </Button>
+            ) : null}
           </div>
-          <div className="border-t border-line pt-4">
-            <CollectionProductPicker
-              mode="members"
-              members={members}
-              productIds={
-                Array.isArray(section.productIds) ? section.productIds : []
-              }
-              onChange={(productIds) => patch({ productIds })}
-              label="Product tiles"
-              hint={
-                members.length === 0
-                  ? "Add products in the Products tab first."
-                  : "Animated tile on the right. Empty = featured, else all members."
-              }
+        </>
+      ) : null}
+
+      {type === "reels" ? (
+        <>
+          <label className="block">
+            <FieldLabel>Title</FieldLabel>
+            <input
+              className="field mt-1"
+              value={String(section.title || "")}
+              onChange={(e) => patch({ title: e.target.value })}
             />
+          </label>
+          <ChipRow
+            label="Video layout"
+            hint="Clips loop when in view. Poster still is the fallback."
+            value={String(section.aspect || "") === "16/9" ? "16/9" : "9/16"}
+            options={[
+              { value: "9/16", label: "3× 9:16 row" },
+              { value: "16/9", label: "3× 16:9 stack" },
+            ]}
+            onChange={(aspect) =>
+              patch({ aspect: aspect as CollectionSection["aspect"] })
+            }
+          />
+          <div className="space-y-3">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              Frames (video, up to 3)
+            </p>
+            <Hint>
+              {String(section.aspect || "") === "16/9"
+                ? "Landscape 16:9 clips stacked vertically."
+                : "Portrait 9:16 clips in a horizontal row."}{" "}
+              Image only if no clip is set.
+            </Hint>
+            {[0, 1, 2].map((i) => {
+              const card = cards[i] || { imageUrl: "", videoUrl: "" };
+              return (
+              <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
+                <S3ImageField
+                  label={`Frame ${i + 1} poster`}
+                  value={String(card.imageUrl || "")}
+                  folder={mediaFolder}
+                  cropRatio={
+                    String(section.aspect || "") === "16/9" ? [16, 9] : [9, 16]
+                  }
+                  onChange={(imageUrl) => {
+                    const next = [0, 1, 2].map(
+                      (j) => cards[j] || { imageUrl: "", videoUrl: "" },
+                    );
+                    next[i] = { ...next[i], imageUrl };
+                    patch({ cards: next });
+                  }}
+                />
+                <S3VideoField
+                  label={`Frame ${i + 1} video`}
+                  folder={mediaFolder}
+                  kind={
+                    String(section.aspect || "") === "16/9" ? "desktop" : "mobile"
+                  }
+                  value={String(card.videoUrl || "")}
+                  onChange={(videoUrl) => {
+                    const next = [0, 1, 2].map(
+                      (j) => cards[j] || { imageUrl: "", videoUrl: "" },
+                    );
+                    next[i] = { ...next[i], videoUrl };
+                    patch({ cards: next });
+                  }}
+                />
+              </div>
+              );
+            })}
           </div>
         </>
       ) : null}
 
       {type === "craft_notes" ? (
         <>
+          <label className="block">
+            <FieldLabel>Essay title</FieldLabel>
+            <input
+              className="field mt-1"
+              value={String(section.title || "")}
+              onChange={(e) => patch({ title: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            <FieldLabel>Essay</FieldLabel>
+            <textarea
+              className="field mt-1 min-h-[5rem]"
+              value={String(section.body || "")}
+              onChange={(e) => patch({ body: e.target.value })}
+            />
+          </label>
+          <S3ImageField
+            label="Craft still (4:5)"
+            value={String(section.imageUrl || "")}
+            folder={mediaFolder}
+            cropRatio={[4, 5]}
+            onChange={(url) => patch({ imageUrl: url })}
+          />
+          <S3VideoField
+            label="Craft loop (optional)"
+            folder={mediaFolder}
+            kind="desktop"
+            value={String(section.videoUrl || "")}
+            onChange={(url) => patch({ videoUrl: url })}
+          />
           <ChipRow
             label="Card playback"
-            hint="Dots always change the card. Auto still rotates until a dot is clicked."
+            hint="Cards and the note on the right rotate together. Dots pause autoplay."
             value={section.craftMode === "manual" ? "manual" : "auto"}
             options={[
               { value: "auto", label: "Auto" },
@@ -398,7 +563,7 @@ export function CollectionSectionInspector({
                 <S3ImageField
                   label={`Card ${i + 1} image`}
                   value={String(card.imageUrl || "")}
-                  folder="collections"
+                  folder={mediaFolder}
                   cropRatio={[1, 1]}
                   hint="1:1 crop applied on upload."
                   onChange={(imageUrl) => {
@@ -550,6 +715,55 @@ export function CollectionSectionInspector({
               Add text slide
             </Button>
           </div>
+        </>
+      ) : null}
+
+      {type === "product_rail" || type === "cta_band" ? (
+        <>
+          <label className="block">
+            <FieldLabel>Title</FieldLabel>
+            <input
+              className="field mt-1"
+              value={String(section.title || "")}
+              onChange={(e) => patch({ title: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            <FieldLabel>Body</FieldLabel>
+            <textarea
+              className="field mt-1 min-h-[3.5rem]"
+              value={String(section.body || "")}
+              onChange={(e) => patch({ body: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            <FieldLabel>Button label</FieldLabel>
+            <input
+              className="field mt-1"
+              value={String(section.ctaLabel || "")}
+              onChange={(e) => patch({ ctaLabel: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            <FieldLabel>Button link</FieldLabel>
+            <input
+              className="field mt-1 font-mono text-sm"
+              value={String(section.ctaHref || "")}
+              onChange={(e) => patch({ ctaHref: e.target.value })}
+            />
+          </label>
+          {type === "product_rail" ? (
+            <CollectionProductPicker
+              mode="members"
+              members={members}
+              productIds={
+                Array.isArray(section.productIds) ? section.productIds : []
+              }
+              onChange={(productIds) => patch({ productIds })}
+              label="Products"
+              hint="Empty uses every collection member."
+            />
+          ) : null}
         </>
       ) : null}
 

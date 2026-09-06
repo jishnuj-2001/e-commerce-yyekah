@@ -152,7 +152,7 @@ export default function Loader({ className = "" }: { className?: string }) {
     <div
       className={`flex flex-col items-center justify-center gap-4 ${className}`}
     >
-      <div className="liquid-glass liquid-loader-disc">
+      <div className="liquid-loader-disc">
         <Spinner className="h-7 w-7" tone="dark" />
       </div>
       <p className="text-[10px] uppercase tracking-[0.22em] text-muted">

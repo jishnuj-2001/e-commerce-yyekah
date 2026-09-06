@@ -13,8 +13,12 @@ import SectionReveal from "@/components/section-reveal";
 import { CollectionMagazineSkeleton } from "@/components/skeletons";
 import { CollectionHero } from "@/components/collection-hero";
 import { CollectionOverviewBand } from "@/components/collection-overview-band";
-import { CollectionPhotoshootBand } from "@/components/collection-photoshoot-band";
+import { CollectionStoriesBand } from "@/components/collection-stories-band";
+import { CollectionReelsBand } from "@/components/collection-reels-band";
+import { CollectionLookbookGrid } from "@/components/collection-lookbook-grid";
 import { CollectionCraftNotes } from "@/components/collection-craft-notes";
+import { CollectionCloseBand } from "@/components/collection-close-band";
+import { MagazineSectionHeader } from "@/components/magazine-section-header";
 import Link from "next/link";
 import { editionCtaLabel, EDITION_SHOP_HINT } from "@/lib/collection-cta";
 import { isMarketsEnabled } from "@/lib/markets";
@@ -151,15 +155,15 @@ function productsForRail(
 }
 
 /**
- * Collection / home blog â€” renders sectionsJson in saved order.
- * Empty text fields stay empty â€” no placeholder copy.
+ * Collection / home blog — renders sectionsJson in saved order.
+ * Empty text fields stay empty — no placeholder copy.
  */
 export default function CollectionMagazine({
   collection: initial,
   previewMode = false,
 }: {
   collection: PublicCollection;
-  /** Staff / editor preview â€” keep draft payload; skip markets re-fetch. */
+  /** Staff / editor preview — keep draft payload; skip markets re-fetch. */
   previewMode?: boolean;
 }) {
   const [collection, setCollection] = useState(initial);
@@ -220,10 +224,16 @@ export default function CollectionMagazine({
     (s) =>
       s.type === "craft_notes" ||
       s.type === "overview" ||
+      s.type === "stories" ||
+      s.type === "reels" ||
       s.key === "photoshoot" ||
       s.key === "overview" ||
       s.key === "craft" ||
-      s.key === "hero",
+      s.key === "hero" ||
+      s.key === "stories" ||
+      s.key === "lookbook" ||
+      s.key === "shop" ||
+      s.key === "close",
   );
 
   /** Insert overview between hero and photoshoot when missing (older saves). */
@@ -442,16 +452,7 @@ export default function CollectionMagazine({
             variant={variant || "rise"}
             className="magazine-section mx-auto max-w-[1400px] px-4 pb-2 pt-10 sm:px-6 lg:px-10"
           >
-            {title ? (
-              <h2 className="font-serif text-2xl tracking-tight text-ink md:text-3xl">
-                {title}
-              </h2>
-            ) : null}
-            {body ? (
-              <p className="mt-3 max-w-2xl font-serif text-base leading-[1.7] text-ink/70">
-                {body}
-              </p>
-            ) : null}
+            <MagazineSectionHeader eyebrow={title} body={body} />
           </SectionReveal>
         ) : null}
         {pair[0] ? (
@@ -700,7 +701,7 @@ export default function CollectionMagazine({
             </h2>
             <p className="mt-6 font-serif text-base leading-[1.7] text-ink/70 md:text-lg">
               We produce once per season. When a size sells through, it stays
-              gone. Cloth from loom and dye vat â€” never rushed into restock
+              gone. Cloth from loom and dye vat — never rushed into restock
               cycles. Fair paced work for the people who make each piece.
             </p>
             <Link href="/about" className="cta-link mt-10">
@@ -977,6 +978,12 @@ export default function CollectionMagazine({
     } else if (type === "editorial") {
       blocks.push(renderEditorial(section, key));
     } else if (type === "overview") {
+      const hasLooks = allSections.some(
+        (s) =>
+          sectionVisible(s) &&
+          (s.type === "stories" || s.key === "stories"),
+      );
+      if (hasLooks) return;
       const fallbackImages = products
         .map((p) => String(p.images?.[0] || "").trim())
         .filter(Boolean)
@@ -988,16 +995,28 @@ export default function CollectionMagazine({
           fallbackImages={fallbackImages}
         />,
       );
-    } else if (type === "photoshoot") {
+    } else if (type === "stories") {
+      const overview = allSections.find(
+        (s) => s.type === "overview" || s.key === "overview",
+      );
       blocks.push(
-        <CollectionPhotoshootBand
+        <CollectionStoriesBand
           key={key}
           section={section}
-          products={productsForRail(section, products, featuredIds)}
+          heading={collection.title}
+          lede={
+            String(section.body || "").trim() ||
+            String(overview?.body || "").trim() ||
+            String(collection.subtitle || "").trim()
+          }
         />,
       );
+    } else if (type === "reels" || type === "video") {
+      blocks.push(<CollectionReelsBand key={key} section={section} />);
+    } else if (type === "photoshoot") {
+      blocks.push(<CollectionLookbookGrid key={key} section={section} />);
     } else if (type === "lookbook" || type === "lookbook_grid") {
-      blocks.push(renderLookbook(section, key));
+      blocks.push(<CollectionLookbookGrid key={key} section={section} />);
     } else if (type === "craft_notes") {
       blocks.push(<CollectionCraftNotes key={key} section={section} />);
     } else if (type === "product_rail") {
@@ -1005,7 +1024,9 @@ export default function CollectionMagazine({
     } else if (type === "spotlight") {
       blocks.push(renderSpotlight(section, key));
     } else if (type === "cta_band") {
-      blocks.push(renderCtaBand(section, key));
+      blocks.push(
+        <CollectionCloseBand key={key} section={section} href={href} />,
+      );
     } else if (type === "quote") {
       blocks.push(renderQuote(section, key));
     } else if (type === "divider") {

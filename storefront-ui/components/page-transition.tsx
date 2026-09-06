@@ -43,7 +43,7 @@ function PageTransitionInner({ children }: { children: React.ReactNode }) {
   return (
     <div
       key={pathname}
-      className={`page-shell page-enter min-w-0 overflow-x-clip ${
+      className={`page-shell page-enter min-w-0 ${
         flushTop ? "page-shell--flush-top" : ""
       } ${phase === "enter" ? "page-enter-active" : ""}`}
       data-route={pathname}

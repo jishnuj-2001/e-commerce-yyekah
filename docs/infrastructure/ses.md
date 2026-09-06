@@ -1,79 +1,47 @@
-# AWS SES email (YYEKAH)
+# Amazon SES (transactional email)
 
-Transactional email uses **Amazon SES** with templated sends. Storefront login OTP uses **Cognito customer pool** when `STOREFRONT_TEST_AUTH=false` (not `NotificationsService`). SMS OTP is deferred (SNS stub until India DLT).
+YYEKAH sends order, support, announcement, and shopper OTP mail through **SES only** (`EMAIL_TRANSPORT=ses`). Local/dev without credentials uses mock logging.
 
-## Addresses (production)
+## From identity
 
-| Role | From env | Address | Notes |
-|------|----------|---------|--------|
-| Orders | `EMAIL_FROM_ORDERS` | `orders@yyekah.com` | Confirmed + cancelled only |
-| Auth (legacy API OTP) | `EMAIL_FROM_AUTH` | `hello@yyekah.com` | Mock path only when `STOREFRONT_TEST_AUTH=true` |
-| Support outbound | `EMAIL_FROM_SUPPORT` | `support@yyekah.com` | Ticket updates, staff replies |
-| Announcements | `EMAIL_FROM_ANNOUNCEMENTS` | `hello@yyekah.com` | Campaigns |
-| Reply-To | `SES_REPLY_TO_SUPPORT` | `support@yyekah.com` | Customer replies (Zoho inbound later) |
+All categories default to **`hello@yyekah.com`** (orders, support, auth OTP, announcements). Reply-To is the same.
 
-Cognito customer-pool passwordless OTP email is configured on the **customer user pool** SES identity (same verified address in sandbox).
+Configure in Console → **Settings → Infrastructure** (single From name/address + category/event toggles). Env overrides: `EMAIL_FROM_*`, `EMAIL_SANDBOX_FROM` (dev sandbox override).
 
-## Local dev (default — mock)
+## Templates (CDK `YyekahSes-*`)
 
-```env
-STOREFRONT_TEST_AUTH=true
-OTP_DEV_CODE=123456
-EMAIL_TRANSPORT=mock
-```
+| Template | Event |
+| --- | --- |
+| `yyekah-order-confirmed` | Checkout |
+| `yyekah-order-cancelled` | Cancel |
+| `yyekah-order-shipped` | Shipped (tracking webhook) |
+| `yyekah-support-reply` | Staff reply |
+| `yyekah-support-status` | Ticket status |
+| `yyekah-auth-otp` | Shopper 4-digit login OTP |
+| `yyekah-email-otp` | Legacy alias (same design) |
 
-- `STOREFRONT_TEST_AUTH=true` — storefront mock OTP `123456` via API (no Cognito, no SES OTP).
-- `STOREFRONT_TEST_AUTH=false` — Cognito passwordless email OTP on customer pool.
+HTML is dark/light-safe (`color-scheme` + `@media prefers-color-scheme`) with the CDN logo (`EMAIL_LOGO_URL` / `logo-ink.png`).
 
-## SES sandbox with personal Gmail
+## Notification toggles
 
-1. SES (`ap-south-1`) → verify `scenariolyf@gmail.com` as identity (and as recipient in sandbox).
-2. Deploy templates: included in CDK `YyekahSes-{env}` stack (first deploy: run workflow with **Also run CDK**).
-3. Env for real **transactional** SES (orders/support):
+`categoryEnabled` / `eventEnabled` / `outboundPaused` are enforced in `NotificationsService.isEventEnabled`. **EMAIL_OTP always sends** even when outbound is paused. Defaults: confirmed / shipped / cancelled on; packed / delivered / pack-failed off.
 
-```env
-EMAIL_TRANSPORT=ses
-EMAIL_FROM_AUTH=hello@yyekah.com
-EMAIL_FROM_ORDERS=orders@yyekah.com
-EMAIL_FROM_SUPPORT=support@yyekah.com
-EMAIL_FROM_ANNOUNCEMENTS=hello@yyekah.com
-EMAIL_SANDBOX_FROM=scenariolyf@gmail.com
-SES_REPLY_TO_SUPPORT=scenariolyf@gmail.com
-```
+## Analytics
 
-`EMAIL_SANDBOX_FROM` overrides all category From addresses so sandbox never sends from unverified `hello@` / `orders@`.
+`GET /admin/messages/analytics?range=30d` returns totals + `byEvent` (reason). Console Infrastructure panel shows a 30-day per-reason overview.
 
-4. Storefront Cognito OTP: configure customer pool SES sender to the same verified Gmail until `yyekah.com` is live.
+## Shopper login OTP
 
-## OTP rate limits (API mock path only)
+Customer Cognito pool uses **CUSTOM_AUTH** challenges:
 
-- `EMAIL_OTP_MAX_PER_HOUR=3`
-- `EMAIL_OTP_MAX_PER_DAY=10`
-- HTTP throttle: 5/min request, 10/min verify on `/auth/otp/*`
+1. Storefront `CUSTOM_AUTH` → Define / Create / Verify lambdas  
+2. CreateAuthChallenge generates a **4-digit** code and sends `yyekah-auth-otp` via SES  
+3. Storefront UI collects 4 digits  
 
-Order and support mail are **not** daily-capped.
+`STOREFRONT_TEST_AUTH=true` still uses API mock OTP (6-digit / `123456`) and skips Cognito.
 
-## Templates
+Staff console Cognito (password) is unchanged.
 
-```bash
-cd backend
-npx ts-node scripts/deploy-ses-templates.ts
-```
+## Domain + production
 
-Templates: `yyekah-order-confirmed`, `yyekah-order-cancelled`, `yyekah-email-otp`, `yyekah-support-reply`, `yyekah-support-status`.
-
-## Support inbound (Zoho — deferred)
-
-1. Verify `yyekah.com` in SES for outbound.
-2. Point `support@yyekah.com` MX to Zoho; staff read replies in Zoho Mail.
-3. Set `SES_REPLY_TO_SUPPORT=support@yyekah.com`.
-4. App does **not** parse inbound SES in v1.
-
-## Console
-
-- **Providers** — SES quota, AWS usage, email log, **Pause outbound email**.
-- From addresses: env vars + optional `EMAIL_SANDBOX_FROM` locally.
-
-## Order emails
-
-Only **ORDER_CONFIRMED** and **ORDER_CANCELLED**. In-transit updates come from **Delhivery SMS** to the delivery address phone.
+See [custom-domain-email.md](./custom-domain-email.md) for DKIM/SPF/DMARC and SES production access. Until production access is granted, SES sandbox only delivers to verified recipients.

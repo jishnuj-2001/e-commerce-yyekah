@@ -9,9 +9,8 @@ import {
   collectionSeasonTag,
 } from "@/lib/collection-identity";
 
-/** Full viewport; pulled under sticky chrome so nav sits over the hero. */
-const fullScreenHeroCls =
-  "magazine-hero--under-nav relative h-[100svh] min-h-[100svh] w-full max-h-[100svh]";
+/** Remaining viewport height below sticky chrome (y-axis under nav). */
+const fullScreenHeroCls = "magazine-hero--below-nav relative w-full";
 
 type PanelPos =
   | "left"
@@ -49,7 +48,7 @@ function normalizePanelPos(raw: unknown): PanelPos {
   return "center";
 }
 
-/** Horizontal + vertical placement for the glass panel. */
+/** Horizontal + vertical placement for the text block. */
 function panelJustify(pos: PanelPos): string {
   const map: Record<PanelPos, string> = {
     "top-left": "items-start justify-start text-left",
@@ -239,31 +238,31 @@ export function CollectionHero({
         className={`magazine-hero-copy absolute inset-0 flex px-5 py-10 sm:px-10 sm:py-14 lg:px-16 ${panelJustify(align)}`}
       >
         <div
-          className={`hero-glass-panel pointer-events-auto max-w-md px-6 py-7 sm:px-8 sm:py-8 ${
+          className={`magazine-hero-copy-text pointer-events-auto max-w-md ${
             panelTextCenter(align) ? "text-center" : ""
           }`}
         >
           {season ? (
-            <p className="hero-glass-line text-[10px] uppercase tracking-[0.42em] text-white/70">
+            <p className="magazine-hero-line text-[10px] uppercase tracking-[0.42em] text-white/70">
               {season}
             </p>
           ) : null}
           {title ? (
             <p
-              className={`hero-glass-line ${season ? "mt-3" : ""} font-serif text-[clamp(1.75rem,4.5vw,3.25rem)] font-normal tracking-tight text-white`}
+              className={`magazine-hero-line ${season ? "mt-3" : ""} font-serif text-[clamp(1.75rem,4.5vw,3.25rem)] font-normal tracking-tight text-white`}
             >
               {title}
             </p>
           ) : null}
           {body ? (
-            <p className="hero-glass-line mt-3 text-[13px] leading-relaxed text-white/75">
+            <p className="magazine-hero-line mt-3 text-[13px] leading-relaxed text-white/75">
               {body}
             </p>
           ) : null}
           {cta ? (
             <Link
               href={href}
-              className="hero-glass-line cta-link-on-dark mt-7 inline-block"
+              className="magazine-hero-line cta-link-on-dark mt-7 inline-block"
             >
               {cta}
             </Link>

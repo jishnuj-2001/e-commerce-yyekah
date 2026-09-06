@@ -52,6 +52,12 @@ export default function RootLayout({
         <link rel="preload" href="/brand/logo-white-clear.png?v=5" as="image" />
         <link
           rel="preconnect"
+          href="https://assets.dev.yyekah.com"
+          crossOrigin="anonymous"
+        />
+        <link rel="dns-prefetch" href="https://assets.dev.yyekah.com" />
+        <link
+          rel="preconnect"
           href="https://d2efygl3g5pghj.cloudfront.net"
           crossOrigin="anonymous"
         />

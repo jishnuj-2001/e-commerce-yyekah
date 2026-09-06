@@ -854,6 +854,11 @@ function CollectionEditorInner({ id }: { id: string }) {
                 templateId={form.templateId}
                 onChange={(next) => updateSection(selectedIdx, next)}
                 members={memberRows}
+                mediaFolder={
+                  form.slug.trim()
+                    ? `collections/${form.slug.trim()}`
+                    : "collections"
+                }
               />
             ) : (
               <p className="text-[12px] text-muted">
@@ -884,6 +889,11 @@ function CollectionEditorInner({ id }: { id: string }) {
               templateId={form.templateId}
               onChange={(next) => updateSection(selectedIdx, next)}
               members={memberRows}
+              mediaFolder={
+                form.slug.trim()
+                  ? `collections/${form.slug.trim()}`
+                  : "collections"
+              }
             />
           </div>
         </div>

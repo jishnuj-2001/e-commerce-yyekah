@@ -9,6 +9,7 @@ Hostinger owns DNS. CloudFront custom hostnames use an ACM certificate in **us-e
 | Storefront | `https://dev.yyekah.com` |
 | Console | `https://console.dev.yyekah.com` |
 | API | `https://api.dev.yyekah.com` (`/api` public path) |
+| Media / assets | `https://assets.dev.yyekah.com` |
 
 Cert: primary `dev.yyekah.com` + SAN `*.dev.yyekah.com`.
 
@@ -35,6 +36,8 @@ Cert: primary `dev.yyekah.com` + SAN `*.dev.yyekah.com`.
    - `StorefrontCloudFrontDomain`
    - `ConsoleCloudFrontDomain`
    - `ApiCloudFrontDomain`
+   - `MediaCdnDomain` (CloudFront default — **CNAME target**) / `MediaAssetsHost` (`assets.dev.yyekah.com` when `rootDomain` is set)
+   - First `run_cdk=true` attach: media CloudFront alias `assets.dev.yyekah.com` and ECS `MEDIA_CDN_DOMAIN=assets.dev.yyekah.com`
 5. Hostinger traffic CNAMEs (Type **CNAME**, target = `xxxx.cloudfront.net` with **no** `https://`):
 
    | Name | Points to |
@@ -42,12 +45,14 @@ Cert: primary `dev.yyekah.com` + SAN `*.dev.yyekah.com`.
    | `dev` | Storefront CloudFront domain |
    | `console.dev` | Console CloudFront domain |
    | `api.dev` | API CloudFront domain |
+   | `assets.dev` | Media CloudFront domain (`MediaCdnDomain`) |
 
 6. Redeploy **web** (and API if CORS/task env already updated via CDK) so frontends bake `NEXT_PUBLIC_API_URL=https://api.dev.yyekah.com/api`.
 7. Smoke:
    - `https://dev.yyekah.com`
    - `https://console.dev.yyekah.com`
    - `https://api.dev.yyekah.com/api/health`
+   - `https://assets.dev.yyekah.com/{key}` (any public media object)
 
 ## Local CDK
 
@@ -60,5 +65,5 @@ npx cdk deploy --all -c env=dev -c rootDomain=yyekah.com
 
 - Do **not** create a Route 53 hosted zone for this flow (avoids the $0.50/mo zone fee).
 - Cognito callback URLs and CORS include both the CloudFront default host and the custom host when `rootDomain` is set.
-- QA later uses the same pattern (`qa.yyekah.com`, `console.qa.yyekah.com`, `api.qa.yyekah.com`).
+- QA later uses the same pattern (`qa.yyekah.com`, `console.qa.yyekah.com`, `api.qa.yyekah.com`, `assets.qa.yyekah.com`).
 - Email From (`support@yyekah.com`): [custom-domain-email.md](./custom-domain-email.md)

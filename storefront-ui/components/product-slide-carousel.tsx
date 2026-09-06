@@ -12,8 +12,7 @@ export type SlideProduct = {
 };
 
 /**
- * Magazine blog slides — one primary image per product.
- * Auto-advances between products only (no dual-image swap; that is shop tiles only).
+ * Magazine product tile — dual-image swap on each slide.
  */
 export default function ProductSlideCarousel({
   products,
@@ -26,50 +25,50 @@ export default function ProductSlideCarousel({
 }) {
   const slides = products.filter((p) => p.images?.[0]).slice(0, 2);
   const [index, setIndex] = useState(0);
-  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
     if (slides.length < 2) return;
     const t = window.setInterval(() => {
-      setLeaving(true);
-      window.setTimeout(() => {
-        setIndex((i) => (i + 1) % slides.length);
-        setLeaving(false);
-      }, 380);
+      setIndex((i) => (i + 1) % slides.length);
     }, intervalMs);
     return () => window.clearInterval(t);
   }, [slides.length, intervalMs]);
 
   if (!slides.length) return null;
 
-  const current = slides[index] || slides[0];
-
   function goTo(i: number) {
     if (i === index) return;
-    setLeaving(true);
-    window.setTimeout(() => {
-      setIndex(i);
-      setLeaving(false);
-    }, 320);
+    setIndex(i);
   }
 
   return (
     <div className={wide ? "magazine-product-slot-inline" : "magazine-product-slot"}>
-      <div
-        className={`transition-all duration-[480ms] ease-[cubic-bezier(0.2,0,0,1)] ${
-          leaving ? "translate-y-1 opacity-0" : "translate-y-0 opacity-100"
-        }`}
-      >
-        <EditorialProductLink
-          id={current.id}
-          name={current.name}
-          price={current.price}
-          currencyCode={current.currencyCode}
-          images={current.images}
-          dual={false}
-          frameClassName="magazine-product-frame"
-          sizes="(max-width:768px) 92vw, 448px"
-        />
+      <div className="relative">
+        {slides.map((s, i) => {
+          const on = i === index;
+          return (
+            <div
+              key={s.id}
+              className={
+                on
+                  ? "relative z-[1] transition-opacity duration-[900ms] ease-in-out"
+                  : "pointer-events-none absolute inset-0 z-0 transition-opacity duration-[900ms] ease-in-out"
+              }
+              style={{ opacity: on ? 1 : 0 }}
+              aria-hidden={!on}
+            >
+              <EditorialProductLink
+                id={s.id}
+                name={s.name}
+                price={s.price}
+                currencyCode={s.currencyCode}
+                images={s.images}
+                frameClassName="magazine-product-frame"
+                sizes="(max-width:768px) 92vw, 448px"
+              />
+            </div>
+          );
+        })}
       </div>
       {slides.length > 1 ? (
         <div className="mt-5 flex justify-center gap-2">
@@ -80,7 +79,7 @@ export default function ProductSlideCarousel({
               aria-label={`Show ${s.name}`}
               onClick={() => goTo(i)}
               className={`h-1.5 w-1.5 rounded-full transition-all duration-500 ease-[cubic-bezier(0.2,0,0,1)] ${
-                i === index ? "w-5 bg-ink" : "bg-ink/25 hover:bg-ink/45"
+                i === index ? "w-4 bg-ink" : "bg-ink/25"
               }`}
             />
           ))}

@@ -16,7 +16,7 @@ export type CollectionSection = {
   galleryUrls?: string[];
   height?: "full" | "tall" | "medium" | "short" | "auto";
   viewportHeightPct?: number;
-  aspect?: "full" | "21/9" | "16/9" | "4/5" | "3/4" | "1/1" | "auto";
+  aspect?: "full" | "21/9" | "16/9" | "9/16" | "4/5" | "3/4" | "1/1" | "auto";
   orientation?: "image-left" | "image-right" | "stack" | "overlay";
   width?: "full" | "contained" | "narrow";
   align?: "left" | "center" | "right";
@@ -41,7 +41,7 @@ export type CollectionSection = {
     right?: boolean;
     intensity?: number;
   };
-  cards?: { imageUrl?: string; title?: string; body?: string }[];
+  cards?: { imageUrl?: string; videoUrl?: string; title?: string; body?: string }[];
   textSlides?: { heading?: string; body?: string }[];
   craftMode?: string;
   [key: string]: unknown;

@@ -33,11 +33,11 @@ Backend env: `COGNITO_STAFF_USER_POOL_ID`, `COGNITO_CUSTOMER_USER_POOL_ID`, `COG
 **Storefront auth modes** (`STOREFRONT_TEST_AUTH`):
 
 - `true` — mock OTP `123456` via API (local default).
-- `false` — Cognito customer pool email OTP → `POST /auth/cognito/complete` → HttpOnly cookies with Cognito ID token.
+- `false` — Cognito customer pool **CUSTOM_AUTH** + SES branded **4-digit** OTP (`yyekah-auth-otp`) → `POST /auth/cognito/complete` → HttpOnly cookies.
 
-**Transactional email** (orders, support) uses **SES** via `EMAIL_FROM_*` — not Cognito OTP mail.
+**Transactional email** (orders, support, OTP) uses **SES** from **`hello@yyekah.com`**. See [ses.md](./ses.md).
 
-Cognito customer-pool OTP uses SES identity configured on the pool (sandbox: verified personal Gmail until `hello@yyekah.com` domain verify).
+Shopper OTP is sent by CreateAuthChallenge Lambda (not managed Cognito `EMAIL_OTP`). SES domain must be Verified (sandbox: verified recipients only until production access).
 
 **SMS / DLT (deferred):** enable `smsOtp` on customer pool only after India DLT entity + template IDs via Cognito **EUMS** path (`InEntityId`, `InTemplateId`). Staff MFA SMS uses the same DLT registration when enabled.
 
@@ -56,15 +56,27 @@ Console callback URLs: `console.*` only. Storefront callbacks: `www.*` / shop or
 
 ## S3 layout
 
+Private bucket (`MEDIA_BUCKET`); public reads via CloudFront OAC. Public URLs are `https://{MEDIA_CDN_DOMAIN}/{key}` (`assets.dev.yyekah.com` when custom domains are on).
+
 ```
-s3://yyekah-{env}-media/
-  products/{productId}/{uuid}.webp
-  cms/{page}/{uuid}.webp
-  exports/{date}/orders.csv
+products/{slug}/{uuid}.webp
+collections/{slug}/cover.webp
+collections/{slug}/hero.webp
+collections/{slug}/hero-mobile.webp
+collections/{slug}/story-01.webp
+collections/{slug}/reel-01.webp
+collections/{slug}/lookbook-01.webp
+collections/{slug}/craft-01.webp
+collections/{slug}/hero.mp4          # optional loops; same basename as poster
+models/{handle}/{uuid}.webp
+brand/
+site/
+reviews/
+cms/
+invoices/{orderNumber}.pdf           # server-uploaded; not in Media library
 ```
 
-- Private bucket; uploads via **presigned PUT** from API  
-- Public reads via CloudFront OAC  
+- Uploads via **presigned PUT** from API (nested folders allowed)
 - Virus scanning / image transform can wait  
 
 ---

@@ -10,7 +10,7 @@ param(
 )
 
 $Root = Split-Path -Parent $PSScriptRoot
-$StorefrontTestAuthValue = if ($StorefrontTestAuth) { "true" } else { "false" }
+$StorefrontTestAuthValue = if ($EnvName -eq "dev") { "true" } elseif ($StorefrontTestAuth) { "true" } else { "false" }
 Write-Host "Storefront test auth (mock OTP): $StorefrontTestAuthValue"
 Write-Host "Custom domain root: $(if ($RootDomain) { $RootDomain } else { '<none>' })"
 
@@ -49,6 +49,13 @@ if ($SkipCdk) {
 } else {
 Set-Location (Join-Path $Root "infrastructure")
 if (-not (Test-Path "node_modules")) { npm ci }
+$otpDir = Join-Path $Root "infrastructure\lambda\customer-otp"
+if (Test-Path (Join-Path $otpDir "package.json")) {
+  Write-Host "==> npm ci infrastructure/lambda/customer-otp"
+  Push-Location $otpDir
+  npm ci --omit=dev
+  Pop-Location
+}
 $env:CDK_DEFAULT_ACCOUNT = $Account
 $env:CDK_DEFAULT_REGION = $Region
 if ($RootDomain) {
@@ -196,15 +203,31 @@ $ApiCfDomain = aws cloudformation describe-stacks `
   --query "Stacks[0].Outputs[?OutputKey=='ApiCloudFrontDomain'].OutputValue" `
   --output text `
   --region $Region 2>$null
+$MediaCfDomain = aws cloudformation describe-stacks `
+  --stack-name "YyekahStorage-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='MediaCdnDomain'].OutputValue" `
+  --output text `
+  --region $Region 2>$null
+$MediaAssetsHost = aws cloudformation describe-stacks `
+  --stack-name "YyekahStorage-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='MediaAssetsHost'].OutputValue" `
+  --output text `
+  --region $Region 2>$null
 
 Write-Host "API: $ApiPublic"
 Write-Host "Storefront: $SfUrl"
 Write-Host "Console: $CoUrl"
+if ($MediaAssetsHost -and $MediaAssetsHost -ne "None") {
+  Write-Host "Media: https://$MediaAssetsHost"
+}
 if ($SfCfDomain -and $SfCfDomain -ne "None") {
   Write-Host "CF DNS targets (Hostinger CNAME):"
   Write-Host "  storefront: $SfCfDomain"
   Write-Host "  console:    $CoCfDomain"
   Write-Host "  api:        $ApiCfDomain"
+  if ($MediaCfDomain -and $MediaCfDomain -ne "None") {
+    Write-Host "  assets:     $MediaCfDomain"
+  }
 }
 Write-Host "Razorpay webhook: $ApiPublic/webhooks/razorpay"
 
@@ -302,9 +325,40 @@ aws s3 sync out/ "s3://$CoBucket" --delete --region $Region
 aws cloudfront create-invalidation --distribution-id $CoDist --paths "/*" --region $Region | Out-Null
 
 Write-Host "==> Smoke"
+# Prefer CloudFront domains when custom DNS (dev.yyekah.com) is not resolvable yet.
+$smokeApi = $ApiPublic
+$smokeSf = $SfUrl
+$smokeCo = $CoUrl
+function Test-HttpOk([string]$Uri, [int]$TimeoutSec = 5) {
+  try {
+    $r = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec $TimeoutSec
+    return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400)
+  } catch {
+    return $false
+  }
+}
+if ($ApiCfDomain -and $ApiCfDomain -ne "None") {
+  if (-not (Test-HttpOk "$ApiPublic/health")) {
+    Write-Host "Custom API host not reachable — smoking CloudFront $ApiCfDomain"
+    $smokeApi = "https://$ApiCfDomain/api"
+  }
+}
+if ($SfCfDomain -and $SfCfDomain -ne "None") {
+  if (-not (Test-HttpOk $SfUrl)) {
+    Write-Host "Custom storefront host not reachable — smoking CloudFront $SfCfDomain"
+    $smokeSf = "https://$SfCfDomain"
+  }
+}
+if ($CoCfDomain -and $CoCfDomain -ne "None") {
+  if (-not (Test-HttpOk $CoUrl)) {
+    Write-Host "Custom console host not reachable — smoking CloudFront $CoCfDomain"
+    $smokeCo = "https://$CoCfDomain"
+  }
+}
+
 try {
-  $health = Invoke-RestMethod -Uri "$ApiPublic/health" -TimeoutSec 45
-  Write-Host "API health: $($health.status)"
+  $health = Invoke-RestMethod -Uri "$smokeApi/health" -TimeoutSec 45
+  Write-Host "API health: $($health.status) ($smokeApi)"
   if ($health.status -eq "error") {
     throw "API health status is error"
   }
@@ -315,15 +369,15 @@ try {
   throw "API health check failed: $_"
 }
 try {
-  $code = (Invoke-WebRequest -Uri $SfUrl -UseBasicParsing -TimeoutSec 30).StatusCode
-  Write-Host "Storefront HTTP $code"
+  $code = (Invoke-WebRequest -Uri $smokeSf -UseBasicParsing -TimeoutSec 30).StatusCode
+  Write-Host "Storefront HTTP $code ($smokeSf)"
   if ($code -ne 200) { throw "Storefront returned HTTP $code" }
 } catch {
   throw "Storefront check failed: $_"
 }
 try {
-  $code = (Invoke-WebRequest -Uri $CoUrl -UseBasicParsing -TimeoutSec 30).StatusCode
-  Write-Host "Console HTTP $code"
+  $code = (Invoke-WebRequest -Uri $smokeCo -UseBasicParsing -TimeoutSec 30).StatusCode
+  Write-Host "Console HTTP $code ($smokeCo)"
   if ($code -ne 200) { throw "Console returned HTTP $code" }
 } catch {
   throw "Console check failed: $_"
@@ -331,7 +385,17 @@ try {
 
 Write-Host ""
 Write-Host "Done."
-Write-Host "  Storefront: $SfUrl  (Cognito email OTP - verify recipient in SES sandbox)"
+if ($StorefrontTestAuthValue -eq "true") {
+  Write-Host "  Storefront: $SfUrl  (mock OTP 123456 — test shop login)"
+} else {
+  Write-Host "  Storefront: $SfUrl  (Cognito custom auth · 4-digit SES OTP)"
+}
 Write-Host "  Console:    $CoUrl  (staff pool $PoolId)"
 Write-Host "  API:        $ApiPublic"
 Write-Host "  Customer pool: $CustomerPoolId / storefront client: $StorefrontClientId"
+if ($MediaAssetsHost -and $MediaAssetsHost -ne "None") {
+  Write-Host "  Media: https://$MediaAssetsHost"
+  if ($MediaCfDomain -and $MediaCfDomain -ne "None" -and $MediaCfDomain -ne $MediaAssetsHost) {
+    Write-Host "  Hostinger: CNAME assets.$EnvName → $MediaCfDomain"
+  }
+}

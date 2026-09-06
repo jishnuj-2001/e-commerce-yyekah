@@ -443,7 +443,7 @@ function AccountContent() {
               {orders.map((o) => (
                 <OrderCard key={o.id} order={o} onAction={reloadOrders} />
               ))}
-            </div>
+                  </div>
           )}
         </section>
       )}
@@ -452,7 +452,7 @@ function AccountContent() {
         <section key="profile" className="tab-panel space-y-6 sm:space-y-8">
           <div
             ref={emailSectionRef}
-            className="account-glass-card liquid-glass-form space-y-4 p-5 sm:p-6"
+            className="account-glass-card space-y-4 p-5 sm:p-6"
           >
             {needEmail && !hasVerifiedEmail(user) ? (
               <p className="text-sm text-ink/70">
@@ -544,7 +544,7 @@ function AccountContent() {
               >
                 + Add
               </button>
-            </div>
+                </div>
 
             {(user.addresses || []).length === 0 ? (
               <div className="py-12 text-center sm:py-16">
@@ -552,7 +552,7 @@ function AccountContent() {
                 <p className="mt-2 text-sm text-ink/50">
                   Save one for faster checkout.
                 </p>
-                <button
+                  <button
                   type="button"
                   className="cta-link mt-6 inline-flex"
                   onClick={() => {
@@ -847,7 +847,7 @@ function AccountContent() {
               by email.
             </p>
           )}
-          </div>
+                    </div>
           {loadingTickets ? (
             <OrdersListSkeleton />
           ) : tickets.length === 0 ? (
@@ -1180,7 +1180,7 @@ function AccountContent() {
                             </div>
                           </div>
                         ) : null}
-                      </div>
+                    </div>
                     )}
                   </div>
                 </div>

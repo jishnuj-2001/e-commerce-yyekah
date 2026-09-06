@@ -1,7 +1,9 @@
 import * as cdk from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
+import * as path from 'path';
 
 export interface AuthStackProps extends cdk.StackProps {
   envName: string;
@@ -98,6 +100,61 @@ export class AuthStack extends cdk.Stack {
       ),
     });
 
+    const otpLambdaCode = lambda.Code.fromAsset(
+      path.join(__dirname, '../lambda/customer-otp'),
+    );
+    const otpEnv = {
+      FROM_EMAIL: customerEmailFrom,
+      OTP_TEMPLATE: 'yyekah-auth-otp',
+      LOGO_URL: 'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png',
+    };
+
+    const defineAuthChallenge = new lambda.Function(
+      this,
+      'CustomerDefineAuthChallenge',
+      {
+        functionName: `yyekah-customer-define-auth-${props.envName}`,
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'define-auth-challenge.handler',
+        code: otpLambdaCode,
+        timeout: cdk.Duration.seconds(10),
+        description: 'CUSTOM_CHALLENGE flow for 4-digit shopper OTP',
+      },
+    );
+
+    const createAuthChallenge = new lambda.Function(
+      this,
+      'CustomerCreateAuthChallenge',
+      {
+        functionName: `yyekah-customer-create-auth-${props.envName}`,
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'create-auth-challenge.handler',
+        code: otpLambdaCode,
+        timeout: cdk.Duration.seconds(15),
+        environment: otpEnv,
+        description: 'Generate 4-digit OTP and send via SES',
+      },
+    );
+    createAuthChallenge.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['ses:SendEmail', 'ses:SendTemplatedEmail'],
+        resources: ['*'],
+      }),
+    );
+
+    const verifyAuthChallenge = new lambda.Function(
+      this,
+      'CustomerVerifyAuthChallenge',
+      {
+        functionName: `yyekah-customer-verify-auth-${props.envName}`,
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'verify-auth-challenge.handler',
+        code: otpLambdaCode,
+        timeout: cdk.Duration.seconds(10),
+        description: 'Verify 4-digit shopper OTP answer',
+      },
+    );
+
     this.customerUserPool = new cognito.UserPool(this, 'CustomerUserPool', {
       userPoolName: `yyekah-customers-${props.envName}`,
       selfSignUpEnabled: true,
@@ -116,6 +173,8 @@ export class AuthStack extends cdk.Stack {
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       featurePlan: cognito.FeaturePlan.ESSENTIALS,
+      // Passwordless shop login uses CUSTOM_AUTH + SES templates (4-digit).
+      // Managed EMAIL_OTP stays available as fallback factor.
       signInPolicy: {
         allowedFirstAuthFactors: {
           password: true,
@@ -126,18 +185,20 @@ export class AuthStack extends cdk.Stack {
         fromEmail: customerEmailFrom,
         fromName: 'YYEKAH',
       }),
+      lambdaTriggers: {
+        preSignUp: customerPreSignUp,
+        defineAuthChallenge,
+        createAuthChallenge,
+        verifyAuthChallengeResponse: verifyAuthChallenge,
+      },
       removalPolicy,
     });
-
-    this.customerUserPool.addTrigger(
-      cognito.UserPoolOperation.PRE_SIGN_UP,
-      customerPreSignUp,
-    );
 
     this.storefrontClient = this.customerUserPool.addClient('StorefrontClient', {
       userPoolClientName: `yyekah-storefront-${props.envName}`,
       authFlows: {
         user: true,
+        custom: true,
         userSrp: true,
         userPassword: true,
       },

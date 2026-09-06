@@ -39,7 +39,6 @@ export default function LoginModal() {
   const [email, setEmail] = useState("");
   const [cognitoSession, setCognitoSession] = useState<string | null>(null);
   const [digits, setDigits] = useState<string[]>(() => emptyDigits(otpLen));
-  const [cognitoCode, setCognitoCode] = useState("");
   const [secs, setSecs] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +50,6 @@ export default function LoginModal() {
     if (!loginOpen) {
       setStep("identify");
       setDigits(emptyDigits(otpLen));
-      setCognitoCode("");
       setError(null);
       setDevHint(null);
       setCognitoSession(null);
@@ -67,10 +65,10 @@ export default function LoginModal() {
   }, [secs]);
 
   useEffect(() => {
-    if (step === "otp" && testAuthMode) {
+    if (step === "otp") {
       requestAnimationFrame(() => inputsRef.current[0]?.focus());
     }
-  }, [step, testAuthMode]);
+  }, [step]);
 
   const verify = useCallback(
     async (code: string) => {
@@ -109,10 +107,7 @@ export default function LoginModal() {
       } catch (e) {
         setError((e as Error).message);
         setDigits(emptyDigits(otpLen));
-        setCognitoCode("");
-        if (testAuthMode) {
-          requestAnimationFrame(() => inputsRef.current[0]?.focus());
-        }
+        requestAnimationFrame(() => inputsRef.current[0]?.focus());
       } finally {
         setPending(false);
         verifyingRef.current = false;
@@ -183,15 +178,6 @@ export default function LoginModal() {
     inputsRef.current[focusAt]?.focus();
   }
 
-  function onCognitoCodeChange(raw: string) {
-    const code = raw.replace(/\D/g, "").slice(0, COGNITO_EMAIL_OTP_LEN);
-    setCognitoCode(code);
-    setError(null);
-    if (code.length === COGNITO_EMAIL_OTP_LEN) {
-      void verify(code);
-    }
-  }
-
   async function sendOtp() {
     const localError = loginIdentityError("email", "", email, "");
     if (localError) {
@@ -211,7 +197,7 @@ export default function LoginModal() {
       } else {
         const { session } = await startCognitoEmailOtp(email.trim());
         setCognitoSession(session);
-        setCognitoCode("");
+        setDigits(emptyDigits(otpLen));
         setStep("otp");
         setSecs(60);
         setDevHint(null);
@@ -229,7 +215,7 @@ export default function LoginModal() {
       ? "One-time code · no password"
       : testAuthMode
         ? "6-digit verification"
-        : "8-digit verification";
+        : "4-digit verification";
 
   return (
     <Modal
@@ -314,62 +300,39 @@ export default function LoginModal() {
                 </p>
               ) : null}
 
-              {testAuthMode ? (
-                <div
-                  className="flex justify-center gap-2"
-                  role="group"
-                  aria-label="One-time password"
-                >
-                  {digits.map((d, i) => (
-                    <input
-                      key={i}
-                      ref={(el) => {
-                        inputsRef.current[i] = el;
-                      }}
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete={i === 0 ? "one-time-code" : "off"}
-                      maxLength={1}
-                      value={d}
-                      disabled={pending}
-                      aria-label={`Digit ${i + 1}`}
-                      onChange={(e) => setDigitAt(i, e.target.value)}
-                      onKeyDown={(e) => onKeyDown(i, e)}
-                      onPaste={onPaste}
-                      onFocus={(e) => e.target.select()}
-                      className={OTP_DIGIT_CLASS}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <label className="block">
-                  <span className="field-label">Verification code</span>
+              <div
+                className="flex justify-center gap-2"
+                role="group"
+                aria-label="One-time password"
+              >
+                {digits.map((d, i) => (
                   <input
-                    className="input-field text-center font-serif text-2xl tracking-[0.35em]"
+                    key={i}
+                    ref={(el) => {
+                      inputsRef.current[i] = el;
+                    }}
                     type="text"
                     inputMode="numeric"
-                    autoComplete="one-time-code"
-                    placeholder="8-digit code"
-                    maxLength={COGNITO_EMAIL_OTP_LEN}
-                    value={cognitoCode}
+                    autoComplete={i === 0 ? "one-time-code" : "off"}
+                    maxLength={1}
+                    value={d}
                     disabled={pending}
-                    onChange={(e) => onCognitoCodeChange(e.target.value)}
-                    onPaste={(e) => {
-                      e.preventDefault();
-                      onCognitoCodeChange(e.clipboardData.getData("text"));
-                    }}
+                    aria-label={`Digit ${i + 1}`}
+                    onChange={(e) => setDigitAt(i, e.target.value)}
+                    onKeyDown={(e) => onKeyDown(i, e)}
+                    onPaste={onPaste}
+                    onFocus={(e) => e.target.select()}
+                    className={OTP_DIGIT_CLASS}
                   />
-                </label>
-              )}
+                ))}
+              </div>
 
               <div className="flex min-h-[2rem] items-center justify-center py-1">
                 {pending ? (
                   <Spinner className="h-4 w-4" tone="dark" />
                 ) : (
                   <p className="text-center text-[11px] text-muted">
-                    {testAuthMode
-                      ? "Verifies automatically when all 6 digits are entered"
-                      : "Paste the full code from your email — verifies automatically"}
+                    Verifies automatically when all {otpLen} digits are entered
                   </p>
                 )}
               </div>
@@ -392,7 +355,6 @@ export default function LoginModal() {
                   onClick={() => {
                     setStep("identify");
                     setDigits(emptyDigits(otpLen));
-                    setCognitoCode("");
                     setError(null);
                   }}
                 >

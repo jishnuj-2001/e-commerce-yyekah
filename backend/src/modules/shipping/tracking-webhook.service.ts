@@ -248,15 +248,15 @@ export class TrackingWebhookService {
         order.status === OrderStatus.CONFIRMED ||
         order.status === OrderStatus.PARTIALLY_SHIPPED)
     ) {
+      const nextStatus =
+        multi && !allShipped
+          ? OrderStatus.PARTIALLY_SHIPPED
+          : OrderStatus.SHIPPED;
       await this.prisma.$transaction(async (tx) => {
         await tx.shipment.update({
           where: { id: shipment.id },
           data: { status: ShipmentStatus.SHIPPED },
         });
-        const nextStatus =
-          multi && !allShipped
-            ? OrderStatus.PARTIALLY_SHIPPED
-            : OrderStatus.SHIPPED;
         await tx.order.update({
           where: { id: order.id },
           data: {
@@ -275,6 +275,20 @@ export class TrackingWebhookService {
           },
         });
       });
+      if (nextStatus === OrderStatus.SHIPPED && order.email) {
+        void this.notifications
+          .sendOrderShipped({
+            email: order.email,
+            orderNumber: order.orderNumber,
+            trackingNumber: order.trackingNumber || awb,
+            courier: order.courier || shipment.courierName || 'Delhivery',
+          })
+          .catch((e) =>
+            this.logger.warn(
+              `Ship email failed for ${order.orderNumber}: ${(e as Error).message}`,
+            ),
+          );
+      }
     } else if (
       isInTransit &&
       shipment.status !== ShipmentStatus.SHIPPED &&

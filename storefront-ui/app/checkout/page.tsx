@@ -1375,7 +1375,7 @@ export default function CheckoutPage() {
       </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 max-w-[100vw] overflow-x-clip border-t border-ink/10 bg-paper/95 px-4 py-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 max-w-[100vw] overflow-x-clip border-t border-ink/10 bg-white px-4 py-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
         {error === "stock" && stockDetail ? (
           <p className="mb-2 line-clamp-3 text-[11px] text-ink/80">{stockDetail}</p>
         ) : error && error !== "stock" ? (

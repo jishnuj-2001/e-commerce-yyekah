@@ -241,7 +241,7 @@ function CollectionsHub() {
               </Button>
             </div>
             <p className="mt-2 text-[11px] text-muted">
-              Creates with template defaults (hero, photoshoot, story, products,
+              Creates with template defaults (hero, stories, lookbook, shop, craft).
               spotlight, quote, CTAs). Edit in a new tab.
             </p>
           </div>

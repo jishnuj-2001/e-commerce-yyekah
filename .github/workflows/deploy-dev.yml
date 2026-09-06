@@ -147,6 +147,9 @@ jobs:
               echo "| Storefront | ${STOREFRONT_URL} |"
               echo "| Console | ${CONSOLE_URL} |"
               echo "| API | ${API_PUBLIC} |"
+              if [ -n "${MEDIA_ASSETS_HOST:-}" ] && [ "${MEDIA_ASSETS_HOST}" != "None" ]; then
+                echo "| Assets | https://${MEDIA_ASSETS_HOST} |"
+              fi
               echo ""
               echo "Storefront auth: **${{ inputs.storefront_test_auth == true && 'mock OTP 123456 (test)' || 'Cognito email OTP' }}**"
               echo "Markets: **console-controlled** (activate/deactivate in Console → Markets) · seed: \`${SEED_MARKETS}\`"
@@ -161,6 +164,10 @@ jobs:
               fi
               echo ""
               echo "Branch: \`Release_Dev\` · SHA: \`${{ github.sha }}\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
+              if [ -n "${MEDIA_CF_DOMAIN:-}" ] && [ "${MEDIA_CF_DOMAIN}" != "None" ]; then
+                echo ""
+                echo "First media CDN deploy: Hostinger CNAME \`assets.dev\` → \`${MEDIA_CF_DOMAIN}\` (no https://). ECS \`MEDIA_CDN_DOMAIN\` is \`${MEDIA_ASSETS_HOST:-assets.dev.yyekah.com}\`."
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "storefront_url=" >> "$GITHUB_OUTPUT"

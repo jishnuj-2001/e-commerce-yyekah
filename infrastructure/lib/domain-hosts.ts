@@ -7,6 +7,8 @@ export interface EnvDomainHosts {
   console: string;
   /** e.g. api.dev.yyekah.com or api.yyekah.com */
   api: string;
+  /** e.g. assets.dev.yyekah.com or assets.yyekah.com */
+  assets: string;
   /** ACM primary name (CloudFront cert in us-east-1). */
   certPrimary: string;
   /** ACM subject alternative names. */
@@ -28,17 +30,19 @@ export function hostsForEnv(envName: string, rootDomain: string): EnvDomainHosts
       storefront: `www.${root}`,
       console: `console.${root}`,
       api: `api.${root}`,
+      assets: `assets.${root}`,
       certPrimary: root,
       certSans: [`*.${root}`],
     };
   }
 
-  // dev, qa, …
+  // dev, qa, …  assets.{env}.root is covered by SAN *.{env}.root
   const storefront = `${envName}.${root}`;
   return {
     storefront,
     console: `console.${envName}.${root}`,
     api: `api.${envName}.${root}`,
+    assets: `assets.${envName}.${root}`,
     certPrimary: storefront,
     certSans: [`*.${storefront}`],
   };

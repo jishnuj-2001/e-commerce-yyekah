@@ -61,6 +61,12 @@ export default function RootLayout({
         />
         <link
           rel="preconnect"
+          href="https://assets.dev.yyekah.com"
+          crossOrigin="anonymous"
+        />
+        <link rel="dns-prefetch" href="https://assets.dev.yyekah.com" />
+        <link
+          rel="preconnect"
           href="https://d2efygl3g5pghj.cloudfront.net"
           crossOrigin="anonymous"
         />
@@ -75,11 +81,11 @@ export default function RootLayout({
           <ChunkRecovery />
           <MarketSwitchOverlay />
           <ToastHost />
-          <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip bg-paper">
+          <div className="flex min-h-screen min-w-0 flex-col bg-paper">
             <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
-            <div className="relative z-0 min-w-0 flex-1 overflow-x-clip">
+            <div className="relative z-0 min-w-0 flex-1">
               <MaintenanceGate>
                 <PageTransition>{children}</PageTransition>
               </MaintenanceGate>

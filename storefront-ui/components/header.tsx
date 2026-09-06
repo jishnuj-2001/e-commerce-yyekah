@@ -80,8 +80,6 @@ export default function Header() {
     openBag,
     openSearch,
     closeSearch,
-    bagOpen,
-    loginOpen,
   } = useUiStore();
   const { user, isLoggedIn } = useAuthStore();
   const {
@@ -93,8 +91,6 @@ export default function Header() {
   const [mobileNavLeaving, setMobileNavLeaving] = useState(false);
   const loggedIn = isLoggedIn();
   const accountLabel = loggedIn && user ? displayFirstName(user) : "Sign in";
-  const chromeRecessed =
-    bagOpen || loginOpen || accountOpen || mobileNavVisible;
   const [announcement, setAnnouncement] = useState<string | null>(
     bootAnnouncement,
   );
@@ -112,8 +108,6 @@ export default function Header() {
     const el = document.querySelector<HTMLElement>("[data-sticky-chrome]");
     if (!el) return;
     const apply = () => {
-      // Freeze measured height while chrome is recessed — avoids layout flash.
-      if (el.classList.contains("chrome-recessed")) return;
       const h = Math.round(el.getBoundingClientRect().height);
       if (h > 0) {
         document.documentElement.style.setProperty(
@@ -130,7 +124,7 @@ export default function Header() {
       ro.disconnect();
       window.removeEventListener("resize", apply);
     };
-  }, [announcement, taxonomyLoading, chromeRecessed]);
+  }, [announcement, taxonomyLoading]);
 
   useEffect(() => {
     setMobileNav(false);
@@ -177,9 +171,7 @@ export default function Header() {
   return (
     <>
       <header
-        className={`sticky top-0 z-[100] isolate ${
-          chromeRecessed ? "chrome-recessed" : ""
-        }`}
+        className="sticky top-0 z-[100] isolate"
         data-sticky-chrome
       >
         <MarketGeoHint />
@@ -301,7 +293,7 @@ export default function Header() {
 
       {mobileNavVisible ? (
         <div
-          className="fixed inset-0 z-[110] lg:hidden"
+          className="fixed inset-0 z-[120] lg:hidden"
           aria-hidden={!mobileNavVisible}
         >
           <button
@@ -316,7 +308,7 @@ export default function Header() {
             onClick={() => setMobileNav(false)}
           />
           <nav
-            className={`nav-liquid-glass-panel absolute inset-y-0 left-0 flex w-[min(100%,19rem)] flex-col shadow-card ${
+            className={`nav-liquid-glass-panel fixed inset-y-0 left-0 z-[111] flex h-[100dvh] min-h-[100svh] w-[min(100%,19rem)] flex-col shadow-card ${
               mobileNavLeaving
                 ? "mobile-nav-panel-out"
                 : "mobile-nav-panel-in"

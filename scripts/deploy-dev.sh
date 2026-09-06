@@ -33,6 +33,10 @@ DEPLOY_API="${DEPLOY_API:-true}"
 DEPLOY_WEB="${DEPLOY_WEB:-true}"
 SEED_MARKETS="${SEED_MARKETS:-false}"
 STOREFRONT_TEST_AUTH="${STOREFRONT_TEST_AUTH:-true}"
+# Dev stays on mock OTP 123456 (no Cognito shop email OTP).
+if [[ "$ENV_NAME" == "dev" ]]; then
+  STOREFRONT_TEST_AUTH="true"
+fi
 # Custom domain root for CloudFront aliases (Hostinger DNS). Empty = CF defaults only.
 ROOT_DOMAIN="${ROOT_DOMAIN-yyekah.com}"
 
@@ -66,6 +70,11 @@ if [[ "$RUN_CDK" == "true" ]]; then
   if [[ ! -d node_modules ]]; then npm ci; fi
   export CDK_DEFAULT_ACCOUNT="${AWS_ACCOUNT_ID}"
   export CDK_DEFAULT_REGION="${AWS_REGION}"
+  # Customer OTP lambdas need @aws-sdk/client-ses in the asset bundle.
+  if [[ -f lambda/customer-otp/package.json ]]; then
+    echo "==> npm ci infrastructure/lambda/customer-otp"
+    (cd lambda/customer-otp && npm ci --omit=dev)
+  fi
   # CloudFront ACM lives in us-east-1 — bootstrap that region once (idempotent).
   if [[ -n "${ROOT_DOMAIN}" ]]; then
     echo "==> CDK bootstrap aws://${AWS_ACCOUNT_ID}/us-east-1 (EdgeCert)"
@@ -158,15 +167,23 @@ CO_URL="$(cf_out "YyekahWeb-${ENV_NAME}" ConsoleUrl)"
 SF_CF_DOMAIN="$(cf_out "YyekahWeb-${ENV_NAME}" StorefrontCloudFrontDomain || true)"
 CO_CF_DOMAIN="$(cf_out "YyekahWeb-${ENV_NAME}" ConsoleCloudFrontDomain || true)"
 API_CF_DOMAIN="$(cf_out "YyekahApi-${ENV_NAME}" ApiCloudFrontDomain || true)"
+MEDIA_CF_DOMAIN="$(cf_out "YyekahStorage-${ENV_NAME}" MediaCdnDomain || true)"
+MEDIA_ASSETS_HOST="$(cf_out "YyekahStorage-${ENV_NAME}" MediaAssetsHost || true)"
 
 echo "API:        $API_PUBLIC"
 echo "Storefront: $SF_URL"
 echo "Console:    $CO_URL"
+if [[ -n "$MEDIA_ASSETS_HOST" && "$MEDIA_ASSETS_HOST" != "None" ]]; then
+  echo "Media:      https://${MEDIA_ASSETS_HOST}"
+fi
 if [[ -n "$SF_CF_DOMAIN" && "$SF_CF_DOMAIN" != "None" ]]; then
   echo "CF DNS targets (Hostinger CNAME → these, no https://):"
   echo "  storefront: $SF_CF_DOMAIN"
   echo "  console:    $CO_CF_DOMAIN"
   echo "  api:        $API_CF_DOMAIN"
+  if [[ -n "$MEDIA_CF_DOMAIN" && "$MEDIA_CF_DOMAIN" != "None" ]]; then
+    echo "  assets:     $MEDIA_CF_DOMAIN"
+  fi
 fi
 
 # Export for GitHub Actions step outputs / callers
@@ -178,6 +195,8 @@ CONSOLE_URL=${CO_URL}
 STOREFRONT_CF_DOMAIN=${SF_CF_DOMAIN:-}
 CONSOLE_CF_DOMAIN=${CO_CF_DOMAIN:-}
 API_CF_DOMAIN=${API_CF_DOMAIN:-}
+MEDIA_CF_DOMAIN=${MEDIA_CF_DOMAIN:-}
+MEDIA_ASSETS_HOST=${MEDIA_ASSETS_HOST:-}
 STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
 SEED_MARKETS=${SEED_MARKETS}
 ROOT_DOMAIN=${ROOT_DOMAIN:-}
@@ -326,18 +345,41 @@ EOF
 fi
 
 echo "==> Smoke"
-HEALTH_JSON="$(curl -fsS --max-time 45 "${API_PUBLIC}/health")"
+# Prefer CloudFront domains when custom DNS (dev.yyekah.com) is not resolvable yet.
+smoke_base_api="$API_PUBLIC"
+smoke_sf="$SF_URL"
+smoke_co="$CO_URL"
+if [[ -n "${API_CF_DOMAIN:-}" && "$API_CF_DOMAIN" != "None" ]]; then
+  if ! curl -fsS --max-time 5 "${API_PUBLIC}/health" >/dev/null 2>&1; then
+    echo "Custom API host not reachable — smoking CloudFront ${API_CF_DOMAIN}"
+    smoke_base_api="https://${API_CF_DOMAIN}/api"
+  fi
+fi
+if [[ -n "${SF_CF_DOMAIN:-}" && "$SF_CF_DOMAIN" != "None" ]]; then
+  if ! curl -fsS --max-time 5 -o /dev/null "$SF_URL" >/dev/null 2>&1; then
+    echo "Custom storefront host not reachable — smoking CloudFront ${SF_CF_DOMAIN}"
+    smoke_sf="https://${SF_CF_DOMAIN}"
+  fi
+fi
+if [[ -n "${CO_CF_DOMAIN:-}" && "$CO_CF_DOMAIN" != "None" ]]; then
+  if ! curl -fsS --max-time 5 -o /dev/null "$CO_URL" >/dev/null 2>&1; then
+    echo "Custom console host not reachable — smoking CloudFront ${CO_CF_DOMAIN}"
+    smoke_co="https://${CO_CF_DOMAIN}"
+  fi
+fi
+
+HEALTH_JSON="$(curl -fsS --max-time 45 "${smoke_base_api}/health")"
 echo "API health: $HEALTH_JSON"
 export HEALTH_JSON
 python3 -c 'import json,os,sys; data=json.loads(os.environ["HEALTH_JSON"]); status=data.get("status"); checks=data.get("checks") or {}; print(f"status={status} checks={checks}");
 sys.exit(1 if status=="error" or checks.get("database")=="error" else 0)'
 
-SF_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$SF_URL")"
-echo "Storefront HTTP $SF_CODE"
+SF_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$smoke_sf")"
+echo "Storefront HTTP $SF_CODE ($smoke_sf)"
 [[ "$SF_CODE" == "200" ]] || { echo "Storefront check failed"; exit 1; }
 
-CO_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$CO_URL")"
-echo "Console HTTP $CO_CODE"
+CO_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$smoke_co")"
+echo "Console HTTP $CO_CODE ($smoke_co)"
 [[ "$CO_CODE" == "200" ]] || { echo "Console check failed"; exit 1; }
 
 echo ""
@@ -345,8 +387,17 @@ echo "Done."
 if [[ "$STOREFRONT_TEST_AUTH" == "true" ]]; then
   echo "  Storefront: $SF_URL  (mock OTP 123456 — test shop login)"
 else
-  echo "  Storefront: $SF_URL  (Cognito email OTP — verify recipient in SES sandbox)"
+  echo "  Storefront: $SF_URL  (Cognito custom auth · 4-digit SES OTP)"
 fi
 echo "  Console:    $CO_URL  (Cognito staff login · pool $POOL_ID)"
 echo "  API:        $API_PUBLIC"
 echo "  Customer pool: $CUSTOMER_POOL_ID · storefront client: $STOREFRONT_CLIENT_ID"
+if [[ -n "${SF_CF_DOMAIN:-}" && "$SF_CF_DOMAIN" != "None" ]]; then
+  echo "  CF targets: sf=$SF_CF_DOMAIN co=$CO_CF_DOMAIN api=$API_CF_DOMAIN"
+fi
+if [[ -n "${MEDIA_ASSETS_HOST:-}" && "$MEDIA_ASSETS_HOST" != "None" ]]; then
+  echo "  Media:      https://${MEDIA_ASSETS_HOST}"
+  if [[ -n "${MEDIA_CF_DOMAIN:-}" && "$MEDIA_CF_DOMAIN" != "None" && "$MEDIA_CF_DOMAIN" != "$MEDIA_ASSETS_HOST" ]]; then
+    echo "  Hostinger:  CNAME assets.${ENV_NAME} → ${MEDIA_CF_DOMAIN}"
+  fi
+fi

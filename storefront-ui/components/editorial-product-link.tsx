@@ -14,7 +14,7 @@ type Props = {
   className?: string;
   frameClassName?: string;
   sizes?: string;
-  /** Dual-image swap (shop-style). Magazine slides stay single-frame. */
+  /** Dual-image swap between the first two photos. Default on for every tile. */
   dual?: boolean;
 };
 

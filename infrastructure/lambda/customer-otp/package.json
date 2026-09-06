@@ -1,0 +1,7 @@
+{
+  "name": "yyekah-customer-otp-lambdas",
+  "private": true,
+  "dependencies": {
+    "@aws-sdk/client-ses": "^3.758.0"
+  }
+}

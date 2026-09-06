@@ -83,8 +83,11 @@ const corsOrigins = [...storefrontOrigins, ...consoleOrigins];
 
 const storage = new StorageStack(app, `YyekahStorage-${envName}`, {
   env,
+  crossRegionReferences: !!edgeCert,
   envName,
   extraCorsOrigins: corsOrigins,
+  certificate: edgeCert?.certificate,
+  assetsDomainName: hosts?.assets,
 });
 
 new SesStack(app, `YyekahSes-${envName}`, {
@@ -103,7 +106,8 @@ new ApiStack(app, `YyekahApi-${envName}`, {
   staffClientId: auth.consoleClient.userPoolClientId,
   customerClientId: auth.storefrontClient.userPoolClientId,
   mediaBucket: storage.mediaBucket,
-  mediaDistributionDomain: storage.distribution.distributionDomainName,
+  mediaDistributionDomain: storage.publicHost,
+  mediaCloudFrontDistributionId: storage.distribution.distributionId,
   extraCorsOrigins: corsOrigins,
   certificate: edgeCert?.certificate,
   apiDomainName: hosts?.api,

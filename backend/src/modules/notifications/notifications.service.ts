@@ -3,10 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
+  ALWAYS_ENABLED_EVENTS,
   applySandboxFromOverride,
+  defaultCategoryEnabled,
+  defaultEventEnabled,
   fromAddressesFromEnv,
   DEFAULT_EMAIL_LOGO_URL,
   DEFAULT_FROM_FALLBACK,
+  EMAIL_EVENT_META,
   EmailCategory,
   EmailEvent,
   SES_TEMPLATES,
@@ -27,6 +31,8 @@ type EmailSettingsRow = {
   fromName: string | null;
   fromAddress: string | null;
   fromAddresses: unknown;
+  categoryEnabled: unknown;
+  eventEnabled: unknown;
   logoUrl: string | null;
   supportReplyEmailDefault: boolean;
 };
@@ -50,7 +56,11 @@ export class NotificationsService {
     return this.prisma.emailSettings.create({
       data: {
         id: 'default',
+        fromName: 'YYEKAH',
+        fromAddress: 'hello@yyekah.com',
         fromAddresses: fromAddressesFromEnv(this.config),
+        categoryEnabled: defaultCategoryEnabled(),
+        eventEnabled: defaultEventEnabled(),
         logoUrl: DEFAULT_EMAIL_LOGO_URL,
       },
     });
@@ -81,10 +91,39 @@ export class NotificationsService {
 
   async isEventEnabled(event: EmailEvent): Promise<boolean> {
     const settings = await this.loadSettings();
-    if (settings.outboundPaused && event !== 'EMAIL_OTP') {
+    if (ALWAYS_ENABLED_EVENTS.has(event)) {
+      return true;
+    }
+    if (settings.outboundPaused) {
+      return false;
+    }
+    const meta = EMAIL_EVENT_META[event];
+    const catDefaults = defaultCategoryEnabled();
+    const eventDefaults = defaultEventEnabled();
+    const catMap = {
+      ...catDefaults,
+      ...this.asBoolMap(settings.categoryEnabled),
+    };
+    const eventMap = {
+      ...eventDefaults,
+      ...this.asBoolMap(settings.eventEnabled),
+    };
+    if (meta && catMap[meta.category] === false) {
+      return false;
+    }
+    if (eventMap[event] === false) {
       return false;
     }
     return true;
+  }
+
+  private asBoolMap(raw: unknown): Record<string, boolean> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'boolean') out[k] = v;
+    }
+    return out;
   }
 
   async getSupportReplyEmailDefault(): Promise<boolean> {
@@ -346,6 +385,41 @@ export class NotificationsService {
         <p style="margin:0">If a refund is due, our Finance team reviews payouts manually — we'll email when paid.</p>
       `,
       text: `Cancelled ${params.orderNumber}`,
+    });
+  }
+
+  async sendOrderShipped(params: {
+    email: string;
+    orderNumber: string;
+    trackingNumber?: string | null;
+    courier?: string | null;
+  }): Promise<SendEmailResult> {
+    const trackingLine =
+      params.trackingNumber?.trim()
+        ? `Tracking ${params.trackingNumber}${
+            params.courier ? ` · ${params.courier}` : ''
+          }`
+        : 'Tracking details will appear in Account → Orders shortly.';
+    return this.sendEmail({
+      to: params.email,
+      category: 'ORDERS',
+      event: 'ORDER_SHIPPED',
+      subject: `Shipped · ${params.orderNumber}`,
+      meta: {
+        orderNumber: params.orderNumber,
+        trackingNumber: params.trackingNumber,
+      },
+      templateName: SES_TEMPLATES.ORDER_SHIPPED,
+      templateData: {
+        orderNumber: params.orderNumber,
+        trackingLine,
+      },
+      html: `
+        <p style="margin:0 0 12px">Your order <strong>${params.orderNumber}</strong> is on its way.</p>
+        <p style="margin:0 0 12px">${escapeEmailText(trackingLine)}</p>
+        <p style="margin:0;font-size:14px;color:#6b6560">Track status anytime in Account → Orders.</p>
+      `,
+      text: `Shipped ${params.orderNumber}. ${trackingLine}`,
     });
   }
 

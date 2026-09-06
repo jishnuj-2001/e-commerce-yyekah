@@ -327,20 +327,14 @@ function isToggleEnabled(
 }
 
 function normalizeMessageSettings(raw: MessageSettings): MessageSettings {
-  const categoryEnabled = { ...(raw.categoryEnabled ?? {}) };
-  const eventEnabled = { ...(raw.eventEnabled ?? {}) };
-  for (const cat of raw.catalog?.categories ?? []) {
-    if (categoryEnabled[cat.key] === undefined) categoryEnabled[cat.key] = true;
-    for (const ev of cat.events) {
-      if (eventEnabled[ev.key] === undefined) eventEnabled[ev.key] = true;
-    }
-  }
+  // API already merges defaultCategoryEnabled / defaultEventEnabled —
+  // do not force missing keys to true (would flip packed/delivered defaults).
   return {
     ...raw,
-    categoryEnabled,
-    eventEnabled,
+    categoryEnabled: { ...(raw.categoryEnabled ?? {}) },
+    eventEnabled: { ...(raw.eventEnabled ?? {}) },
     fromName: raw.fromName ?? "",
-    fromAddress: raw.fromAddress ?? "",
+    fromAddress: raw.fromAddress || "hello@yyekah.com",
   };
 }
 
@@ -365,6 +359,9 @@ export function InfrastructureSettingsPanel() {
   const [logs, setLogs] = useState<
     Awaited<ReturnType<typeof consoleApi.getProviderLogs>> | null
   >(null);
+  const [mailAnalytics30, setMailAnalytics30] = useState<Awaited<
+    ReturnType<typeof consoleApi.getMessageAnalytics>
+  > | null>(null);
 
   const healthRows = useMemo(
     () =>
@@ -384,19 +381,26 @@ export function InfrastructureSettingsPanel() {
     if (refresh) setRefreshing(true);
     else setLoading(true);
     try {
-      const [p, m, pay, ship] = await Promise.all([
+      const [p, m, pay, ship, analytics30] = await Promise.all([
         refresh
-          ? consoleApi.refreshProviders("7d")
-          : consoleApi.getProvidersStatus("7d"),
+          ? consoleApi.refreshProviders("30d")
+          : consoleApi.getProvidersStatus("30d"),
         consoleApi.getMessageSettings(),
         consoleApi.getPaymentsStatus().catch(() => null),
         consoleApi.getShippingStatus().catch(() => null),
+        consoleApi.getMessageAnalytics({ range: "30d" }).catch(() => null),
       ]);
       setProviders(p);
-      setMessages(normalizeMessageSettings(m));
+      const normalized = normalizeMessageSettings({
+        ...m,
+        fromName: m.fromName || "YYEKAH",
+        fromAddress: m.fromAddress || "hello@yyekah.com",
+      });
+      setMessages(normalized);
       setPayments(pay);
       setShipping(ship);
-      if (!initial) setInitial(normalizeMessageSettings(m));
+      setMailAnalytics30(analytics30);
+      if (!initial) setInitial(normalized);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -483,7 +487,7 @@ export function InfrastructureSettingsPanel() {
         <h3 className="text-sm font-semibold text-ink">Email delivery</h3>
         <ConnectionCard
           name="Email sender (SES)"
-          description="Transactional order and support email identity."
+          description="Transactional mail from hello@yyekah.com via Amazon SES."
           status={
             outboundPaused ? "disabled" : ses?.configured ? "connected" : "error"
           }
@@ -497,21 +501,58 @@ export function InfrastructureSettingsPanel() {
           details={[
             { label: "Transport", value: messages?.transport ?? "—" },
             {
-              label: "Sent (7d)",
-              value: String(analytics?.totals?.sent ?? "—"),
+              label: "From",
+              value: messages?.fromAddress || "hello@yyekah.com",
             },
             {
-              label: "Failed (7d)",
-              value: String(analytics?.totals?.failed ?? "—"),
+              label: "Sent (30d)",
+              value: String(
+                mailAnalytics30?.totals?.sent ??
+                  analytics?.totals?.sent ??
+                  "—",
+              ),
+            },
+            {
+              label: "Failed (30d)",
+              value: String(
+                mailAnalytics30?.totals?.failed ??
+                  analytics?.totals?.failed ??
+                  "—",
+              ),
             },
             {
               label: "Today / cap",
-              value: analytics
-                ? `${analytics.todaySent} / ${analytics.dailySoftCap}`
-                : "—",
+              value:
+                mailAnalytics30 || analytics
+                  ? `${(mailAnalytics30 ?? analytics)?.todaySent ?? "—"} / ${(mailAnalytics30 ?? analytics)?.dailySoftCap ?? "—"}`
+                  : "—",
             },
           ]}
         />
+
+        {mailAnalytics30?.byEvent?.length ? (
+          <Panel>
+            <PanelHeader
+              title="Last 30 days by reason"
+              description="Sent / failed / skipped per notification event."
+            />
+            <ul className="divide-y divide-line/70 text-sm">
+              {mailAnalytics30.byEvent.slice(0, 12).map((row) => (
+                <li
+                  key={row.event}
+                  className="flex items-center justify-between gap-3 py-2"
+                >
+                  <span className="text-ink">{row.label || row.event}</span>
+                  <span className="shrink-0 text-xs text-muted">
+                    {row.sent} sent
+                    {row.failed ? ` · ${row.failed} failed` : ""}
+                    {row.skipped ? ` · ${row.skipped} skipped` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        ) : null}
 
         {messages ? (
           <Panel>
@@ -535,13 +576,16 @@ export function InfrastructureSettingsPanel() {
                 <input
                   className="field"
                   type="email"
-                  value={messages.fromAddress ?? ""}
+                  value={messages.fromAddress ?? "hello@yyekah.com"}
                   onChange={(e) =>
                     setMessages((m) =>
                       m ? { ...m, fromAddress: e.target.value } : m,
                     )
                   }
                 />
+                <p className="mt-1 text-xs text-muted">
+                  Used for orders, support, OTP, and announcements (SES).
+                </p>
               </FormField>
             </div>
             <label className="mt-4 flex cursor-pointer items-start justify-between gap-4 rounded-[8px] border border-line px-3 py-3">

@@ -36,7 +36,7 @@ export type CatalogProductDto = {
   category: string;
   collection?: string;
   occasion?: string;
-  sizes: { value: string; label: string }[];
+  sizes: { value: string; label: string; sku?: string }[];
   stock: Record<string, number>;
   badges?: string[];
   /** Craft badges from BadgeDef links (secondary — not primary merch chips) */
@@ -75,12 +75,16 @@ export type CatalogProductDto = {
     id: string;
     name: string;
     imageUrl: string | null;
+    description?: string | null;
     heightLabel?: string | null;
     heightCm?: number | null;
     wearingSize: string | null;
     fitNote?: string | null;
     badgeLabel?: string | null;
+    presentation?: string | null;
+    profileJson?: Record<string, unknown> | null;
     customFieldsJson?: { key: string; value: string }[] | unknown;
+    useGenericAvatar?: boolean | null;
   }[];
   metaobjects?: {
     id: string;
@@ -1365,10 +1369,10 @@ export class CatalogService {
     return map;
   }
 
-  private sortSizes(
-    sizes: { value: string; label: string }[],
+  private sortSizes<T extends { value: string; label: string }>(
+    sizes: T[],
     order: Map<string, number>,
-  ) {
+  ): T[] {
     return [...sizes].sort((a, b) => {
       const ra =
         order.get(a.value.trim().toLowerCase()) ??
@@ -1513,6 +1517,7 @@ export class CatalogService {
       images: { url: string }[];
       variants: {
         size: string;
+        sku?: string;
         onHand: number;
         reserved: number;
       }[];
@@ -1535,10 +1540,14 @@ export class CatalogService {
           id: string;
           name: string;
           imageUrl: string | null;
+          description?: string | null;
+          presentation?: string | null;
           heightLabel?: string | null;
           heightCm?: number | null;
           badgeLabel?: string | null;
+          profileJson?: unknown;
           customFieldsJson?: unknown;
+          useGenericAvatar?: boolean | null;
         };
       }[];
       badgeLinks?: {
@@ -1562,7 +1571,7 @@ export class CatalogService {
     const rawSizes = product.variants.map((v) => {
       const available = Math.max(0, v.onHand - v.reserved);
       stock[v.size] = available;
-      return { value: v.size, label: v.size };
+      return { value: v.size, label: v.size, sku: v.sku || undefined };
     });
     const sizes = sizeOrder
       ? this.sortSizes(rawSizes, sizeOrder)
@@ -1661,12 +1670,19 @@ export class CatalogService {
         id: l.model.id,
         name: l.model.name,
         imageUrl: l.model.imageUrl,
+        description: l.model.description ?? null,
+        presentation: l.model.presentation ?? null,
         heightLabel: l.model.heightLabel ?? null,
         heightCm: l.model.heightCm ?? null,
         wearingSize: l.wearingSize,
         fitNote: l.fitNote ?? null,
         badgeLabel: l.model.badgeLabel ?? null,
+        profileJson:
+          l.model.profileJson && typeof l.model.profileJson === 'object'
+            ? (l.model.profileJson as Record<string, unknown>)
+            : null,
         customFieldsJson: l.model.customFieldsJson ?? null,
+        useGenericAvatar: l.model.useGenericAvatar ?? null,
       })),
       craftBadges: (() => {
         const fromMeta = (

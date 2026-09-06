@@ -3034,11 +3034,14 @@ export type CollectionSectionType =
   | "hero"
   | "editorial"
   | "lookbook_grid"
+  | "lookbook"
   | "craft_story"
   | "craft_notes"
   | "product_rail"
   | "quote"
   | "video"
+  | "reels"
+  | "stories"
   | "divider"
   | "values"
   | "photoshoot"
@@ -3048,6 +3051,7 @@ export type CollectionSectionType =
 
 export type CollectionCraftCard = {
   imageUrl?: string;
+  videoUrl?: string;
   title?: string;
   body?: string;
 };
@@ -3088,7 +3092,7 @@ export type CollectionSection = {
   height?: "full" | "tall" | "medium" | "short" | "auto";
   /** Viewport height as % of screen (hero / tall bands). */
   viewportHeightPct?: number;
-  aspect?: "full" | "21/9" | "16/9" | "4/5" | "3/4" | "1/1" | "auto";
+  aspect?: "full" | "21/9" | "16/9" | "9/16" | "4/5" | "3/4" | "1/1" | "auto";
   orientation?: "image-left" | "image-right" | "stack" | "overlay";
   /** Named layout preset — aspect/orientation/align come from the preset. */
   preset?: string;

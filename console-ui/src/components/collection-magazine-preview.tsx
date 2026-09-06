@@ -255,39 +255,123 @@ export function CollectionMagazinePreview({
     );
   }
 
-  function renderLookbook(section: CollectionSection, key: string) {
-    const img = String(section.imageUrl || "").trim();
-    const t = String(section.title || "").trim();
-    const body = String(section.body || "").trim();
-    const shop = String(ctaLabel || "Shop the look").trim();
+  function collageSrcs(section: CollectionSection): string[] {
+    const cards = Array.isArray(section.cards) ? section.cards : [];
+    const fromCards = cards
+      .map((c) => String(c.imageUrl || "").trim())
+      .filter(Boolean);
+    const gallery = (Array.isArray(section.galleryUrls) ? section.galleryUrls : [])
+      .map((u) => String(u || "").trim())
+      .filter(Boolean);
+    const hero = String(section.imageUrl || "").trim();
+    const list = [...fromCards, ...(hero ? [hero] : []), ...gallery];
+    return [...new Set(list)].slice(0, 6);
+  }
 
+  function renderReels(section: CollectionSection, key: string) {
+    const srcs = collageSrcs(section);
+    const t = String(section.title || "").trim() || "Frames";
+    const stack = String(section.aspect || "") === "16/9";
     return (
       <section
         key={key}
-        className={`magazine-section border-b border-line py-8 ${revealClass(section.reveal)}`}
+        className={`magazine-section border-b border-line px-4 py-8 ${revealClass(section.reveal)}`}
       >
-        <div className={`relative mx-auto max-w-5xl overflow-hidden ${revealClass(inheritReveal(section, "media"))}`}>
-          {img ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={img} alt="" className="aspect-[21/9] w-full object-cover" />
-          ) : (
-            <Placeholder label="Add lookbook image" />
+        <p className="mb-4 text-[10px] uppercase tracking-[0.32em] text-ink/40">
+          {t}
+        </p>
+        <div
+          className={
+            stack
+              ? "flex flex-col gap-1.5"
+              : "grid grid-cols-3 gap-1.5"
+          }
+        >
+          {(srcs.length ? srcs : ["", "", ""]).slice(0, 3).map((src, i) =>
+            src ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={`${src}-${i}`}
+                src={src}
+                alt=""
+                className={`w-full object-cover ${stack ? "aspect-video" : "aspect-[9/16]"}`}
+              />
+            ) : (
+              <Placeholder
+                key={`ph-${i}`}
+                label={stack ? "16:9 video" : "9:16 video"}
+              />
+            ),
           )}
-          {(t || body) && (
+        </div>
+      </section>
+    );
+  }
+
+  function renderLookbook(section: CollectionSection, key: string) {
+    const srcs = collageSrcs(section).slice(0, 6);
+    const t = String(section.title || "").trim() || "Lookbook";
+    const tilts = [-5, 4, -3, 5, -4, 3];
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-4 py-8 ${revealClass(section.reveal)}`}
+      >
+        <p className="mb-5 text-[10px] uppercase tracking-[0.32em] text-ink/40">
+          {t}
+        </p>
+        <div className="grid grid-cols-3 gap-3">
+          {(srcs.length ? srcs : ["", "", ""]).map((src, i) => (
             <div
-              className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent p-5 ${revealClass(inheritReveal(section, "text"))}`}
+              key={`${src}-${i}`}
+              className="bg-white p-1 pb-4 shadow-sm"
+              style={{ transform: `rotate(${tilts[i % tilts.length]}deg)` }}
             >
-              {t ? (
-                <h2 className="font-serif text-xl text-white">{t}</h2>
-              ) : null}
-              {body ? (
-                <p className="mt-1 text-[12px] text-white/80">{body}</p>
-              ) : null}
-              <DeadLink className="mt-3 inline-block text-[11px] uppercase tracking-wide text-white underline">
-                {shop}
-              </DeadLink>
+              {src ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={src} alt="" className="aspect-[4/5] w-full object-cover" />
+              ) : (
+                <Placeholder label="Instant still" />
+              )}
             </div>
-          )}
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  function renderStories(section: CollectionSection, key: string) {
+    const srcs = collageSrcs(section).slice(0, 3);
+    const t = String(section.title || "").trim() || "Looks";
+    const body = String(section.body || "").trim();
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-4 py-8 ${revealClass(section.reveal)}`}
+      >
+        <div className="grid grid-cols-12 items-center gap-6">
+          <div className="col-span-5">
+            <p className="text-[10px] uppercase tracking-[0.32em] text-ink/40">
+              {t}
+            </p>
+            {body ? (
+              <p className="mt-4 line-clamp-6 text-[13px] leading-relaxed text-ink/60">
+                {body}
+              </p>
+            ) : (
+              <p className="mt-3 text-[11px] text-muted">Essay beside 4:5 looks</p>
+            )}
+          </div>
+          <div className="col-span-7">
+            <div className="mx-auto aspect-[4/5] w-[58%] overflow-hidden bg-[var(--paper-deep)]">
+              {srcs[0] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={srcs[0]} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <Placeholder label="4:5 look" />
+              )}
+            </div>
+          </div>
         </div>
       </section>
     );
@@ -302,9 +386,9 @@ export function CollectionMagazinePreview({
         key={key}
         className={`magazine-section border-b border-line px-4 py-10 sm:px-6 ${revealClass(items[0]?.reveal)}`}
       >
-        <h2 className={`mb-8 font-serif text-2xl text-ink ${revealClass(inheritReveal(items[0] || {}, "text"))}`}>
-          Our Craft
-        </h2>
+        <p className={`mb-8 text-[10px] uppercase tracking-[0.32em] text-ink/40 ${revealClass(inheritReveal(items[0] || {}, "text"))}`}>
+          Craft
+        </p>
         <ul className="mx-auto flex max-w-3xl flex-col gap-10">
           {items.map((section, i) => {
             const img = String(section.imageUrl || "").trim();
@@ -483,11 +567,21 @@ export function CollectionMagazinePreview({
     flushCraft();
     const key = `sec-${index}-${type}`;
     if (type === "hero") blocks.push(renderHero(section, key));
-    else if (type === "editorial") blocks.push(renderEditorial(section, key));
-    else if (type === "lookbook" || type === "lookbook_grid")
+    else if (type === "editorial" || type === "overview" || type === "craft_notes")
+      blocks.push(renderEditorial(section, key));
+    else if (type === "reels" || type === "video")
+      blocks.push(renderReels(section, key));
+    else if (type === "stories")
+      blocks.push(renderStories(section, key));
+    else if (
+      type === "lookbook" ||
+      type === "lookbook_grid" ||
+      type === "photoshoot"
+    )
       blocks.push(renderLookbook(section, key));
     else if (type === "product_rail") blocks.push(renderRail(section, key));
-    else if (type === "quote") blocks.push(renderQuote(section, key));
+    else if (type === "quote" || type === "cta_band")
+      blocks.push(renderQuote(section, key));
     else if (type === "divider") blocks.push(renderDivider(key));
     else if (type === "values") blocks.push(renderValues(key));
   });

@@ -39,6 +39,8 @@ import SectionReveal from "@/components/section-reveal";
 import PdpSizeGuideDrawer, {
   hasSizeGuideMeasurements,
 } from "@/components/pdp-size-guide-drawer";
+import PdpModelProfiles from "@/components/pdp-model-profiles";
+import { merchBadgesFromProduct, promoBadgeClass } from "@/lib/product-badges";
 import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
 
 function DetailBlock({
@@ -71,6 +73,20 @@ type PdpActionMode =
   | "show-interest"
   | "unavailable";
 
+function metaFieldLines(fields: Record<string, unknown> | undefined) {
+  if (!fields) return [] as string[];
+  const skip = new Set(["title", "handle", "type"]);
+  const out: string[] = [];
+  for (const [key, raw] of Object.entries(fields)) {
+    if (skip.has(key)) continue;
+    if (typeof raw === "string" || typeof raw === "number") {
+      const value = String(raw).trim();
+      if (value) out.push(`${key.replace(/_/g, " ")} · ${value}`);
+    }
+  }
+  return out;
+}
+
 function buildStyleSpotlightItems(
   product: Product,
   genderLine: string | null,
@@ -82,10 +98,14 @@ function buildStyleSpotlightItems(
   meta
     .filter((m) => ["audience", "fit", "fabric_family"].includes(m.type))
     .forEach((m) => {
+      const extra = metaFieldLines(m.fields);
       items.push(
         <li key={m.id}>
           <span className="text-ink">{m.typeLabel} · </span>
           {m.title}
+          {extra.length ? (
+            <span className="block text-[12px] text-ink/45">{extra[0]}</span>
+          ) : null}
         </li>,
       );
     });
@@ -104,6 +124,24 @@ function buildStyleSpotlightItems(
       <li key="fabric">
         <span className="text-ink">Fabric · </span>
         {product.fabric}
+      </li>,
+    );
+  }
+
+  if (product.color) {
+    items.push(
+      <li key="color">
+        <span className="text-ink">Colour · </span>
+        {product.color}
+      </li>,
+    );
+  }
+
+  if (product.occasion) {
+    items.push(
+      <li key="occasion">
+        <span className="text-ink">Occasion · </span>
+        {product.occasion}
       </li>,
     );
   }
@@ -131,6 +169,17 @@ function buildStyleSpotlightItems(
   return items;
 }
 
+function groupedPdpAttributes(attrs: NonNullable<Product["attributes"]>) {
+  const groups = new Map<string, NonNullable<Product["attributes"]>>();
+  for (const a of attrs) {
+    const key = a.group?.trim() || "";
+    const list = groups.get(key) || [];
+    list.push(a);
+    groups.set(key, list);
+  }
+  return [...groups.entries()];
+}
+
 export default function ProductView() {
   const formatPrice = useFormatPrice();
   const pathname = usePathname();
@@ -144,7 +193,6 @@ export default function ProductView() {
   const track = useRecentlyViewedStore((s) => s.track);
   const [image, setImage] = useState(0);
   const [size, setSize] = useState("");
-  const [shade, setShade] = useState(0);
   const [related, setRelated] = useState<Product[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [lookProducts, setLookProducts] = useState<Product[]>([]);
@@ -197,7 +245,6 @@ export default function ProductView() {
   useEffect(() => {
     setImage(0);
     setSize("");
-    setShade(0);
     setSizeGuideOpen(false);
   }, [id]);
 
@@ -325,8 +372,10 @@ export default function ProductView() {
 
   const sizeInStock = size ? productSizeInStock(product, size) : false;
   const anyInStock = productAnyInStock(product);
-  const selectedSizeLabel =
-    sizes.find((s) => s.value === size)?.label ?? size;
+  const selectedSize = sizes.find((s) => s.value === size);
+  const selectedSizeLabel = selectedSize?.label ?? size;
+  const selectedSku = selectedSize?.sku?.trim() || "";
+  const merchBadges = merchBadgesFromProduct(product.badges, product.badge);
   const showInterestForSize =
     showInterestEnabled && Boolean(size) && !sizeInStock;
   const actionMode: PdpActionMode = !size
@@ -376,6 +425,15 @@ export default function ProductView() {
                 ? " · Selects"
                 : ""}
           </p>
+          {merchBadges.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {merchBadges.map((b) => (
+                <span key={b} className={promoBadgeClass(b, 0, "pdp")}>
+                  {b}
+                </span>
+              ))}
+            </div>
+          ) : null}
           <h1 className="mt-4 font-serif text-[clamp(1.65rem,5.5vw,2.75rem)] font-normal leading-[1.08] tracking-tight text-ink">
             {product.name}
           </h1>
@@ -388,34 +446,9 @@ export default function ProductView() {
             ) : null}
           </p>
 
-          {product.shades.length > 0 && (
-            <div className="mt-8">
-              <p className="text-[10px] uppercase tracking-[0.22em] text-ink/40">
-                Shade
-                {product.shades[shade] ? (
-                  <span className="ml-2 normal-case tracking-normal text-ink">
-                    {product.shades[shade].name}
-                  </span>
-                ) : null}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-3">
-                {product.shades.map((s, i) => (
-                  <button
-                    key={s.name}
-                    type="button"
-                    title={s.name}
-                    onClick={() => setShade(i)}
-                    className={`h-9 w-9 rounded-full border-2 transition ${
-                      shade === i
-                        ? "border-ink scale-105"
-                        : "border-ink/15 hover:border-ink/40"
-                    }`}
-                    style={{ background: s.hex }}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
+          {product.models && product.models.length > 0 ? (
+            <PdpModelProfiles models={product.models} />
+          ) : null}
 
           <div className="mt-8">
             <div className="flex items-baseline justify-between gap-4">
@@ -467,6 +500,11 @@ export default function ProductView() {
                 })}
               </div>
             )}
+            {selectedSku ? (
+              <p className="mt-3 font-mono text-[11px] tracking-wide text-ink/40">
+                SKU {selectedSku}
+              </p>
+            ) : null}
           </div>
 
           <div
@@ -567,14 +605,25 @@ export default function ProductView() {
 
               {pdpAttrs.length > 0 ? (
                 <DetailBlock title="Specifications">
-                  <ul className="space-y-2">
-                    {pdpAttrs.map((a) => (
-                      <li key={a.key}>
-                        <span className="text-ink">{a.label} · </span>
-                        {a.values.join(", ")}
-                      </li>
+                  <div className="space-y-4">
+                    {groupedPdpAttributes(pdpAttrs).map(([group, rows]) => (
+                      <div key={group || "specs"}>
+                        {group ? (
+                          <p className="mb-2 text-[10px] uppercase tracking-[0.18em] text-ink/40">
+                            {group}
+                          </p>
+                        ) : null}
+                        <ul className="space-y-2">
+                          {rows.map((a) => (
+                            <li key={a.key}>
+                              <span className="text-ink">{a.label} · </span>
+                              {a.values.join(", ")}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 </DetailBlock>
               ) : null}
 
@@ -590,8 +639,16 @@ export default function ProductView() {
                     {product.craftBadges.map((b) => (
                       <li
                         key={b.slug}
-                        className="border border-ink/15 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em]"
+                        className="flex items-center gap-2 border border-ink/15 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em]"
                       >
+                        {b.iconUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={b.iconUrl}
+                            alt=""
+                            className="h-4 w-4 object-contain"
+                          />
+                        ) : null}
                         {b.label}
                       </li>
                     ))}
@@ -692,7 +749,7 @@ export default function ProductView() {
       ) : null}
 
       {/* Mobile sticky CTA */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-paper/95 px-4 py-3 backdrop-blur-md md:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-white px-4 py-3 md:hidden">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="truncate font-serif text-sm text-ink">{product.name}</p>

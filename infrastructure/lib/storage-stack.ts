@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -8,11 +9,17 @@ export interface StorageStackProps extends cdk.StackProps {
   envName: string;
   /** CloudFront UI origins that upload/read via browser PUT/GET. */
   extraCorsOrigins?: string[];
+  /** us-east-1 ACM cert for the public assets hostname. */
+  certificate?: acm.ICertificate;
+  /** e.g. assets.dev.yyekah.com */
+  assetsDomainName?: string;
 }
 
 export class StorageStack extends cdk.Stack {
   readonly mediaBucket: s3.Bucket;
   readonly distribution: cloudfront.Distribution;
+  /** Public media host (custom assets domain when configured). */
+  readonly publicHost: string;
 
   constructor(scope: Construct, id: string, props: StorageStackProps) {
     super(scope, id, props);
@@ -48,6 +55,14 @@ export class StorageStack extends cdk.Stack {
       autoDeleteObjects: props.envName !== 'prod',
     });
 
+    const custom =
+      props.certificate && props.assetsDomainName
+        ? {
+            domainNames: [props.assetsDomainName],
+            certificate: props.certificate,
+          }
+        : {};
+
     this.distribution = new cloudfront.Distribution(this, 'MediaCdn', {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.mediaBucket),
@@ -56,13 +71,25 @@ export class StorageStack extends cdk.Stack {
         allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
       },
       comment: `yyekah-media-${props.envName}`,
+      ...custom,
     });
+
+    this.publicHost =
+      props.assetsDomainName || this.distribution.distributionDomainName;
 
     new cdk.CfnOutput(this, 'MediaBucketName', {
       value: this.mediaBucket.bucketName,
     });
     new cdk.CfnOutput(this, 'MediaCdnDomain', {
       value: this.distribution.distributionDomainName,
+      description: 'CloudFront default host — Hostinger CNAME target for assets.{env}.yyekah.com',
+    });
+    new cdk.CfnOutput(this, 'MediaAssetsHost', {
+      value: this.publicHost,
+      description: 'Public media host (assets.{env}.yyekah.com when rootDomain is set)',
+    });
+    new cdk.CfnOutput(this, 'MediaCloudFrontDistributionId', {
+      value: this.distribution.distributionId,
     });
   }
 }

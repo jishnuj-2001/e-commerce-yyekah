@@ -7,7 +7,15 @@ import type { CollectionSection } from "@/lib/api";
 
 export type CollectionTemplateId = "default";
 
-export type SectionKey = "hero" | "overview" | "photoshoot" | "craft";
+export type SectionKey =
+  | "hero"
+  | "stories"
+  | "overview"
+  | "reels"
+  | "lookbook"
+  | "shop"
+  | "craft"
+  | "close";
 
 export type TemplateSectionDef = {
   key: SectionKey;
@@ -31,20 +39,20 @@ export const CRAFT_BODY_MAX = 280;
 
 export const TEMPLATE_DEFAULT: CollectionTemplate = {
   id: "default",
-  name: "Default template",
-  tagline: "Hero, overview, photoshoot, cards",
+  name: "Atelier magazine",
+  tagline: "Hero, looks, overview, frames, lookbook, shop, craft, close",
   aesthetic:
-    "Full-screen hero under nav, wide overview carousel, bordered photoshoot, and larger craft cards.",
+    "Video-first fashion magazine: 9:16 / 16:9 frames, instant stills, no glass chrome.",
   sections: [
     {
       key: "hero",
       type: "hero",
       label: "Hero",
       description:
-        "Full-screen video with image fallback. Glass panel: season, name, explore.",
+        "Full-bleed 16:9 / mobile 9:16 video with still fallback. Season, title, CTA.",
       defaultVisible: true,
       layout: {
-        contentPosition: "left",
+        contentPosition: "bottom-left",
         imageFit: "cover",
         imagePosition: "center",
         titleMode: "text",
@@ -54,20 +62,19 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
         revealText: "fade",
         revealMedia: "fade",
         gradientSides: {
-          top: true,
+          top: false,
           bottom: true,
-          left: true,
-          right: true,
-          intensity: 55,
+          left: false,
+          right: false,
+          intensity: 42,
         },
       },
     },
     {
-      key: "overview",
-      type: "overview",
-      label: "Overview",
-      description:
-        "Wide auto image carousel (~75%) with editable title and body on glass.",
+      key: "stories",
+      type: "stories",
+      label: "Looks",
+      description: "Essay on the left, 4:5 Instagram portrait carousel on the right.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -76,11 +83,48 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       },
     },
     {
-      key: "photoshoot",
-      type: "photoshoot",
-      label: "Photoshoot",
+      key: "overview",
+      type: "overview",
+      label: "Overview",
+      description: "Typographic masthead plus staggered still grid with captions.",
+      defaultVisible: true,
+      layout: {
+        reveal: "fade-up",
+        revealText: "fade-up",
+        revealMedia: "fade",
+      },
+    },
+    {
+      key: "reels",
+      type: "reels",
+      label: "Frames",
       description:
-        "3:4 campaign slideshow with an animated product tile on the right.",
+        "Up to three video loops: 9:16 in a row, or 16:9 stacked. Poster still as fallback.",
+      defaultVisible: true,
+      layout: {
+        reveal: "fade-up",
+        revealText: "fade-up",
+        revealMedia: "fade",
+        aspect: "9/16",
+      },
+    },
+    {
+      key: "lookbook",
+      type: "lookbook",
+      label: "Lookbook",
+      description: "Instant-camera stills — abstract polaroids, pictures only.",
+      defaultVisible: true,
+      layout: {
+        reveal: "fade-up",
+        revealText: "fade-up",
+        revealMedia: "fade",
+      },
+    },
+    {
+      key: "shop",
+      type: "product_rail",
+      label: "Shop",
+      description: "Shoppable product rail from this collection.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -91,14 +135,25 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
     {
       key: "craft",
       type: "craft_notes",
-      label: "Cards",
-      description:
-        "Square stacked cards with on-image copy, plus an auto text carousel beside them.",
+      label: "Craft",
+      description: "Card carousel of craft stills beside rotating notes.",
       defaultVisible: true,
       layout: {
         craftMode: "auto",
         reveal: "fade-up",
         revealText: "fade",
+        revealMedia: "fade",
+      },
+    },
+    {
+      key: "close",
+      type: "cta_band",
+      label: "Close",
+      description: "Pull-quote and rectangular CTA to shop.",
+      defaultVisible: true,
+      layout: {
+        reveal: "fade-up",
+        revealText: "fade-up",
         revealMedia: "fade",
       },
     },
@@ -163,6 +218,30 @@ export function mapPanelAlign(
   return "center";
 }
 
+function emptySection(
+  def: TemplateSectionDef,
+): CollectionSection {
+  return {
+    ...def.layout,
+    key: def.key,
+    type: def.type,
+    visible: def.defaultVisible,
+    title: "",
+    body: "",
+    imageUrl: "",
+    mobileImageUrl: "",
+    videoUrl: "",
+    mobileVideoUrl: "",
+    galleryUrls: [],
+    productIds: [],
+    buttons: [],
+    ctaLabel: "",
+    ctaHref: "",
+    cards: [],
+    textSlides: [],
+  };
+}
+
 /** Build default sectionsJson for a new collection from a template. */
 export function buildDefaultSections(
   templateId: CollectionTemplateId | string,
@@ -175,25 +254,7 @@ export function buildDefaultSections(
   const tpl = getTemplate(templateId);
   const shop = defaultShopHref(opts.periodCode || "");
   return tpl.sections.map((def) => {
-    const base: CollectionSection = {
-      ...def.layout,
-      key: def.key,
-      type: def.type,
-      visible: def.defaultVisible,
-      title: "",
-      body: "",
-      imageUrl: "",
-      mobileImageUrl: "",
-      videoUrl: "",
-      mobileVideoUrl: "",
-      galleryUrls: [],
-      productIds: [],
-      buttons: [],
-      ctaLabel: "",
-      ctaHref: "",
-      cards: [],
-      textSlides: [],
-    };
+    const base = emptySection(def);
     if (def.key === "hero") {
       return {
         ...base,
@@ -201,28 +262,61 @@ export function buildDefaultSections(
         body: opts.subtitle || "",
         ctaLabel: "Explore Collection",
         ctaHref: shop,
-        contentPosition: "left",
+        contentPosition: "bottom-left",
+      };
+    }
+    if (def.key === "stories") {
+      return {
+        ...base,
+        title: "Looks",
+        cards: [
+          { title: "Look 01", body: "", imageUrl: "" },
+          { title: "Look 02", body: "", imageUrl: "" },
+          { title: "Look 03", body: "", imageUrl: "" },
+        ],
       };
     }
     if (def.key === "overview") {
       return {
         ...base,
         title: "The season",
-        body: opts.subtitle || "Campaign stills — paced looks across the drop.",
+        body: opts.subtitle || "Cloth from vat and loom — paced for the people who make each piece.",
         galleryUrls: [],
       };
     }
-    if (def.key === "photoshoot") {
+    if (def.key === "reels") {
       return {
         ...base,
-        title: "",
+        title: "Frames",
+        body: "",
+        aspect: "9/16",
+        cards: [
+          { imageUrl: "", videoUrl: "" },
+          { imageUrl: "", videoUrl: "" },
+          { imageUrl: "", videoUrl: "" },
+        ],
+      };
+    }
+    if (def.key === "lookbook") {
+      return {
+        ...base,
+        title: "Lookbook",
         galleryUrls: [],
+      };
+    }
+    if (def.key === "shop") {
+      return {
+        ...base,
+        title: "The drop",
+        ctaLabel: "Shop the collection",
+        ctaHref: shop,
       };
     }
     if (def.key === "craft") {
       return {
         ...base,
-        title: "",
+        title: "Made once",
+        body: "When a size sells through, it stays gone. We produce once per season.",
         craftMode: "auto",
         cards: [
           {
@@ -231,20 +325,48 @@ export function buildDefaultSections(
             body: "Cloth from loom and dye vat — paced for the people who make each piece.",
           },
         ],
-        textSlides: [
-          {
-            heading: "Made once",
-            body: "When a size sells through, it stays gone. We produce once per season.",
-          },
-          {
-            heading: "Unisex cut",
-            body: "One pattern, two references — so you can read the drape both ways.",
-          },
-        ],
+      };
+    }
+    if (def.key === "close") {
+      return {
+        ...base,
+        title: "Buy less. Choose better. Wear longer.",
+        body: opts.subtitle || "",
+        ctaLabel: "Shop the collection",
+        ctaHref: shop,
       };
     }
     return base;
   });
+}
+
+function keyFromLegacy(s: CollectionSection): SectionKey | null {
+  const k = String(s.key || "");
+  if (
+    k === "hero" ||
+    k === "stories" ||
+    k === "overview" ||
+    k === "reels" ||
+    k === "lookbook" ||
+    k === "shop" ||
+    k === "craft" ||
+    k === "close"
+  ) {
+    return k;
+  }
+  if (k === "photoshoot") return "lookbook";
+  const t = String(s.type || "");
+  if (t === "hero") return "hero";
+  if (t === "stories") return "stories";
+  if (t === "overview") return "overview";
+  if (t === "reels" || t === "video") return "reels";
+  if (t === "lookbook" || t === "lookbook_grid" || t === "photoshoot") {
+    return "lookbook";
+  }
+  if (t === "product_rail") return "shop";
+  if (t === "craft_notes" || t === "craft_story") return "craft";
+  if (t === "cta_band" || t === "quote") return "close";
+  return null;
 }
 
 /** Ensure sections match template keys (migrate free-form / old templates → default). */
@@ -256,31 +378,11 @@ export function normalizeSectionsToTemplate(
 ): CollectionSection[] {
   const tpl = getTemplate(templateId);
   const applyLayout = opts?.applyLayout === true;
-  const byKey = new Map<string, CollectionSection>();
+  const byKey = new Map<SectionKey, CollectionSection>();
   for (const s of sections) {
-    const k = String(s.key || "");
-    if (
-      k === "hero" ||
-      k === "overview" ||
-      k === "photoshoot" ||
-      k === "craft"
-    ) {
-      byKey.set(k, s);
-    } else if (s.type === "hero" && !byKey.has("hero")) byKey.set("hero", s);
-    else if (s.type === "overview" && !byKey.has("overview")) {
-      byKey.set("overview", { ...s, key: "overview", type: "overview" });
-    } else if (
-      (s.type === "lookbook" ||
-        s.type === "lookbook_grid" ||
-        s.type === "photoshoot") &&
-      !byKey.has("photoshoot")
-    ) {
-      byKey.set("photoshoot", { ...s, key: "photoshoot", type: "photoshoot" });
-    } else if (
-      (s.type === "craft_notes" || s.type === "craft_story") &&
-      !byKey.has("craft")
-    ) {
-      byKey.set("craft", { ...s, key: "craft", type: "craft_notes" });
+    const mapped = keyFromLegacy(s);
+    if (mapped && !byKey.has(mapped)) {
+      byKey.set(mapped, { ...s, key: mapped });
     }
   }
 
@@ -372,9 +474,6 @@ export function sectionVisible(s: CollectionSection): boolean {
   return s.visible !== false;
 }
 
-export const SHARED_KEYS: SectionKey[] = [
-  "hero",
-  "overview",
-  "photoshoot",
-  "craft",
-];
+export const SHARED_KEYS: SectionKey[] = TEMPLATE_DEFAULT.sections.map(
+  (s) => s.key,
+);

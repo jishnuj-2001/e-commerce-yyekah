@@ -1,6 +1,7 @@
 export interface Size {
   value: string;
   label: string;
+  sku?: string;
 }
 
 export interface Shade {

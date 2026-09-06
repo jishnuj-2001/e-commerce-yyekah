@@ -186,28 +186,35 @@ function OverviewArtboard({
   );
 }
 
-function PhotoshootArtboard({
+function stillsFromSection(section: CollectionSection, max: number): string[] {
+  const cards = Array.isArray(section.cards) ? section.cards : [];
+  const fromCards = cards
+    .map((c) => String(c.imageUrl || "").trim())
+    .filter(Boolean);
+  const gallery = (Array.isArray(section.galleryUrls) ? section.galleryUrls : [])
+    .map((u) => String(u || "").trim())
+    .filter(Boolean);
+  const hero = String(section.imageUrl || "").trim();
+  return [...new Set([...fromCards, ...(hero ? [hero] : []), ...gallery])].slice(
+    0,
+    max,
+  );
+}
+
+function LooksArtboard({
   section,
-  products,
+  subtitle,
   selected,
   onSelect,
 }: {
   section: CollectionSection;
-  products: PreviewProduct[];
+  subtitle: string;
   selected: boolean;
   onSelect: () => void;
 }) {
-  const gallery = (
-    Array.isArray(section.galleryUrls) ? section.galleryUrls : []
-  )
-    .map((u) => String(u || "").trim())
-    .filter(Boolean);
-  const fallback = String(section.imageUrl || "").trim();
-  const still = gallery[0] || fallback;
-  const railIds = Array.isArray(section.productIds) ? section.productIds : [];
-  const byId = new Map(products.map((p) => [p.id, p]));
-  const tile =
-    (railIds[0] ? byId.get(String(railIds[0])) : null) || products[0] || null;
+  const stills = stillsFromSection(section, 3);
+  const title = String(section.title || "").trim() || "Looks";
+  const body = String(section.body || subtitle || "").trim();
   const hidden = section.visible === false;
 
   return (
@@ -218,46 +225,160 @@ function PhotoshootArtboard({
         selected ? "is-selected" : ""
       } ${hidden ? "opacity-50" : ""}`}
     >
-      <div className="grid grid-cols-2 gap-3 bg-white p-4 sm:gap-5 sm:p-6">
-        <div className="relative aspect-[3/4] overflow-hidden bg-[var(--paper-deep)]">
-          {still ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={still} alt="" className="h-full w-full object-cover" />
+      <div className="grid grid-cols-12 items-center gap-4 bg-white px-5 py-6 sm:gap-8 sm:px-8">
+        <div className="col-span-5">
+          <p className="text-[9px] uppercase tracking-[0.32em] text-ink/40">
+            {title}
+          </p>
+          {body ? (
+            <p className="mt-3 line-clamp-4 text-[11px] leading-relaxed text-ink/60">
+              {body}
+            </p>
           ) : (
-            <span className="flex h-full items-center justify-center px-3 text-center text-[10px] uppercase tracking-wide text-muted">
-              Photoshoot 3:4
-            </span>
+            <p className="mt-3 text-[11px] text-muted">Essay beside 4:5 looks</p>
           )}
-          {gallery.length > 1 ? (
-            <span className="absolute bottom-2 left-2 rounded bg-ink/70 px-1.5 py-0.5 text-[9px] text-white">
-              {gallery.length} frames
-            </span>
-          ) : null}
         </div>
-        <div className="relative aspect-[3/4] overflow-hidden bg-[var(--paper-deep)]">
-          {tile?.imageUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={tile.imageUrl}
-              alt=""
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span className="flex h-full items-center justify-center px-3 text-center text-[10px] uppercase tracking-wide text-muted">
-              Product tile
-            </span>
-          )}
-          {tile ? (
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/70 to-transparent px-2 pb-2 pt-8">
-              <p className="truncate text-[11px] text-white">{tile.name}</p>
-              {tile.priceLabel ? (
-                <p className="text-[10px] text-white/70">{tile.priceLabel}</p>
-              ) : null}
-            </div>
-          ) : null}
+        <div className="col-span-7">
+          <div className="mx-auto aspect-[4/5] w-[58%] overflow-hidden bg-[var(--paper-deep)]">
+            {stills[0] ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={stills[0]} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <span className="flex h-full items-center justify-center text-[10px] uppercase tracking-wide text-muted">
+                4:5 look
+              </span>
+            )}
+          </div>
         </div>
       </div>
-      <span className="canva-artboard-label">Photoshoot</span>
+      <span className="canva-artboard-label">Looks</span>
+    </button>
+  );
+}
+
+function FramesArtboard({
+  section,
+  selected,
+  onSelect,
+}: {
+  section: CollectionSection;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const cards = Array.isArray(section.cards) ? section.cards : [];
+  const slots = [0, 1, 2].map((i) => ({
+    imageUrl: String(cards[i]?.imageUrl || "").trim(),
+    videoUrl: String(cards[i]?.videoUrl || "").trim(),
+  }));
+  const stack = String(section.aspect || "") === "16/9";
+  const hidden = section.visible === false;
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`canva-artboard-block relative w-full overflow-hidden text-left ${
+        selected ? "is-selected" : ""
+      } ${hidden ? "opacity-50" : ""}`}
+    >
+      <div className="bg-white px-4 py-5 sm:px-6">
+        <p className="mb-3 text-[9px] uppercase tracking-[0.32em] text-ink/40">
+          Frames
+        </p>
+        <div
+          className={
+            stack ? "flex flex-col gap-1.5" : "grid grid-cols-3 gap-1.5"
+          }
+        >
+          {slots.map((slot, i) => (
+            <div
+              key={i}
+              className={`relative overflow-hidden bg-[var(--paper-deep)] ${
+                stack ? "aspect-video" : "aspect-[9/16]"
+              }`}
+            >
+              {slot.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={slot.imageUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="flex h-full items-center justify-center px-2 text-center text-[9px] uppercase tracking-wide text-muted">
+                  {stack ? "16:9 video" : "9:16 video"}
+                </span>
+              )}
+              {slot.videoUrl ? (
+                <span className="absolute left-1 top-1 rounded bg-ink/75 px-1 py-0.5 text-[8px] uppercase tracking-wide text-white">
+                  Video
+                </span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+      <span className="canva-artboard-label">
+        {stack ? "Frames · 16:9 stack" : "Frames · 9:16 row"}
+      </span>
+    </button>
+  );
+}
+
+function LookbookArtboard({
+  section,
+  selected,
+  onSelect,
+}: {
+  section: CollectionSection;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const gallery = (
+    Array.isArray(section.galleryUrls) ? section.galleryUrls : []
+  )
+    .map((u) => String(u || "").trim())
+    .filter(Boolean);
+  const stills = (gallery.length ? gallery : stillsFromSection(section, 6)).slice(
+    0,
+    6,
+  );
+  const pads = stills.length ? stills : ["", "", ""];
+  const tilts = [-5, 4, -3, 5, -4, 3];
+  const hidden = section.visible === false;
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`canva-artboard-block relative w-full overflow-hidden text-left ${
+        selected ? "is-selected" : ""
+      } ${hidden ? "opacity-50" : ""}`}
+    >
+      <div className="bg-white px-4 py-6 sm:px-8">
+        <p className="mb-4 text-[9px] uppercase tracking-[0.32em] text-ink/40">
+          Lookbook
+        </p>
+        <div className="grid grid-cols-3 items-end gap-3">
+          {pads.map((src, i) => (
+            <div
+              key={`${src}-${i}`}
+              className="bg-white p-1 pb-4 shadow-sm"
+              style={{ transform: `rotate(${tilts[i % tilts.length]}deg)` }}
+            >
+              {src ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={src} alt="" className="aspect-[4/5] w-full object-cover" />
+              ) : (
+                <span className="flex aspect-[4/5] items-center justify-center bg-[var(--paper-deep)] text-[9px] uppercase tracking-wide text-muted">
+                  Instant still
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      <span className="canva-artboard-label">Lookbook</span>
     </button>
   );
 }
@@ -336,7 +457,6 @@ export function CollectionBlueprint({
   title,
   subtitle,
   periodCode,
-  products = [],
   zoom,
   onZoomChange,
   device,
@@ -462,12 +582,32 @@ export function CollectionBlueprint({
                   />
                 );
               }
-              if (type === "photoshoot") {
+              if (type === "stories") {
                 return (
-                  <PhotoshootArtboard
+                  <LooksArtboard
                     key={String(s.key || i)}
                     section={s}
-                    products={products}
+                    subtitle={subtitle}
+                    selected={selected}
+                    onSelect={() => onSelect(i)}
+                  />
+                );
+              }
+              if (type === "reels" || type === "video") {
+                return (
+                  <FramesArtboard
+                    key={String(s.key || i)}
+                    section={s}
+                    selected={selected}
+                    onSelect={() => onSelect(i)}
+                  />
+                );
+              }
+              if (type === "photoshoot" || type === "lookbook" || type === "lookbook_grid") {
+                return (
+                  <LookbookArtboard
+                    key={String(s.key || i)}
+                    section={s}
                     selected={selected}
                     onSelect={() => onSelect(i)}
                   />

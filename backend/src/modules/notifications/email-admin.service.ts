@@ -4,6 +4,8 @@ import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   DEFAULT_EMAIL_LOGO_URL,
+  defaultCategoryEnabled,
+  defaultEventEnabled,
   defaultFromAddresses,
   EMAIL_CATEGORIES,
   EMAIL_CATEGORY_LABELS,
@@ -95,14 +97,23 @@ export class EmailAdminService {
       DEFAULT_EMAIL_LOGO_URL;
     const primaryFrom =
       row.fromAddress?.trim() ||
-      String(fromAddresses.ORDERS || "").trim() ||
-      null;
+      String(fromAddresses.AUTH || fromAddresses.ORDERS || '').trim() ||
+      'hello@yyekah.com';
+
+    const catEnabled = {
+      ...defaultCategoryEnabled(),
+      ...jsonBoolMap(row.categoryEnabled),
+    };
+    const evEnabled = {
+      ...defaultEventEnabled(),
+      ...jsonBoolMap(row.eventEnabled),
+    };
 
     return {
-      categoryEnabled: jsonBoolMap(row.categoryEnabled),
-      eventEnabled: jsonBoolMap(row.eventEnabled),
+      categoryEnabled: catEnabled,
+      eventEnabled: evEnabled,
       outboundPaused: row.outboundPaused,
-      fromName: row.fromName,
+      fromName: row.fromName || 'YYEKAH',
       fromAddress: primaryFrom,
       supportReplyEmailDefault: row.supportReplyEmailDefault,
       requireTrackingForShipped: row.requireTrackingForShipped,
@@ -155,7 +166,16 @@ export class EmailAdminService {
       data.fromName = body.fromName?.trim() || null;
     }
     if (body.fromAddress !== undefined) {
-      data.fromAddress = body.fromAddress?.trim() || null;
+      const addr = body.fromAddress?.trim() || null;
+      data.fromAddress = addr;
+      if (addr) {
+        data.fromAddresses = {
+          ORDERS: addr,
+          SUPPORT: addr,
+          AUTH: addr,
+          ANNOUNCEMENTS: addr,
+        } as Prisma.InputJsonValue;
+      }
     }
     if (body.fromAddresses !== undefined) {
       data.fromAddresses = body.fromAddresses as Prisma.InputJsonValue;
@@ -237,9 +257,21 @@ export class EmailAdminService {
       bump(seriesMap.get(key)!, r.outcome);
     }
 
+    const settings = await this.notifications.getOrCreateSettings();
+    const startOfDay = new Date(to);
+    startOfDay.setHours(0, 0, 0, 0);
+    const todaySent = await this.prisma.emailSendLog.count({
+      where: {
+        createdAt: { gte: startOfDay, lte: to },
+        outcome: EmailSendOutcome.SENT,
+      },
+    });
+
     return {
       range: { key: range, from: from.toISOString(), to: to.toISOString() },
       totals,
+      todaySent,
+      dailySoftCap: settings.dailySoftCap ?? 80,
       byCategory: [...byCategory.entries()]
         .map(([category, stats]) => ({ category, ...stats }))
         .sort((a, b) => b.total - a.total),

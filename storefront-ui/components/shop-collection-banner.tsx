@@ -60,20 +60,20 @@ export function ShopCollectionBanner({
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink/55 via-ink/15 to-ink/25" />
       <div className="relative flex h-full items-end px-5 py-8 sm:items-center sm:px-10 lg:px-16">
-        <div className="shop-collection-banner-copy liquid-glass-ink">
+        <div className="shop-collection-banner-copy">
           {season ? (
-            <p className="hero-glass-line text-[10px] uppercase tracking-[0.42em] text-white/70">
+            <p className="text-[10px] uppercase tracking-[0.42em] text-white/70">
               {season}
             </p>
           ) : null}
           {name ? (
             <h1
-              className={`hero-glass-line ${season ? "mt-2" : ""} font-serif text-[clamp(1.75rem,5vw,3rem)] font-normal tracking-tight text-white`}
+              className={`${season ? "mt-2" : ""} font-serif text-[clamp(1.75rem,5vw,3rem)] font-normal tracking-tight text-white`}
             >
               {name}
             </h1>
           ) : null}
-          <p className="hero-glass-line mt-3 text-[13px] leading-relaxed text-white/75">
+          <p className="mt-3 text-[13px] leading-relaxed text-white/75">
             {COLLECTION_SHOP_HINT}
           </p>
         </div>
