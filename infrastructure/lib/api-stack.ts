@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
@@ -22,6 +23,9 @@ export interface ApiStackProps extends cdk.StackProps {
   mediaDistributionDomain: string;
   /** Extra browser origins allowed by CORS (CloudFront UI URLs). */
   extraCorsOrigins?: string[];
+  /** us-east-1 ACM cert for CloudFront custom domain. */
+  certificate?: acm.ICertificate;
+  apiDomainName?: string;
 }
 
 /**
@@ -338,6 +342,12 @@ export class ApiStack extends cdk.Stack {
 
     const apiCdn = new cloudfront.Distribution(this, 'ApiCdn', {
       comment: `yyekah-api-${props.envName}`,
+      ...(props.certificate && props.apiDomainName
+        ? {
+            domainNames: [props.apiDomainName],
+            certificate: props.certificate,
+          }
+        : {}),
       defaultBehavior: {
         origin: new origins.LoadBalancerV2Origin(alb, {
           protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
@@ -350,7 +360,9 @@ export class ApiStack extends cdk.Stack {
       },
     });
 
-    this.apiUrl = `https://${apiCdn.distributionDomainName}`;
+    this.apiUrl = props.apiDomainName
+      ? `https://${props.apiDomainName}`
+      : `https://${apiCdn.distributionDomainName}`;
     container.addEnvironment('API_CLOUDFRONT_DIST_ID', apiCdn.distributionId);
 
     new cdk.CfnOutput(this, 'NeonSecretName', {
@@ -370,6 +382,9 @@ export class ApiStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'ApiPublicUrl', {
       value: `${this.apiUrl}/api`,
+    });
+    new cdk.CfnOutput(this, 'ApiCloudFrontDomain', {
+      value: apiCdn.distributionDomainName,
     });
     new cdk.CfnOutput(this, 'ApiDistributionId', {
       value: apiCdn.distributionId,

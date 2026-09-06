@@ -36,7 +36,7 @@ Profit-gated: no Phase 3+ until metrics or revenue justify.
 | ApiStack — ECS Fargate, ALB, ECR, API CloudFront | done | 256 CPU, 512 MiB, 1 task |
 | Secrets Manager — Neon, JWT, Razorpay, Resend, Delhivery, MSG91 | done | MSG91 secret needs CDK deploy once |
 | Non-prod dogfood env (`TEST_OTP`, Delhivery sim, staging URLs) | done | `api-stack.ts` when `env != prod` |
-| Route53 + ACM custom domains | not started | CloudFront default URLs today |
+| Route53 + ACM custom domains | in progress | Hostinger DNS + ACM us-east-1 (no Route53 zone); see custom-domain-dev.md |
 | WAF on CloudFront | not started | Defer to Phase 3 / abuse |
 | WebStack RETAIN / no auto-delete (prod) | not started | **Required before prod** |
 | Private subnets + NAT | not started | Defer Phase 4 |
@@ -113,7 +113,7 @@ Profit-gated: no Phase 3+ until metrics or revenue justify.
 
 | Item | Status | Est. cost impact |
 |------|--------|------------------|
-| Custom domain + ACM on CloudFront | not started | $0 cert |
+| Custom domain + ACM on CloudFront | in progress | Dev: `dev` / `console.dev` / `api.dev` · Hostinger CNAMEs |
 | Cognito MFA for console staff | not started | |
 | Tune `minHealthyPercent` for rolling deploy | not started | |
 | Optional 2nd Fargate task on deploy days | not started | +~$12–18/mo |

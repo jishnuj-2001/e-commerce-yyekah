@@ -16,6 +16,8 @@
 #   SEED_MARKETS          true|false — run npm run seed:markets after schema sync (default: false)
 #   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET
 #                         if set, updates Secrets Manager razorpay JSON
+#   ROOT_DOMAIN           default: yyekah.com — CDK custom domain root (-c rootDomain=…)
+#                         set empty to keep CloudFront default hostnames only
 #   RESEND_API_KEY        deprecated — email uses SES on ECS
 #   DELHIVERY_API_TOKEN   if set, updates Secrets Manager delhivery JSON
 set -euo pipefail
@@ -31,13 +33,15 @@ DEPLOY_API="${DEPLOY_API:-true}"
 DEPLOY_WEB="${DEPLOY_WEB:-true}"
 SEED_MARKETS="${SEED_MARKETS:-false}"
 STOREFRONT_TEST_AUTH="${STOREFRONT_TEST_AUTH:-true}"
+# Custom domain root for CloudFront aliases (Hostinger DNS). Empty = CF defaults only.
+ROOT_DOMAIN="${ROOT_DOMAIN-yyekah.com}"
 
 if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "ERROR: DATABASE_URL is required" >&2
   exit 1
 fi
 
-echo "==> YYEKAH deploy · env=${ENV_NAME} · region=${AWS_REGION} · seed_markets=${SEED_MARKETS} · storefront_test_auth=${STOREFRONT_TEST_AUTH}"
+echo "==> YYEKAH deploy · env=${ENV_NAME} · region=${AWS_REGION} · rootDomain=${ROOT_DOMAIN:-<none>} · seed_markets=${SEED_MARKETS} · storefront_test_auth=${STOREFRONT_TEST_AUTH}"
 aws sts get-caller-identity --region "$AWS_REGION"
 
 SECRET_NAME="yyekah/${ENV_NAME}/neon-database-url"
@@ -56,10 +60,15 @@ put_neon_secret() {
 put_neon_secret
 
 if [[ "$RUN_CDK" == "true" ]]; then
-  echo "==> CDK deploy --all -c env=${ENV_NAME}"
+  echo "==> CDK deploy --all -c env=${ENV_NAME}${ROOT_DOMAIN:+ -c rootDomain=${ROOT_DOMAIN}}"
+  echo "    If EdgeCert is PENDING_VALIDATION: ACM us-east-1 → add Hostinger DNS CNAMEs (see docs/infrastructure/custom-domain-dev.md)"
   cd "$ROOT/infrastructure"
   if [[ ! -d node_modules ]]; then npm ci; fi
-  npx cdk deploy --all -c "env=${ENV_NAME}" --require-approval never
+  CDK_ARGS=(-c "env=${ENV_NAME}" --require-approval never)
+  if [[ -n "${ROOT_DOMAIN}" ]]; then
+    CDK_ARGS+=(-c "rootDomain=${ROOT_DOMAIN}")
+  fi
+  npx cdk deploy --all "${CDK_ARGS[@]}"
   cd "$ROOT"
   put_neon_secret
 fi
@@ -139,10 +148,19 @@ SF_DIST="$(cf_out "YyekahWeb-${ENV_NAME}" StorefrontDistributionId)"
 CO_DIST="$(cf_out "YyekahWeb-${ENV_NAME}" ConsoleDistributionId)"
 SF_URL="$(cf_out "YyekahWeb-${ENV_NAME}" StorefrontUrl)"
 CO_URL="$(cf_out "YyekahWeb-${ENV_NAME}" ConsoleUrl)"
+SF_CF_DOMAIN="$(cf_out "YyekahWeb-${ENV_NAME}" StorefrontCloudFrontDomain || true)"
+CO_CF_DOMAIN="$(cf_out "YyekahWeb-${ENV_NAME}" ConsoleCloudFrontDomain || true)"
+API_CF_DOMAIN="$(cf_out "YyekahApi-${ENV_NAME}" ApiCloudFrontDomain || true)"
 
 echo "API:        $API_PUBLIC"
 echo "Storefront: $SF_URL"
 echo "Console:    $CO_URL"
+if [[ -n "$SF_CF_DOMAIN" && "$SF_CF_DOMAIN" != "None" ]]; then
+  echo "CF DNS targets (Hostinger CNAME → these, no https://):"
+  echo "  storefront: $SF_CF_DOMAIN"
+  echo "  console:    $CO_CF_DOMAIN"
+  echo "  api:        $API_CF_DOMAIN"
+fi
 
 # Export for GitHub Actions step outputs / callers
 mkdir -p "$ROOT/.deploy-out"
@@ -150,8 +168,12 @@ cat > "$ROOT/.deploy-out/urls.env" <<EOF
 API_PUBLIC=${API_PUBLIC}
 STOREFRONT_URL=${SF_URL}
 CONSOLE_URL=${CO_URL}
+STOREFRONT_CF_DOMAIN=${SF_CF_DOMAIN:-}
+CONSOLE_CF_DOMAIN=${CO_CF_DOMAIN:-}
+API_CF_DOMAIN=${API_CF_DOMAIN:-}
 STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
 SEED_MARKETS=${SEED_MARKETS}
+ROOT_DOMAIN=${ROOT_DOMAIN:-}
 EOF
 
 sync_api_storefront_test_auth() {
@@ -282,6 +304,7 @@ EOF
   export NEXT_PUBLIC_COGNITO_CLIENT_ID="$CONSOLE_CLIENT_ID"
   cat > "$ROOT/console-ui/.env.production.local" <<EOF
 NEXT_PUBLIC_API_URL=${API_PUBLIC}
+NEXT_PUBLIC_STOREFRONT_URL=${SF_URL}
 NEXT_PUBLIC_AUTH_MODE=cognito
 NEXT_PUBLIC_COGNITO_REGION=${AWS_REGION}
 NEXT_PUBLIC_COGNITO_USER_POOL_ID=${POOL_ID}

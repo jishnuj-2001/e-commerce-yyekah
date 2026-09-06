@@ -4,12 +4,15 @@ param(
   [string]$Region = "ap-south-1",
   [string]$EnvName = "dev",
   [string]$Account = "103731055251",
+  [string]$RootDomain = "yyekah.com",
   [switch]$SkipCdk,
   [bool]$StorefrontTestAuth = $true
 )
 
+$Root = Split-Path -Parent $PSScriptRoot
 $StorefrontTestAuthValue = if ($StorefrontTestAuth) { "true" } else { "false" }
 Write-Host "Storefront test auth (mock OTP): $StorefrontTestAuthValue"
+Write-Host "Custom domain root: $(if ($RootDomain) { $RootDomain } else { '<none>' })"
 
 function Read-DotEnvValue {
   param([string]$FilePath, [string]$Key)
@@ -46,7 +49,12 @@ if ($SkipCdk) {
 } else {
 Set-Location (Join-Path $Root "infrastructure")
 if (-not (Test-Path "node_modules")) { npm ci }
-npx cdk deploy --all -c "env=$EnvName" --require-approval never
+$cdkArgs = @("deploy", "--all", "-c", "env=$EnvName", "--require-approval", "never")
+if ($RootDomain) {
+  Write-Host "    rootDomain=$RootDomain (ACM us-east-1 — add Hostinger validation CNAMEs if PENDING)"
+  $cdkArgs += @("-c", "rootDomain=$RootDomain")
+}
+& npx cdk @cdkArgs
 if ($LASTEXITCODE -ne 0) { throw "cdk deploy failed" }
 }
 
@@ -166,10 +174,31 @@ $CoUrl = aws cloudformation describe-stacks `
   --query "Stacks[0].Outputs[?OutputKey=='ConsoleUrl'].OutputValue" `
   --output text `
   --region $Region
+$SfCfDomain = aws cloudformation describe-stacks `
+  --stack-name "YyekahWeb-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='StorefrontCloudFrontDomain'].OutputValue" `
+  --output text `
+  --region $Region 2>$null
+$CoCfDomain = aws cloudformation describe-stacks `
+  --stack-name "YyekahWeb-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='ConsoleCloudFrontDomain'].OutputValue" `
+  --output text `
+  --region $Region 2>$null
+$ApiCfDomain = aws cloudformation describe-stacks `
+  --stack-name "YyekahApi-$EnvName" `
+  --query "Stacks[0].Outputs[?OutputKey=='ApiCloudFrontDomain'].OutputValue" `
+  --output text `
+  --region $Region 2>$null
 
 Write-Host "API: $ApiPublic"
 Write-Host "Storefront: $SfUrl"
 Write-Host "Console: $CoUrl"
+if ($SfCfDomain -and $SfCfDomain -ne "None") {
+  Write-Host "CF DNS targets (Hostinger CNAME):"
+  Write-Host "  storefront: $SfCfDomain"
+  Write-Host "  console:    $CoCfDomain"
+  Write-Host "  api:        $ApiCfDomain"
+}
 Write-Host "Razorpay webhook: $ApiPublic/webhooks/razorpay"
 
 # Persist production env templates for manual builds
@@ -185,6 +214,7 @@ $sfEnvPath = Join-Path $Root "storefront-ui\.env.production"
 $coEnvPath = Join-Path $Root "console-ui\.env.production"
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
+  "NEXT_PUBLIC_STOREFRONT_URL=$SfUrl"
   "NEXT_PUBLIC_AUTH_MODE=cognito"
   "NEXT_PUBLIC_COGNITO_REGION=$Region"
   "NEXT_PUBLIC_COGNITO_USER_POOL_ID=$PoolId"
@@ -231,6 +261,7 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 ) | Set-Content $sfProdLocal -Encoding utf8
 @(
   "NEXT_PUBLIC_API_URL=$ApiPublic"
+  "NEXT_PUBLIC_STOREFRONT_URL=$SfUrl"
   "NEXT_PUBLIC_AUTH_MODE=cognito"
   "NEXT_PUBLIC_COGNITO_REGION=$Region"
   "NEXT_PUBLIC_COGNITO_USER_POOL_ID=$PoolId"
@@ -239,6 +270,7 @@ $coProdLocal = Join-Path $Root "console-ui\.env.production.local"
 
 # Shell env as backup (Next.js also reads process.env when already set)
 $env:NEXT_PUBLIC_API_URL = $ApiPublic
+$env:NEXT_PUBLIC_STOREFRONT_URL = $SfUrl
 $env:NEXT_PUBLIC_USE_API_CATALOG = "true"
 $env:NEXT_PUBLIC_STOREFRONT_TEST_AUTH = $StorefrontTestAuthValue
 $env:NEXT_PUBLIC_COGNITO_REGION = $Region

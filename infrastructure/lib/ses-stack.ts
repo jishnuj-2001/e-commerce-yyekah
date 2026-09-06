@@ -6,6 +6,8 @@ export interface SesStackProps extends cdk.StackProps {
   envName: string;
   /** SES sandbox From for dev — creates identity (verify via email link). */
   sandboxEmailIdentity?: string;
+  /** When set, verify this domain in SES (DKIM CNAMEs → Hostinger DNS). */
+  rootDomain?: string;
 }
 
 const LOGO_URL =
@@ -98,6 +100,29 @@ export class SesStack extends cdk.Stack {
     if (identity && props.envName !== 'prod') {
       new ses.CfnEmailIdentity(this, 'SandboxEmailIdentity', {
         emailIdentity: identity,
+      });
+    }
+
+    const root = props.rootDomain?.trim().toLowerCase();
+    if (root) {
+      // Domain identity — enables From: support@ / orders@ / hello@ after DKIM CNAMEs on Hostinger.
+      const domainId = new ses.EmailIdentity(this, 'RootDomainIdentity', {
+        identity: ses.Identity.domain(root),
+      });
+      domainId.dkimRecords.forEach((rec, i) => {
+        new cdk.CfnOutput(this, `DkimCname${i + 1}Name`, {
+          value: rec.name,
+          description: `Hostinger CNAME name (DKIM ${i + 1})`,
+        });
+        new cdk.CfnOutput(this, `DkimCname${i + 1}Value`, {
+          value: rec.value,
+          description: `Hostinger CNAME value (DKIM ${i + 1})`,
+        });
+      });
+      new cdk.CfnOutput(this, 'SesDomainIdentity', {
+        value: root,
+        description:
+          'Add 3 DKIM CNAMEs + SPF/DMARC (see docs/infrastructure/custom-domain-email.md)',
       });
     }
 
