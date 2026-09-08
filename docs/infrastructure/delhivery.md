@@ -22,8 +22,11 @@ Forward delivery uses the **same code path** in staging and production. Pickup a
 | `DELHIVERY_PICKUP_NAME` | **`bba663-JISHNUJ-do-B2C`** (forces pickup) | leave blank — use warehouse field |
 | `DELHIVERY_SIM_PICKUP` | `true` (default) | `false` when ready for live pickup |
 | `DELHIVERY_SIM_AFTER_PICKUP` | `true` | `false` when push webhooks live |
+| `DELHIVERY_WEBHOOK_TOKEN` | optional locally | set in prod; reject unsigned push |
 | `DELHIVERY_AUTO_CREATE_WAREHOUSE` | `true` only if ClientWarehouse missing | `false` |
 | `WEBHOOK_PUBLIC_URL` | local API origin | public API origin |
+
+**Tracking (no WebSocket).** Live path is Delhivery **push** `POST /api/webhooks/delhivery/tracking` plus **Track API** `GET /api/v1/packages/json/?waybill=` (hydrated after waybill/pickup and when a shopper or admin loads a non-terminal AWB, throttled ~3 min). Simulator runs only when `DELHIVERY_SIM_AFTER_PICKUP=true`. Register the webhook in **Delhivery One** (panel, not an API): `{API_ORIGIN}/api/webhooks/delhivery/tracking?token={DELHIVERY_WEBHOOK_TOKEN}`. Token may also be sent as `x-delhivery-token`. If the env is unset, the webhook stays open (dev only).
 
 **Pickup resolution:** `DELHIVERY_PICKUP_NAME` (if set) → else order fulfillment warehouse `shiprocketPickupName`.
 
@@ -50,7 +53,7 @@ Paste `DELHIVERY_API_TOKEN` into `backend/.env` (never commit). See [secrets.md]
 | Shipping estimate | Invoice Charges (`md=E` + `md=S`) | `GET /api/shipping/quote` / India checkout — **cheapest positive** of Express vs Surface; one shipping line; free ship when order ≥ Settings `freeShippingMinPaise` |
 | Waybill + label | `POST /api/cmu/create.json` + packing slip | Pick & Pack → Generate waybill |
 | Pickup | `POST /fm/request/new/` | **Simulated** when `DELHIVERY_SIM_PICKUP=true` |
-| Tracking | Track API + push webhooks | Sim after pickup; optional track poll in Console → Delivery Simulator |
+| Tracking | Track API + push webhooks | Ingest scans into `ShipmentScan`; sim only when `DELHIVERY_SIM_*=true` |
 
 ### India checkout charge (cheapest of E/S)
 
@@ -119,7 +122,23 @@ Still available as outage fallback (default courier **Delhivery**).
 
 ## Reverse / returns
 
-Out of scope for this pass — forward delivery only.
+YYEKAH Support approves a return, then:
+
+| Market reverse mode | What happens |
+|---------------------|----------------|
+| **RVP** (India default) | `createReturnRvp` → fake `SIM-RVP-*` when `SHIPPING_PROVIDER=simulator` **or** `DELHIVERY_SIM_PICKUP=true`. Simulator then emits the **same scan payload** as live Delhivery (Manifested → Picked Up → In Transit → hub → Delivered). Last `DL` scan marks the ticket RECEIVED and **auto-creates Inventory Inward** for QA — same as production webhooks. Live reverse pickup only when sim flags are off. |
+| **SELF_SHIP** (non-IN default) | Customer ships to warehouse; staff can email self-ship instructions. |
+| **DISABLED** | Returns cannot be approved. |
+
+RVP QC questions are sent only when the market policy `rvpQcEnabled` is on.
+
+**Courier exchange (Delhivery REPL) is out of product scope.** Size/fit and “want exchange” are return + refund (or a separate goodwill order). Editions are not remade.
+
+Warehouse QA is **Inventory Inward**, not Support inspect. After QA pass, Finance pays the refund (Razorpay or mock in dev).
+
+**Dev simulator parity:** `SHIPPING_PROVIDER=simulator` (or `DELHIVERY_SIM_PICKUP=true`) creates a fake RVP AWB, then the delivery simulator posts Delhivery-shaped scans into `ingestDelhiveryPayload` — the same function live webhooks use. Do not skip inward; courier delivery is not stock. Console → Delivery simulator lists RVP runs (kind `RVP`); Force complete jumps to Delivered + inward.
+
+**Warehouses:** only one location is `isActive` + `isPrimary` at a time. Create extras as standby, transfer available stock (Inventory → Transfer), then activate the new origin. RVP destination and return inward use the current active warehouse.
 
 ## Checklist before prod key
 
@@ -129,9 +148,11 @@ Out of scope for this pass — forward delivery only.
 - [ ] Checkout shows Delhivery delivery charge (cheapest of Express/Surface) + free-delivery offset from default address PIN
 - [ ] Pickup sim works (`DELHIVERY_SIM_PICKUP=true`) without calling `/fm/request/new/`
 - [ ] Scans visible on console + storefront account order
-- [ ] Delivered auto-updates (sim now / Delhivery push later)
+- [ ] Delivered auto-updates (push webhook and/or Track API hydrate)
 - [ ] Prod: `DELHIVERY_BASE_URL=https://track.delhivery.com` + matching token
+- [ ] RVP sim: approve return → scans in Delivery simulator → Delivered → Inward receipt for QA
 - [ ] Prod: `DELHIVERY_SIM_PICKUP=false` + `DELHIVERY_SIM_AFTER_PICKUP=false`
+- [ ] Prod: `DELHIVERY_WEBHOOK_TOKEN` set; URL registered in Delhivery One
 
 ## Cross Border / international (ops — not domestic APIs)
 

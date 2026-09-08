@@ -63,7 +63,7 @@ function IconBtn({
 function CountBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="absolute -right-1 -top-1 flex h-[15px] min-w-[15px] items-center justify-center bg-ink px-0.5 text-[9px] font-medium leading-none text-white">
+    <span className="absolute -right-1 -top-1 flex h-[15px] min-w-[15px] items-center justify-center bg-[color:var(--madder)] px-0.5 text-[9px] font-medium leading-none text-white">
       {count > 9 ? "9+" : count}
     </span>
   );
@@ -171,12 +171,12 @@ export default function Header() {
   return (
     <>
       <header
-        className="sticky top-0 z-[100] isolate"
+        className="fixed inset-x-0 top-0 z-[100] isolate"
         data-sticky-chrome
       >
         <MarketGeoHint />
         <div className="chrome-stack">
-          <div className="chrome-stack-inner min-h-0 overflow-hidden">
+          <div className="chrome-stack-inner">
           <AnnouncementBar
             announcement={announcement}
             loading={taxonomyLoading}
@@ -290,6 +290,7 @@ export default function Header() {
           </div>
         </div>
       </header>
+      <div className="storefront-chrome-spacer" aria-hidden />
 
       {mobileNavVisible ? (
         <div

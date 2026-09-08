@@ -80,10 +80,10 @@ export class CustomerAuthGuard implements CanActivate {
         { cognitoSub: payload.sub, role: StaffRole.CUSTOMER },
       ];
       if (payload.email) {
-        or.push({ email: payload.email });
+        or.push({ email: payload.email, role: StaffRole.CUSTOMER });
       }
       const user = await this.prisma.user.findFirst({ where: { OR: or } });
-      if (!user) {
+      if (!user || user.role !== StaffRole.CUSTOMER) {
         throw new UnauthorizedException('Sign in required');
       }
       req.customer = {

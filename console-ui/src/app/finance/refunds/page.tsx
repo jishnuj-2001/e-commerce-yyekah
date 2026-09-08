@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import {
   Button,
@@ -12,7 +12,7 @@ import {
   SoftBadge,
   Tabs,
 } from "@/components/ui-kit";
-import { ListSelect } from "@/components/list-controls";
+import { ListPagination, ListSelect } from "@/components/list-controls";
 import { DateFilter } from "@/components/date-range-picker";
 import { CircleLoader } from "@/components/loader";
 import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
@@ -28,7 +28,10 @@ import {
   type ApiOrder,
   type SupportTicketAdmin,
 } from "@/lib/api";
-import { formatDate, formatINR } from "@/lib/mock-data";
+import { formatDate } from "@/lib/mock-data";
+import { ROUTES } from "@/lib/routes";
+import { moneyMinor } from "../finance-chrome";
+import { financeHref } from "../finance-query";
 import {
   FINANCE_REFUND_ACTIONS_INFO,
   FINANCE_REFUND_BREAKUP_INFO,
@@ -81,34 +84,17 @@ function refundSourceLabel(source?: string | null) {
   }
 }
 
-function ticketMarketId(t: SupportTicketAdmin): string | null {
-  return t.marketId ?? t.market?.id ?? null;
+function refundCurrency(t: SupportTicketAdmin | null | undefined) {
+  return t?.order.presentmentCurrency || "INR";
 }
 
-function matchesClientFilters(
-  t: SupportTicketAdmin,
-  opts: {
-    dateFrom: string;
-    dateTo: string;
-    marketId: string;
-    source: string;
-  },
-) {
-  if (opts.source !== "ALL" && t.refundSource !== opts.source) return false;
-  if (opts.marketId !== "ALL") {
-    if (ticketMarketId(t) !== opts.marketId) return false;
-  }
-  if (opts.dateFrom) {
-    const from = new Date(opts.dateFrom);
-    from.setHours(0, 0, 0, 0);
-    if (new Date(t.createdAt) < from) return false;
-  }
-  if (opts.dateTo) {
-    const to = new Date(opts.dateTo);
-    to.setHours(23, 59, 59, 999);
-    if (new Date(t.createdAt) > to) return false;
-  }
-  return true;
+function isMockRefundId(id?: string | null) {
+  return Boolean(id && id.startsWith("mock_refund_"));
+}
+
+function refundIdLabel(id?: string | null) {
+  if (!id) return null;
+  return isMockRefundId(id) ? `Mock refund · ${id}` : `Razorpay refund · ${id}`;
 }
 
 function lastRefundFailureMessage(ticket: SupportTicketAdmin | null): string | null {
@@ -133,9 +119,12 @@ async function reloadTicketDetail(
   setOrder(o);
 }
 
+const PAGE_SIZE = 30;
+
 function FinanceRefundsPageInner() {
   const toast = useToast();
   const confirm = useConfirm();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const ticketParam = searchParams.get("ticket");
   const initialView =
@@ -145,12 +134,12 @@ function FinanceRefundsPageInner() {
       : "queue";
 
   const [view, setView] = useState<RefundView>(initialView);
-  const [pendingRefunds, setPendingRefunds] = useState<SupportTicketAdmin[]>(
-    [],
-  );
-  const [historyRefunds, setHistoryRefunds] = useState<SupportTicketAdmin[]>(
-    [],
-  );
+  const [items, setItems] = useState<SupportTicketAdmin[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(() => {
+    const raw = Number(searchParams.get("page") || "1");
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 1;
+  });
   const [selectedId, setSelectedId] = useState<string | null>(ticketParam);
   const [ticket, setTicket] = useState<SupportTicketAdmin | null>(null);
   const [order, setOrder] = useState<ApiOrder | null>(null);
@@ -159,75 +148,48 @@ function FinanceRefundsPageInner() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState("");
   const [markets, setMarkets] = useState<ApiMarket[]>([]);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [marketFilter, setMarketFilter] = useState("ALL");
-  const [sourceFilter, setSourceFilter] = useState("ALL");
+  const [dateFrom, setDateFrom] = useState(searchParams.get("dateFrom") || "");
+  const [dateTo, setDateTo] = useState(searchParams.get("dateTo") || "");
+  const [marketFilter, setMarketFilter] = useState(
+    searchParams.get("market") || "ALL",
+  );
+  const [sourceFilter, setSourceFilter] = useState(
+    searchParams.get("source") || "ALL",
+  );
   const [deepLinkDone, setDeepLinkDone] = useState(false);
 
-  const filterOpts = useMemo(
-    () => ({
-      dateFrom,
-      dateTo,
-      marketId: marketFilter,
-      source: sourceFilter,
-    }),
-    [dateFrom, dateTo, marketFilter, sourceFilter],
-  );
-
-  const filteredPending = useMemo(
-    () => pendingRefunds.filter((t) => matchesClientFilters(t, filterOpts)),
-    [pendingRefunds, filterOpts],
-  );
-  const filteredHistory = useMemo(
-    () => historyRefunds.filter((t) => matchesClientFilters(t, filterOpts)),
-    [historyRefunds, filterOpts],
-  );
-
-  const activeList = view === "queue" ? filteredPending : filteredHistory;
+  const activeList = items;
   const isHistory = view === "history";
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  async function reloadList() {
-    const refunds = await consoleApi.listSupportTickets({
+  async function fetchList(nextView: RefundView = view) {
+    const res = await consoleApi.listSupportTickets({
       type: "REFUND_REQUEST",
-      pageSize: 100,
+      statusIn:
+        nextView === "queue"
+          ? "OPEN,IN_PROGRESS"
+          : "RESOLVED,CLOSED,REJECTED",
+      page,
+      pageSize: PAGE_SIZE,
+      marketId: marketFilter === "ALL" ? undefined : marketFilter,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+      refundSource: sourceFilter === "ALL" ? undefined : sourceFilter,
     });
-    const pending = refunds.items.filter(
-      (t) => t.status === "OPEN" || t.status === "IN_PROGRESS",
-    );
-    const history = refunds.items.filter(
-      (t) =>
-        t.status === "RESOLVED" ||
-        t.status === "CLOSED" ||
-        t.status === "REJECTED",
-    );
-    setPendingRefunds(pending);
-    setHistoryRefunds(history);
-    return { pending, history };
+    setItems(res.items);
+    setTotal(res.total);
+    return res.items;
   }
 
   async function reload() {
     setLoading(true);
     try {
-      const { pending, history } = await reloadList();
+      const list = await fetchList();
       if (ticketParam && !deepLinkDone) {
-        const inQueue = pending.some((t) => t.id === ticketParam);
-        const inHistory = history.some((t) => t.id === ticketParam);
-        if (inQueue) {
-          setView("queue");
-          setSelectedId(ticketParam);
-        } else {
-          setView("history");
-          setSelectedId(ticketParam);
-          if (!inHistory) {
-            // Still select so detail fetch can load it
-            setSelectedId(ticketParam);
-          }
-        }
+        setSelectedId(ticketParam);
         setDeepLinkDone(true);
         return;
       }
-      const list = view === "queue" ? pending : history;
       if (selectedId && !list.some((t) => t.id === selectedId)) {
         setSelectedId(list[0]?.id ?? null);
       } else if (!selectedId && list[0]) {
@@ -242,21 +204,45 @@ function FinanceRefundsPageInner() {
 
   function switchView(next: RefundView) {
     setView(next);
-    const list = next === "queue" ? filteredPending : filteredHistory;
-    setSelectedId((prev) => {
-      if (prev && list.some((t) => t.id === prev)) return prev;
-      return list[0]?.id ?? null;
-    });
+    setPage(1);
+    setSelectedId(null);
   }
 
   useEffect(() => {
-    void reload();
     void consoleApi
       .listMarketsAdmin()
       .then(setMarkets)
       .catch(() => setMarkets([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, page, dateFrom, dateTo, marketFilter, sourceFilter]);
+
+  useEffect(() => {
+    const href = financeHref(ROUTES.financeRefunds, {
+      market: marketFilter,
+      dateFrom,
+      dateTo,
+      page,
+      extra: {
+        view: view === "history" ? "history" : undefined,
+        source: sourceFilter === "ALL" ? undefined : sourceFilter,
+        ticket: selectedId || undefined,
+      },
+    });
+    router.replace(href, { scroll: false });
+  }, [
+    router,
+    view,
+    page,
+    dateFrom,
+    dateTo,
+    marketFilter,
+    sourceFilter,
+    selectedId,
+  ]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -291,6 +277,7 @@ function FinanceRefundsPageInner() {
   }, [selectedId]);
 
   const amt = ticket?.refundAmountPaise ?? 0;
+  const cur = refundCurrency(ticket);
   const breakup = ticket?.refundBreakup;
   const reverseFeePaise =
     ticket?.reverseFeePaise ?? breakup?.reverseFeePaise ?? 0;
@@ -305,19 +292,19 @@ function FinanceRefundsPageInner() {
   const lastFailure = lastRefundFailureMessage(ticket);
 
   return (
-    <RequireRole roles={["OWNER"]}>
+    <RequireRole permission="finance">
       <div className="animate-fade-up">
         <PageHeader
-          eyebrow="Owner · Finance"
+          eyebrow="Finance"
           title="Refunds"
           info={FINANCE_REFUNDS_PAGE_INFO}
           description="Return refunds appear only after Inward QA pass."
           actions={
             <Link
-              href="/finance"
+              href={ROUTES.finance}
               className="text-xs font-medium text-[var(--accent)] underline-offset-2 hover:underline"
             >
-              ← Books
+              ← Overview
             </Link>
           }
         />
@@ -336,6 +323,7 @@ function FinanceRefundsPageInner() {
                 from={dateFrom}
                 to={dateTo}
                 onChange={({ from, to }) => {
+                  setPage(1);
                   setDateFrom(from);
                   setDateTo(to);
                 }}
@@ -343,7 +331,10 @@ function FinanceRefundsPageInner() {
               <ListSelect
                 label="Market"
                 value={marketFilter}
-                onChange={setMarketFilter}
+                onChange={(v) => {
+                  setPage(1);
+                  setMarketFilter(v);
+                }}
                 options={[
                   { value: "ALL", label: "All markets" },
                   ...markets.map((m) => ({ value: m.id, label: m.name })),
@@ -352,7 +343,10 @@ function FinanceRefundsPageInner() {
               <ListSelect
                 label="Source"
                 value={sourceFilter}
-                onChange={setSourceFilter}
+                onChange={(v) => {
+                  setPage(1);
+                  setSourceFilter(v);
+                }}
                 options={[...SOURCE_OPTIONS]}
               />
             </div>
@@ -417,13 +411,22 @@ function FinanceRefundsPageInner() {
                                 {refundSourceLabel(t.refundSource)}
                               </SoftBadge>
                             ) : null}
+                            {isMockRefundId(t.razorpayRefundId) ? (
+                              <SoftBadge>Mock</SoftBadge>
+                            ) : t.razorpayRefundId ? (
+                              <SoftBadge>Live</SoftBadge>
+                            ) : null}
                             <SoftBadge>
                               {outcome ?? t.status}
                             </SoftBadge>
                           </div>
                         </div>
                         <p className="mt-0.5 text-xs text-muted">
-                          {t.order.orderNumber} · {formatINR(rowAmt / 100)}
+                          {t.order.orderNumber} ·{" "}
+                          {moneyMinor(
+                            rowAmt,
+                            t.order.presentmentCurrency,
+                          )}
                           {t.refundBreakup?.packLabel
                             ? ` · ${t.refundBreakup.packLabel}`
                             : ""}
@@ -506,7 +509,7 @@ function FinanceRefundsPageInner() {
                         </p>
                         {ticket.razorpayRefundId ? (
                           <p className="mt-1 font-mono text-[11px] text-muted">
-                            Razorpay refund · {ticket.razorpayRefundId}
+                            {refundIdLabel(ticket.razorpayRefundId)}
                           </p>
                         ) : null}
                       </div>
@@ -523,7 +526,10 @@ function FinanceRefundsPageInner() {
                         ) : null}
                         {ticket.razorpayRefundId ? (
                           <p className="mt-1 font-mono text-[11px] text-muted">
-                            Razorpay refund id on ticket · {ticket.razorpayRefundId}
+                            {refundIdLabel(ticket.razorpayRefundId)}
+                            {isMockRefundId(ticket.razorpayRefundId)
+                              ? " · payments disabled / simulator"
+                              : ""}
                           </p>
                         ) : null}
                         {booksRetry ? (
@@ -542,7 +548,7 @@ function FinanceRefundsPageInner() {
                         <InfoTip content={FINANCE_REFUND_BREAKUP_INFO} />
                       </p>
                       <p className="mt-1 text-lg font-semibold tabular-nums text-ink">
-                        {formatINR(amt / 100)}
+                        {moneyMinor(amt, cur)}
                       </p>
                       {breakup || reverseFeePaise > 0 ? (
                         <ul className="mt-2 space-y-1 text-xs tabular-nums text-muted">
@@ -551,8 +557,9 @@ function FinanceRefundsPageInner() {
                               <li className="flex justify-between gap-4">
                                 <span>Items</span>
                                 <span>
-                                  {formatINR(
-                                    (breakup.merchandiseGrossPaise ?? 0) / 100,
+                                  {moneyMinor(
+                                    breakup.merchandiseGrossPaise ?? 0,
+                                    cur,
                                   )}
                                 </span>
                               </li>
@@ -566,8 +573,9 @@ function FinanceRefundsPageInner() {
                                   </span>
                                   <span>
                                     −
-                                    {formatINR(
-                                      (breakup.discountSharePaise ?? 0) / 100,
+                                    {moneyMinor(
+                                      breakup.discountSharePaise ?? 0,
+                                      cur,
                                     )}
                                   </span>
                                 </li>
@@ -576,8 +584,9 @@ function FinanceRefundsPageInner() {
                                 <li className="flex justify-between gap-4">
                                   <span>Pack delivery</span>
                                   <span>
-                                    {formatINR(
-                                      (breakup.shippingPaise ?? 0) / 100,
+                                    {moneyMinor(
+                                      breakup.shippingPaise ?? 0,
+                                      cur,
                                     )}
                                   </span>
                                 </li>
@@ -588,7 +597,7 @@ function FinanceRefundsPageInner() {
                             <li className="flex justify-between gap-4">
                               <span>Reverse fee</span>
                               <span>
-                                −{formatINR(reverseFeePaise / 100)}
+                                −{moneyMinor(reverseFeePaise, cur)}
                               </span>
                             </li>
                           ) : null}
@@ -597,7 +606,7 @@ function FinanceRefundsPageInner() {
                       <p className="mt-2 text-xs text-ink/80">{ticket.message}</p>
                     </div>
 
-                    {order?.packs && order.packs.length > 0 ? (
+                    {order?.packs && order.packs.length > 1 ? (
                       <div className="rounded-lg border border-line px-3 py-3">
                         <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink">
                           Fulfillment packs
@@ -615,7 +624,7 @@ function FinanceRefundsPageInner() {
                         <p className="font-medium text-ink">Order</p>
                         <p className="mt-1">
                           {order.orderNumber} · {order.status} · paid{" "}
-                          {formatINR(order.totalPaise / 100)}
+                          {moneyMinor(order.totalPaise, order.presentmentCurrency)}
                         </p>
                       </div>
                     ) : null}
@@ -657,8 +666,8 @@ function FinanceRefundsPageInner() {
                               void (async () => {
                                 const ok = await confirm({
                                   title: booksRetry
-                                    ? `Retry books for ${formatINR(amt / 100)}?`
-                                    : `Pay refund ${formatINR(amt / 100)}?`,
+                                    ? `Retry books for ${moneyMinor(amt, cur)}?`
+                                    : `Pay refund ${moneyMinor(amt, cur)}?`,
                                   description: booksRetry
                                     ? `${ticket.ticketNumber} · Razorpay id ${ticket.razorpayRefundId}. Posts ledger + credit note only.`
                                     : `${ticket.ticketNumber} · ${ticket.order.orderNumber}. Pays via Razorpay.`,
@@ -678,8 +687,8 @@ function FinanceRefundsPageInner() {
                                       ? "Books completed · ticket resolved"
                                       : "Refund paid · ticket resolved",
                                   );
-                                  const { pending } = await reloadList();
-                                  setSelectedId(pending[0]?.id ?? null);
+                                  const list = await fetchList();
+                                  setSelectedId(list[0]?.id ?? null);
                                 } catch (err) {
                                   const apiErr = err as ApiRequestError;
                                   const hint =
@@ -737,8 +746,8 @@ function FinanceRefundsPageInner() {
                                         "Refund rejected by Finance",
                                     );
                                     toast.success("Refund rejected");
-                                    const { pending } = await reloadList();
-                                    setSelectedId(pending[0]?.id ?? null);
+                                    const list = await fetchList();
+                                    setSelectedId(list[0]?.id ?? null);
                                   } catch (err) {
                                     toast.error(formatApiError(err));
                                   } finally {
@@ -758,6 +767,13 @@ function FinanceRefundsPageInner() {
               </div>
             </div>
           )}
+          <ListPagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
           </PanelLoaderStage>
         </Panel>
       </div>
@@ -765,7 +781,7 @@ function FinanceRefundsPageInner() {
   );
 }
 
-/** Live cash-ops queue + history with client filters and ?ticket= deep link. */
+/** Live refund queue + history with server filters and ?ticket= deep link. */
 export default function FinanceRefundsPage() {
   return (
     <Suspense

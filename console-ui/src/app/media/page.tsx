@@ -112,7 +112,7 @@ export default function MediaPage() {
     : items;
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="media">
       <PageHeader
         title="Media library"
         description="Catalog stills and loops on the public CDN. Invoices stay off this page."

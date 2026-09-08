@@ -17,39 +17,15 @@ export class SettingsService implements OnModuleInit {
           where: { id: 'default' },
           create: {
             id: 'default',
-            announcement: 'Free shipping on orders above ₹1,000',
+            storeName: 'YYEKAH',
+            announcement: '',
             supportEmail: 'hello@yyekah.com',
             returnWindowDays: 7,
             returnShipBackDays: 7,
-            legalEntityName: 'YYEKAH (Test)',
-            registeredAddress:
-              'Plot 12, 100 Feet Road, Indiranagar, Bengaluru, Karnataka 560038',
-            gstin: '29AAAAA0000A1Z5',
-            pan: 'AAAAA0000A',
-            grievanceOfficerName: 'Customer Care',
-            grievanceOfficerDesignation: 'Grievance Officer',
-            grievanceOfficerEmail: 'grievance@yyekah.com',
           },
           update: {},
         });
 
-        // One-time demo backfill when legal fields were never set
-        const current = await this.prisma.storeSettings.findUnique({
-          where: { id: 'default' },
-        });
-        if (current && !current.gstin) {
-          await this.prisma.storeSettings.update({
-            where: { id: 'default' },
-            data: {
-              legalEntityName: current.legalEntityName || 'YYEKAH (Test)',
-              registeredAddress:
-                current.registeredAddress ||
-                'Plot 12, 100 Feet Road, Indiranagar, Bengaluru, Karnataka 560038',
-              gstin: '29AAAAA0000A1Z5',
-              pan: current.pan || 'AAAAA0000A',
-            },
-          });
-        }
         await this.ensureSizeChartPresets();
         return;
       } catch (err) {
@@ -71,6 +47,25 @@ export class SettingsService implements OnModuleInit {
     return this.prisma.storeSettings.findUniqueOrThrow({
       where: { id: 'default' },
     });
+  }
+
+  /** Primary market commerce policy with StoreSettings as fallback. */
+  async getPublicCommercePolicy() {
+    const store = await this.get();
+    const primary = await this.prisma.market.findFirst({
+      where: { isPrimary: true },
+      include: { commercePolicy: true },
+    });
+    const row = primary?.commercePolicy;
+    return {
+      returnWindowDays: row?.returnWindowDays ?? store.returnWindowDays ?? 1,
+      returnShipBackDays:
+        row?.returnShipBackDays ?? store.returnShipBackDays ?? 7,
+      reverseMode: row?.reverseMode ?? 'RVP',
+      returnsEnabled: row?.returnsEnabled ?? true,
+      exchangePreferred: row?.exchangePreferred ?? true,
+      reversePickupFeeMinor: row?.reversePickupFeeMinor ?? 0,
+    };
   }
 
   async update(data: {

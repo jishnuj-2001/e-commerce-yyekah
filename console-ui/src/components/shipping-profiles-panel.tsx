@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { MarketCountryPicker } from "@/components/market-country-picker";
 import { FormField, FormSection } from "@/components/ui/form-section";
-import { SettingsSectionSkeleton } from "@/components/ui/settings-section-skeleton";
+import { SectionLoader } from "@/components/loader";
 import {
   Button,
   Panel,
@@ -142,7 +142,7 @@ export function ShippingProfilesPanel() {
   const [marketId, setMarketId] = useState("");
   const [profiles, setProfiles] = useState<ApiShippingProfile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [profileName, setProfileName] = useState("");
   const [zoneForm, setZoneForm] = useState({
     profileId: "",
@@ -193,7 +193,7 @@ export function ShippingProfilesPanel() {
 
   async function addProfile() {
     if (!marketId || !profileName.trim()) return;
-    setBusy(true);
+    setPending("add-profile");
     try {
       await consoleApi.createShippingProfile(marketId, {
         name: profileName.trim(),
@@ -204,13 +204,13 @@ export function ShippingProfilesPanel() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function addZone() {
     if (!zoneForm.profileId || !zoneForm.name.trim()) return;
-    setBusy(true);
+    setPending("add-zone");
     try {
       await consoleApi.createShippingZone(zoneForm.profileId, {
         name: zoneForm.name.trim(),
@@ -222,13 +222,13 @@ export function ShippingProfilesPanel() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function addRate() {
     if (!rateForm.zoneId || !rateForm.name.trim()) return;
-    setBusy(true);
+    setPending("add-rate");
     try {
       await consoleApi.createShippingRate(rateForm.zoneId, {
         name: rateForm.name.trim(),
@@ -241,13 +241,13 @@ export function ShippingProfilesPanel() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function removeProfile(profileId: string) {
     if (!confirm("Delete this shipping profile and all zones/rates?")) return;
-    setBusy(true);
+    setPending(`delete-profile:${profileId}`);
     try {
       await consoleApi.deleteShippingProfile(profileId);
       await loadProfiles(marketId);
@@ -255,13 +255,13 @@ export function ShippingProfilesPanel() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function removeZone(zoneId: string) {
     if (!confirm("Delete this zone and its rates?")) return;
-    setBusy(true);
+    setPending(`delete-zone:${zoneId}`);
     try {
       await consoleApi.deleteShippingZone(zoneId);
       await loadProfiles(marketId);
@@ -269,13 +269,13 @@ export function ShippingProfilesPanel() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function removeRate(rateId: string) {
     if (!confirm("Remove this shipping rate?")) return;
-    setBusy(true);
+    setPending(`delete-rate:${rateId}`);
     try {
       await consoleApi.deleteShippingRate(rateId);
       await loadProfiles(marketId);
@@ -283,11 +283,11 @@ export function ShippingProfilesPanel() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
-  if (loading) return <SettingsSectionSkeleton variant="table" rows={4} />;
+  if (loading) return <SectionLoader label="Loading shipping profiles…" />;
 
   const activeMarkets = markets.filter((m) => m.status === "ACTIVE");
   const inactiveMarkets = markets.filter((m) => m.status !== "ACTIVE");
@@ -353,7 +353,10 @@ export function ShippingProfilesPanel() {
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}
             />
-            <Button loading={busy} onClick={() => void addProfile()}>
+            <Button
+              loading={pending === "add-profile"}
+              onClick={() => void addProfile()}
+            >
               Add profile
             </Button>
           </div>
@@ -379,7 +382,7 @@ export function ShippingProfilesPanel() {
               <Button
                 size="sm"
                 variant="ghost"
-                loading={busy}
+                loading={pending === `delete-profile:${p.id}`}
                 onClick={() => void removeProfile(p.id)}
               >
                 Delete
@@ -425,7 +428,7 @@ export function ShippingProfilesPanel() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      loading={busy}
+                      loading={pending === `delete-zone:${z.id}`}
                       onClick={() => void removeZone(z.id)}
                     >
                       Delete zone
@@ -466,13 +469,14 @@ export function ShippingProfilesPanel() {
                             />
                             <span>({r.type})</span>
                           </span>
-                          <button
-                            type="button"
-                            className="text-[var(--accent)] hover:underline"
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={pending === `delete-rate:${r.id}`}
                             onClick={() => void removeRate(r.id)}
                           >
                             Remove
-                          </button>
+                          </Button>
                         </li>
                       ))}
                     </ul>
@@ -520,7 +524,11 @@ export function ShippingProfilesPanel() {
             }
             showPreview={false}
           />
-          <Button className="mt-3" loading={busy} onClick={() => void addZone()}>
+          <Button
+            className="mt-3"
+            loading={pending === "add-zone"}
+            onClick={() => void addZone()}
+          >
             Add zone
           </Button>
         </FormSection>
@@ -567,7 +575,11 @@ export function ShippingProfilesPanel() {
               />
             </FormField>
           </div>
-          <Button className="mt-3" loading={busy} onClick={() => void addRate()}>
+          <Button
+            className="mt-3"
+            loading={pending === "add-rate"}
+            onClick={() => void addRate()}
+          >
             Add rate
           </Button>
         </FormSection>

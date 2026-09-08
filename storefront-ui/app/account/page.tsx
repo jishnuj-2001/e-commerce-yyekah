@@ -5,19 +5,20 @@ import Link from "next/link";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
-import { useUiStore } from "@/store/ui";
 import {
   cancelReturnTicket,
   deleteAddress,
   fetchMyOrders,
+  fetchMyQuestions,
   fetchMySupportTickets,
-  replySupportTicket,
+  attachmentSrc,
   requestContactOtp,
   submitSelfShipTracking,
   updateMe,
   verifyContactOtp,
   type CustomerAddress,
   type CustomerOrder,
+  type MyProductQuestion,
   type SupportTicket,
 } from "@/lib/customer-api";
 import { getRefundCopy, getOrderFulfillmentCopy } from "@/lib/mock-tracking";
@@ -31,13 +32,21 @@ import { isValidEmail } from "@/lib/validation";
 import { AccountPageSkeleton, OrdersListSkeleton } from "@/components/skeletons";
 import { BusyContent } from "@/components/loader";
 import { toast } from "@/components/toast-host";
+import AuthGate from "@/components/auth-gate";
 import OrderActionsPanel from "@/components/order-actions-panel";
 import AddressFormModal from "@/components/address-form-modal";
 import Modal from "@/components/modal";
 import { OrderStatusPill } from "@/components/order-ui";
 import { useRequireAccount } from "@/lib/use-require-account";
+import {
+  CANCEL_RETURN_CONFIRM,
+  customerCanCancelReturn,
+  ticketKindLabel,
+  ticketStatusLabel,
+} from "@/lib/support-labels";
+import { safeNextPath } from "@/lib/safe-href";
 
-type Tab = "orders" | "profile" | "support";
+type Tab = "orders" | "profile" | "questions" | "support";
 const OTP_LEN = 6;
 
 function OrderCard({
@@ -175,15 +184,16 @@ function AccountContent() {
     rawTab === "addresses" ? "profile" : rawTab
   ) as Tab;
   const needEmail = searchParams.get("need") === "email";
-  const returnTo = searchParams.get("next");
+  const returnTo = safeNextPath(searchParams.get("next"));
   const emailSectionRef = useRef<HTMLDivElement>(null);
   const { ready, user, refresh } = useAuthStore();
-  const openLogin = useUiStore((s) => s.openLogin);
   const requireAccount = useRequireAccount();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(false);
+  const [questions, setQuestions] = useState<MyProductQuestion[]>([]);
+  const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [name, setName] = useState("");
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -202,8 +212,6 @@ function AccountContent() {
   const [contactPending, setContactPending] = useState(false);
   const [announceOptIn, setAnnounceOptIn] = useState(true);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [replyPending, setReplyPending] = useState(false);
   const [selfShipTracking, setSelfShipTracking] = useState("");
   const [selfShipPending, setSelfShipPending] = useState(false);
   const ticketParam = searchParams.get("ticket");
@@ -253,6 +261,16 @@ function AccountContent() {
   }, [ready, tab, requireAccount]);
 
   useEffect(() => {
+    if (tab !== "questions") return;
+    if (!requireAccount()) return;
+    setLoadingQuestions(true);
+    fetchMyQuestions()
+      .then(setQuestions)
+      .catch(() => toast("Could not load questions", "error"))
+      .finally(() => setLoadingQuestions(false));
+  }, [ready, tab, requireAccount]);
+
+  useEffect(() => {
     if (tab !== "support") return;
     if (!requireAccount()) return;
     setLoadingTickets(true);
@@ -273,12 +291,10 @@ function AccountContent() {
   useEffect(() => {
     if (tab !== "support") {
       setSelectedTicketId(null);
-      setReplyDraft("");
     }
   }, [tab]);
 
   useEffect(() => {
-    setReplyDraft("");
     setSelfShipTracking("");
   }, [selectedTicketId]);
 
@@ -298,17 +314,10 @@ function AccountContent() {
 
   if (!user) {
     return (
-      <div className="py-16 text-center sm:py-24">
-        <h1 className="font-serif text-3xl tracking-tight text-ink">
-          Sign in
-        </h1>
-        <p className="mx-auto mt-3 max-w-sm text-sm text-ink/50">
-          Orders, addresses, and tickets after you sign in.
-        </p>
-        <button type="button" className="cta-link mt-8" onClick={openLogin}>
-          Continue
-        </button>
-      </div>
+      <AuthGate
+        title="Sign in"
+        description="Orders, profile, questions, and tickets after you sign in."
+      />
     );
   }
 
@@ -413,6 +422,7 @@ function AccountContent() {
   const titles: Record<Tab, string> = {
     orders: "Orders",
     profile: "Profile",
+    questions: "Questions",
     support: "Tickets",
   };
 
@@ -827,6 +837,70 @@ function AccountContent() {
         </section>
       )}
 
+      {tab === "questions" && (
+        <section key="questions" className="tab-panel space-y-6">
+          <div className="account-glass-card p-5 sm:p-6">
+            <p className="text-sm text-ink/50">
+              Product questions you asked. We email you when YYEKAH publishes a
+              reply. Order issues stay on Tickets.
+            </p>
+          </div>
+          {loadingQuestions ? (
+            <OrdersListSkeleton />
+          ) : questions.length === 0 ? (
+            <div className="py-16 text-center sm:py-20">
+              <p className="font-serif text-2xl text-ink">No questions</p>
+              <p className="mt-2 text-sm text-ink/50">
+                Ask about fit or fabric from a product page.
+              </p>
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {questions.map((q) => (
+                <li key={q.id} className="account-glass-card p-5 sm:p-6">
+                  <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
+                    <span
+                      className={
+                        q.status === "ANSWERED"
+                          ? "text-[color:var(--sage)]"
+                          : "text-[color:var(--brass)]"
+                      }
+                    >
+                      {q.status === "ANSWERED" ? "Answered" : "Open"}
+                    </span>
+                    <span className="ml-2 normal-case tracking-normal text-ink/30">
+                      {new Date(q.createdAt).toLocaleDateString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                      })}
+                    </span>
+                  </p>
+                  <p className="mt-2 font-serif text-lg text-ink">
+                    {q.product.name}
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-ink/70">
+                    {q.body}
+                  </p>
+                  {q.answer?.body ? (
+                    <p className="mt-3 border-l border-ink/15 pl-3 text-sm leading-relaxed text-ink/60">
+                      {q.answer.body}
+                    </p>
+                  ) : (
+                    <p className="mt-3 text-xs text-ink/40">Awaiting reply</p>
+                  )}
+                  <Link
+                    href={q.href || `/product/${q.product.slug || q.product.id}#questions`}
+                    className="cta-link mt-4 inline-flex"
+                  >
+                    View on product
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {tab === "support" && (
         <section key="support" className="tab-panel space-y-6">
           <div className="account-glass-card p-5 sm:p-6">
@@ -839,12 +913,12 @@ function AccountContent() {
               >
                 Add email
               </Link>{" "}
-              to raise tickets and get return updates.
+              to request a return or cancellation and get email updates.
             </p>
           ) : (
             <p className="text-sm text-ink/50">
-              Returns and order tickets — open one from an order. Updates arrive
-              by email.
+              Returns, cancellations, and refunds for your orders. We email
+              updates to your verified address.
             </p>
           )}
                     </div>
@@ -854,7 +928,7 @@ function AccountContent() {
             <div className="py-16 text-center sm:py-20">
               <p className="font-serif text-2xl text-ink">No tickets</p>
               <p className="mt-2 text-sm text-ink/50">
-                Request a return or raise a ticket from an order.
+                Request a return or cancellation from an order.
               </p>
                     <Link
                 href="/account?tab=orders"
@@ -898,10 +972,18 @@ function AccountContent() {
                                 {t.ticketNumber}
                               </span>
                               <span className="font-serif text-lg leading-snug">
-                                {(t.type || t.category).replace(/_/g, " ")}
+                                {ticketKindLabel(t)}
                               </span>
-                              <span className="text-[10px] uppercase tracking-[0.12em] text-ink/40">
-                                {t.status.replace(/_/g, " ")}
+                              <span
+                                className={`text-[10px] uppercase tracking-[0.12em] ${
+                                  t.status === "RESOLVED" || t.status === "CLOSED"
+                                    ? "text-[color:var(--sage)]"
+                                    : t.status === "OPEN"
+                                      ? "text-[color:var(--madder)]"
+                                      : "text-[color:var(--brass)]"
+                                }`}
+                              >
+                                {ticketStatusLabel(t.status)}
                                 {t.order?.orderNumber
                                   ? ` · ${t.order.orderNumber}`
                                   : ""}
@@ -942,14 +1024,11 @@ function AccountContent() {
                                 : ""}
                             </p>
                             <p className="mt-1 font-serif text-2xl text-ink">
-                              {(selected.type || selected.category).replace(
-                                /_/g,
-                                " ",
-                              )}
+                              {ticketKindLabel(selected)}
                             </p>
                           </div>
                           <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-ink/50">
-                            {selected.status.replace(/_/g, " ")}
+                            {ticketStatusLabel(selected.status)}
                           </span>
                         </div>
                         {selected.shipByAt &&
@@ -995,14 +1074,14 @@ function AccountContent() {
                               type="button"
                               disabled={
                                 selfShipPending ||
-                                selfShipTracking.trim().length < 4
+                                selfShipTracking.trim().length < 5
                               }
                               className="cta-link-muted !min-h-9 disabled:opacity-50"
                               onClick={() => {
                                 void (async () => {
                                   const trackingNumber =
                                     selfShipTracking.trim();
-                                  if (trackingNumber.length < 4) return;
+                                  if (trackingNumber.length < 5) return;
                                   setSelfShipPending(true);
                                   try {
                                     const updated =
@@ -1040,33 +1119,40 @@ function AccountContent() {
                           </div>
                         ) : null}
                         {selected.type === "RETURN" &&
-                        ["OPEN", "IN_PROGRESS", "AWAITING_SHIPMENT"].includes(
-                          selected.status,
-                        ) ? (
-                          <button
-                            type="button"
-                            className="mt-4 text-[11px] font-medium uppercase tracking-[0.14em] text-ink/55 hover:text-ink"
-                            onClick={() => {
-                              void (async () => {
-                                try {
-                                  await cancelReturnTicket(selected.id);
-                                  toast("Return cancelled", "success");
-                                  const list = await fetchMySupportTickets();
-                                  setTickets(list);
-                                  setSelectedTicketId(null);
-                                } catch (e) {
-                                  toast(
-                                    e instanceof Error
-                                      ? e.message
-                                      : "Could not cancel",
-                                    "error",
-                                  );
-                                }
-                              })();
-                            }}
-                          >
-                            Cancel return
-                          </button>
+                        customerCanCancelReturn(selected) ? (
+                          <>
+                            <p className="mt-4 text-[11px] leading-relaxed text-ink/45">
+                              You can cancel until pickup. After the courier
+                              collects we inspect then refund.
+                            </p>
+                            <button
+                              type="button"
+                              className="mt-2 text-[11px] font-medium uppercase tracking-[0.14em] text-ink/55 hover:text-ink"
+                              onClick={() => {
+                                void (async () => {
+                                  if (!window.confirm(CANCEL_RETURN_CONFIRM)) {
+                                    return;
+                                  }
+                                  try {
+                                    await cancelReturnTicket(selected.id);
+                                    toast("Return cancelled", "success");
+                                    const list = await fetchMySupportTickets();
+                                    setTickets(list);
+                                    setSelectedTicketId(null);
+                                  } catch (e) {
+                                    toast(
+                                      e instanceof Error
+                                        ? e.message
+                                        : "Could not cancel",
+                                      "error",
+                                    );
+                                  }
+                                })();
+                              }}
+                            >
+                              Cancel return
+                            </button>
+                          </>
                         ) : null}
                         {selected.order?.orderNumber ? (
                           <Link
@@ -1099,87 +1185,27 @@ function AccountContent() {
                               </p>
                               {"attachmentsJson" in m &&
                               Array.isArray(m.attachmentsJson)
-                                ? m.attachmentsJson.map((a, i) =>
-                                    a.contentType?.startsWith("image/") &&
-                                    a.dataUrl ? (
+                                ? m.attachmentsJson.map((a, i) => {
+                                    const src = attachmentSrc(a);
+                                    return a.contentType?.startsWith("image/") &&
+                                      src ? (
                                       // eslint-disable-next-line @next/next/no-img-element
                                       <img
                                         key={`${m.id}-a-${i}`}
-                                        src={a.dataUrl}
+                                        src={src}
                                         alt={a.name || ""}
                                         className="mt-2 h-16 w-16 object-cover"
                                       />
-                                    ) : null,
-                                  )
+                                    ) : null;
+                                  })
                                 : null}
                             </div>
                           ))}
                         </div>
-
-                        {!["CLOSED", "RESOLVED", "CANCELLED"].includes(
-                          selected.status,
-                        ) ? (
-                          <div className="mt-6 border-t border-ink/10 pt-4">
-                            <label className="block">
-                              <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-ink/40">
-                                Reply
-                              </span>
-                              <textarea
-                                value={replyDraft}
-                                onChange={(e) => setReplyDraft(e.target.value)}
-                                rows={3}
-                                disabled={replyPending}
-                                placeholder="Write a reply…"
-                                className="mt-2 w-full resize-y border border-ink/15 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-ink disabled:opacity-60"
-                              />
-                            </label>
-                            <div className="mt-3 flex justify-end">
-                              <button
-                                type="button"
-                                disabled={
-                                  replyPending || replyDraft.trim().length < 2
-                                }
-                                className="cta-link-muted !min-h-9 disabled:opacity-50"
-                                onClick={() => {
-                                  void (async () => {
-                                    const body = replyDraft.trim();
-                                    if (body.length < 2) return;
-                                    setReplyPending(true);
-                                    try {
-                                      const updated = await replySupportTicket(
-                                        selected.id,
-                                        body,
-                                      );
-                                      setTickets((prev) =>
-                                        prev.map((t) =>
-                                          t.id === updated.id ? updated : t,
-                                        ),
-                                      );
-                                      setReplyDraft("");
-                                      toast("Reply sent", "success");
-                                    } catch (e) {
-                                      toast(
-                                        e instanceof Error
-                                          ? e.message
-                                          : "Could not send reply",
-                                        "error",
-                                      );
-                                    } finally {
-                                      setReplyPending(false);
-                                    }
-                                  })();
-                                }}
-                              >
-                                <BusyContent
-                                  busy={replyPending}
-                                  spinnerClassName="h-3.5 w-3.5"
-                                >
-                                  Send reply
-                                </BusyContent>
-                              </button>
-                            </div>
-                          </div>
-                        ) : null}
+                        <p className="mt-6 border-t border-ink/10 pt-4 text-[13px] leading-relaxed text-ink/55">
+                          We email updates to your verified address. Reply to
+                          that email if you need to follow up.
+                        </p>
                     </div>
                     )}
                   </div>

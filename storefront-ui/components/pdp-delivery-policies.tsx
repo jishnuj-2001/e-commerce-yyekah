@@ -42,15 +42,24 @@ function formatServiceabilityMessage(raw?: string | null): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function buildPolicies(returnWindowDays?: number | null): PolicyRow[] {
+function buildPolicies(
+  returnWindowDays?: number | null,
+  reverseMode?: string | null,
+): PolicyRow[] {
   const windowLabel =
     returnWindowDays != null && returnWindowDays > 0
       ? `${returnWindowDays} day${returnWindowDays === 1 ? "" : "s"} after delivery`
       : "see order for return window";
+  const reverseCopy =
+    reverseMode === "SELF_SHIP"
+      ? "After approval you ship to the warehouse and submit tracking (at least 5 characters)."
+      : reverseMode === "DISABLED"
+        ? "Returns are not offered in this market."
+        : "After approval we book reverse pickup; keep the parcel ready at the delivery address by the ship-by date. The courier may check unused and tagged.";
   const windowDetail =
     returnWindowDays != null && returnWindowDays > 0
-      ? `Returns are for defect, wrong item, or size/fit only — raise a request from your order page within ${returnWindowDays} day${returnWindowDays === 1 ? "" : "s"} of delivery. After approval, reverse pickup or self-ship depends on your market.`
-      : "Returns are for defect, wrong item, or size/fit only — raise a request from your order page within the return window shown on that order. After approval, reverse pickup or self-ship depends on your market.";
+      ? `Returns are for unused pieces with tags on (not washed, worn, or altered), defect, or wrong item. Pack as delivered. We refund — we do not exchange. Raise a request from your order page within ${returnWindowDays} day${returnWindowDays === 1 ? "" : "s"} of delivery. ${reverseCopy}`
+      : `Returns are for unused pieces with tags on (not washed, worn, or altered), defect, or wrong item. Pack as delivered. We refund — we do not exchange. Raise a request from your order page within the return window shown on that order. ${reverseCopy}`;
 
   return [
     {
@@ -74,15 +83,7 @@ function buildPolicies(returnWindowDays?: number | null): PolicyRow[] {
       summary: "5–7 banking days after QC",
       href: "/policies/refunds",
       detail:
-        "Approved refunds go to the original payment method after we receive and inspect the return. Pre-ship cancel requests go through Support, then Finance refunds. Failed automatic refunds are handled by support.",
-    },
-    {
-      id: "exchange",
-      title: "Exchanges",
-      summary: "Size exchange when stock allows",
-      href: "/policies/returns",
-      detail:
-        "When an alternate size is in stock for the same piece, we prefer exchange over return. If stock is gone for the season, we process a refund instead — editions are not remade.",
+        "Approved refunds go to the original payment method after we receive and inspect the return. Pre-ship cancel requests go through Support, then Finance refunds. Failed automatic refunds are handled by support. We do not exchange — return for a refund and buy a different piece if you want another size or style.",
     },
   ];
 }
@@ -107,19 +108,24 @@ export default function PdpDeliveryPolicies({
   const [returnWindowDays, setReturnWindowDays] = useState<number | null>(
     returnWindowDaysProp ?? null,
   );
+  const [reverseMode, setReverseMode] = useState<string | null>(null);
 
   useEffect(() => {
     if (returnWindowDaysProp != null) {
       setReturnWindowDays(returnWindowDaysProp);
-      return;
     }
     let cancelled = false;
     void fetchBootstrap()
       .then((b) => {
         if (cancelled || !b) return;
-        if (typeof b.returnWindowDays === "number" && b.returnWindowDays > 0) {
+        if (
+          returnWindowDaysProp == null &&
+          typeof b.returnWindowDays === "number" &&
+          b.returnWindowDays > 0
+        ) {
           setReturnWindowDays(b.returnWindowDays);
         }
+        if (typeof b.reverseMode === "string") setReverseMode(b.reverseMode);
       })
       .catch(() => {
         /* keep generic copy */
@@ -130,8 +136,8 @@ export default function PdpDeliveryPolicies({
   }, [returnWindowDaysProp]);
 
   const policies = useMemo(
-    () => buildPolicies(returnWindowDays),
-    [returnWindowDays],
+    () => buildPolicies(returnWindowDays, reverseMode),
+    [returnWindowDays, reverseMode],
   );
 
   async function check() {
@@ -169,12 +175,12 @@ export default function PdpDeliveryPolicies({
   }
 
   return (
-    <div className="mt-10 border-t border-ink/10 pt-8">
+    <div className="mt-10 space-y-4">
       {india ? (
-        <div className="rounded-none border border-ink/10 bg-[#fafafa] p-4 sm:p-5">
-          <div className="flex items-center gap-2">
+        <div className="sf-card bg-[#fafafa] p-4 sm:p-5">
+          <div className="flex items-center gap-3">
             <span
-              className="inline-flex h-8 w-8 items-center justify-center border border-ink/15 bg-paper text-ink"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center border border-ink/15 bg-paper text-ink"
               aria-hidden
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
@@ -183,15 +189,21 @@ export default function PdpDeliveryPolicies({
                   stroke="currentColor"
                   strokeWidth="1.5"
                 />
-                <circle cx="12" cy="10" r="2.25" stroke="currentColor" strokeWidth="1.5" />
+                <circle
+                  cx="12"
+                  cy="10"
+                  r="2.25"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
               </svg>
             </span>
             <div>
               <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-ink">
                 Check delivery
               </p>
-              <p className="text-[12px] text-ink/45">
-                India · enter PIN for ETA &amp; serviceability
+              <p className="text-[12px] text-ink/50">
+                Enter your PIN for ETA and serviceability
               </p>
             </div>
           </div>
@@ -200,9 +212,10 @@ export default function PdpDeliveryPolicies({
             <input
               type="text"
               inputMode="numeric"
-              autoComplete="off"
+              autoComplete="postal-code"
               name="yyekah-pin-check"
-              placeholder="Enter PIN code"
+              placeholder="PIN code"
+              aria-label="PIN code"
               value={pin}
               onChange={(e) =>
                 setPin(e.target.value.replace(/\D/g, "").slice(0, 6))
@@ -230,8 +243,8 @@ export default function PdpDeliveryPolicies({
             className={`mt-3 min-h-[1.25rem] text-[13px] ${
               message
                 ? ok
-                  ? "text-ink/70"
-                  : "text-ink/50"
+                  ? "text-[color:var(--sage)]"
+                  : "text-[color:var(--madder)]"
                 : "text-transparent"
             }`}
             aria-live="polite"
@@ -240,7 +253,7 @@ export default function PdpDeliveryPolicies({
           </p>
         </div>
       ) : (
-        <div className="rounded-none border border-ink/10 bg-[#fafafa] p-4 sm:p-5">
+        <div className="sf-card bg-[#fafafa] p-4 sm:p-5">
           <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-ink">
             International shipping
           </p>
@@ -252,7 +265,7 @@ export default function PdpDeliveryPolicies({
         </div>
       )}
 
-      <ul className="mt-4 divide-y divide-ink/10 border border-ink/10">
+      <ul className="sf-card divide-y divide-ink/10">
         {policies.map((row) => {
           const open = openId === row.id;
           return (
@@ -267,7 +280,7 @@ export default function PdpDeliveryPolicies({
                   <span className="block text-[13px] font-medium text-ink">
                     {row.title}
                   </span>
-                  <span className="mt-0.5 block text-[12px] text-ink/45">
+                  <span className="mt-0.5 block text-[12px] text-ink/50">
                     {row.summary}
                   </span>
                 </span>
@@ -282,7 +295,9 @@ export default function PdpDeliveryPolicies({
               </button>
               <div
                 className={`grid transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
-                  open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                  open
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "grid-rows-[0fr] opacity-0"
                 }`}
               >
                 <div className="overflow-hidden">

@@ -20,6 +20,7 @@ export function invalidateCatalogCache() {
 type ApiProduct = Product & {
   slug?: string;
   isOriginal?: boolean;
+  onOffer?: boolean;
   badges?: string[];
   craftBadges?: Product["craftBadges"];
   models?: Product["models"];
@@ -59,6 +60,7 @@ export type CatalogFacets = {
   sizes: string[];
   price: { min: number; max: number };
   attributes?: AttributeFacet[];
+  offerFilter?: { show: boolean; activeCount: number };
 };
 
 export type CatalogPageParams = {
@@ -75,6 +77,7 @@ export type CatalogPageParams = {
   priceMin?: number;
   priceMax?: number;
   isOriginal?: boolean;
+  onOffer?: boolean;
   sort?: "newest" | "price_asc" | "price_desc" | "name" | "featured";
   page?: number;
   pageSize?: number;
@@ -160,6 +163,7 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
       uiType: a.uiType,
     })),
     isOriginal: p.isOriginal,
+    onOffer: Boolean(p.onOffer),
   };
 }
 
@@ -193,6 +197,9 @@ function filterMockProducts(params: CatalogPageParams): Product[] {
   }
   if (params.isOriginal === false) {
     list = list.filter((p) => p.isOriginal === false);
+  }
+  if (params.onOffer === true) {
+    list = list.filter((p) => p.onOffer);
   }
   if (params.fabric?.trim()) {
     list = list.filter((p) => p.fabric === params.fabric);
@@ -344,6 +351,7 @@ function buildCatalogQuery(params: CatalogPageParams): string {
   }
   if (params.isOriginal === true) q.set("isOriginal", "true");
   if (params.isOriginal === false) q.set("isOriginal", "false");
+  if (params.onOffer === true) q.set("offer", "1");
   const sort = mapSortToApi(params.sort);
   if (sort) q.set("sort", sort);
   if (params.page) q.set("page", String(params.page));
@@ -557,6 +565,7 @@ export type ProductQuestion = {
   displayName: string;
   body: string;
   status: "OPEN" | "ANSWERED" | string;
+  mine?: boolean;
   createdAt: string;
   answer: {
     body: string;
@@ -585,7 +594,7 @@ export async function getProductQuestions(
     const suffix = q.toString() ? `?${q}` : "";
     const res = await fetch(
       `${API_URL}/catalog/products/${encodeURIComponent(idOrSlug)}/questions${suffix}`,
-      { cache: "no-store" },
+      { cache: "no-store", credentials: "include" },
     );
     if (!res.ok) return null;
     return (await res.json()) as ProductQuestionsPayload;

@@ -113,9 +113,9 @@ export function buildWhatHappensNext(
     },
     {
       id: "courier",
-      title: multi ? "Each pack ships separately" : "Shipped",
+      title: multi ? "Each shipment ships separately" : "Shipped",
       detail: multi
-        ? "When a pack ships it gets its own tracking number. Your order may show as partially shipped until every pack is on the way."
+        ? "When a shipment leaves the warehouse it gets its own tracking number. Your order may show as partially shipped until every shipment is on the way."
         : eta > 0
           ? `Expected by ${workingDayEddLabel(eta)}. Tracking appears once this order ships.`
           : "Tracking appears once this order ships.",

@@ -244,6 +244,46 @@ export function normalizeSectionsForSave(
   }));
 }
 
+export function collectionDraftPayload(form: EditorForm) {
+  const sections = normalizeSectionsForSave(form.sections);
+  const hero = sections.find((s) => s.key === "hero" || s.type === "hero");
+  const look = {
+    ...form.look,
+    templateId: form.templateId,
+    featuredProductIds: form.featuredProductIds,
+    announcementEnabled:
+      form.look.announcementEnabled === undefined
+        ? true
+        : Boolean(form.look.announcementEnabled),
+    announcementText: String(form.look.announcementText || ""),
+  };
+  return {
+    title: form.title.trim(),
+    subtitle: form.subtitle.trim() || null,
+    status: form.status,
+    periodCode: form.periodCode.trim() || null,
+    publishAt: fromIstDatetimeLocal(form.publishAt),
+    featuredOnHome: form.featuredOnHome,
+    coverImageUrl: form.coverImageUrl.trim() || null,
+    heroImageUrl:
+      String(hero?.imageUrl || form.heroImageUrl).trim() || null,
+    mobileHeroImageUrl:
+      String(hero?.mobileImageUrl || form.mobileHeroImageUrl).trim() || null,
+    navLabel: form.navLabel.trim() || null,
+    lookJson: look,
+    sectionsJson: sections,
+    productIds: form.productIds,
+  };
+}
+
+export function collectionEditorSnapshot(form: EditorForm): string {
+  return JSON.stringify({
+    ...collectionDraftPayload(form),
+    slug: form.slug,
+    sortOrder: form.sortOrder,
+  });
+}
+
 export function applyTemplateSwitch(
   form: EditorForm,
   nextId: CollectionTemplateId,

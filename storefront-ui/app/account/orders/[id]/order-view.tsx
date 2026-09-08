@@ -1,14 +1,16 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
-import { useUiStore } from "@/store/ui";
 import {
   fetchMyOrder,
+  fetchOrderSupportTickets,
   type CustomerOrder,
   type OrderTimelineEvent,
+  type SupportTicket,
 } from "@/lib/customer-api";
 import { downloadOrderInvoice } from "@/lib/checkout-api";
 import { BusyContent } from "@/components/loader";
@@ -22,31 +24,36 @@ import {
   type TrackingEvent,
 } from "@/lib/mock-tracking";
 import { OrderDetailSkeleton } from "@/components/skeletons";
+import AuthGate from "@/components/auth-gate";
 import OrderActionsPanel from "@/components/order-actions-panel";
 import {
-  OrderDeliveryPacks,
   workingDayEddLabel,
+  type OrderDeliveryPack,
 } from "@/components/order-delivery-packs";
 import { OrderPriceDetails } from "@/components/order-price-details";
 import {
   OrderEyebrow,
   OrderItemRow,
-  OrderSection,
   OrderStatusPill,
   orderSurface,
 } from "@/components/order-ui";
-import { WhatHappensNextSection } from "@/components/order-confirmation-details";
 import {
   courierTrackUrl,
+  customerPackExceptionMessage,
   friendlyCourierStatus,
   TRACK_COPY,
 } from "@/lib/shipment-track";
 import {
   FULFILLMENT_PIPELINE,
-  orderPipelineIndex,
+  PackTimelineList,
   packPipelineIndex,
+  type PackTimelineEvent,
 } from "@/components/pack-tracking-ui";
 import { toast } from "@/components/toast-host";
+import {
+  ticketKindLabel,
+  ticketStatusLabel,
+} from "@/lib/support-labels";
 
 const PAID = new Set([
   "PAID",
@@ -68,7 +75,6 @@ function mapApiTimeline(
     orderStatus === "FAILED_PAYMENT";
   return events.map((event, i) => {
     const isLast = i === events.length - 1;
-    /** Care flow events stay current when last — not auto-closed as terminal. */
     const careInProgress =
       event.status.startsWith("RETURN_") ||
       event.status.startsWith("RVP_") ||
@@ -85,27 +91,306 @@ function mapApiTimeline(
   });
 }
 
+function packVisual(status?: string): {
+  label: string;
+  tone: "prep" | "ready" | "ship" | "done" | "fail" | "muted";
+} {
+  switch (status) {
+    case "EXCEPTION":
+      return { label: "Couldn't ship", tone: "fail" };
+    case "CANCELLED":
+      return { label: "Cancelled", tone: "muted" };
+    case "DELIVERED":
+      return { label: "Delivered", tone: "done" };
+    case "SHIPPED":
+      return { label: "On the way", tone: "ship" };
+    case "PACKED":
+    case "LABELLED":
+      return { label: "Ready to ship", tone: "ready" };
+    case "PLANNED":
+    case "PICKING":
+    case "PACKING":
+      return { label: "Being prepared", tone: "prep" };
+    default:
+      return { label: "Update pending", tone: "muted" };
+  }
+}
+
+function toneDot(tone: ReturnType<typeof packVisual>["tone"]) {
+  switch (tone) {
+    case "fail":
+      return "bg-[color:var(--madder)]";
+    case "done":
+      return "bg-[color:var(--sage)]";
+    case "ship":
+      return "bg-[color:var(--madder)] sf-pipeline-current";
+    case "ready":
+      return "bg-[color:var(--brass)]";
+    case "prep":
+      return "bg-[color:var(--brass)]/55";
+    default:
+      return "bg-ink/20";
+  }
+}
+
+function OrderPipeline({
+  status,
+  failed,
+}: {
+  status: string;
+  failed?: boolean;
+}) {
+  const idx = packPipelineIndex(status);
+  if (failed || idx < 0) return null;
+  return (
+    <ol className="mt-5 grid grid-cols-4 gap-2">
+      {FULFILLMENT_PIPELINE.map((step, i) => {
+        const done = i <= idx;
+        const active = i === idx;
+        return (
+          <li key={step} className="min-w-0 text-center">
+            <div className="flex items-center gap-1">
+              <span
+                className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-medium ${
+                  done
+                    ? active
+                      ? "bg-[color:var(--madder)] text-white sf-pipeline-current"
+                      : "bg-[color:var(--sage)] text-white"
+                    : "border border-ink/20 bg-white text-ink/30"
+                }`}
+              >
+                {done ? "✓" : i + 1}
+              </span>
+            </div>
+            <p
+              className={`mt-1.5 truncate text-[9px] uppercase tracking-[0.12em] sm:text-[10px] ${
+                active ? "text-[color:var(--madder)]" : done ? "text-ink" : "text-ink/35"
+              }`}
+            >
+              {step}
+            </p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function PackCard({
+  pack,
+  estimatedDeliveryDays,
+  single,
+}: {
+  pack: OrderDeliveryPack;
+  estimatedDeliveryDays?: number | null;
+  single: boolean;
+}) {
+  const visual = packVisual(pack.status);
+  const failed = pack.status === "EXCEPTION" || pack.status === "CANCELLED";
+  const days = pack.estimatedDays ?? estimatedDeliveryDays ?? null;
+  const trackingNo = pack.awbCode || pack.shipment?.awbCode || null;
+  const scans = pack.shipment?.scans ?? [];
+  const latestScan = scans.length ? scans[scans.length - 1] : null;
+  const fromApi = pack.timeline ?? [];
+  const fulfillment = fromApi.filter(
+    (e) => e.kind === "fulfillment" || e.kind === "refund",
+  );
+  const scanEvents: PackTimelineEvent[] = scans.map((sc) => ({
+    kind: "courier",
+    label: friendlyCourierStatus(sc.status),
+    detail: [sc.location, sc.instructions].filter(Boolean).join(" · "),
+    at: sc.at,
+  }));
+  const courier =
+    scanEvents.length > 0
+      ? scanEvents
+      : fromApi
+          .filter((e) => e.kind === "courier")
+          .map((e) => ({
+            ...e,
+            label: friendlyCourierStatus(e.label),
+          }));
+  const timeline: PackTimelineEvent[] = [...fulfillment, ...courier];
+
+  return (
+    <article
+      className={`${orderSurface} overflow-hidden ${
+        failed ? "border-ink/25" : ""
+      }`}
+    >
+      <div
+        className={`border-b border-ink/10 px-4 py-4 sm:px-5 ${
+          failed ? "bg-ink/[0.03]" : ""
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <OrderEyebrow>
+              {single ? "Shipment" : pack.label || `Pack ${pack.sequence}`}
+            </OrderEyebrow>
+            <h3 className="mt-1 font-serif text-2xl tracking-tight text-ink">
+              {visual.label}
+            </h3>
+            {latestScan && !failed ? (
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink/60">
+                {friendlyCourierStatus(latestScan.status)}
+                {latestScan.location ? ` · ${latestScan.location}` : ""}
+              </p>
+            ) : failed ? (
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink/65">
+                {customerPackExceptionMessage(pack.exceptionNote)}
+              </p>
+            ) : days != null && days > 0 ? (
+              <p className="mt-1.5 text-[13px] text-ink/50">
+                Expected by{" "}
+                <span className="font-medium text-ink">
+                  {workingDayEddLabel(days)}
+                </span>
+                {pack.warehouse?.city && !single ? ` · from ${pack.warehouse.city}` : ""}
+              </p>
+            ) : pack.warehouse?.city && !single ? (
+              <p className="mt-1.5 text-[13px] text-ink/50">
+                Ships from {pack.warehouse.city}
+              </p>
+            ) : null}
+          </div>
+          <span
+            className={`mt-1 h-3 w-3 shrink-0 rounded-full ${toneDot(visual.tone)}`}
+            aria-hidden
+          />
+        </div>
+        {!failed ? <OrderPipeline status={pack.status || ""} /> : (
+          <p className="mt-4 text-[11px] uppercase tracking-[0.14em] text-ink/45">
+            {single
+              ? "A refund for your order is in progress"
+              : "Refund for these items is in progress"}
+          </p>
+        )}
+      </div>
+
+      <ul className="divide-y divide-ink/10 px-4 sm:px-5">
+        {pack.items.map((line, i) => (
+          <li
+            key={line.id || `${line.productName}-${line.size}-${i}`}
+            className="flex items-center gap-3 py-3"
+          >
+            <span className="relative h-14 w-11 shrink-0 overflow-hidden bg-[#f0f0f0] sm:h-16 sm:w-12">
+              {line.imageUrl ? (
+                <Image
+                  src={line.imageUrl}
+                  alt=""
+                  fill
+                  className="object-cover"
+                  sizes="48px"
+                />
+              ) : null}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-serif text-[15px] text-ink">
+                {line.productName}
+              </p>
+              <p className="mt-0.5 text-[12px] text-ink/45">
+                {line.size} · ×{line.quantity}
+                {typeof line.unitPaise === "number"
+                  ? ` · ${formatINR(line.unitPaise / 100)}`
+                  : ""}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {trackingNo || typeof pack.shippingPaise === "number" ? (
+        <div className="border-t border-ink/10 px-4 py-4 sm:px-5">
+          {typeof pack.shippingPaise === "number" ? (
+            <p className="text-[12px] tabular-nums text-ink/50">
+              Delivery{" "}
+              <span className="text-ink">
+                {pack.shippingPaise === 0
+                  ? "FREE"
+                  : formatINR(pack.shippingPaise / 100)}
+              </span>
+            </p>
+          ) : null}
+          {trackingNo ? (
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.14em] text-ink/40">
+                  {TRACK_COPY.trackingNumber}
+                </p>
+                <p className="mt-0.5 font-mono text-[13px] text-ink">
+                  {trackingNo}
+                </p>
+              </div>
+              <a
+                href={courierTrackUrl(trackingNo)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-medium uppercase tracking-[0.14em] text-ink underline-offset-4 hover:underline"
+                title={TRACK_COPY.trackOpensNewTab}
+              >
+                {TRACK_COPY.trackShipment}
+              </a>
+              <button
+                type="button"
+                className="text-[11px] uppercase tracking-[0.12em] text-ink/45 hover:text-ink"
+                onClick={() => {
+                  void navigator.clipboard.writeText(trackingNo);
+                  toast(TRACK_COPY.trackingCopied, "success");
+                }}
+              >
+                Copy
+              </button>
+            </div>
+          ) : !failed ? (
+            <p className="mt-2 text-[12px] text-ink/45">
+              {TRACK_COPY.trackingPending}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!single && timeline.length > 0 ? (
+        <div className="px-4 pb-5 sm:px-5">
+          <PackTimelineList
+            events={timeline}
+            defaultOpen={Boolean(trackingNo) || failed}
+          />
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
 export default function OrderView() {
   const pathname = usePathname();
   const id = pathname.split("/").filter(Boolean).pop() || "";
   const router = useRouter();
   const { ready, isLoggedIn } = useAuthStore();
-  const openLogin = useUiStore((s) => s.openLogin);
   const [order, setOrder] = useState<CustomerOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
 
   useEffect(() => {
     if (!ready) return;
-    if (!isLoggedIn()) {
-      openLogin();
-      router.replace("/");
-      return;
-    }
+    if (!isLoggedIn()) return;
     fetchMyOrder(id)
       .then(setOrder)
       .catch(() => setError("Order not found"));
-  }, [id, ready, isLoggedIn, openLogin, router]);
+    fetchOrderSupportTickets(id)
+      .then(setTickets)
+      .catch(() => setTickets([]));
+  }, [id, ready, isLoggedIn]);
+
+  if (ready && !isLoggedIn()) {
+    return (
+      <AuthGate
+        title="Sign in"
+        description="Sign in to view this order, tracking, and invoices."
+      />
+    );
+  }
 
   if (!ready || !isLoggedIn() || (!order && !error)) {
     return <OrderDetailSkeleton />;
@@ -130,71 +415,54 @@ export default function OrderView() {
   const refundCopy = getRefundCopy(order.refundStatus);
   const cancelled = isTerminalStatus(order.status);
   const awaitingPay = order.status === "PENDING_PAYMENT";
+  const failedPay = order.status === "FAILED_PAYMENT";
   const paid = Boolean(order.status && PAID.has(order.status));
   const packs = order.packs ?? [];
   const multiPack = packs.length > 1;
-  const singlePackStatus = packs.length === 1 ? packs[0]?.status : undefined;
-  const pipelineIdx =
-    singlePackStatus != null
-      ? packPipelineIndex(singlePackStatus)
-      : orderPipelineIndex(order.status);
   const refundRows = order.refunds ?? [];
+  const failedPacks = packs.filter(
+    (p) => p.status === "EXCEPTION" || p.status === "CANCELLED",
+  );
+  const shippedPacks = packs.filter(
+    (p) => p.status === "SHIPPED" || p.status === "DELIVERED",
+  );
+
   const packDays = packs
     .map((p) => p.estimatedDays)
     .filter((d): d is number => d != null && d > 0);
-  const packTrackingNumbers = packs
-    .map((p) => p.awbCode)
-    .filter((a): a is string => Boolean(a));
-  const hasTracking = Boolean(
-    order.trackingNumber || packTrackingNumbers.length,
-  );
-  const trackingNo = order.trackingNumber || packTrackingNumbers[0] || null;
 
-  /** Single-pack / order-level ETA only — multi-pack ETAs live on each pack card. */
   let etaLine: string | null = null;
-  if (!cancelled) {
-    if (multiPack) {
-      if (packDays.length >= 2) {
-        const minD = Math.min(...packDays);
-        const maxD = Math.max(...packDays);
-        etaLine =
-          minD === maxD
-            ? `Per pack · by ${workingDayEddLabel(minD)}`
-            : `Per pack · ${workingDayEddLabel(minD)} – ${workingDayEddLabel(maxD)}`;
-      } else if (packDays.length === 1) {
-        etaLine = `Per pack · by ${workingDayEddLabel(packDays[0])}`;
-      } else if (order.estimatedDeliveryDays != null) {
-        etaLine = `Latest pack · by ${workingDayEddLabel(order.estimatedDeliveryDays)}`;
-      } else {
-        etaLine = "See each pack below";
-      }
+  if (!cancelled && !failedPay) {
+    if (multiPack && packDays.length >= 2) {
+      const minD = Math.min(...packDays);
+      const maxD = Math.max(...packDays);
+      etaLine =
+        minD === maxD
+          ? `Arrives by ${workingDayEddLabel(minD)}`
+          : `Arrives ${workingDayEddLabel(minD)} – ${workingDayEddLabel(maxD)}`;
     } else if (order.estimatedDeliveryDays != null) {
-      etaLine = `by ${workingDayEddLabel(order.estimatedDeliveryDays)}`;
+      etaLine = `Arrives by ${workingDayEddLabel(order.estimatedDeliveryDays)}`;
     } else if (packDays[0] != null) {
-      etaLine = `by ${workingDayEddLabel(packDays[0])}`;
+      etaLine = `Arrives by ${workingDayEddLabel(packDays[0])}`;
     } else {
       etaLine = mockEta(order);
     }
   }
 
-  const scans = order.scans ?? [];
-  const latestScan = scans.length ? scans[scans.length - 1] : null;
   const timeline = mapApiTimeline(order.timeline ?? [], order.status);
-  const orderOnlyTimeline = multiPack
-    ? timeline.filter(
-        (e) =>
-          /order placed|paid|refund/i.test(e.title) ||
-          e.id.includes("REFUND"),
-      )
-    : timeline;
-  /** Multi-pack: payment/refund only. Single-pack: pack card covers status. */
-  const showOrderTimelineSection =
-    multiPack && orderOnlyTimeline.length > 0;
-  const statusHeadline = latestScan
-    ? `${friendlyCourierStatus(latestScan.status)}${
-        latestScan.location ? ` · ${latestScan.location}` : ""
-      }`
-    : copy.headline;
+  const moneyTimeline = timeline.filter(
+    (e) => /order placed|paid|refund|payment/i.test(e.title) || e.id.includes("REFUND"),
+  );
+
+  const heroTone = failedPay
+    ? "alert"
+    : cancelled
+      ? "muted"
+      : failedPacks.length > 0 && shippedPacks.length > 0
+        ? "split"
+        : failedPacks.length === packs.length && packs.length > 0
+          ? "alert"
+          : "ok";
 
   return (
     <div className="tab-panel min-w-0 overflow-x-clip">
@@ -205,10 +473,22 @@ export default function OrderView() {
         ← Orders
       </Link>
 
-      <header className="mt-6 border-b border-ink/10 pb-6">
+      <header
+        className={`mt-6 border border-ink/10 px-4 py-6 sm:px-6 sm:py-8 ${
+          heroTone === "alert"
+            ? "bg-ink text-white"
+            : heroTone === "split"
+              ? "bg-ink/[0.03]"
+              : "bg-white"
+        }`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <OrderEyebrow>
+            <p
+              className={`text-[10px] font-medium uppercase tracking-[0.16em] ${
+                heroTone === "alert" ? "text-white/50" : "text-ink/40"
+              }`}
+            >
               {order.createdAt
                 ? new Date(order.createdAt).toLocaleDateString("en-IN", {
                     day: "numeric",
@@ -216,32 +496,36 @@ export default function OrderView() {
                     year: "numeric",
                   })
                 : "Order"}
-            </OrderEyebrow>
-            <h1 className="mt-2 font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem]">
-              {order.orderNumber}
+              {multiPack ? ` · ${packs.length} deliveries` : ""}
+            </p>
+            <h1
+              className={`mt-2 font-serif text-[2rem] leading-none tracking-tight sm:text-[2.5rem] ${
+                heroTone === "alert" ? "text-white" : "text-ink"
+              }`}
+            >
+              {copy.label}
             </h1>
-            {multiPack ? (
-              <p className="mt-2 text-[13px] text-ink/50">
-                {packs.length} separate deliveries
-              </p>
-            ) : null}
+            <p
+              className={`mt-3 max-w-xl text-[14px] leading-relaxed ${
+                heroTone === "alert" ? "text-white/70" : "text-ink/55"
+              }`}
+            >
+              {copy.headline}
+            </p>
+            <p
+              className={`mt-2 font-mono text-[12px] ${
+                heroTone === "alert" ? "text-white/45" : "text-ink/40"
+              }`}
+            >
+              {order.orderNumber}
+            </p>
           </div>
           <div className="flex flex-col items-end gap-2">
-            <OrderStatusPill
-              label={copy.label}
-              tone={
-                cancelled
-                  ? "alert"
-                  : awaitingPay
-                    ? "muted"
-                    : "active"
-              }
-            />
-            {order.status === "CANCEL_REQUESTED" ? (
-              <OrderStatusPill label="Cancel pending" tone="muted" />
-            ) : order.status.startsWith("RETURN_") ||
-              order.status.startsWith("RVP_") ? (
-              <OrderStatusPill label="Return in progress" tone="muted" />
+            {heroTone !== "alert" ? (
+              <OrderStatusPill
+                label={copy.label}
+                tone={cancelled ? "alert" : awaitingPay ? "muted" : "active"}
+              />
             ) : null}
             {refundCopy ? (
               <OrderStatusPill
@@ -252,24 +536,82 @@ export default function OrderView() {
                 }`}
                 tone={refundCopy.tone === "done" ? "done" : "muted"}
               />
-            ) : order.refundStatus === "PENDING" ||
-              order.refundStatus === "PROCESSING" ? (
-              <OrderStatusPill label="Refund pending" tone="muted" />
             ) : null}
           </div>
         </div>
-      </header>
 
-      <div className="mt-8 min-w-0 space-y-6 overflow-x-clip">
-        {paid ? (
-          <OrderSection
-            title="Tax invoice"
-            description="Download the GST invoice for this payment."
-            bodyClassName="px-4 py-4 sm:px-5"
+        {!cancelled && !awaitingPay && !failedPay && etaLine ? (
+          <p
+            className={`mt-5 text-[13px] ${
+              heroTone === "alert" ? "text-white/60" : "text-ink/50"
+            }`}
           >
+            {etaLine}
+            {order.paymentLabel ? ` · ${order.paymentLabel}` : ""}
+          </p>
+        ) : order.paymentLabel ? (
+          <p
+            className={`mt-5 text-[13px] ${
+              heroTone === "alert" ? "text-white/60" : "text-ink/50"
+            }`}
+          >
+            {order.paymentLabel}
+          </p>
+        ) : null}
+
+        {multiPack ? (
+          <ul className="mt-6 grid gap-2 sm:grid-cols-2">
+            {packs.map((pack) => {
+              const visual = packVisual(pack.status);
+              return (
+                <li
+                  key={pack.id}
+                  className={`flex items-center gap-3 px-3 py-2.5 ${
+                    heroTone === "alert"
+                      ? "bg-white/10"
+                      : "border border-ink/10 bg-white"
+                  }`}
+                >
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                      heroTone === "alert" ? "bg-white" : toneDot(visual.tone)
+                    }`}
+                    aria-hidden
+                  />
+                  <span
+                    className={`min-w-0 text-[13px] ${
+                      heroTone === "alert" ? "text-white/90" : "text-ink"
+                    }`}
+                  >
+                    <span className="font-medium">
+                      {pack.label || `Shipment ${pack.sequence}`}
+                    </span>
+                    <span
+                      className={
+                        heroTone === "alert" ? "text-white/55" : "text-ink/45"
+                      }
+                    >
+                      {" "}
+                      · {visual.label}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : packs.length === 0 && !cancelled && !awaitingPay && !failedPay ? (
+          <OrderPipeline status={order.status} />
+        ) : null}
+
+        {paid ? (
+          <div className="mt-6">
             <button
               type="button"
-              className="cta-link-muted !min-h-10"
+              className={
+                heroTone === "alert"
+                  ? "text-[11px] font-medium uppercase tracking-[0.14em] text-white underline-offset-4 hover:underline"
+                  : "cta-link-muted !min-h-10"
+              }
               disabled={invoiceBusy}
               onClick={async () => {
                 setInvoiceBusy(true);
@@ -293,161 +635,64 @@ export default function OrderView() {
                 Download invoice
               </BusyContent>
             </button>
-          </OrderSection>
-        ) : null}
-
-        <OrderSection
-          eyebrow="Status"
-          title={copy.label}
-          bodyClassName="px-4 py-4 sm:px-5 sm:py-5"
-        >
-          <p className="text-[13px] leading-relaxed text-ink/70">{statusHeadline}</p>
-          {order.status === "CANCEL_REQUESTED" ? (
-            <ol className="mt-5 space-y-3 border-t border-ink/10 pt-4 text-[13px]">
-              <li className="flex gap-3">
-                <span className="mt-1.5 h-2 w-2 shrink-0 bg-ink" aria-hidden />
-                <div>
-                  <p className="font-medium text-ink">Cancel requested</p>
-                  <p className="mt-0.5 text-[12px] text-ink/50">
-                    Your request is with Support.
-                  </p>
-                </div>
-              </li>
-              <li className="flex gap-3">
-                <span
-                  className="mt-1.5 h-2 w-2 shrink-0 border border-ink/25"
-                  aria-hidden
-                />
-                <div>
-                  <p className="text-ink/55">Support confirms</p>
-                  <p className="mt-0.5 text-[12px] text-ink/45">
-                    We verify the order has not packed yet.
-                  </p>
-                </div>
-              </li>
-              <li className="flex gap-3">
-                <span
-                  className="mt-1.5 h-2 w-2 shrink-0 border border-ink/25"
-                  aria-hidden
-                />
-                <div>
-                  <p className="text-ink/55">Finance refunds</p>
-                  <p className="mt-0.5 text-[12px] text-ink/45">
-                    Refund to your original payment method after approval.
-                  </p>
-                </div>
-              </li>
-            </ol>
-          ) : null}
-          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-            {!cancelled && etaLine ? (
-              <p>
-                <span className="text-muted">ETA · </span>
-                {etaLine}
-              </p>
-            ) : null}
-            {order.paymentLabel ? (
-              <p>
-                <span className="text-muted">Payment · </span>
-                {order.paymentLabel}
-              </p>
-            ) : null}
-            {multiPack ? (
-              <p>
-                <span className="text-muted">Packs · </span>
-                {packs.length} separate deliveries
-              </p>
-            ) : null}
-            {!cancelled && hasTracking && !multiPack ? (
-              <>
-                <p>
-                  <span className="text-muted">{TRACK_COPY.trackingNumber} · </span>
-                  <span className="font-mono text-xs">{trackingNo || "—"}</span>
-                </p>
-                {order.trackingUrl || trackingNo ? (
-                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <a
-                      href={
-                        order.trackingUrl || courierTrackUrl(trackingNo!)
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-ink underline-offset-2 hover:underline"
-                      title={TRACK_COPY.trackOpensNewTab}
-                    >
-                      {TRACK_COPY.trackShipment}
-                    </a>
-                    {trackingNo ? (
-                      <button
-                        type="button"
-                        className="text-[11px] uppercase tracking-wider text-muted hover:text-ink"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(trackingNo);
-                          toast(TRACK_COPY.trackingCopied, "success");
-                        }}
-                      >
-                        {TRACK_COPY.copyTrackingNumber}
-                      </button>
-                    ) : null}
-                  </p>
-                ) : null}
-              </>
-            ) : !cancelled && !awaitingPay && !multiPack ? (
-              <p className="text-muted">
-                Your tracking number appears here once this order ships.
-              </p>
-            ) : multiPack && !cancelled && !awaitingPay ? (
-              <p className="text-muted">
-                {packTrackingNumbers.length > 0
-                  ? TRACK_COPY.trackEachPack
-                  : TRACK_COPY.trackingPending}
-              </p>
-            ) : null}
           </div>
+        ) : null}
+      </header>
 
-          {/* Order-level bar is misleading for multi-pack (packs move independently). */}
-          {!cancelled && !awaitingPay && !multiPack && pipelineIdx >= 0 ? (
-            <div className="-mx-4 mt-6 overflow-x-auto px-4 sm:mx-0 sm:overflow-visible sm:px-0">
-              <ol className="grid min-w-[min(100%,320px)] grid-cols-4 gap-1 sm:min-w-0">
-                {FULFILLMENT_PIPELINE.map((step, i) => {
-                  const done = i <= pipelineIdx;
-                  const active = i === pipelineIdx;
-                  return (
-                    <li key={step} className="min-w-0 text-center">
-                      <div
-                        className={`mx-auto h-1.5 w-full ${
-                          done ? "bg-ink" : "bg-paper-deep"
-                        } ${active ? "ring-1 ring-ink/30" : ""}`}
-                      />
-                      <p
-                        className={`mt-2 truncate text-[9px] uppercase tracking-wider sm:text-[10px] ${
-                          done ? "text-ink" : "text-muted"
-                        }`}
-                      >
-                        {step}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
-          ) : null}
-          {multiPack && !cancelled && !awaitingPay ? (
-            <p className="mt-4 text-xs text-muted">
-              Each pack below shows its own progress and tracking link once
-              shipped.
-            </p>
-          ) : null}
-        </OrderSection>
+      <div className="mt-8 min-w-0 space-y-6 overflow-x-clip">
+        {order.status === "CANCEL_REQUESTED" ? (
+          <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+            <OrderEyebrow>Cancellation</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl text-ink">
+              Waiting on Support
+            </h2>
+            <ol className="mt-5 space-y-4">
+              {[
+                {
+                  done: true,
+                  title: "Cancel requested",
+                  detail: "Your request is with Support.",
+                },
+                {
+                  done: false,
+                  title: "Support confirms",
+                  detail: "We verify the order has not packed yet.",
+                },
+                {
+                  done: false,
+                  title: "Finance refunds",
+                  detail: "Refund to your original payment method after approval.",
+                },
+              ].map((step) => (
+                <li key={step.title} className="flex gap-3">
+                  <span
+                    className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${
+                      step.done
+                        ? "bg-[color:var(--sage)]"
+                        : "border border-ink/25"
+                    }`}
+                  />
+                  <div>
+                    <p className={step.done ? "font-medium text-ink" : "text-ink/55"}>
+                      {step.title}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-ink/45">{step.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
 
         {refundRows.length > 0 ||
         (order.refundStatus && order.refundStatus !== "NONE") ? (
-          <section className="border border-line bg-white px-4 py-4 sm:px-5">
-            <h2 className="font-serif text-xl">Refund</h2>
-            <p className="mt-1 text-sm text-muted">
+          <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+            <OrderEyebrow>Money back</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl text-ink">Refund</h2>
+            <p className="mt-1.5 text-[13px] text-ink/50">
               {refundCopy?.tone === "done"
                 ? "Paid to your original payment method."
-                : "Awaiting Finance approval — we’ll email when paid."}
+                : "Awaiting Finance — we’ll email when it’s paid."}
             </p>
             {refundRows.length > 0 ? (
               <ul className="mt-4 space-y-3">
@@ -457,13 +702,15 @@ export default function OrderView() {
                   return (
                     <li
                       key={r.id}
-                      className="border border-line bg-paper-muted/80 px-3 py-3 text-sm"
+                      className="border border-ink/10 bg-[#fafafa] px-3 py-3"
                     >
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="text-xs font-semibold uppercase tracking-[0.08em]">
-                          {b?.packLabel || r.ticketNumber}
+                        <p className="text-[11px] font-medium uppercase tracking-[0.12em]">
+                          {b?.packLabel && multiPack
+                            ? b.packLabel
+                            : r.ticketNumber}
                         </p>
-                        <p className="text-[11px] uppercase tracking-wider text-muted">
+                        <p className="text-[11px] uppercase tracking-wider text-ink/40">
                           {r.status.replace(/_/g, " ")}
                         </p>
                       </div>
@@ -478,7 +725,7 @@ export default function OrderView() {
                           {(b.discountSharePaise ?? 0) > 0 ? (
                             <div className="flex justify-between gap-4">
                               <dt>
-                                Coupon
+                                Offer
                                 {b.couponCode ? ` (${b.couponCode})` : ""}
                               </dt>
                               <dd>
@@ -489,23 +736,21 @@ export default function OrderView() {
                           ) : null}
                           {(b.shippingPaise ?? 0) > 0 ? (
                             <div className="flex justify-between gap-4">
-                              <dt>Delivery for this pack</dt>
+                              <dt>Delivery</dt>
                               <dd>
                                 {formatINR((b.shippingPaise ?? 0) / 100)}
                               </dd>
                             </div>
                           ) : null}
-                          <div className="flex justify-between gap-4 border-t border-line/60 pt-1.5 font-medium text-ink">
+                          <div className="flex justify-between gap-4 border-t border-ink/10 pt-1.5 font-medium text-ink">
                             <dt>Refund</dt>
                             <dd>
-                              {formatINR(
-                                (amt ?? b.totalPaise ?? 0) / 100,
-                              )}
+                              {formatINR((amt ?? b.totalPaise ?? 0) / 100)}
                             </dd>
                           </div>
                         </dl>
                       ) : amt != null ? (
-                        <p className="mt-2 tabular-nums">
+                        <p className="mt-2 font-serif text-lg tabular-nums">
                           {formatINR(amt / 100)}
                         </p>
                       ) : null}
@@ -514,7 +759,7 @@ export default function OrderView() {
                 })}
               </ul>
             ) : order.refundAmountPaise != null ? (
-              <p className="mt-3 font-serif text-lg text-ink">
+              <p className="mt-3 font-serif text-2xl text-ink">
                 {formatINR(order.refundAmountPaise / 100)}
               </p>
             ) : null}
@@ -522,114 +767,61 @@ export default function OrderView() {
         ) : null}
 
         {packs.length > 0 ? (
-          <OrderDeliveryPacks
-            packs={packs}
-            estimatedDeliveryDays={order.estimatedDeliveryDays}
-            showTrackLinks
-            showPackTimelines
-          />
-        ) : null}
-
-        {!awaitingPay ? (
-          <WhatHappensNextSection order={order} packs={packs} />
-        ) : null}
-
-        {/* Order-level payment/refund timeline — per-pack steps live on each pack above. */}
-        {showOrderTimelineSection ? (
-        <section className="border border-line bg-white">
-          <div className="border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
-            <h2 className="font-serif text-xl">Order updates</h2>
-            <p className="mt-1 text-xs text-muted">
-              {multiPack
-                ? "Payment and refund updates for the whole order."
-                : hasTracking && scans.length > 0
-                  ? `${TRACK_COPY.latestCourierUpdate} — use Track shipment above for full details.`
-                  : orderOnlyTimeline.length === 0
-                    ? "Updates appear here as your order progresses."
-                    : "How your order is progressing."}
-            </p>
-          </div>
-          {!multiPack && hasTracking && scans.length > 0 ? (
-            <div className="border-b border-line px-4 py-4 sm:px-5">
-              <p className="text-sm text-ink/80">
-                {friendlyCourierStatus(latestScan!.status)}
-                {latestScan!.location ? ` · ${latestScan!.location}` : ""}
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                {formatTrackWhen(new Date(latestScan!.at))}
-              </p>
-              {trackingNo ? (
-                <a
-                  href={order.trackingUrl || courierTrackUrl(trackingNo)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-3 inline-block text-sm text-ink underline-offset-2 hover:underline"
-                >
-                  {TRACK_COPY.trackShipment}
-                </a>
-              ) : null}
+          <div className="space-y-4">
+            <div>
+              <OrderEyebrow>
+                {multiPack ? "Deliveries" : "Your delivery"}
+              </OrderEyebrow>
+              <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
+                {multiPack
+                  ? `${packs.length} shipments · track each one`
+                  : "Your shipment"}
+              </h2>
             </div>
-          ) : null}
-          {orderOnlyTimeline.length === 0 &&
-          !(!multiPack && hasTracking && scans.length > 0) ? (
-            <p className="px-4 py-5 text-sm text-muted sm:px-5 sm:py-6">
-              No updates yet.
-            </p>
-          ) : orderOnlyTimeline.length > 0 ? (
-            <ol className="relative px-4 py-4 sm:px-5 sm:py-5">
-              {orderOnlyTimeline.map((event, i) => (
-                <li
-                  key={event.id}
-                  className="relative flex gap-4 pb-6 last:pb-0"
-                >
-                  {i < orderOnlyTimeline.length - 1 && (
-                    <span
-                      className={`absolute left-[0.55rem] top-4 h-[calc(100%-0.5rem)] w-px ${
-                        event.done ? "bg-ink/50" : "bg-paper-deep"
-                      }`}
-                      aria-hidden
-                    />
-                  )}
+            {packs.map((pack) => (
+              <PackCard
+                key={pack.id || String(pack.sequence)}
+                pack={pack}
+                estimatedDeliveryDays={order.estimatedDeliveryDays}
+                single={!multiPack}
+              />
+            ))}
+          </div>
+        ) : null}
+
+        {moneyTimeline.length > 0 && multiPack ? (
+          <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+            <OrderEyebrow>Order</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl text-ink">Payment updates</h2>
+            <ol className="mt-5 space-y-4">
+              {moneyTimeline.map((event) => (
+                <li key={event.id} className="flex gap-3">
                   <span
-                    className={`relative z-[1] mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
+                    className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${
                       event.current
                         ? "bg-ink ring-4 ring-ink/15"
                         : event.done
                           ? "bg-ink"
-                          : "bg-paper-deep"
+                          : "bg-ink/15"
                     }`}
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p
-                        className={`font-medium ${
-                          event.done ? "text-ink" : "text-muted"
-                        }`}
-                      >
+                      <p className="text-[13px] font-medium text-ink">
                         {event.title}
                       </p>
-                      <time
-                        className="text-[11px] tabular-nums text-muted"
-                        dateTime={event.at.toISOString()}
-                      >
+                      <time className="text-[11px] tabular-nums text-ink/40">
                         {event.done || event.current
                           ? formatTrackWhen(event.at)
                           : "Pending"}
                       </time>
                     </div>
-                    <p
-                      className={`mt-0.5 text-sm ${
-                        event.done ? "text-ink/70" : "text-muted"
-                      }`}
-                    >
-                      {event.detail}
-                    </p>
+                    <p className="mt-0.5 text-[12px] text-ink/50">{event.detail}</p>
                   </div>
                 </li>
               ))}
             </ol>
-          ) : null}
-        </section>
+          </section>
         ) : null}
 
         <section className={orderSurface}>
@@ -668,9 +860,10 @@ export default function OrderView() {
           }}
         />
 
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <h2 className="font-serif text-xl">Delivery address</h2>
-          <p className="mt-3 text-sm leading-relaxed text-ink/80">
+        <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+          <OrderEyebrow>Ship to</OrderEyebrow>
+          <h2 className="mt-1 font-serif text-xl text-ink">Delivery address</h2>
+          <p className="mt-3 text-[14px] leading-relaxed text-ink/75">
             {order.shippingName}
             <br />
             {order.shippingLine1}
@@ -691,22 +884,41 @@ export default function OrderView() {
           order={order}
           onAction={() => {
             void fetchMyOrder(id).then(setOrder).catch(() => {});
+            void fetchOrderSupportTickets(id)
+              .then(setTickets)
+              .catch(() => {});
           }}
         />
 
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <h2 className="font-serif text-xl">Help</h2>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
-            Questions about this order, a cancel, or a return — open your support
-            tickets.
-          </p>
-          <Link
-            href="/account?tab=support"
-            className="mt-3 inline-block text-[11px] font-medium uppercase tracking-[0.14em] text-ink transition hover:opacity-70"
-          >
-            Account support →
-          </Link>
-        </section>
+        {tickets.length > 0 ? (
+          <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+            <OrderEyebrow>Support</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl text-ink">Tickets</h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
+              We email updates to your verified address.
+            </p>
+            <ul className="mt-4 divide-y divide-ink/10">
+              {tickets.map((t) => (
+                <li key={t.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="min-w-0">
+                    <p className="font-serif text-[16px] text-ink">
+                      {ticketKindLabel(t)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] uppercase tracking-[0.12em] text-ink/40">
+                      {t.ticketNumber} · {ticketStatusLabel(t.status)}
+                    </p>
+                  </div>
+                  <Link
+                    href={`/account?tab=support&ticket=${encodeURIComponent(t.id)}`}
+                    className="shrink-0 text-[11px] font-medium uppercase tracking-[0.14em] text-ink underline-offset-4 hover:underline"
+                  >
+                    View →
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </div>
   );

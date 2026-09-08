@@ -5,6 +5,7 @@ export const EMAIL_CATEGORIES = [
   'SUPPORT',
   'AUTH',
   'ANNOUNCEMENTS',
+  'CATALOG',
 ] as const;
 
 export type EmailCategory = (typeof EMAIL_CATEGORIES)[number];
@@ -29,6 +30,8 @@ export const EMAIL_EVENTS = [
   'EMAIL_OTP',
   'SMS_OTP',
   'ANNOUNCEMENT_SEND',
+  'PRODUCT_QUESTION_ANSWERED',
+  'PRODUCT_QUESTION_REJECTED',
 ] as const;
 
 export type EmailEvent = (typeof EMAIL_EVENTS)[number];
@@ -42,7 +45,7 @@ export const EMAIL_EVENT_META: Record<
   ORDER_SHIPPED: { category: 'ORDERS', label: 'Order shipped' },
   ORDER_DELIVERED: { category: 'ORDERS', label: 'Order delivered' },
   ORDER_CANCELLED: { category: 'ORDERS', label: 'Order cancelled' },
-  ORDER_PACK_FAILED: { category: 'ORDERS', label: 'Pack undeliverable' },
+  ORDER_PACK_FAILED: { category: 'ORDERS', label: "Couldn't ship" },
   SUPPORT_TICKET_OPENED: { category: 'SUPPORT', label: 'Ticket opened' },
   SUPPORT_REPLY: { category: 'SUPPORT', label: 'Staff reply' },
   SUPPORT_APPROVED: { category: 'SUPPORT', label: 'Return approved' },
@@ -56,6 +59,14 @@ export const EMAIL_EVENT_META: Record<
   EMAIL_OTP: { category: 'AUTH', label: 'Email OTP' },
   SMS_OTP: { category: 'AUTH', label: 'SMS OTP' },
   ANNOUNCEMENT_SEND: { category: 'ANNOUNCEMENTS', label: 'Announcement' },
+  PRODUCT_QUESTION_ANSWERED: {
+    category: 'CATALOG',
+    label: 'Product question answered',
+  },
+  PRODUCT_QUESTION_REJECTED: {
+    category: 'CATALOG',
+    label: 'Product question not published',
+  },
 };
 
 export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
@@ -63,6 +74,7 @@ export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
   SUPPORT: 'Support',
   AUTH: 'Auth',
   ANNOUNCEMENTS: 'Announcements',
+  CATALOG: 'Catalog',
 };
 
 export function defaultCategoryEnabled(): Record<EmailCategory, boolean> {
@@ -71,6 +83,7 @@ export function defaultCategoryEnabled(): Record<EmailCategory, boolean> {
     SUPPORT: true,
     AUTH: true,
     ANNOUNCEMENTS: true,
+    CATALOG: true,
   };
 }
 
@@ -83,10 +96,11 @@ export const DEFAULT_EMAIL_LOGO_URL =
 
 /** Default per-category From — single mailbox for now. */
 export const DEFAULT_FROM_ADDRESSES: Record<EmailCategory, string> = {
-  ORDERS: 'hello@yyekah.com',
+  ORDERS: 'orders@yyekah.com',
   SUPPORT: 'hello@yyekah.com',
   AUTH: 'hello@yyekah.com',
   ANNOUNCEMENTS: 'hello@yyekah.com',
+  CATALOG: 'hello@yyekah.com',
 };
 
 /** SES template names (deployed via CDK YyekahSes-* stack). */
@@ -94,11 +108,14 @@ export const SES_TEMPLATES = {
   ORDER_CONFIRMED: 'yyekah-order-confirmed',
   ORDER_CANCELLED: 'yyekah-order-cancelled',
   ORDER_SHIPPED: 'yyekah-order-shipped',
+  ORDER_PACK_FAILED: 'yyekah-order-couldnt-ship',
   EMAIL_OTP: 'yyekah-auth-otp',
   /** @deprecated alias — kept for in-flight deploys */
   EMAIL_OTP_LEGACY: 'yyekah-email-otp',
   SUPPORT_REPLY: 'yyekah-support-reply',
   SUPPORT_STATUS: 'yyekah-support-status',
+  PRODUCT_QUESTION_ANSWERED: 'yyekah-question-answered',
+  PRODUCT_QUESTION_REJECTED: 'yyekah-question-rejected',
 } as const;
 
 /** Events that always send even when outbound is paused. */
@@ -109,7 +126,6 @@ export function defaultEventEnabled(): Record<EmailEvent, boolean> {
   const off: EmailEvent[] = [
     'ORDER_PACKED',
     'ORDER_DELIVERED',
-    'ORDER_PACK_FAILED',
     'SUPPORT_TICKET_OPENED',
   ];
   return Object.fromEntries(
@@ -126,7 +142,19 @@ const ENV_FROM_KEYS: Record<EmailCategory, string> = {
   AUTH: 'EMAIL_FROM_AUTH',
   SUPPORT: 'EMAIL_FROM_SUPPORT',
   ANNOUNCEMENTS: 'EMAIL_FROM_ANNOUNCEMENTS',
+  CATALOG: 'EMAIL_FROM_CATALOG',
 };
+
+const MAILBOX_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Bare mailbox or `Name <user@domain>` — used to validate Console From fields. */
+export function parseMailboxAddress(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const angled = /^[^<]*<([^>]+)>$/.exec(trimmed);
+  const addr = (angled ? angled[1] : trimmed).trim().toLowerCase();
+  return MAILBOX_RE.test(addr) ? addr : null;
+}
 
 /** Merge DEFAULT_FROM_ADDRESSES with optional per-category env overrides. */
 export function fromAddressesFromEnv(

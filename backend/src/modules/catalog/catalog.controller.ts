@@ -1,7 +1,10 @@
-import { Controller, Get, Param, Query, Req } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { CatalogOptionType } from '@prisma/client';
 import type { Request } from 'express';
 import { Public } from '../../common/auth/public.decorator';
+import { OptionalCustomerAuthGuard } from '../../common/auth/optional-customer-auth.guard';
+import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
+import type { CustomerUser } from '../../common/auth/current-customer.decorator';
 import { CatalogService } from './catalog.service';
 import { ProductQuestionsService } from './product-questions.service';
 
@@ -60,6 +63,7 @@ export class CatalogController {
     @Query('priceMin') priceMin?: string,
     @Query('priceMax') priceMax?: string,
     @Query('isOriginal') isOriginal?: string,
+    @Query('offer') offer?: string,
     @Query('sort')
     sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'featured',
     @Query('page') page?: string,
@@ -79,6 +83,7 @@ export class CatalogController {
       priceMin: priceMin != null && priceMin !== '' ? Number(priceMin) : undefined,
       priceMax: priceMax != null && priceMax !== '' ? Number(priceMax) : undefined,
       isOriginal: parseBool(isOriginal),
+      onOffer: parseBool(offer),
       sort,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
@@ -99,15 +104,18 @@ export class CatalogController {
   }
 
   @Public()
+  @UseGuards(OptionalCustomerAuthGuard)
   @Get('products/:idOrSlug/questions')
   productQuestions(
     @Param('idOrSlug') idOrSlug: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @CurrentCustomer() customer?: CustomerUser,
   ) {
     return this.questions.listPublic(idOrSlug, {
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
+      viewerUserId: customer?.userId,
     });
   }
 

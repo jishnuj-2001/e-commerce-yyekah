@@ -45,12 +45,25 @@ export default function ProductCard({
               {promos[0]}
             </span>
           ) : null}
+          {product.onOffer ? (
+            <span className="absolute right-2 top-2 z-[1] text-[9px] font-medium uppercase tracking-[0.14em] text-[color:var(--madder)] sm:right-3 sm:top-3">
+              Offer
+            </span>
+          ) : null}
         </div>
         <h3 className="mt-3 font-serif text-[15px] font-normal leading-snug tracking-tight text-ink sm:mt-5 sm:text-base md:text-lg">
           {product.name}
         </h3>
         <p className="mt-1 text-[12px] tabular-nums tracking-wide text-ink/60 sm:text-[13px]">
-          {formatPrice(product.price, product.currencyCode)}
+          <span
+            className={
+              product.compareAtPrice
+                ? "text-[color:var(--madder)]"
+                : undefined
+            }
+          >
+            {formatPrice(product.price, product.currencyCode)}
+          </span>
           {product.compareAtPrice ? (
             <span className="ml-2 text-ink/35 line-through">
               {formatPrice(product.compareAtPrice, product.currencyCode)}

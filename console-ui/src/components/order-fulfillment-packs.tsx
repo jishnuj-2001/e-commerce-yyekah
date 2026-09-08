@@ -2,7 +2,7 @@
 
 import { SoftBadge } from "@/components/ui-kit";
 import { Thumb } from "@/components/thumb";
-import { formatINR } from "@/lib/mock-data";
+import { formatINR, packStatusLabel } from "@/lib/mock-data";
 import { delhiveryPublicTrackUrl } from "@/lib/delhivery-track";
 import type { ApiOrder } from "@/lib/api";
 
@@ -48,7 +48,7 @@ export function OrderFulfillmentPacksPanel({
         </h2>
         {multi ? (
           <p className="text-[11px] text-muted">
-            Each pack ships from its warehouse on its own schedule
+            One order confirm, then each pack picks and ships on its own
           </p>
         ) : null}
       </div>
@@ -70,10 +70,12 @@ export function OrderFulfillmentPacksPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-semibold uppercase tracking-wide">
-                    {pack.label || `Pack ${pack.sequence}`}
+                    {multi
+                      ? pack.label || `Pack ${pack.sequence}`
+                      : "Shipment"}
                   </p>
                   <SoftBadge tone={packStatusTone(pack.status) ?? "neutral"}>
-                    {pack.status}
+                    {packStatusLabel(pack.status)}
                   </SoftBadge>
                   <SoftBadge>
                     {pack.warehouse.code} · {pack.warehouse.city}

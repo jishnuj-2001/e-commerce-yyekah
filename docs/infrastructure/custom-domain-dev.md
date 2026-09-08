@@ -48,7 +48,9 @@ Cert: primary `dev.yyekah.com` + SAN `*.dev.yyekah.com`.
    | `assets.dev` | Media CloudFront domain (`MediaCdnDomain`) |
 
 6. Redeploy **web** (and API if CORS/task env already updated via CDK) so frontends bake `NEXT_PUBLIC_API_URL=https://api.dev.yyekah.com/api`.
-7. Smoke:
+7. Razorpay webhook must be the custom API host (Deploy · Dev syncs it):
+   `https://api.dev.yyekah.com/api/webhooks/razorpay`
+8. Smoke:
    - `https://dev.yyekah.com`
    - `https://console.dev.yyekah.com`
    - `https://api.dev.yyekah.com/api/health`

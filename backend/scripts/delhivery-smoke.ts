@@ -9,6 +9,7 @@ import { DelhiveryApiService } from '../src/modules/shipping/delhivery-api.servi
 import { ShippingService } from '../src/modules/shipping/shipping.service';
 import { FulfillmentService } from '../src/modules/orders/fulfillment.service';
 import { WarehousesService } from '../src/modules/warehouses/warehouses.service';
+import { OrderStatus } from '@prisma/client';
 
 const API = process.env.SMOKE_API_URL || 'http://127.0.0.1:4000/api';
 
@@ -202,6 +203,12 @@ async function main() {
       );
     } else {
       const packId = paid.fulfillmentPacks[0].id;
+      if (paid.status === OrderStatus.PAID) {
+        await prisma.order.update({
+          where: { id: paid.id },
+          data: { status: OrderStatus.CONFIRMED },
+        });
+      }
       const session = await fulfillment.startPick(paid.id, packId);
       const sessLines = 'lines' in session ? session.lines : [];
       results.push(

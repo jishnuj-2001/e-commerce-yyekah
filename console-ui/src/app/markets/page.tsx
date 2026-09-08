@@ -20,7 +20,6 @@ import {
   SoftBadge,
   TableSkeleton,
 } from "@/components/ui-kit";
-import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
 import { useToast } from "@/components/toast";
 import { consoleApi, type ApiMarket } from "@/lib/api";
 
@@ -67,7 +66,7 @@ export default function MarketsPage() {
     countryCodes: [] as string[],
     handleTouched: false,
   });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [activateTarget, setActivateTarget] = useState<ApiMarket | null>(null);
   const [activateChecks, setActivateChecks] = useState({
     shipping: false,
@@ -116,7 +115,7 @@ export default function MarketsPage() {
       toast.error("Select at least one country");
       return;
     }
-    setBusy(true);
+    setBusy("create");
     try {
       const created = await consoleApi.createMarket({
         name: form.name.trim(),
@@ -138,7 +137,7 @@ export default function MarketsPage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -169,7 +168,7 @@ export default function MarketsPage() {
       requestActivate(m);
       return;
     }
-    setBusy(true);
+    setBusy(`toggle:${m.id}`);
     try {
       await consoleApi.updateMarket(m.id, {
         status: m.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
@@ -180,7 +179,7 @@ export default function MarketsPage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -191,7 +190,7 @@ export default function MarketsPage() {
     activateChecks.phone;
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]} permission="settings.store">
+    <RequireRole permission="settings.store">
       <PageHeader
         eyebrow="Settings"
         title="Markets"
@@ -202,7 +201,6 @@ export default function MarketsPage() {
           </Button>
         }
       />
-      <SettingsHubShell active="markets">
         <Panel className="mb-3 border-dashed">
           <PanelHeader
             title="Export readiness"
@@ -291,7 +289,7 @@ export default function MarketsPage() {
               </div>
             </div>
             <div className="mt-3 flex gap-2">
-              <Button size="sm" loading={busy} onClick={() => void createMarket()}>
+              <Button size="sm" loading={busy === "create"} onClick={() => void createMarket()}>
                 Create market
               </Button>
               <Button size="sm" variant="secondary" onClick={() => setShowForm(false)}>
@@ -335,7 +333,7 @@ export default function MarketsPage() {
             <div className="mt-3 flex gap-2">
               <Button
                 size="sm"
-                loading={busy}
+                loading={busy === `toggle:${activateTarget.id}`}
                 disabled={!canConfirmActivate}
                 onClick={() => void toggleStatus(activateTarget, true)}
               >
@@ -430,7 +428,7 @@ export default function MarketsPage() {
                             <Button
                               size="sm"
                               variant="secondary"
-                              loading={busy}
+                              loading={busy === `toggle:${m.id}`}
                               onClick={() => void toggleStatus(m)}
                             >
                               {m.status === "ACTIVE" ? "Deactivate" : "Activate"}
@@ -445,7 +443,6 @@ export default function MarketsPage() {
             </div>
           )}
         </Panel>
-      </SettingsHubShell>
     </RequireRole>
   );
 }

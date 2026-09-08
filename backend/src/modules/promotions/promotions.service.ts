@@ -8,6 +8,7 @@ import {
   CouponAppliesTo,
   CouponType,
   Prisma,
+  ProductStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isIndiaMarket } from '../orders/checkout-market.util';
@@ -15,17 +16,37 @@ import { isIndiaMarket } from '../orders/checkout-market.util';
 export type DiscountQuote = {
   coupon: Coupon;
   discountPaise: number;
+  qualifyingProductIds: string[];
+  qualifyingSubtotalPaise: number;
+};
+
+export type LinePaise = {
+  productId: string;
+  paise: number;
 };
 
 export type CheckoutDiscountContext = {
   subtotalPaise: number;
   productIds?: string[];
+  /** Per-product bag amounts (sale prices). Used for collection/product line-level %. */
+  linePaise?: LinePaise[];
   customerEmail?: string;
   customerUserId?: string;
   marketId?: string;
-  /** Ignored at checkout — auto-apply only. Kept for admin/staff flows. */
+  /** Staff-only: apply this code even if it is not the auto winner. */
   couponCode?: string;
+  allowExplicitCode?: boolean;
 };
+
+function dayStart(isoDate: string) {
+  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+}
+
+function dayEnd(isoDate: string) {
+  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 23, 59, 59, 999);
+}
 
 @Injectable()
 export class PromotionsService {
@@ -41,7 +62,7 @@ export class PromotionsService {
     type: CouponType;
     value: number;
     minSubtotalPaise?: number;
-    usageLimit?: number;
+    usageLimit?: number | null;
     startsAt?: string;
     endsAt?: string;
     autoApply?: boolean;
@@ -65,9 +86,12 @@ export class PromotionsService {
         type: data.type,
         value: data.value,
         minSubtotalPaise: data.minSubtotalPaise ?? 0,
-        usageLimit: data.usageLimit,
-        startsAt: data.startsAt ? new Date(data.startsAt) : null,
-        endsAt: data.endsAt ? new Date(data.endsAt) : null,
+        usageLimit:
+          data.usageLimit != null && data.usageLimit > 0
+            ? data.usageLimit
+            : null,
+        startsAt: data.startsAt ? dayStart(data.startsAt) : null,
+        endsAt: data.endsAt ? dayEnd(data.endsAt) : null,
         autoApply: data.autoApply ?? true,
         active: data.active ?? true,
         appliesTo: data.appliesTo ?? CouponAppliesTo.ALL,
@@ -94,11 +118,19 @@ export class PromotionsService {
       marketId: string | null;
     }>,
   ) {
-    await this.get(id);
-    if (data.type === CouponType.FIXED) {
+    const existing = await this.get(id);
+    const nextType = data.type ?? existing.type;
+    const nextValue = data.value ?? existing.value;
+    if (nextType === CouponType.FIXED) {
       throw new BadRequestException(
         'Fixed-amount coupons are deprecated — use percent offers',
       );
+    }
+    if (nextType === CouponType.PERCENT && (nextValue < 1 || nextValue > 100)) {
+      throw new BadRequestException('Percent must be 1–100');
+    }
+    if (data.minSubtotalPaise != null && data.minSubtotalPaise < 0) {
+      throw new BadRequestException('Minimum order cannot be negative');
     }
     return this.prisma.coupon.update({
       where: { id },
@@ -152,11 +184,121 @@ export class PromotionsService {
   }
 
   computeDiscount(coupon: Coupon, subtotalPaise: number) {
-    let discount =
-      coupon.type === CouponType.PERCENT
-        ? Math.floor((subtotalPaise * coupon.value) / 100)
-        : coupon.value;
-    return Math.min(discount, Math.max(0, subtotalPaise));
+    const cap = Math.max(0, subtotalPaise);
+    if (coupon.type !== CouponType.PERCENT) return 0;
+    const pct = Math.min(100, Math.max(0, coupon.value));
+    const discount = Math.floor((cap * pct) / 100);
+    return Math.min(discount, cap);
+  }
+
+  private cartProductIds(ctx: CheckoutDiscountContext): string[] {
+    if (ctx.productIds?.length) return [...new Set(ctx.productIds)];
+    if (ctx.linePaise?.length) {
+      return [...new Set(ctx.linePaise.map((l) => l.productId))];
+    }
+    return [];
+  }
+
+  private collapseLinePaise(lines?: LinePaise[]): LinePaise[] {
+    const byProduct = new Map<string, number>();
+    for (const l of lines ?? []) {
+      const id = l.productId?.trim();
+      if (!id) continue;
+      const paise = Math.max(0, Math.floor(Number(l.paise) || 0));
+      byProduct.set(id, (byProduct.get(id) ?? 0) + paise);
+    }
+    return [...byProduct.entries()].map(([productId, paise]) => ({
+      productId,
+      paise,
+    }));
+  }
+
+  private isScopedToLines(appliesTo: CouponAppliesTo) {
+    return (
+      appliesTo === CouponAppliesTo.PRODUCTS ||
+      appliesTo === CouponAppliesTo.COLLECTION
+    );
+  }
+
+  private async qualifyingProductIds(
+    coupon: Coupon,
+    ctx: CheckoutDiscountContext,
+  ): Promise<string[]> {
+    const ids = this.cartProductIds(ctx);
+    switch (coupon.appliesTo) {
+      case CouponAppliesTo.PRODUCTS:
+        return ids.filter((id) => coupon.targetIds.includes(id));
+      case CouponAppliesTo.COLLECTION: {
+        if (!coupon.targetIds.length || !ids.length) return [];
+        const hits = await this.prisma.collectionProduct.findMany({
+          where: {
+            collectionId: { in: coupon.targetIds },
+            productId: { in: ids },
+          },
+          select: { productId: true },
+        });
+        return [...new Set(hits.map((h) => h.productId))];
+      }
+      default:
+        return ids;
+    }
+  }
+
+  private qualifyingSubtotalPaise(
+    coupon: Coupon,
+    ctx: CheckoutDiscountContext,
+    qualifyingIds: string[],
+  ): number {
+    const cap = Math.max(0, Math.floor(Number(ctx.subtotalPaise) || 0));
+    const lines = this.collapseLinePaise(ctx.linePaise);
+    const lineSum = lines.reduce((s, l) => s + l.paise, 0);
+    if (!this.isScopedToLines(coupon.appliesTo)) {
+      return lineSum > 0 ? Math.min(cap, lineSum) : cap;
+    }
+    if (!lines.length) return 0;
+    const set = new Set(qualifyingIds);
+    const raw = lines
+      .filter((l) => set.has(l.productId))
+      .reduce((s, l) => s + l.paise, 0);
+    return Math.min(raw, cap);
+  }
+
+  private async quoteForCoupon(
+    coupon: Coupon,
+    ctx: CheckoutDiscountContext,
+  ): Promise<DiscountQuote | null> {
+    if (coupon.type !== CouponType.PERCENT) return null;
+    if (coupon.value < 1 || coupon.value > 100) return null;
+    if (!coupon.autoApply && !ctx.allowExplicitCode) return null;
+    if (!(await this.isEligible(coupon, ctx))) return null;
+    const qualifyingProductIds = await this.qualifyingProductIds(coupon, ctx);
+    if (this.isScopedToLines(coupon.appliesTo) && qualifyingProductIds.length === 0) {
+      return null;
+    }
+    const qualifyingSubtotalPaise = this.qualifyingSubtotalPaise(
+      coupon,
+      ctx,
+      qualifyingProductIds,
+    );
+    if (qualifyingSubtotalPaise < coupon.minSubtotalPaise) return null;
+    const discountPaise = this.computeDiscount(coupon, qualifyingSubtotalPaise);
+    if (discountPaise <= 0) return null;
+    return {
+      coupon,
+      discountPaise,
+      qualifyingProductIds,
+      qualifyingSubtotalPaise,
+    };
+  }
+
+  private minOrderMessage(coupon: Coupon) {
+    const amount = `₹${(coupon.minSubtotalPaise / 100).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+    return this.isScopedToLines(coupon.appliesTo)
+      ? `Minimum ${amount} of eligible items required`
+      : `Minimum cart ${amount} required`;
   }
 
   /** Returns discount paise or throws. */
@@ -165,27 +307,27 @@ export class PromotionsService {
     subtotalPaise: number,
     ctx?: CheckoutDiscountContext,
   ): Promise<DiscountQuote> {
+    if (!ctx?.allowExplicitCode) {
+      throw new BadRequestException('Coupon codes are not accepted');
+    }
     const coupon = await this.prisma.coupon.findUnique({
       where: { code: code.trim().toUpperCase() },
     });
     if (!coupon || !this.isCurrentlyValid(coupon)) {
       throw new BadRequestException('Invalid or inactive coupon');
     }
-    if (subtotalPaise < coupon.minSubtotalPaise) {
-      throw new BadRequestException(
-        `Minimum cart ₹${(coupon.minSubtotalPaise / 100).toLocaleString('en-IN', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })} required`,
-      );
+    const discountCtx: CheckoutDiscountContext = { ...ctx, subtotalPaise };
+    const quoted = await this.quoteForCoupon(coupon, {
+      ...discountCtx,
+      subtotalPaise,
+    });
+    if (!quoted) {
+      if (!(await this.isEligible(coupon, discountCtx))) {
+        throw new BadRequestException('Coupon does not apply to this cart');
+      }
+      throw new BadRequestException(this.minOrderMessage(coupon));
     }
-    if (ctx && !(await this.isEligible(coupon, ctx))) {
-      throw new BadRequestException('Coupon does not apply to this cart');
-    }
-    return {
-      coupon,
-      discountPaise: this.computeDiscount(coupon, subtotalPaise),
-    };
+    return quoted;
   }
 
   /** Best auto-apply promo for this cart (highest discount). */
@@ -195,20 +337,20 @@ export class PromotionsService {
       where: {
         active: true,
         autoApply: true,
+        type: CouponType.PERCENT,
         ...(ctx.marketId
           ? { OR: [{ marketId: null }, { marketId: ctx.marketId }] }
-          : {}),
+          : { marketId: null }),
       },
       orderBy: { createdAt: 'desc' },
     });
     let best: DiscountQuote | null = null;
     for (const coupon of autos) {
       if (!this.isCurrentlyValid(coupon, now)) continue;
-      if (ctx.subtotalPaise < coupon.minSubtotalPaise) continue;
-      if (!(await this.isEligible(coupon, ctx))) continue;
-      const discountPaise = this.computeDiscount(coupon, ctx.subtotalPaise);
-      if (!best || discountPaise > best.discountPaise) {
-        best = { coupon, discountPaise };
+      const quoted = await this.quoteForCoupon(coupon, ctx);
+      if (!quoted) continue;
+      if (!best || quoted.discountPaise > best.discountPaise) {
+        best = quoted;
       }
     }
     return best;
@@ -219,8 +361,8 @@ export class PromotionsService {
     coupon: Coupon,
     ctx: { marketId?: string; customerEmail?: string; customerUserId?: string },
   ): Promise<boolean> {
-    if (coupon.marketId && ctx.marketId && coupon.marketId !== ctx.marketId) {
-      return false;
+    if (coupon.marketId) {
+      if (!ctx.marketId || coupon.marketId !== ctx.marketId) return false;
     }
     if (coupon.appliesTo === CouponAppliesTo.CUSTOMERS) {
       if (!ctx.customerEmail && !ctx.customerUserId) return false;
@@ -284,11 +426,13 @@ export class PromotionsService {
     coupon: Coupon,
     ctx: CheckoutDiscountContext,
   ): Promise<boolean> {
-    if (coupon.marketId && ctx.marketId && coupon.marketId !== ctx.marketId) {
-      return false;
+    if (coupon.marketId) {
+      if (!ctx.marketId || coupon.marketId !== ctx.marketId) {
+        return false;
+      }
     }
 
-    const productIds = ctx.productIds ?? [];
+    const productIds = this.cartProductIds(ctx);
     switch (coupon.appliesTo) {
       case CouponAppliesTo.ALL:
         return true;
@@ -321,15 +465,89 @@ export class PromotionsService {
   }
 
   /**
-   * Auto-apply only at checkout. Explicit codes are for staff/admin reporting.
+   * Storefront: always the best eligible auto offer from server-priced lines.
+   * Staff: may pass allowExplicitCode + couponCode to apply a specific code.
    */
   async resolveCheckoutDiscount(
     ctx: CheckoutDiscountContext,
   ): Promise<DiscountQuote | null> {
-    if (ctx.couponCode?.trim()) {
-      return this.quoteDiscount(ctx.couponCode, ctx.subtotalPaise, ctx);
+    if (ctx.allowExplicitCode && ctx.couponCode?.trim()) {
+      return this.quoteDiscount(ctx.couponCode, ctx.subtotalPaise, {
+        ...ctx,
+        allowExplicitCode: true,
+      });
     }
-    return this.quoteAuto(ctx);
+    return this.quoteAuto({ ...ctx, couponCode: undefined, allowExplicitCode: false });
+  }
+
+  private offerMetaCache: {
+    at: number;
+    value: { showFilter: boolean; productIds: string[] };
+  } | null = null;
+
+  /**
+   * Shop PLP “On offer” facet: live auto PRODUCTS/COLLECTION coupons only.
+   * Hidden when an ALL cart offer is live or every published product is covered.
+   */
+  async shopOfferFilterMeta(): Promise<{
+    showFilter: boolean;
+    productIds: string[];
+  }> {
+    const nowMs = Date.now();
+    if (this.offerMetaCache && nowMs - this.offerMetaCache.at < 30_000) {
+      return this.offerMetaCache.value;
+    }
+    const now = new Date();
+    const autos = await this.prisma.coupon.findMany({
+      where: {
+        active: true,
+        autoApply: true,
+        type: CouponType.PERCENT,
+      },
+    });
+    const live = autos.filter((c) => this.isCurrentlyValid(c, now));
+    const done = (value: { showFilter: boolean; productIds: string[] }) => {
+      this.offerMetaCache = { at: Date.now(), value };
+      return value;
+    };
+    if (live.some((c) => c.appliesTo === CouponAppliesTo.ALL)) {
+      return done({ showFilter: false, productIds: [] });
+    }
+
+    const productIds = new Set<string>();
+    const collectionIds: string[] = [];
+    for (const c of live) {
+      if (c.appliesTo === CouponAppliesTo.PRODUCTS) {
+        for (const id of c.targetIds) productIds.add(id);
+      } else if (c.appliesTo === CouponAppliesTo.COLLECTION) {
+        collectionIds.push(...c.targetIds);
+      }
+    }
+    if (collectionIds.length) {
+      const links = await this.prisma.collectionProduct.findMany({
+        where: { collectionId: { in: [...new Set(collectionIds)] } },
+        select: { productId: true },
+      });
+      for (const l of links) productIds.add(l.productId);
+    }
+
+    if (!productIds.size) {
+      return done({ showFilter: false, productIds: [] });
+    }
+
+    const published = await this.prisma.product.count({
+      where: {
+        status: ProductStatus.PUBLISHED,
+        id: { in: [...productIds] },
+      },
+    });
+    const totalPublished = await this.prisma.product.count({
+      where: { status: ProductStatus.PUBLISHED },
+    });
+    if (!published || published >= totalPublished) {
+      return done({ showFilter: false, productIds: [] });
+    }
+    return done({ showFilter: true, productIds: [...productIds] });
   }
 
   /** Public list of active offers (for offers page / cart hints). */
@@ -342,11 +560,13 @@ export class PromotionsService {
     const rows = await this.prisma.coupon.findMany({
       where: {
         active: true,
+        autoApply: true,
+        type: CouponType.PERCENT,
         ...(ctx.marketId
           ? { OR: [{ marketId: null }, { marketId: ctx.marketId }] }
-          : {}),
+          : { marketId: null }),
       },
-      orderBy: [{ autoApply: 'desc' }, { minSubtotalPaise: 'asc' }],
+      orderBy: [{ minSubtotalPaise: 'asc' }],
     });
     const visible: Coupon[] = [];
     for (const c of rows) {
@@ -372,7 +592,7 @@ export class PromotionsService {
               )}`
             : '');
         return {
-          code: c.autoApply ? null : c.code,
+          code: null,
           label: c.label?.trim() || fallback,
           type: c.type,
           value: c.value,
@@ -389,10 +609,17 @@ export class PromotionsService {
     subtotalPaise: number,
     ctx: Omit<CheckoutDiscountContext, 'subtotalPaise'> = {},
   ) {
+    const collapsed = this.collapseLinePaise(ctx.linePaise);
+    const safeSubtotal = Math.max(0, Math.floor(Number(subtotalPaise) || 0));
+    const lineSum = collapsed.reduce((s, l) => s + l.paise, 0);
     const discountCtx: CheckoutDiscountContext = {
-      subtotalPaise,
       ...ctx,
+      linePaise: collapsed,
+      productIds: collapsed.map((l) => l.productId),
+      subtotalPaise:
+        lineSum > 0 ? Math.min(safeSubtotal || lineSum, lineSum) : safeSubtotal,
       couponCode: undefined,
+      allowExplicitCode: false,
     };
     const quoted = await this.quoteAuto(discountCtx);
     if (!quoted) {
@@ -401,13 +628,21 @@ export class PromotionsService {
         code: null as string | null,
         label: null as string | null,
         autoApplied: false,
+        appliesTo: null as CouponAppliesTo | null,
+        value: null as number | null,
+        qualifyingProductIds: [] as string[],
+        qualifyingSubtotalPaise: 0,
       };
     }
     return {
-      discountPaise: quoted.discountPaise,
-      code: quoted.coupon.code,
+      discountPaise: Math.min(quoted.discountPaise, discountCtx.subtotalPaise),
+      code: null as string | null,
       label: quoted.coupon.label,
       autoApplied: true,
+      appliesTo: quoted.coupon.appliesTo,
+      value: quoted.coupon.value,
+      qualifyingProductIds: quoted.qualifyingProductIds,
+      qualifyingSubtotalPaise: quoted.qualifyingSubtotalPaise,
     };
   }
 
@@ -587,6 +822,14 @@ export class PromotionsService {
     await tx.$executeRaw`
       SELECT id FROM "Coupon" WHERE id = ${couponId} FOR UPDATE
     `;
+    const coupon = await tx.coupon.findUnique({ where: { id: couponId } });
+    if (!coupon || !this.isCurrentlyValid(coupon)) {
+      throw new BadRequestException(
+        coupon?.usageLimit != null && coupon.usedCount >= coupon.usageLimit
+          ? 'Offer usage limit reached'
+          : 'Offer is no longer available',
+      );
+    }
     await tx.coupon.update({
       where: { id: couponId },
       data: { usedCount: { increment: 1 } },
@@ -664,6 +907,10 @@ export class PromotionsService {
   ) {
     const existing = await this.prisma.saleWindow.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Sale not found');
+    const nextPct = data.percentOff ?? existing.percentOff;
+    if (nextPct < 1 || nextPct > 90) {
+      throw new BadRequestException('Percent off must be 1–90');
+    }
     return this.prisma.saleWindow.update({
       where: { id },
       data: {
@@ -765,7 +1012,9 @@ export class PromotionsService {
         (s.scope === 'COLLECTION' && s.target && cols.has(s.target)) ||
         (s.scope === 'CATEGORY' && s.target && cats.has(s.target)) ||
         (s.scope === 'OCCASION' && s.target && occs.has(s.target));
-      if (match) best = Math.max(best, s.percentOff);
+      if (match) {
+        best = Math.max(best, Math.min(90, Math.max(0, s.percentOff)));
+      }
     }
     return best;
   }

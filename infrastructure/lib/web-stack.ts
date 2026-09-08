@@ -14,11 +14,49 @@ export interface WebStackProps extends cdk.StackProps {
   consoleDomainName?: string;
 }
 
+/** Shopper CSP: API + media + Razorpay checkout + Cognito. No API CSP here. */
+const STOREFRONT_CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://*.yyekah.com https://*.cloudfront.net https://images.unsplash.com",
+  "font-src 'self' data:",
+  "connect-src 'self' https://*.yyekah.com https://*.cloudfront.net https://cognito-idp.ap-south-1.amazonaws.com https://*.amazonaws.com https://api.razorpay.com https://lumberjack.razorpay.com",
+  "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com",
+  "media-src 'self' blob: https://*.yyekah.com https://*.cloudfront.net",
+].join('; ');
+
+function commonSecurityHeaders(): cloudfront.ResponseSecurityHeadersBehavior {
+  return {
+    contentTypeOptions: { override: true },
+    frameOptions: {
+      frameOption: cloudfront.HeadersFrameOption.DENY,
+      override: true,
+    },
+    referrerPolicy: {
+      referrerPolicy:
+        cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+      override: true,
+    },
+    strictTransportSecurity: {
+      accessControlMaxAge: cdk.Duration.seconds(31_536_000),
+      includeSubdomains: true,
+      override: true,
+    },
+    xssProtection: { protection: true, modeBlock: true, override: true },
+  };
+}
+
 function staticSite(
   scope: Construct,
   id: string,
   comment: string,
   rewriteFn: cloudfront.Function,
+  headersPolicy: cloudfront.IResponseHeadersPolicy,
   custom?: {
     certificate: acm.ICertificate;
     domainName: string;
@@ -47,6 +85,7 @@ function staticSite(
       cachedMethods: cloudfront.CachedMethods.CACHE_GET_HEAD,
       allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
       compress: true,
+      responseHeadersPolicy: headersPolicy,
       functionAssociations: [
         {
           function: rewriteFn,
@@ -97,6 +136,49 @@ export class WebStack extends cdk.Stack {
       runtime: cloudfront.FunctionRuntime.JS_2_0,
     });
 
+    const storefrontHeaders = new cloudfront.ResponseHeadersPolicy(
+      this,
+      'StorefrontSecurityHeaders',
+      {
+        comment: `yyekah-storefront-headers-${props.envName}`,
+        securityHeadersBehavior: {
+          ...commonSecurityHeaders(),
+          contentSecurityPolicy: {
+            contentSecurityPolicy: STOREFRONT_CSP,
+            override: true,
+          },
+        },
+        customHeadersBehavior: {
+          customHeaders: [
+            {
+              header: 'Permissions-Policy',
+              value:
+                'camera=(), microphone=(), geolocation=(), payment=(self "https://api.razorpay.com")',
+              override: true,
+            },
+          ],
+        },
+      },
+    );
+
+    const consoleHeaders = new cloudfront.ResponseHeadersPolicy(
+      this,
+      'ConsoleSecurityHeaders',
+      {
+        comment: `yyekah-console-headers-${props.envName}`,
+        securityHeadersBehavior: commonSecurityHeaders(),
+        customHeadersBehavior: {
+          customHeaders: [
+            {
+              header: 'Permissions-Policy',
+              value: 'camera=(), microphone=(), geolocation=()',
+              override: true,
+            },
+          ],
+        },
+      },
+    );
+
     const storefrontCustom =
       props.certificate && props.storefrontDomainName
         ? {
@@ -117,6 +199,7 @@ export class WebStack extends cdk.Stack {
       'Storefront',
       `yyekah-storefront-${props.envName}`,
       rewriteFn,
+      storefrontHeaders,
       storefrontCustom,
     );
     const consoleSite = staticSite(
@@ -124,6 +207,7 @@ export class WebStack extends cdk.Stack {
       'Console',
       `yyekah-console-${props.envName}`,
       rewriteFn,
+      consoleHeaders,
       consoleCustom,
     );
 

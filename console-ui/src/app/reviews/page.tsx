@@ -83,7 +83,7 @@ export default function ReviewsPage() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="reviews">
       <PageHeader
         eyebrow="Catalog"
         title="Reviews"

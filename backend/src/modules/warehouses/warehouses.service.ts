@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { DelhiveryApiService } from '../shipping/delhivery-api.service';
 
 type DelhiveryFields = {
   contactPersonName?: string | null;
@@ -17,7 +18,10 @@ type DelhiveryFields = {
 
 @Injectable()
 export class WarehousesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly delhivery: DelhiveryApiService,
+  ) {}
 
   list(params?: { activeOnly?: boolean }) {
     return this.prisma.warehouse.findMany({
@@ -51,6 +55,47 @@ export class WarehousesService {
     }
   }
 
+  async leftoverAvailableUnits(warehouseId: string): Promise<number> {
+    const levels = await this.prisma.stockLevel.findMany({
+      where: { warehouseId },
+      select: { onHand: true, reserved: true },
+    });
+    return levels.reduce(
+      (n, l) => n + Math.max(0, l.onHand - l.reserved),
+      0,
+    );
+  }
+
+  /**
+   * Make this the only active / primary origin. Others stay in the catalog
+   * for leftover stock until transferred.
+   */
+  async activate(id: string) {
+    await this.get(id);
+    const others = await this.prisma.warehouse.findMany({
+      where: { id: { not: id } },
+      select: { id: true, code: true },
+    });
+    const leftoverByWarehouse: { code: string; available: number }[] = [];
+    for (const o of others) {
+      const available = await this.leftoverAvailableUnits(o.id);
+      if (available > 0) {
+        leftoverByWarehouse.push({ code: o.code, available });
+      }
+    }
+    const warehouse = await this.prisma.$transaction(async (tx) => {
+      await tx.warehouse.updateMany({
+        where: { id: { not: id } },
+        data: { isActive: false, isPrimary: false },
+      });
+      return tx.warehouse.update({
+        where: { id },
+        data: { isActive: true, isPrimary: true },
+      });
+    });
+    return { warehouse, leftoverByWarehouse };
+  }
+
   async create(
     data: {
       code: string;
@@ -68,37 +113,37 @@ export class WarehousesService {
       isActive?: boolean;
     } & DelhiveryFields,
   ) {
+    const existing = await this.prisma.warehouse.count();
+    const isFirst = existing === 0;
     const code = data.code.trim().toUpperCase();
     if (!code) throw new BadRequestException('code is required');
-    await this.assertUniquePickupName(data.shiprocketPickupName);
-    return this.prisma.$transaction(async (tx) => {
-      if (data.isPrimary) {
-        await tx.warehouse.updateMany({ data: { isPrimary: false } });
-      }
-      return tx.warehouse.create({
-        data: {
-          code,
-          name: data.name.trim(),
-          phone: data.phone?.trim() || null,
-          email: data.email?.trim() || null,
-          line1: data.line1.trim(),
-          line2: data.line2?.trim() || null,
-          city: data.city.trim(),
-          state: data.state.trim(),
-          pincode: data.pincode.trim(),
-          country: data.country?.trim() || 'India',
-          shiprocketPickupName: data.shiprocketPickupName?.trim() || null,
-          contactPersonName: data.contactPersonName?.trim() || null,
-          registeredName: data.registeredName?.trim() || null,
-          returnSameAsPickup: data.returnSameAsPickup ?? true,
-          returnLine1: data.returnLine1?.trim() || null,
-          returnPincode: data.returnPincode?.trim() || null,
-          returnCity: data.returnCity?.trim() || null,
-          returnState: data.returnState?.trim() || null,
-          isPrimary: data.isPrimary ?? false,
-          isActive: data.isActive ?? true,
-        },
-      });
+    const pickup =
+      data.shiprocketPickupName?.trim() || data.name.trim() || null;
+    await this.assertUniquePickupName(pickup);
+    return this.prisma.warehouse.create({
+      data: {
+        code,
+        name: data.name.trim(),
+        phone: data.phone?.trim() || null,
+        email: data.email?.trim() || null,
+        line1: data.line1.trim(),
+        line2: data.line2?.trim() || null,
+        city: data.city.trim(),
+        state: data.state.trim(),
+        pincode: data.pincode.trim(),
+        country: data.country?.trim() || 'India',
+        shiprocketPickupName: pickup,
+        contactPersonName: data.contactPersonName?.trim() || null,
+        registeredName: data.registeredName?.trim() || null,
+        returnSameAsPickup: data.returnSameAsPickup ?? true,
+        returnLine1: data.returnLine1?.trim() || null,
+        returnPincode: data.returnPincode?.trim() || null,
+        returnCity: data.returnCity?.trim() || null,
+        returnState: data.returnState?.trim() || null,
+        // Extra locations stay inactive until stock is moved and this is activated.
+        isPrimary: isFirst,
+        isActive: isFirst,
+      },
     });
   }
 
@@ -121,16 +166,26 @@ export class WarehousesService {
       DelhiveryFields,
   ) {
     await this.get(id);
-    if (data.shiprocketPickupName !== undefined) {
-      await this.assertUniquePickupName(data.shiprocketPickupName, id);
+    if (data.isActive === true || data.isPrimary === true) {
+      await this.activate(id);
+      data = { ...data, isActive: undefined, isPrimary: undefined };
     }
+    if (data.isActive === false || data.isPrimary === false) {
+      throw new BadRequestException(
+        'Activate another warehouse instead of turning this one off. Only one location can be active.',
+      );
+    }
+    if (data.shiprocketPickupName !== undefined) {
+      await this.assertUniquePickupName(
+        data.shiprocketPickupName?.trim() || data.name?.trim() || null,
+        id,
+      );
+    }
+    const nextPickup =
+      data.shiprocketPickupName !== undefined
+        ? data.shiprocketPickupName?.trim() || data.name?.trim() || null
+        : undefined;
     return this.prisma.$transaction(async (tx) => {
-      if (data.isPrimary === true) {
-        await tx.warehouse.updateMany({
-          where: { id: { not: id } },
-          data: { isPrimary: false },
-        });
-      }
       return tx.warehouse.update({
         where: { id },
         data: {
@@ -153,11 +208,8 @@ export class WarehousesService {
           ...(data.country !== undefined
             ? { country: data.country.trim() }
             : {}),
-          ...(data.shiprocketPickupName !== undefined
-            ? {
-                shiprocketPickupName:
-                  data.shiprocketPickupName?.trim() || null,
-              }
+          ...(nextPickup !== undefined
+            ? { shiprocketPickupName: nextPickup }
             : {}),
           ...(data.contactPersonName !== undefined
             ? {
@@ -183,12 +235,43 @@ export class WarehousesService {
           ...(data.returnState !== undefined
             ? { returnState: data.returnState?.trim() || null }
             : {}),
-          ...(data.isPrimary !== undefined
-            ? { isPrimary: data.isPrimary }
-            : {}),
-          ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
         },
       });
     });
+  }
+
+  async syncToDelhivery(id: string) {
+    const wh = await this.get(id);
+    const pickupName = (wh.shiprocketPickupName || wh.name).trim();
+    if (!pickupName) {
+      throw new BadRequestException(
+        'Set a Delhivery pickup name (ClientWarehouse name) before registering.',
+      );
+    }
+    const result = await this.delhivery.registerOrUpdateClientWarehouse({
+      name: pickupName,
+      phone: wh.phone,
+      email: wh.email,
+      line1: wh.line1,
+      line2: wh.line2,
+      city: wh.city,
+      state: wh.state,
+      pincode: wh.pincode,
+      country: wh.country,
+      registeredName: wh.registeredName,
+      returnSameAsPickup: wh.returnSameAsPickup,
+      returnLine1: wh.returnLine1,
+      returnPincode: wh.returnPincode,
+      returnCity: wh.returnCity,
+      returnState: wh.returnState,
+    });
+    const updated =
+      result.pickupName !== wh.shiprocketPickupName
+        ? await this.prisma.warehouse.update({
+            where: { id },
+            data: { shiprocketPickupName: result.pickupName },
+          })
+        : wh;
+    return { warehouse: updated, delhivery: result };
   }
 }

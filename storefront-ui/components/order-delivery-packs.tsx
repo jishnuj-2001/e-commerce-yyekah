@@ -117,7 +117,7 @@ export function OrderDeliveryPacks({
       >
         <OrderEyebrow>{multi ? "Shipments" : "Delivery"}</OrderEyebrow>
         <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
-          {multi ? `${packs.length} packs` : "Your delivery"}
+          {multi ? `${packs.length} shipments` : "Your delivery"}
         </h2>
         {multi ? (
           <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
@@ -148,7 +148,9 @@ export function OrderDeliveryPacks({
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink">
-                  {pack.label || `Pack ${pack.sequence}`}
+                  {multi
+                    ? pack.label || `Shipment ${pack.sequence}`
+                    : "Shipment"}
                   {status ? (
                     <span
                       className={`ml-2 font-normal normal-case tracking-normal ${
@@ -163,7 +165,7 @@ export function OrderDeliveryPacks({
                 </p>
                 {days != null && days > 0 ? (
                   <p className="text-[11px] text-ink/45">
-                    {pack.warehouse?.city
+                    {multi && pack.warehouse?.city
                       ? `${pack.warehouse.city} · `
                       : ""}
                     By{" "}
@@ -171,7 +173,7 @@ export function OrderDeliveryPacks({
                       {workingDayEddLabel(days)}
                     </span>
                   </p>
-                ) : pack.warehouse?.city ? (
+                ) : multi && pack.warehouse?.city ? (
                   <p className="text-[11px] text-ink/45">
                     From {pack.warehouse.city}
                   </p>
@@ -238,7 +240,7 @@ export function OrderDeliveryPacks({
                   {customerPackExceptionMessage(pack.exceptionNote)}
                 </p>
               ) : null}
-              {showPackTimelines ? (
+              {showPackTimelines && multi ? (
                 <div className="mt-3">
                   <PackProgressBar status={pack.status} />
                 </div>

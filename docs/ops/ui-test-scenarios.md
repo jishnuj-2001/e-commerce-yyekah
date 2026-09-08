@@ -1,9 +1,9 @@
 # UI / business self-test scenarios
 
-Manual checklist for multi-warehouse fulfillment, stock adjust, and pick & pack.  
+Manual checklist for single-warehouse fulfillment, stock adjust, and pick & pack.  
 Related policy: [Fulfillment playbook](./fulfillment-playbook.md).
 
-Last updated: 2026-08-26
+Last updated: 2026-09-08
 
 ## Setup
 
@@ -15,7 +15,7 @@ Last updated: 2026-08-26
 
 - **Console:** Cognito staff login (`NEXT_PUBLIC_AUTH_MODE=cognito`), or mock roles for local-only.
 - **Shopper:** phone or email OTP.
-- **Stock:** Console → Inventory → select warehouse (e.g. BLR-01 / DEL-01) before adjusting.
+- **Stock:** Console → Inventory (default warehouse only). Locations has no Add location.
 
 Mark each step **Pass / Fail** and note anything unexpected.
 
@@ -23,7 +23,7 @@ Mark each step **Pass / Fail** and note anything unexpected.
 
 ## S1 — Stock adjust UI
 
-**Prep:** Console → Inventory → Stock → warehouse BLR-01.
+**Prep:** Console → Inventory → Stock (default warehouse).
 
 | # | Steps | Expected |
 |---|--------|----------|
@@ -31,50 +31,44 @@ Mark each step **Pass / Fail** and note anything unexpected.
 | 2 | Click **Apply** | One API commit; on-hand updates; draft clears; toast success |
 | 3 | Click **−** twice, then **Clear** | Draft discarded; **Apply** disabled; on-hand unchanged |
 | 4 | Reduce until draft would go below **reserved** | Draft clamps; cannot commit below reserved |
-| 5 | Start a draft, switch warehouse | Draft cleared for the previous WH |
 
 ---
 
-## S2 — Same warehouse bag
+## S2 — Checkout bag
 
-**Prep:** Two sizes of the same product both have stock **only** at BLR-01 (zero elsewhere).
+**Prep:** Two sizes of the same product both have stock at the primary warehouse.
 
 | # | Steps | Expected |
 |---|--------|----------|
 | 1 | Sign in on storefront; add both sizes to bag | Bag shows both lines |
-| 2 | Enter delivery PIN (e.g. 560001) | Fulfillment plan: **1 pack**, one warehouse |
+| 2 | Enter delivery PIN (e.g. 560001) | Fulfillment plan: **one delivery**, not Pack A / Pack B |
 | 3 | Checkout → place order (mock pay or Razorpay test) | Order `PAID`; one fulfillment pack |
-| 4 | Console → Pick & pack | Order appears; pick → pack → label |
+| 4 | Console → Pick & pack | Order appears; pick → pack → one waybill |
 
 ---
 
-## S3 — Multi warehouse bag
+## S3 — Legacy multi-pack (historical orders only)
 
-**Prep:** Size **XS** stock only at BLR-01; size **S** stock only at DEL-01 (same product OK).
+**Prep:** An existing order that already has `packs.length > 1` (created before the single-warehouse lock). New checkouts cannot create a second pack.
 
 | # | Steps | Expected |
 |---|--------|----------|
-| 1 | Add XS + S to bag; set PIN | Plan: **2 packs** / “ships from different warehouses” |
-| 2 | Pack blocks show warehouses / ETA / fees | Both packs visible; totals sensible |
-| 3 | Place order | Order has **2** `FulfillmentPack` rows; stock reserved per WH |
-| 4 | Open order in console | “2 packs” (or equivalent) visible |
-
-**Note:** Free shipping may waive **all** pack freights once merchandise clears the threshold — confirm that matches policy.
+| 1 | Open the order on storefront / console | Multi-pack UI (Pack A/B, “N packs”) |
+| 2 | Pick & pack | Each pack still has its own waybill |
+| 3 | Partial ship | Order may be `PARTIALLY_SHIPPED` until remaining packs close |
 
 ---
 
-## S4 — Pick & pack (multi-pack)
+## S4 — Pick & pack (one waybill)
 
-**Prep:** A paid multi-pack order from S3.
+**Prep:** A paid order from S2.
 
 | # | Steps | Expected |
 |---|--------|----------|
-| 1 | Pick & pack → select order | Warehouse assigned (or assign); “2 packs” badge |
+| 1 | Pick & pack → select order | One origin; no “2 packs” badge |
 | 2 | Start pick; tap each line; Complete pick | Complete disabled until all lines picked |
 | 3 | Pack → complete | Moves to Label / AWB |
-| 4 | Generate waybill per pack (if UI exposes pack) | Each pack gets AWB; partial → `PARTIALLY_SHIPPED` |
-
-**Known gap:** Pick/pack lines may **not** show Pack A/B or per-line warehouse. Record whether ops can tell BLR vs DEL shelf from the UI alone.
+| 4 | Generate waybill | One AWB on the pack |
 
 ---
 
@@ -117,4 +111,4 @@ From `backend/` (admin steps need `AUTH_DISABLED=true` and preferably `PAYMENTS_
 npx tsx -r dotenv/config scripts/flow-e2e-bag-to-delivery.ts
 ```
 
-Covers fulfillment-plan, multi-pack checkout, pick/pack, waybill attempt, and stock adjust semantics without the browser.
+Covers fulfillment-plan, one-pack checkout, pick/pack, waybill attempt, and stock adjust semantics without the browser.

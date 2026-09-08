@@ -1,5 +1,5 @@
 /**
- * Smoke: multi-WH packs progress independently on the same order.
+ * Smoke: single-pack pick → pack lands on the waybill desk.
  *
  *   npx tsx -r dotenv/config scripts/smoke-pack-scoped-fulfillment.ts
  */
@@ -26,7 +26,6 @@ async function main() {
     } as never,
   );
 
-  // Prefer orders with ≥2 packs that we can reset to PLANNED (not shipped/delivered)
   const candidates = await prisma.order.findMany({
     where: {
       fulfillmentPacks: { some: {} },
@@ -49,12 +48,12 @@ async function main() {
         p.status !== FulfillmentPackStatus.EXCEPTION &&
         p.status !== FulfillmentPackStatus.CANCELLED,
     );
-    return resettable.length >= 2;
+    return resettable.length >= 1;
   });
 
   if (!order) {
     throw new Error(
-      'Need an order with ≥2 resettable packs. Create a multi-WH order first.',
+      'Need an order with ≥1 resettable pack. Place a storefront order first.',
     );
   }
 
@@ -66,7 +65,6 @@ async function main() {
       p.status !== FulfillmentPackStatus.CANCELLED,
   );
 
-  // Reset to PLANNED for a clean run (also clears labels / shipments on these packs)
   await prisma.$transaction(async (tx) => {
     for (const pack of openPacks) {
       if (pack.shipment) {
@@ -98,89 +96,44 @@ async function main() {
     await tx.order.update({
       where: { id: order.id },
       data: {
-        status: OrderStatus.PAID,
+        status: OrderStatus.CONFIRMED,
         trackingNumber: null,
         courier: null,
       },
     });
   });
 
-  const [packA, packB] = openPacks;
+  const pack = openPacks[0];
   console.log(
-    `Order ${order.orderNumber}: A=${packA.warehouse.code} B=${packB.warehouse.code}`,
+    `Order ${order.orderNumber}: pack=${pack.id} WH=${pack.warehouse.code} (openPacks=${openPacks.length})`,
   );
 
-  await fulfillment.startPick(order.id, packA.id);
-  for (const pl of packA.lines) {
-    await fulfillment.pickLine(order.id, packA.id, pl.orderItemId);
+  await fulfillment.startPick(order.id, pack.id);
+  for (const pl of pack.lines) {
+    await fulfillment.pickLine(order.id, pack.id, pl.orderItemId);
   }
-  await fulfillment.completePick(order.id, packA.id);
-  await fulfillment.startPack(order.id, packA.id);
-  for (const pl of packA.lines) {
-    await fulfillment.packLine(order.id, packA.id, pl.orderItemId);
+  await fulfillment.completePick(order.id, pack.id);
+  await fulfillment.startPack(order.id, pack.id);
+  for (const pl of pack.lines) {
+    await fulfillment.packLine(order.id, pack.id, pl.orderItemId);
   }
-  await fulfillment.completePack(order.id, packA.id);
+  await fulfillment.completePack(order.id, pack.id);
 
-  const midA = await prisma.fulfillmentPack.findUniqueOrThrow({
-    where: { id: packA.id },
-  });
-  const midB = await prisma.fulfillmentPack.findUniqueOrThrow({
-    where: { id: packB.id },
-  });
-  const orderMid = await prisma.order.findUniqueOrThrow({
-    where: { id: order.id },
-  });
-
-  console.log(
-    `After Pack A: A=${midA.status} B=${midB.status} order=${orderMid.status}`,
-  );
-
-  if (midA.status !== FulfillmentPackStatus.PACKED) {
-    throw new Error(`Expected Pack A PACKED, got ${midA.status}`);
-  }
-  if (midB.status !== FulfillmentPackStatus.PLANNED) {
-    throw new Error(
-      `Expected Pack B still PLANNED (independent), got ${midB.status}`,
-    );
-  }
-  if (orderMid.status !== OrderStatus.CONFIRMED) {
-    throw new Error(
-      `Expected order CONFIRMED after first pack packed (sibling still open), got ${orderMid.status}`,
-    );
-  }
-
-  // Pack B while A is already PACKED
-  await fulfillment.startPick(order.id, packB.id);
-  for (const pl of packB.lines) {
-    await fulfillment.pickLine(order.id, packB.id, pl.orderItemId);
-  }
-  await fulfillment.completePick(order.id, packB.id);
-  await fulfillment.startPack(order.id, packB.id);
-  for (const pl of packB.lines) {
-    await fulfillment.packLine(order.id, packB.id, pl.orderItemId);
-  }
-  await fulfillment.completePack(order.id, packB.id);
-
-  const endA = await prisma.fulfillmentPack.findUniqueOrThrow({
-    where: { id: packA.id },
-  });
-  const endB = await prisma.fulfillmentPack.findUniqueOrThrow({
-    where: { id: packB.id },
+  const packed = await prisma.fulfillmentPack.findUniqueOrThrow({
+    where: { id: pack.id },
   });
   const endOrder = await prisma.order.findUniqueOrThrow({
     where: { id: order.id },
   });
 
-  console.log(
-    `After Pack B: A=${endA.status} B=${endB.status} order=${endOrder.status}`,
-  );
+  console.log(`After pack: pack=${packed.status} order=${endOrder.status}`);
 
-  if (endB.status !== FulfillmentPackStatus.PACKED) {
-    throw new Error(`Expected Pack B PACKED, got ${endB.status}`);
+  if (packed.status !== FulfillmentPackStatus.PACKED) {
+    throw new Error(`Expected pack PACKED, got ${packed.status}`);
   }
   if (endOrder.status !== OrderStatus.PACKED) {
     throw new Error(
-      `Expected order PACKED when all active packs packed, got ${endOrder.status}`,
+      `Expected order PACKED when the sole active pack is packed, got ${endOrder.status}`,
     );
   }
 
@@ -188,15 +141,13 @@ async function main() {
     stage: 'waybill',
     pageSize: 100,
   });
-  const bothOnWaybill =
-    desk.items.some((i) => i.packId === packA.id) &&
-    desk.items.some((i) => i.packId === packB.id);
-  console.log(`Both packs on waybill desk: ${bothOnWaybill}`);
-  if (!bothOnWaybill) {
-    throw new Error('Expected both PACKED packs on waybill desk');
+  const onWaybill = desk.items.some((i) => i.packId === pack.id);
+  console.log(`Pack on waybill desk: ${onWaybill}`);
+  if (!onWaybill) {
+    throw new Error('Expected PACKED pack on waybill desk');
   }
 
-  console.log('\nPASS: packs progressed independently');
+  console.log('\nPASS: single pack picked, packed, on waybill desk');
   await prisma.$disconnect();
 }
 

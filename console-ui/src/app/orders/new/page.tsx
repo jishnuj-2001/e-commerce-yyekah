@@ -555,7 +555,7 @@ function CreateOrderInner() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS"]} permission="orders.write">
+    <RequireRole permission="orders.write">
       <div className="animate-fade-up">
         <PageHeader
           title="Create order"
@@ -721,7 +721,7 @@ function CreateOrderInner() {
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-muted">
-                Shipping is calculated from PIN + warehouse allocation on create.
+                Shipping is calculated from PIN and the default warehouse on create.
               </p>
             </Panel>
           </div>

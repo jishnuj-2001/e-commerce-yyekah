@@ -163,6 +163,17 @@ export class ApiStack extends cdk.Stack {
     taskRole.addToPolicy(
       new iam.PolicyStatement({
         actions: [
+          'cognito-idp:AdminCreateUser',
+          'cognito-idp:AdminAddUserToGroup',
+          'cognito-idp:AdminDeleteUser',
+          'cognito-idp:AdminGetUser',
+        ],
+        resources: [props.staffUserPool.userPoolArn],
+      }),
+    );
+    taskRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
           'ses:SendEmail',
           'ses:SendRawEmail',
           'ses:SendTemplatedEmail',
@@ -233,21 +244,21 @@ export class ApiStack extends cdk.Stack {
           ? { MEDIA_CLOUDFRONT_DIST_ID: props.mediaCloudFrontDistributionId }
           : {}),
         CUSTOMER_JWT_ACCESS_TTL: '1h',
-        CUSTOMER_JWT_REFRESH_TTL: '90d',
-        // Storefront/console CloudFront hosts ≠ API host → need SameSite=None
-        COOKIE_SAMESITE: 'none',
+        CUSTOMER_JWT_REFRESH_TTL: '14d',
+        // Custom domains are same-site (www/api.yyekah.com). Use COOKIE_SAMESITE=none only for raw CloudFront hosts.
+        COOKIE_SAMESITE: 'lax',
         EMAIL_TRANSPORT: 'ses',
         EMAIL_FROM_AUTH: 'hello@yyekah.com',
-        EMAIL_FROM_ORDERS: 'hello@yyekah.com',
+        EMAIL_FROM_ORDERS: 'orders@yyekah.com',
         EMAIL_FROM_SUPPORT: 'hello@yyekah.com',
         EMAIL_FROM_ANNOUNCEMENTS: 'hello@yyekah.com',
+        EMAIL_FROM_CATALOG: 'hello@yyekah.com',
         SES_REPLY_TO_SUPPORT: 'hello@yyekah.com',
         EMAIL_OTP_MAX_PER_HOUR: '3',
         EMAIL_OTP_MAX_PER_DAY: '10',
         EMAIL_LOGO_URL: emailLogoUrl,
-        // Deploy · Dev can override STOREFRONT_TEST_AUTH; keep OTP_DEV_CODE on non-prod.
-        STOREFRONT_TEST_AUTH: isProd ? 'false' : 'true',
-        ...(isProd ? {} : { OTP_DEV_CODE: '123456' }),
+        // Mock OTP is local-only (.env). Deployed envs use Cognito shopper OTP.
+        STOREFRONT_TEST_AUTH: 'false',
         ECS_CLUSTER: `yyekah-api-${props.envName}`,
         ECS_SERVICE: apiServiceName,
         ECS_TASK_CPU: '256',

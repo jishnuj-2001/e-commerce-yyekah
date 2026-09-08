@@ -13,8 +13,11 @@ import {
   EMAIL_EVENTS,
   EmailCategory,
   EmailEvent,
+  parseMailboxAddress,
+  sandboxFromAddress,
 } from './email.constants';
 import { NotificationsService } from './notifications.service';
+import { SesEmailService } from './ses-email.service';
 import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
 
 function maskDestination(to: string, channel: string): string {
@@ -75,6 +78,7 @@ export class EmailAdminService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
+    private readonly ses: SesEmailService,
   ) {}
 
   async getSettings() {
@@ -167,18 +171,15 @@ export class EmailAdminService {
     }
     if (body.fromAddress !== undefined) {
       const addr = body.fromAddress?.trim() || null;
-      data.fromAddress = addr;
       if (addr) {
-        data.fromAddresses = {
-          ORDERS: addr,
-          SUPPORT: addr,
-          AUTH: addr,
-          ANNOUNCEMENTS: addr,
-        } as Prisma.InputJsonValue;
+        await this.assertVerifiedMailbox(addr);
       }
+      data.fromAddress = addr;
     }
     if (body.fromAddresses !== undefined) {
-      data.fromAddresses = body.fromAddresses as Prisma.InputJsonValue;
+      data.fromAddresses = (await this.normalizeFromAddresses(
+        body.fromAddresses,
+      )) as Prisma.InputJsonValue;
     }
     if (body.logoUrl !== undefined) {
       data.logoUrl = body.logoUrl?.trim() || null;
@@ -319,5 +320,50 @@ export class EmailAdminService {
       ...r,
       toEmailMasked: maskDestination(r.toEmail, r.channel || 'email'),
     }));
+  }
+
+  private async normalizeFromAddresses(
+    raw: Record<string, string>,
+  ): Promise<Record<EmailCategory, string>> {
+    const current = await this.getSettings();
+    const next = {
+      ...defaultFromAddresses(),
+      ...(current.fromAddresses ?? {}),
+    } as Record<EmailCategory, string>;
+    for (const cat of EMAIL_CATEGORIES) {
+      if (typeof raw[cat] !== 'string') continue;
+      const mailbox = parseMailboxAddress(raw[cat]);
+      if (!mailbox) {
+        throw new BadRequestException(
+          `From address for ${cat} must be user@domain`,
+        );
+      }
+      await this.assertVerifiedMailbox(mailbox);
+      next[cat] = mailbox;
+    }
+    return next;
+  }
+
+  private async assertVerifiedMailbox(raw: string) {
+    const mailbox = parseMailboxAddress(raw);
+    if (!mailbox) {
+      throw new BadRequestException('From address must be user@domain');
+    }
+    if (sandboxFromAddress(this.config)) return;
+    if (this.ses.resolveTransport() !== 'ses') return;
+    const verified = await this.ses.listVerifiedIdentities();
+    if (!verified.length) return;
+    const domain = mailbox.split('@')[1];
+    const ok = verified.some(
+      (id) =>
+        id.toLowerCase() === mailbox ||
+        id.toLowerCase() === domain ||
+        id.toLowerCase() === `*.${domain}`,
+    );
+    if (!ok) {
+      throw new BadRequestException(
+        `${mailbox} is not a verified SES identity on this account`,
+      );
+    }
   }
 }

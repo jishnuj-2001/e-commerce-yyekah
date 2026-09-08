@@ -11,10 +11,12 @@ import { ROUTES } from "@/lib/routes";
 
 const ROLES: { role: StaffRole; blurb: string }[] = [
   { role: "OWNER", blurb: "Full access" },
-  { role: "ADMIN", blurb: "Catalog, marketing, ops — not finance" },
+  { role: "ADMIN", blurb: "Administrator — full access except ownership" },
   { role: "OPS", blurb: "Orders, packing, inventory" },
   { role: "VIEWER", blurb: "Read-only" },
 ];
+
+type CognitoView = "signin" | "forgot" | "reset";
 
 export default function LoginPage() {
   const { loginMock, loginCognito, user, authMode } = useAuth();
@@ -28,8 +30,11 @@ export default function LoginPage() {
     session: string;
     email: string;
   } | null>(null);
+  const [view, setView] = useState<CognitoView>("signin");
+  const [resetCode, setResetCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isProdEnv = process.env.NODE_ENV === "production";
 
@@ -44,7 +49,29 @@ export default function LoginPage() {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setInfo(null);
     try {
+      if (authMode === "cognito" && view === "forgot") {
+        const { cognitoForgotPassword } = await import("@/lib/cognito");
+        start("Sending reset code…");
+        await cognitoForgotPassword(email);
+        setView("reset");
+        setInfo("Check your email for a reset code.");
+        return;
+      }
+      if (authMode === "cognito" && view === "reset") {
+        const { cognitoConfirmForgotPassword } = await import("@/lib/cognito");
+        start("Updating password…");
+        await cognitoConfirmForgotPassword(email, resetCode, newPassword);
+        setView("signin");
+        setPassword("");
+        setNewPassword("");
+        setResetCode("");
+        setPasswordChallenge(null);
+        setInfo("Password updated. Sign in with your new password.");
+        return;
+      }
+
       start(
         passwordChallenge
           ? "Setting password…"
@@ -74,18 +101,34 @@ export default function LoginPage() {
       }
       router.replace(ROUTES.home);
     } catch (err) {
-      const raw = err instanceof Error ? err.message : "Sign-in failed";
-      const friendly =
-        /NotAuthorizedException|Incorrect username or password/i.test(raw)
-          ? "Email or password is incorrect."
-          : /UserNotFoundException/i.test(raw)
-            ? "No staff account for that email."
-            : raw.replace(/^.*Exception:\s*/i, "");
-      setError(friendly);
+      const { cognitoUserMessage } = await import("@/lib/cognito");
+      setError(cognitoUserMessage(err, "Sign-in failed"));
     } finally {
       setBusy(false);
     }
   }
+
+  const heading =
+    authMode !== "cognito"
+      ? "Continue as"
+      : view === "forgot"
+        ? "Forgot password"
+        : view === "reset"
+          ? "Reset password"
+          : passwordChallenge
+            ? "Set password"
+            : "Welcome back";
+
+  const submitLabel =
+    authMode !== "cognito"
+      ? "Enter console"
+      : view === "forgot"
+        ? "Send reset code"
+        : view === "reset"
+          ? "Set new password"
+          : passwordChallenge
+            ? "Set password & sign in"
+            : "Sign in";
 
   return (
     <div className="login-shell">
@@ -101,15 +144,62 @@ export default function LoginPage() {
           Staff console
         </p>
         <h1 className="mt-1 text-xl font-semibold tracking-tight text-ink">
-          {authMode === "cognito" ? "Welcome back" : "Continue as"}
+          {heading}
         </h1>
         <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-          Orders, catalog, and inventory — live against the same shop data.
+          {view === "forgot"
+            ? "We’ll email a code to reset your Cognito password."
+            : view === "reset"
+              ? `Enter the code sent to ${email || "your email"} and choose a new password.`
+              : "Orders, catalog, and inventory — live against the same shop data."}
         </p>
 
         {authMode === "cognito" ? (
           <div className="mt-6 space-y-3.5">
-            {!passwordChallenge ? (
+            {view === "forgot" ? (
+              <label className="block">
+                <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
+                <input
+                  type="email"
+                  required
+                  autoComplete="username"
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@yyekah.com"
+                  className="field mt-1"
+                />
+              </label>
+            ) : view === "reset" ? (
+              <>
+                <label className="block">
+                  <FieldLabel>Reset code</FieldLabel>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    className="field mt-1"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>New password</FieldLabel>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 8 chars, upper, lower, digit"
+                    className="field mt-1"
+                  />
+                </label>
+              </>
+            ) : !passwordChallenge ? (
               <>
                 <label className="block">
                   <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
@@ -218,14 +308,48 @@ export default function LoginPage() {
             {error}
           </p>
         ) : null}
+        {info && !error ? (
+          <p className="mt-4 rounded-[8px] border border-line bg-paper-deep px-3 py-2.5 text-xs text-ink">
+            {info}
+          </p>
+        ) : null}
 
         <Button type="submit" loading={busy} className="mt-6 w-full" size="lg">
-          {authMode === "cognito"
-            ? passwordChallenge
-              ? "Set password & sign in"
-              : "Sign in"
-            : "Enter console"}
+          {submitLabel}
         </Button>
+
+        {authMode === "cognito" && !passwordChallenge ? (
+          <p className="mt-3 text-center text-[12px]">
+            {view === "signin" ? (
+              <button
+                type="button"
+                className="interactive font-medium text-muted hover:text-ink"
+                onClick={() => {
+                  setError(null);
+                  setInfo(null);
+                  setView("forgot");
+                }}
+              >
+                Forgot password?
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="interactive font-medium text-muted hover:text-ink"
+                onClick={() => {
+                  setError(null);
+                  setInfo(null);
+                  setView("signin");
+                  setResetCode("");
+                  setNewPassword("");
+                }}
+              >
+                Back to sign in
+              </button>
+            )}
+          </p>
+        ) : null}
+
         <p className="mt-4 text-center text-[11px] text-muted">
           {authMode === "cognito" ? "Cognito auth" : "Dev · mock roles"}
           {" · "}

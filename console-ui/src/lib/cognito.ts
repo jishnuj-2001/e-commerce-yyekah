@@ -1,5 +1,8 @@
 import {
+  ChangePasswordCommand,
   CognitoIdentityProviderClient,
+  ConfirmForgotPasswordCommand,
+  ForgotPasswordCommand,
   InitiateAuthCommand,
   RespondToAuthChallengeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
@@ -22,15 +25,47 @@ function decodeJwtPayload(token: string): Record<string, unknown> {
 function mapGroupsToRole(groups: string[] = []): StaffRole {
   const normalized = groups.map((g) => g.toUpperCase());
   if (normalized.includes("OWNER")) return "OWNER";
-  if (normalized.includes("ADMIN")) return "ADMIN";
-  if (normalized.includes("OPS")) return "OPS";
-  if (normalized.includes("VIEWER")) return "VIEWER";
-  throw new Error("No staff group on this account (OWNER/ADMIN/OPS/VIEWER)");
+  // Groups are login plumbing. Authorization comes from /admin/me.
+  return "OPS";
 }
 
 function looksLikeSub(value: string): boolean {
   // Cognito username is often the UUID sub when email is an alias
   return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(value.trim());
+}
+
+export function cognitoUserMessage(err: unknown, fallback: string): string {
+  const name =
+    err && typeof err === "object" && "name" in err
+      ? String((err as { name: string }).name)
+      : "";
+  if (name === "UserNotFoundException") return "No staff account for that email.";
+  if (name === "NotAuthorizedException") {
+    const raw = err instanceof Error ? err.message : "";
+    if (/password/i.test(raw) && /attempt/i.test(raw)) {
+      return "Too many attempts. Try again later.";
+    }
+    return "Email or password is incorrect.";
+  }
+  if (name === "InvalidPasswordException") {
+    return "Password must be at least 8 characters with upper, lower, and a digit.";
+  }
+  if (name === "InvalidParameterException") {
+    return "Check the email and password, then try again.";
+  }
+  if (name === "CodeMismatchException") return "That code is incorrect.";
+  if (name === "ExpiredCodeException") {
+    return "That code has expired. Request a new one.";
+  }
+  if (name === "LimitExceededException") {
+    return "Too many attempts. Try again later.";
+  }
+  if (name === "CodeDeliveryFailureException") {
+    return "Could not send the reset email. Try again later.";
+  }
+  const msg = err instanceof Error ? err.message : fallback;
+  const cleaned = msg.replace(/^.*Exception:\s*/i, "").trim();
+  return cleaned || fallback;
 }
 
 function displayNameFromToken(
@@ -230,4 +265,76 @@ export function isJwtExpiredOrNearExpiry(
   } catch {
     return true;
   }
+}
+
+function staffClient() {
+  const { region, clientId, userPoolId } = cognitoConfig();
+  if (!clientId || !userPoolId) {
+    throw new Error("Cognito env not configured (NEXT_PUBLIC_COGNITO_*)");
+  }
+  return {
+    client: new CognitoIdentityProviderClient({ region }),
+    clientId,
+    username: (email: string) => email.trim().toLowerCase(),
+  };
+}
+
+/** Signed-in change password: authenticate current password, then ChangePassword. */
+export async function cognitoChangePassword(
+  email: string,
+  currentPassword: string,
+  newPassword: string,
+) {
+  const { client, clientId, username } = staffClient();
+  const user = username(email);
+  const res = await client.send(
+    new InitiateAuthCommand({
+      AuthFlow: "USER_PASSWORD_AUTH",
+      ClientId: clientId,
+      AuthParameters: {
+        USERNAME: user,
+        PASSWORD: currentPassword,
+      },
+    }),
+  );
+  if (res.ChallengeName === "NEW_PASSWORD_REQUIRED") {
+    throw new Error("Set your first password on the login page, then try again.");
+  }
+  const accessToken = res.AuthenticationResult?.AccessToken;
+  if (!accessToken) {
+    throw new Error("Could not verify the current password.");
+  }
+  await client.send(
+    new ChangePasswordCommand({
+      AccessToken: accessToken,
+      PreviousPassword: currentPassword,
+      ProposedPassword: newPassword,
+    }),
+  );
+}
+
+export async function cognitoForgotPassword(email: string) {
+  const { client, clientId, username } = staffClient();
+  await client.send(
+    new ForgotPasswordCommand({
+      ClientId: clientId,
+      Username: username(email),
+    }),
+  );
+}
+
+export async function cognitoConfirmForgotPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+) {
+  const { client, clientId, username } = staffClient();
+  await client.send(
+    new ConfirmForgotPasswordCommand({
+      ClientId: clientId,
+      Username: username(email),
+      ConfirmationCode: code.trim(),
+      Password: newPassword,
+    }),
+  );
 }

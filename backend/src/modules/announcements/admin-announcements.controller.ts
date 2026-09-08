@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { AnnouncementType, StaffRole } from '@prisma/client';
 import {
+  IsArray,
   IsEnum,
   IsOptional,
   IsString,
@@ -49,6 +50,21 @@ class SendDto {
   @IsOptional()
   @IsString()
   saleWindowId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  ctaLabel?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  ctaHref?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  emails?: string[] | null;
 }
 
 @Controller('admin/announcements')
@@ -66,8 +82,14 @@ export class AdminAnnouncementsController {
 
   @Get('audience')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
-  audience() {
-    return this.announcements.audienceStats();
+  audience(@Query('emails') emails?: string) {
+    const list = emails
+      ? emails
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    return this.announcements.resolveSendAudience(list);
   }
 
   @Get(':id')

@@ -23,10 +23,10 @@ export async function downloadOrderInvoice(
     });
   let res = await doFetch();
   if (res.status === 401) {
-    const ok = await refreshAccessToken();
-    if (ok) res = await doFetch();
+    const refresh = await refreshAccessToken();
+    if (refresh.ok) res = await doFetch();
   }
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
     notifyAuthSessionExpired();
     throw new Error("Sign in again to download your invoice");
   }
@@ -114,8 +114,8 @@ async function checkoutFetch(path: string, init?: RequestInit) {
 
   let res = await doFetch();
   if (res.status === 401) {
-    const ok = await refreshAccessToken();
-    if (ok) res = await doFetch();
+    const refresh = await refreshAccessToken();
+    if (refresh.ok) res = await doFetch();
   }
   return res;
 }

@@ -9,13 +9,15 @@ import {
 import { StaffRole, StaffStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
+  ADMINISTRATOR_PERMISSIONS,
   CONSOLE_PERMISSIONS,
   OPS_PERMISSIONS,
   PERMISSION_CATALOG,
   VIEWER_PERMISSIONS,
-  parsePermissionList,
+  permissionsForDbStaff,
 } from '../../common/auth/permissions';
 import { AuthUser } from '../../common/auth/current-user.decorator';
+import { StaffAuthService, type StaffCognitoGroup } from '../../common/auth/staff-auth.service';
 import { AuditService } from '../alerts/alerts.service';
 
 const STAFF_SELECT = {
@@ -38,6 +40,7 @@ export class IamService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly staffAuth: StaffAuthService,
   ) {}
 
   async onModuleInit() {
@@ -49,7 +52,17 @@ export class IamService implements OnModuleInit {
   }
 
   async ensureSystemRoles() {
-    await this.prisma.consoleRole.upsert({
+    const administrator = await this.prisma.consoleRole.upsert({
+      where: { name: 'Administrator' },
+      create: {
+        name: 'Administrator',
+        description: 'Full console access except store ownership',
+        isSystem: true,
+        permissions: [...ADMINISTRATOR_PERMISSIONS],
+      },
+      update: { isSystem: true },
+    });
+    const ops = await this.prisma.consoleRole.upsert({
       where: { name: 'Ops' },
       create: {
         name: 'Ops',
@@ -59,7 +72,7 @@ export class IamService implements OnModuleInit {
       },
       update: { isSystem: true },
     });
-    await this.prisma.consoleRole.upsert({
+    const viewer = await this.prisma.consoleRole.upsert({
       where: { name: 'Viewer' },
       create: {
         name: 'Viewer',
@@ -69,19 +82,26 @@ export class IamService implements OnModuleInit {
       },
       update: { isSystem: true },
     });
+
+    await this.prisma.user.updateMany({
+      where: { role: StaffRole.ADMIN },
+      data: { role: StaffRole.OPS, consoleRoleId: administrator.id },
+    });
+    await this.prisma.user.updateMany({
+      where: { role: StaffRole.OPS, consoleRoleId: null },
+      data: { consoleRoleId: ops.id },
+    });
+    await this.prisma.user.updateMany({
+      where: { role: StaffRole.VIEWER, consoleRoleId: null },
+      data: { consoleRoleId: viewer.id },
+    });
   }
 
   async resolvePermissions(user: AuthUser): Promise<string[]> {
-    if (user.role === StaffRole.OWNER || user.role === StaffRole.ADMIN) {
-      return ['*'];
-    }
+    if (user.permissions?.length) return user.permissions;
     const row = await this.findStaff(user);
-    if (row?.consoleRole) {
-      return parsePermissionList(row.consoleRole.permissions);
-    }
-    if (user.role === StaffRole.OPS) return [...OPS_PERMISSIONS];
-    if (user.role === StaffRole.VIEWER) return [...VIEWER_PERMISSIONS];
-    return [];
+    if (!row) return [];
+    return permissionsForDbStaff(row.role, row.consoleRole?.permissions);
   }
 
   findStaff(user: AuthUser) {
@@ -98,7 +118,8 @@ export class IamService implements OnModuleInit {
 
   /**
    * Link Cognito login to an existing console staff User (by sub or email).
-   * Does not auto-create — invite the person in Console → Users first.
+   * Does not auto-create — invite the person in Console → Users first
+   * (invite also creates the Cognito staff-pool user).
    */
   async syncStaffFromCognito(user: AuthUser) {
     if (user.role === StaffRole.CUSTOMER) return null;
@@ -282,56 +303,82 @@ export class IamService implements OnModuleInit {
   async createStaff(params: {
     email: string;
     name?: string;
-    role: StaffRole;
-    consoleRoleId?: string | null;
+    consoleRoleId: string;
     actor: AuthUser;
   }) {
-    if (
-      params.actor.role !== StaffRole.OWNER &&
-      params.actor.role !== StaffRole.ADMIN
-    ) {
-      throw new BadRequestException('Not allowed');
-    }
     const email = params.email.trim().toLowerCase();
     if (!email) throw new BadRequestException('Email required');
-    if (params.role === StaffRole.CUSTOMER) {
-      throw new BadRequestException('Cannot invite as CUSTOMER');
-    }
-    if (
-      params.actor.role === StaffRole.ADMIN &&
-      (params.role === StaffRole.OWNER || params.role === StaffRole.ADMIN)
-    ) {
-      throw new BadRequestException('ADMIN cannot invite OWNER/ADMIN');
-    }
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new BadRequestException('Email already registered');
     }
-    if (params.consoleRoleId) {
-      const cr = await this.prisma.consoleRole.findUnique({
-        where: { id: params.consoleRoleId },
-      });
-      if (!cr) throw new NotFoundException('Console role not found');
-    }
-    const user = await this.prisma.user.create({
-      data: {
+    const cr = await this.prisma.consoleRole.findUnique({
+      where: { id: params.consoleRoleId },
+    });
+    if (!cr) throw new NotFoundException('Console role not found');
+    const staffRole =
+      cr.name === 'Viewer' ? StaffRole.VIEWER : StaffRole.OPS;
+    const name = params.name?.trim() || email.split('@')[0];
+    const cognitoGroup: StaffCognitoGroup =
+      cr.name === 'Viewer'
+        ? 'VIEWER'
+        : cr.name === 'Administrator'
+          ? 'ADMIN'
+          : 'OPS';
+
+    let cognitoCreated = false;
+    try {
+      const invited = await this.staffAuth.inviteStaffUser(
         email,
-        name: params.name?.trim() || email.split('@')[0],
-        role: params.role,
-        staffStatus: StaffStatus.ACTIVE,
-        consoleRoleId: params.consoleRoleId ?? null,
-      },
+        name,
+        cognitoGroup,
+      );
+      cognitoCreated = invited.created;
+      const user = await this.prisma.user.create({
+        data: {
+          email,
+          name,
+          role: staffRole,
+          staffStatus: StaffStatus.ACTIVE,
+          consoleRoleId: cr.id,
+        },
+        select: STAFF_SELECT,
+      });
+      await this.audit.record({
+        actorId: params.actor.sub,
+        actorEmail: params.actor.email,
+        action: 'staff.create',
+        entity: 'User',
+        entityId: user.id,
+        meta: {
+          email,
+          consoleRoleId: cr.id,
+          consoleRole: cr.name,
+          cognitoCreated,
+        },
+      });
+      return { ...user, cognitoInvited: cognitoCreated };
+    } catch (err) {
+      if (cognitoCreated) {
+        await this.staffAuth.deleteStaffUser(email).catch(() => undefined);
+      }
+      throw err;
+    }
+  }
+
+  async updateMyName(actor: AuthUser, rawName: string) {
+    const name = rawName.trim();
+    if (name.length < 1) throw new BadRequestException('Name is required');
+    if (name.length > 120) throw new BadRequestException('Name is too long');
+    const staff = await this.findStaff(actor);
+    if (!staff) {
+      throw new NotFoundException('Staff profile not found');
+    }
+    return this.prisma.user.update({
+      where: { id: staff.id },
+      data: { name },
       select: STAFF_SELECT,
     });
-    await this.audit.record({
-      actorId: params.actor.sub,
-      actorEmail: params.actor.email,
-      action: 'staff.create',
-      entity: 'User',
-      entityId: user.id,
-      meta: { email, role: user.role },
-    });
-    return user;
   }
 
   async updateUser(params: {
@@ -341,36 +388,37 @@ export class IamService implements OnModuleInit {
     consoleRoleId?: string | null;
     staffStatus?: StaffStatus;
   }) {
-    if (
-      params.actor.role !== StaffRole.OWNER &&
-      params.actor.role !== StaffRole.ADMIN
-    ) {
-      throw new BadRequestException('Not allowed');
-    }
+    const actorIsOwner = params.actor.role === StaffRole.OWNER;
     const user = await this.prisma.user.findUnique({
       where: { id: params.userId },
     });
     if (!user || user.role === StaffRole.CUSTOMER) {
       throw new NotFoundException('Staff user not found');
     }
-    if (user.role === StaffRole.OWNER && params.actor.role !== StaffRole.OWNER) {
-      throw new BadRequestException('ADMIN cannot change an OWNER');
+    if (user.role === StaffRole.OWNER && !actorIsOwner) {
+      throw new ForbiddenException('Only an owner can change an owner');
     }
     if (params.role === StaffRole.CUSTOMER) {
       throw new BadRequestException('Cannot set staff to CUSTOMER here');
     }
-    if (
-      params.actor.role === StaffRole.ADMIN &&
-      (params.role === StaffRole.OWNER || params.role === StaffRole.ADMIN)
-    ) {
-      throw new BadRequestException('ADMIN cannot assign OWNER/ADMIN');
+    if (params.role === StaffRole.ADMIN) {
+      throw new BadRequestException(
+        'ADMIN is not assignable. Use the Administrator console role.',
+      );
+    }
+    if (params.role === StaffRole.OWNER && !actorIsOwner) {
+      throw new ForbiddenException('Only an owner can assign owner');
     }
 
-    if (
+    const demotingOwner =
       user.role === StaffRole.OWNER &&
-      ((params.role && params.role !== StaffRole.OWNER) ||
-        params.staffStatus === StaffStatus.SUSPENDED)
-    ) {
+      !!params.role &&
+      params.role !== StaffRole.OWNER;
+    const suspendingOwner =
+      user.role === StaffRole.OWNER &&
+      params.staffStatus === StaffStatus.SUSPENDED;
+
+    if (demotingOwner || suspendingOwner) {
       const owners = await this.prisma.user.count({
         where: { role: StaffRole.OWNER, staffStatus: StaffStatus.ACTIVE },
       });
@@ -381,16 +429,27 @@ export class IamService implements OnModuleInit {
 
     let consoleRoleId = params.consoleRoleId;
     let role = params.role;
+
+    if (role === StaffRole.OWNER) {
+      consoleRoleId = null;
+    } else if (demotingOwner) {
+      if (!consoleRoleId) {
+        throw new BadRequestException(
+          'Assign a console role when demoting an owner',
+        );
+      }
+    }
+
+    if (user.role === StaffRole.OWNER && !demotingOwner && !role) {
+      consoleRoleId = undefined;
+    }
+
     if (consoleRoleId) {
       const cr = await this.prisma.consoleRole.findUnique({
         where: { id: consoleRoleId },
       });
       if (!cr) throw new NotFoundException('Console role not found');
-      if (
-        !role &&
-        user.role !== StaffRole.OWNER &&
-        user.role !== StaffRole.ADMIN
-      ) {
+      if (!role && user.role !== StaffRole.OWNER) {
         role = cr.name === 'Viewer' ? StaffRole.VIEWER : StaffRole.OPS;
       }
     }

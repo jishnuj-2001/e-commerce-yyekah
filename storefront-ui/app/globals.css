@@ -8,10 +8,10 @@
   --paper: #ffffff;
   --paper-deep: #e5e5e5;
   --ink: #0a0a0a;
-  --sage: #737373;
-  --sage-deep: #0a0a0a;
-  --madder: #0a0a0a;
-  --brass: #525252;
+  --sage: #6b7a5e;
+  --sage-deep: #4a5640;
+  --madder: #b08d57;
+  --brass: #a8945a;
   --line: rgba(0, 0, 0, 0.12);
   --muted: #737373;
   --announcement-bar-height: 1.25rem;
@@ -37,14 +37,34 @@ html {
   scroll-behavior: smooth;
   /* Reserve scrollbar lane so modal lock doesn’t jump page content */
   scrollbar-gutter: stable;
-  /* clip (not hidden): hidden on html+body makes overflow-y compute to auto on both → two scrollbars */
   overflow-x: clip;
   max-width: 100%;
 }
 
-/* Sticky chrome (nav + announcement) stays put — overlays cover it, never pad/shift it */
+/* Fixed chrome — overlays cover it (z-120). Never recess / translate. */
 [data-sticky-chrome] {
   padding-right: 0 !important;
+  transform: none;
+}
+
+.storefront-chrome-spacer {
+  height: var(--storefront-chrome-h, 5.25rem);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+html.overlay-open {
+  overflow: hidden;
+  scroll-behavior: auto;
+}
+
+html.overlay-open,
+html.overlay-open body {
+  overscroll-behavior: none;
+}
+
+html.overlay-open body {
+  overflow: hidden;
 }
 
 /* Kill browser autofill yellow/blue flash */
@@ -176,19 +196,22 @@ body {
   }
 
   .focus-ring {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage/50 focus-visible:ring-offset-2 focus-visible:ring-offset-paper;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-paper;
+  }
+  .focus-ring:focus-visible {
+    --tw-ring-color: color-mix(in srgb, var(--sage) 50%, transparent);
   }
 
   .btn-primary {
     @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
-    background: var(--ink);
+    background: var(--madder);
     border: 1px solid transparent;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
 
   .btn-primary:hover {
-    background: #1a1a1a;
+    background: var(--sage-deep);
   }
 
   .btn-primary > span:only-child,
@@ -202,14 +225,14 @@ body {
   /* Modal / drawer primary CTA — matches bag “Start shopping” sizing */
   .btn-modal-primary {
     @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 !px-8 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] disabled:opacity-70 sm:min-h-0 sm:py-3.5 sm:tracking-[0.18em];
-    background: var(--ink);
+    background: var(--madder);
     border: 1px solid transparent;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
 
   .btn-modal-primary:hover:not(:disabled) {
-    background: #1a1a1a;
+    background: var(--sage-deep);
   }
 
   .btn-modal-primary > span:only-child {
@@ -629,7 +652,7 @@ body {
     right: 0;
     bottom: -3px;
     height: 1px;
-    background: currentColor;
+    background: var(--madder);
     transform: scaleX(0.72);
     transform-origin: left center;
     opacity: 0.55;
@@ -729,27 +752,42 @@ body {
     display: none;
   }
 
+  .pdp-size-row {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .pdp-size-row::-webkit-scrollbar {
+    display: none;
+  }
+
   .pdp-size-pill {
-    @apply flex min-h-[2.75rem] w-full flex-col items-center justify-center border bg-paper px-1 py-1.5 text-[11px] font-medium uppercase tracking-[0.1em] text-ink transition duration-200;
+    @apply inline-flex h-11 shrink-0 items-center justify-center border bg-paper px-3.5 text-[11px] font-medium uppercase tracking-[0.12em] text-ink transition duration-200;
+    min-width: 2.75rem;
     touch-action: manipulation;
     border-color: color-mix(in srgb, var(--ink) 12%, transparent);
   }
 
   .pdp-size-pill.is-selected {
-    @apply border-ink bg-paper-muted text-ink;
+    border-color: var(--madder);
+    background: color-mix(in srgb, var(--madder) 16%, var(--paper));
+    color: var(--ink);
   }
 
   .pdp-size-pill.is-oos {
-    @apply text-ink/40;
+    @apply text-ink/35;
+    text-decoration: line-through;
+    text-decoration-thickness: 1px;
   }
 
   .pdp-size-pill.is-oos.is-selected {
-    @apply bg-paper-muted/80 text-ink/55;
-    border-color: color-mix(in srgb, var(--ink) 35%, transparent);
-  }
-
-  .pdp-size-oos {
-    @apply mt-0.5 text-[9px] font-normal normal-case tracking-normal text-ink/35;
+    @apply bg-ink/70 text-white;
+    text-decoration: none;
   }
 
   .pdp-interest-card {
@@ -1091,7 +1129,7 @@ body {
     @apply fixed inset-0 z-[120] flex items-end justify-center sm:items-center sm:p-4;
   }
 
-  /* Side drawers (bag, sign-in): above sticky header (z-50) */
+  /* Side drawers sit above fixed header (z-100). Nav stays put underneath. */
   .modal-root-drawer {
     @apply items-end justify-center p-0 sm:items-stretch sm:justify-end;
   }
@@ -1171,6 +1209,73 @@ body {
     animation: sheet-down 0.28s cubic-bezier(0.3, 0, 1, 1) both;
   }
 
+  .qa-thread {
+    animation: qa-in 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  .qa-thread:nth-child(2) {
+    animation-delay: 0.05s;
+  }
+  .qa-thread:nth-child(3) {
+    animation-delay: 0.1s;
+  }
+  .qa-thread:nth-child(4) {
+    animation-delay: 0.14s;
+  }
+  .qa-thread:nth-child(n + 5) {
+    animation-delay: 0.18s;
+  }
+
+  .qa-chip {
+    animation: qa-in 0.4s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  .qa-chip:nth-child(2) {
+    animation-delay: 0.05s;
+  }
+  .qa-chip:nth-child(3) {
+    animation-delay: 0.1s;
+  }
+  .qa-chip:nth-child(4) {
+    animation-delay: 0.15s;
+  }
+
+  .qa-ask-slot {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+    transition:
+      grid-template-rows 0.4s cubic-bezier(0.2, 0, 0, 1),
+      opacity 0.32s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .qa-ask-slot.is-open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .qa-ask-slot > div {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .qa-copy {
+    animation: qa-in 0.38s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .qa-thread,
+    .qa-chip,
+    .qa-copy {
+      animation: none;
+    }
+    .qa-ask-slot {
+      transition: none;
+    }
+  }
+
   @media (min-width: 640px) {
     .modal-panel-sheet {
       animation: modal-in 0.42s cubic-bezier(0.2, 0, 0, 1) both;
@@ -1233,6 +1338,17 @@ body {
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes qa-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -1438,8 +1554,13 @@ body {
   z-index: 1;
 }
 
+.chrome-stack,
 .chrome-stack-inner {
+  display: block;
   min-height: 0;
+  overflow: visible;
+  transform: none;
+  opacity: 1;
 }
 
 /* Overlays on photos — fully transparent; text only */
@@ -3460,9 +3581,9 @@ body {
 }
 
 .toast-card.success {
-  border-color: #0a0a0a;
-  background: #0a0a0a;
-  color: #ffffff;
+  border-color: color-mix(in srgb, var(--sage) 55%, transparent);
+  background: color-mix(in srgb, var(--sage) 16%, #ffffff);
+  color: var(--ink);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -3634,7 +3755,7 @@ body {
   contain: paint;
   background: #ffffff;
   border: 1px solid var(--line);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.04);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -3646,7 +3767,7 @@ body {
   background: #ffffff;
   border: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.04);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -3660,7 +3781,7 @@ body {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: rgba(10, 10, 10, 0.4);
-  transition: color 0.2s ease, background 0.2s ease;
+  transition: color 0.18s ease, background 0.18s ease;
 }
 
 .account-tab-link:hover {
@@ -3668,8 +3789,8 @@ body {
 }
 
 .account-tab-link.is-active {
-  color: #0a0a0a;
-  background: rgba(255, 255, 255, 0.45);
+  color: var(--madder);
+  background: color-mix(in srgb, var(--madder) 8%, white);
 }
 
 .account-tab-link.is-active::after {
@@ -3679,7 +3800,7 @@ body {
   right: 0.9rem;
   bottom: 0;
   height: 1px;
-  background: #0a0a0a;
+  background: var(--madder);
 }
 
 @media (min-width: 1024px) {
@@ -3689,7 +3810,7 @@ body {
   }
 
   .account-tab-link.is-active {
-    background: rgba(10, 10, 10, 0.04);
+    background: color-mix(in srgb, var(--madder) 10%, white);
   }
 
   .account-tab-link.is-active::after {
@@ -3709,13 +3830,13 @@ body {
   contain: paint;
   background: #ffffff;
   border: 1px solid var(--line);
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.04);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
-    border-color 0.25s ease,
-    box-shadow 0.25s ease,
-    transform 0.25s ease;
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
 }
 
 .account-glass-card:hover {
@@ -3770,6 +3891,32 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .magazine-kenburns {
+    animation: none;
+  }
+}
+
+.sf-card {
+  background: #ffffff;
+  border: 1px solid rgba(10, 10, 10, 0.1);
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.04);
+}
+
+@keyframes sf-pulse-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--madder) 35%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--madder) 0%, transparent);
+  }
+}
+
+.sf-pipeline-current {
+  animation: sf-pulse-ring 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-pipeline-current {
     animation: none;
   }
 }

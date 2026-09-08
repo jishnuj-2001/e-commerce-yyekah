@@ -14,6 +14,8 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { MarketResolutionService } from '../markets/market-resolution.service';
 import { PromotionsService } from '../promotions/promotions.service';
+import { ConfigService } from '@nestjs/config';
+import { assertAllowedMediaUrl } from '../../common/http/allowed-media-url';
 
 export type CreateProductReviewInput = {
   rating: number;
@@ -43,6 +45,7 @@ export type CatalogProductDto = {
   craftBadges?: { slug: string; label: string; iconUrl: string | null }[];
   /** @deprecated prefer badges + isOriginal */
   badge?: string;
+  onOffer?: boolean;
   rating: number;
   reviewCount: number;
   fabric: string;
@@ -122,6 +125,7 @@ export type CatalogFacets = {
   sizes: string[];
   price: { min: number; max: number };
   attributes: AttributeFacet[];
+  offerFilter?: { show: boolean; activeCount: number };
 };
 
 export type CatalogListParams = {
@@ -138,6 +142,7 @@ export type CatalogListParams = {
   priceMin?: number;
   priceMax?: number;
   isOriginal?: boolean;
+  onOffer?: boolean;
   sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'featured';
   page?: number;
   pageSize?: number;
@@ -151,6 +156,7 @@ export class CatalogService {
     private readonly prisma: PrismaService,
     private readonly promotions: PromotionsService,
     private readonly markets: MarketResolutionService,
+    private readonly config: ConfigService,
   ) {}
 
   private readonly publishedProductInclude = {
@@ -515,6 +521,12 @@ export class CatalogService {
     }
     if (params?.isOriginal === true) where.isOriginal = true;
     if (params?.isOriginal === false) where.isOriginal = false;
+    if (params?.onOffer) {
+      const offerMeta = await this.promotions.shopOfferFilterMeta();
+      if (offerMeta.showFilter && offerMeta.productIds.length) {
+        where.id = { in: offerMeta.productIds };
+      }
+    }
     if (params?.q?.trim()) {
       const searchWhere = this.buildTextSearch(params.q.trim());
       const existingAnd = Array.isArray(where.AND)
@@ -996,7 +1008,7 @@ export class CatalogService {
     });
     const orderBy = this.orderBy(params?.sort);
 
-    const [products, hexMap, total, facets] = await Promise.all([
+    const [products, hexMap, total, facets, offerMeta] = await Promise.all([
       this.prisma.product.findMany({
         where,
         include: this.publishedProductInclude,
@@ -1007,15 +1019,22 @@ export class CatalogService {
       this.colorHexMap(),
       this.prisma.product.count({ where }),
       this.computeFacets(facetWhere),
+      this.promotions.shopOfferFilterMeta(),
     ]);
 
     return {
-      items: await this.mapProductsToDto(products, hexMap, params?.market),
+      items: await this.mapProductsToDto(products, hexMap, params?.market, offerMeta),
       total,
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
-      facets,
+      facets: {
+        ...facets,
+        offerFilter: {
+          show: offerMeta.showFilter,
+          activeCount: offerMeta.productIds.length,
+        },
+      },
     };
   }
 
@@ -1288,16 +1307,8 @@ export class CatalogService {
     for (let i = 0; i < rawImages.length; i++) {
       const url = rawImages[i]?.url?.trim() ?? '';
       if (!url) continue;
-      if (!/^https:\/\//i.test(url)) {
-        throw new BadRequestException(
-          'Review images must be https URLs (upload first)',
-        );
-      }
-      if (url.length > 2000) {
-        throw new BadRequestException('Image URL is too long');
-      }
       images.push({
-        url,
+        url: assertAllowedMediaUrl(url, this.config),
         alt: rawImages[i]?.alt?.trim()?.slice(0, 200) || null,
         sortOrder: i,
       });
@@ -1408,8 +1419,15 @@ export class CatalogService {
     })[],
     hexMap: Map<string, string>,
     marketHandle?: string,
+    offerMeta?: { showFilter: boolean; productIds: string[] },
   ): Promise<CatalogProductDto[]> {
     if (!products.length) return [];
+
+    const meta =
+      offerMeta ?? (await this.promotions.shopOfferFilterMeta());
+    const offerSet = new Set(
+      meta.showFilter ? meta.productIds : [],
+    );
 
     const marketPrices = new Map<
       string,
@@ -1441,9 +1459,9 @@ export class CatalogService {
     }
 
     return Promise.all(
-      products.map((product) => {
+      products.map(async (product) => {
         const mp = marketPrices.get(product.id);
-        return this.toDtoWithSale(
+        const dto = await this.toDtoWithSale(
           product,
           hexMap,
           mp
@@ -1454,6 +1472,8 @@ export class CatalogService {
             : undefined,
           resolvedCurrency,
         );
+        dto.onOffer = offerSet.has(product.id);
+        return dto;
       }),
     );
   }

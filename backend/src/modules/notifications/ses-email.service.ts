@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  GetIdentityVerificationAttributesCommand,
+  ListIdentitiesCommand,
   SESClient,
   SendEmailCommand,
   SendRawEmailCommand,
@@ -184,5 +186,29 @@ export class SesEmailService {
     }
     lines.push(`--${boundary}--`);
     return Buffer.from(lines.join('\r\n'), 'utf8');
+  }
+
+  /** Verified SES mailboxes and domains (empty when mock / SES unreachable). */
+  async listVerifiedIdentities(): Promise<string[]> {
+    if (this.resolveTransport() !== 'ses') return [];
+    try {
+      const listed = await this.getClient().send(
+        new ListIdentitiesCommand({ MaxItems: 100 }),
+      );
+      const ids = listed.Identities ?? [];
+      if (!ids.length) return [];
+      const attrs = await this.getClient().send(
+        new GetIdentityVerificationAttributesCommand({ Identities: ids }),
+      );
+      return ids.filter(
+        (id) =>
+          attrs.VerificationAttributes?.[id]?.VerificationStatus === 'Success',
+      );
+    } catch (e) {
+      this.logger.warn(
+        `SES list identities failed: ${(e as Error).message}`,
+      );
+      return [];
+    }
   }
 }

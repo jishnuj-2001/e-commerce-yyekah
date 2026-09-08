@@ -9,17 +9,26 @@ const prisma = new PrismaClient();
 const POLICIES: Record<string, string> = {
   policy_returns: `Returns
 
-Raise a return from your order page within 7 days of delivery.
+Raise a return from Account → Orders within the live window shown above.
 
 Eligible
-• Unused items with original tags attached
-• Defective, damaged, or wrong items (always eligible)
+• Unused items with original tags attached — not washed, worn, or altered
+• Defective, damaged, or wrong items (always eligible — add photos on the request)
+• Size / fit (return for a refund, then buy a different size as a new order)
 
 Not eligible
 • Items washed, worn, altered, or missing tags
 • Final-sale / marked non-returnable pieces
+• Exchanges — we do not swap sizes or styles
 
-After approval, ship the parcel back within 7 days. Customer arranges return shipping unless the item was defective or wrong. We inspect on receipt before refund or exchange.`,
+How to send it back
+• Pack the piece as it was delivered
+• Keep it ready at the delivery address — reverse pickup uses the order address
+• After we approve, we book reverse pickup. Have it ready by the ship-by date. The courier may check unused and tagged
+• Self-ship markets: ship to the warehouse we email you, then submit tracking (at least 5 characters) from your account
+• We inspect on receipt. If the piece fails QA we close the return with no refund
+
+Editions are not remade — return this piece and buy a different one if you want another size.`,
   policy_refunds: `Refunds
 
 Approved refunds are credited to the original payment method within 5–7 banking days after we receive and inspect the return.

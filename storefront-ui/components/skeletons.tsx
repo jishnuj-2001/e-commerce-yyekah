@@ -290,13 +290,14 @@ export function AccountProfileSkeleton() {
 export function AccountPageSkeleton({
   tab = "orders",
 }: {
-  tab?: "orders" | "profile" | "support";
+  tab?: "orders" | "profile" | "questions" | "support";
 }) {
   return (
     <div aria-busy="true">
       <AccountHeaderSkeleton />
       {tab === "orders" ? <OrdersListSkeleton /> : null}
       {tab === "profile" ? <AccountProfileSkeleton /> : null}
+      {tab === "questions" || tab === "support" ? <OrdersListSkeleton /> : null}
     </div>
   );
 }
@@ -319,7 +320,7 @@ export function OrderDetailSkeleton() {
       </header>
 
       {/* Invoice strip */}
-      <section className="border border-line bg-white px-4 py-4 sm:px-5">
+      <section className="sf-card px-4 py-4 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-2">
             <Skeleton tone="surface" className="h-5 w-28" />
@@ -329,8 +330,8 @@ export function OrderDetailSkeleton() {
         </div>
       </section>
 
-      {/* Current status — no order-level pipeline (packs own progress) */}
-      <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
+      {/* Current status */}
+      <section className="sf-card px-4 py-4 sm:px-5 sm:py-5">
         <Skeleton tone="surface" className="h-3 w-28" />
         <Skeleton tone="surface" className="mt-2 h-8 w-24" />
         <Skeleton tone="surface" className="mt-2 h-4 w-full max-w-md" />
@@ -342,12 +343,12 @@ export function OrderDetailSkeleton() {
         <Skeleton tone="surface" className="mt-4 h-3 w-full max-w-sm" />
       </section>
 
-      {/* Delivery packs */}
-      <section className="border border-line bg-white px-4 py-4 sm:px-5">
+      {/* Shipment */}
+      <section className="sf-card px-4 py-4 sm:px-5">
         <Skeleton tone="surface" className="h-6 w-52" />
         <Skeleton tone="surface" className="mt-2 h-3 w-full max-w-lg" />
         <div className="mt-4 space-y-3">
-          {Array.from({ length: 2 }).map((_, i) => (
+          {Array.from({ length: 1 }).map((_, i) => (
             <div
               key={i}
               className="border border-line bg-paper-muted/50 px-3 py-3"
@@ -462,11 +463,7 @@ export function OrderConfirmationSkeleton() {
         <Skeleton tone="soft" className="h-6 w-52 rounded-none" />
         <Skeleton tone="paper" className="mt-2 h-3 w-64 max-w-full rounded-none" />
         <div className="mt-4 space-y-3">
-          {Array.from({ length: 2 }).map((_, i) => (
-            <div
-              key={i}
-              className="border border-line bg-paper-muted/60 px-3 py-3"
-            >
+          <div className="border border-line bg-paper-muted/60 px-3 py-3">
               <div className="flex justify-between gap-2">
                 <Skeleton tone="soft" className="h-3 w-16 rounded-none" />
                 <Skeleton tone="paper" className="h-3 w-36 rounded-none" />
@@ -479,8 +476,7 @@ export function OrderConfirmationSkeleton() {
                 <Skeleton tone="paper" className="h-3 w-[70%] rounded-none" />
               </div>
               <Skeleton tone="paper" className="mt-2 h-3 w-24 rounded-none" />
-            </div>
-          ))}
+          </div>
         </div>
       </section>
 

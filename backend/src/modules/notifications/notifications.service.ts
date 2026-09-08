@@ -15,8 +15,16 @@ import {
   EmailEvent,
   SES_TEMPLATES,
 } from './email.constants';
-import { escapeEmailText, wrapBrandedEmail } from './email-layout';
+import {
+  delhiveryTrackUrl,
+  emailCta,
+  escapeEmailText,
+  orderAccountUrl,
+  storefrontPath,
+  wrapBrandedEmail,
+} from './email-layout';
 import { SesEmailService } from './ses-email.service';
+import { EmailRateLimitService } from './email-rate-limit.service';
 
 export type SendEmailResult = {
   ok: boolean;
@@ -35,6 +43,7 @@ type EmailSettingsRow = {
   eventEnabled: unknown;
   logoUrl: string | null;
   supportReplyEmailDefault: boolean;
+  dailySoftCap: number;
 };
 
 @Injectable()
@@ -46,6 +55,7 @@ export class NotificationsService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly ses: SesEmailService,
+    private readonly rateLimit: EmailRateLimitService,
   ) {}
 
   async getOrCreateSettings() {
@@ -190,6 +200,8 @@ export class NotificationsService {
     event: EmailEvent;
     meta?: Record<string, unknown>;
     branded?: boolean;
+    footerNote?: string;
+    preheader?: string;
     templateName?: string;
     templateData?: Record<string, string>;
     attachments?: { name: string; contentType: string; dataUrl: string }[];
@@ -216,12 +228,55 @@ export class NotificationsService {
     }
 
     const settings = await this.loadSettings();
+    if (!ALWAYS_ENABLED_EVENTS.has(params.event)) {
+      const underCap = await this.rateLimit.assertDailySoftCap(
+        settings.dailySoftCap,
+      );
+      if (!underCap) {
+        this.logger.warn(
+          `[email:skipped] dailySoftCap event=${params.event} To=${email}`,
+        );
+        await this.logSend({
+          category: params.category,
+          event: params.event,
+          outcome: EmailSendOutcome.SKIPPED,
+          toEmail: email,
+          subject: params.subject,
+          meta: { ...(params.meta ?? {}), reason: 'daily_soft_cap' },
+        });
+        return { ok: true, mock: false, skipped: true };
+      }
+      const recipientOk = await this.rateLimit.assertRecipientAllowed(
+        params.event,
+        email,
+      );
+      if (!recipientOk) {
+        this.logger.warn(
+          `[email:skipped] recipient_cap event=${params.event} To=${email}`,
+        );
+        await this.logSend({
+          category: params.category,
+          event: params.event,
+          outcome: EmailSendOutcome.SKIPPED,
+          toEmail: email,
+          subject: params.subject,
+          meta: { ...(params.meta ?? {}), reason: 'recipient_cap' },
+        });
+        return { ok: true, mock: false, skipped: true };
+      }
+    }
+
     const from = this.resolveFromAddress(settings, params.category);
     const logoUrl = this.logoUrl(settings);
     const html =
       params.branded === false
         ? params.html
-        : wrapBrandedEmail({ bodyHtml: params.html, logoUrl });
+        : wrapBrandedEmail({
+            bodyHtml: params.html,
+            logoUrl,
+            footerNote: params.footerNote,
+            preheader: params.preheader,
+          });
 
     const attachmentBuffers = (params.attachments ?? [])
       .slice(0, 3)
@@ -348,6 +403,7 @@ export class NotificationsService {
     totalPaise: number;
   }): Promise<SendEmailResult> {
     const totalInr = (params.totalPaise / 100).toFixed(2);
+    const ctaHref = orderAccountUrl(params.orderNumber);
     return this.sendEmail({
       to: params.email,
       category: 'ORDERS',
@@ -358,13 +414,15 @@ export class NotificationsService {
       templateData: {
         orderNumber: params.orderNumber,
         totalInr,
+        ctaHref,
       },
       html: `
         <p style="margin:0 0 12px">Thank you for your order.</p>
         <p style="margin:0 0 12px"><strong>${params.orderNumber}</strong> · ₹${totalInr}</p>
-        <p style="margin:0">Track delivery in Account → Orders. Courier SMS goes to your delivery mobile.</p>
+        <p style="margin:0;font-size:14px;color:#6b6560">We’ll prepare your shipment and email when it is on the way.</p>
+        ${emailCta(ctaHref, 'View order')}
       `,
-      text: `Order confirmed ${params.orderNumber} · ₹${totalInr}`,
+      text: `Order confirmed ${params.orderNumber} · ₹${totalInr}. View: ${ctaHref}`,
     });
   }
 
@@ -372,6 +430,7 @@ export class NotificationsService {
     email: string;
     orderNumber: string;
   }): Promise<SendEmailResult> {
+    const ctaHref = orderAccountUrl(params.orderNumber);
     return this.sendEmail({
       to: params.email,
       category: 'ORDERS',
@@ -379,12 +438,13 @@ export class NotificationsService {
       subject: `Cancelled · ${params.orderNumber}`,
       meta: { orderNumber: params.orderNumber },
       templateName: SES_TEMPLATES.ORDER_CANCELLED,
-      templateData: { orderNumber: params.orderNumber },
+      templateData: { orderNumber: params.orderNumber, ctaHref },
       html: `
         <p style="margin:0 0 12px">Order <strong>${params.orderNumber}</strong> has been cancelled.</p>
-        <p style="margin:0">If a refund is due, our Finance team reviews payouts manually — we'll email when paid.</p>
+        <p style="margin:0;font-size:14px;color:#6b6560">If a refund is due, Finance will email you when it is paid.</p>
+        ${emailCta(ctaHref, 'View order')}
       `,
-      text: `Cancelled ${params.orderNumber}`,
+      text: `Cancelled ${params.orderNumber}. View: ${ctaHref}`,
     });
   }
 
@@ -394,17 +454,18 @@ export class NotificationsService {
     trackingNumber?: string | null;
     courier?: string | null;
   }): Promise<SendEmailResult> {
-    const trackingLine =
-      params.trackingNumber?.trim()
-        ? `Tracking ${params.trackingNumber}${
-            params.courier ? ` · ${params.courier}` : ''
-          }`
-        : 'Tracking details will appear in Account → Orders shortly.';
+    const awb = params.trackingNumber?.trim() || '';
+    const trackingLine = awb
+      ? `Tracking ${awb}`
+      : 'Tracking details will appear in your order shortly.';
+    const ctaHref = orderAccountUrl(params.orderNumber);
+    const trackHref = awb ? delhiveryTrackUrl(awb) : '';
+    const trackCta = trackHref ? emailCta(trackHref, 'Track shipment') : '';
     return this.sendEmail({
       to: params.email,
       category: 'ORDERS',
       event: 'ORDER_SHIPPED',
-      subject: `Shipped · ${params.orderNumber}`,
+      subject: `On the way · ${params.orderNumber}`,
       meta: {
         orderNumber: params.orderNumber,
         trackingNumber: params.trackingNumber,
@@ -413,13 +474,38 @@ export class NotificationsService {
       templateData: {
         orderNumber: params.orderNumber,
         trackingLine,
+        ctaHref,
+        trackCta,
       },
       html: `
         <p style="margin:0 0 12px">Your order <strong>${params.orderNumber}</strong> is on its way.</p>
         <p style="margin:0 0 12px">${escapeEmailText(trackingLine)}</p>
-        <p style="margin:0;font-size:14px;color:#6b6560">Track status anytime in Account → Orders.</p>
+        ${trackCta}
+        ${emailCta(ctaHref, 'View order')}
       `,
-      text: `Shipped ${params.orderNumber}. ${trackingLine}`,
+      text: `On the way ${params.orderNumber}. ${trackingLine} View: ${ctaHref}`,
+    });
+  }
+
+  async sendOrderCouldntShip(params: {
+    email: string;
+    orderNumber: string;
+  }): Promise<SendEmailResult> {
+    const ctaHref = orderAccountUrl(params.orderNumber);
+    return this.sendEmail({
+      to: params.email,
+      category: 'ORDERS',
+      event: 'ORDER_PACK_FAILED',
+      subject: `We couldn’t ship · ${params.orderNumber}`,
+      meta: { orderNumber: params.orderNumber },
+      templateName: SES_TEMPLATES.ORDER_PACK_FAILED,
+      templateData: { orderNumber: params.orderNumber, ctaHref },
+      html: `
+        <p style="margin:0 0 12px">We couldn’t ship order <strong>${params.orderNumber}</strong>.</p>
+        <p style="margin:0;font-size:14px;color:#6b6560">A refund has been opened. Finance will email you when it is paid to your original payment method.</p>
+        ${emailCta(ctaHref, 'View order')}
+      `,
+      text: `We could not ship ${params.orderNumber}. A refund has been opened. View: ${ctaHref}`,
     });
   }
 
@@ -434,6 +520,7 @@ export class NotificationsService {
       params.attachments?.length && params.attachments.length > 0
         ? `<p style="margin:12px 0 0;font-size:14px;color:#6b6560">${params.attachments.length} photo${params.attachments.length === 1 ? '' : 's'} attached.</p>`
         : '';
+    const ctaHref = orderAccountUrl(params.orderNumber);
     return this.sendEmail({
       to: params.to,
       category: 'SUPPORT',
@@ -446,6 +533,7 @@ export class NotificationsService {
         ticketNumber: params.ticketNumber,
         orderNumber: params.orderNumber,
         body: escapeEmailText(params.body),
+        ctaHref,
       },
       html: `
         <p style="margin:0 0 12px">YYEKAH Support replied on ticket <strong>${params.ticketNumber}</strong>
@@ -454,9 +542,9 @@ export class NotificationsService {
           ${escapeEmailText(params.body)}
         </blockquote>
         ${attNote}
-        <p style="margin:16px 0 0;font-size:14px;color:#6b6560">Continue in Account → Tickets.</p>
+        ${emailCta(ctaHref, 'Open your order')}
       `,
-      text: params.body,
+      text: `${params.body}\n\nView: ${ctaHref}`,
     });
   }
 
@@ -479,6 +567,7 @@ export class NotificationsService {
     >;
     subject?: string;
   }): Promise<SendEmailResult> {
+    const ctaHref = orderAccountUrl(params.orderNumber);
     return this.sendEmail({
       to: params.to,
       category: 'SUPPORT',
@@ -490,14 +579,15 @@ export class NotificationsService {
         ticketNumber: params.ticketNumber,
         orderNumber: params.orderNumber,
         summary: escapeEmailText(params.summary),
+        ctaHref,
       },
       html: `
         <p style="margin:0 0 12px">Update on ticket <strong>${params.ticketNumber}</strong>
         (order ${params.orderNumber}):</p>
         <p style="margin:0">${escapeEmailText(params.summary)}</p>
-        <p style="margin:16px 0 0;font-size:14px;color:#6b6560">Full thread: Account → Support.</p>
+        ${emailCta(ctaHref, 'Open your order')}
       `,
-      text: params.summary,
+      text: `${params.summary}\n\nView: ${ctaHref}`,
     });
   }
 
@@ -526,20 +616,113 @@ export class NotificationsService {
     subject: string;
     bodyText: string;
     campaignId?: string;
+    ctaLabel?: string | null;
+    ctaHref?: string | null;
   }): Promise<SendEmailResult> {
+    const prefsHref = storefrontPath('/account?tab=profile');
+    const ctaLabel = params.ctaLabel?.trim() || '';
+    const ctaHref = params.ctaHref?.trim() || '';
+    const ctaBlock = ctaLabel && ctaHref ? emailCta(ctaHref, ctaLabel) : '';
     return this.sendEmail({
       to: params.to,
       category: 'ANNOUNCEMENTS',
       event: 'ANNOUNCEMENT_SEND',
       subject: params.subject,
       meta: { campaignId: params.campaignId },
+      footerNote: `You’re receiving this because announcement emails are on. <a href="${prefsHref}" style="color:#6b6560">Manage email preferences</a>`,
       html: `
         <div style="line-height:1.55">${escapeEmailText(params.bodyText)}</div>
-        <p style="margin:24px 0 0;font-size:12px;color:#6b6560">
-          You're receiving this because announcement emails are on in Account settings.
-        </p>
+        ${ctaBlock}
       `,
-      text: params.bodyText,
+      text: `${params.bodyText}${
+        ctaLabel && ctaHref ? `\n\n${ctaLabel}: ${ctaHref}` : ''
+      }\n\nManage email preferences: ${prefsHref}`,
     });
+  }
+
+  async sendProductQuestionAnswered(params: {
+    to: string;
+    userId?: string | null;
+    productName: string;
+    questionBody: string;
+    answerBody: string;
+    href: string;
+    edited?: boolean;
+  }): Promise<SendEmailResult> {
+    const verified = await this.emailIsVerified(params.to, params.userId);
+    if (!verified) {
+      return { ok: true, mock: false, skipped: true };
+    }
+    const verb = params.edited ? 'updated their answer on' : 'replied to your question on';
+    const href = params.href.startsWith('http')
+      ? params.href
+      : storefrontPath(params.href);
+    return this.sendEmail({
+      to: params.to,
+      category: 'CATALOG',
+      event: 'PRODUCT_QUESTION_ANSWERED',
+      subject: `YYEKAH replied · ${params.productName}`,
+      meta: { href },
+      templateName: SES_TEMPLATES.PRODUCT_QUESTION_ANSWERED,
+      templateData: {
+        productName: params.productName,
+        questionBody: escapeEmailText(params.questionBody),
+        answerBody: escapeEmailText(params.answerBody),
+        href,
+        verb,
+      },
+      html: `
+        <p style="margin:0 0 12px">YYEKAH ${verb} <strong>${escapeEmailText(params.productName)}</strong>.</p>
+        <p style="margin:0 0 8px;font-size:14px;color:#6b6560">${escapeEmailText(params.questionBody)}</p>
+        <blockquote style="margin:0;border-left:3px solid #b08d57;padding-left:12px;color:#333">
+          ${escapeEmailText(params.answerBody)}
+        </blockquote>
+        ${emailCta(href, 'View product')}
+      `,
+      text: `YYEKAH replied on ${params.productName}: ${params.answerBody}\n${href}`,
+    });
+  }
+
+  async sendProductQuestionRejected(params: {
+    to: string;
+    userId?: string | null;
+    productName: string;
+    questionBody: string;
+  }): Promise<SendEmailResult> {
+    const verified = await this.emailIsVerified(params.to, params.userId);
+    if (!verified) {
+      return { ok: true, mock: false, skipped: true };
+    }
+    const ctaHref = storefrontPath('/account?tab=orders');
+    return this.sendEmail({
+      to: params.to,
+      category: 'CATALOG',
+      event: 'PRODUCT_QUESTION_REJECTED',
+      subject: `We could not publish your question · ${params.productName}`,
+      templateName: SES_TEMPLATES.PRODUCT_QUESTION_REJECTED,
+      templateData: {
+        productName: params.productName,
+        questionBody: escapeEmailText(params.questionBody),
+        ctaHref,
+      },
+      html: `
+        <p style="margin:0 0 12px">We could not publish your question on <strong>${escapeEmailText(params.productName)}</strong>.</p>
+        <p style="margin:0 0 12px;font-size:14px;color:#6b6560">${escapeEmailText(params.questionBody)}</p>
+        <p style="margin:0">Product Q&amp;A is for fit, fabric, and care. If this is about an order you already placed, open Account → Orders.</p>
+        ${emailCta(ctaHref, 'View orders')}
+      `,
+      text: `We could not publish your question on ${params.productName}. If this is about an order, use Account → Orders. ${ctaHref}`,
+    });
+  }
+
+  private async emailIsVerified(email: string, userId?: string | null) {
+    const dest = email.trim().toLowerCase();
+    if (!dest.includes('@')) return false;
+    const user = userId
+      ? await this.prisma.user.findUnique({ where: { id: userId } })
+      : await this.prisma.user.findFirst({
+          where: { email: dest },
+        });
+    return Boolean(user?.emailVerifiedAt && user.email?.toLowerCase() === dest);
   }
 }

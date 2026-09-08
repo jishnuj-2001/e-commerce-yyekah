@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { RequireRole } from "@/components/require-role";
 import {
@@ -124,10 +125,10 @@ export default function OffersPage() {
     if (!silent) setLoading(true);
     try {
       const [c, m] = await Promise.all([
-        consoleApi.listCoupons() as Promise<Coupon[]>,
+        consoleApi.listCoupons(),
         consoleApi.listMarketsAdmin().catch(() => []),
       ]);
-      setCoupons(c);
+      setCoupons(Array.isArray(c) ? (c as Coupon[]) : []);
       setMarkets(
         (m as { id: string; name: string; handle: string }[]).map((x) => ({
           id: x.id,
@@ -175,7 +176,8 @@ export default function OffersPage() {
           }));
         } else if (form.appliesTo === "COLLECTION") {
           const rows = await consoleApi.listCollections();
-          opts = rows.map((c) => ({
+          const list = Array.isArray(rows) ? rows : [];
+          opts = list.map((c) => ({
             value: c.id,
             label: c.title,
             detail: c.periodCode || c.slug || undefined,
@@ -312,26 +314,40 @@ export default function OffersPage() {
     setBusy(editingId ? `save-${editingId}` : "new");
     try {
       const body = {
-        label: form.label.trim() || null,
+        label: form.label.trim() || undefined,
         type: "PERCENT" as const,
         value: Number(form.value),
         minSubtotalPaise: Math.round((Number(form.minOrder) || 0) * 100),
-        usageLimit: form.usageLimit ? Number(form.usageLimit) : null,
-        startsAt: form.startsAt || null,
-        endsAt: form.endsAt || null,
+        ...(form.usageLimit
+          ? { usageLimit: Number(form.usageLimit) }
+          : {}),
+        ...(form.startsAt ? { startsAt: form.startsAt } : {}),
+        ...(form.endsAt ? { endsAt: form.endsAt } : {}),
         autoApply: true,
         appliesTo: form.appliesTo,
         targetIds: form.appliesTo === "ALL" ? [] : form.targetIds,
-        marketId: form.marketId.trim() || null,
+        ...(form.marketId.trim() ? { marketId: form.marketId.trim() } : {}),
       };
       if (editingId) {
         await consoleApi.updateCoupon(editingId, body);
         toast.success("Offer updated");
       } else {
-        await consoleApi.createCoupon({
+        const created = (await consoleApi.createCoupon({
           code: form.code.trim().toUpperCase(),
           ...body,
-        });
+        })) as Coupon;
+        if (created?.id) {
+          setCoupons((prev) => {
+            const list = Array.isArray(prev) ? prev : [];
+            if (list.some((x) => x.id === created.id)) return list;
+            return [created, ...list];
+          });
+        }
+        setQ("");
+        setStatus("ALL");
+        setScopeFilter("ANY");
+        setMarketFilter("ALL");
+        setPage(1);
         toast.success("Offer created");
       }
       closeForm();
@@ -358,15 +374,27 @@ export default function OffersPage() {
   }, [showForm]);
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="promotions">
       <PageHeader
         eyebrow="Experience"
         title="Offers"
-        description="Percent offers auto-apply at checkout when cart criteria match — scoped by market, product, collection, or customer."
+        description="Checkout percent discounts. Collection and product scopes discount matching items. Customer-scoped offers stay private. The shop “On offer” filter only uses collection and product scopes."
         actions={
-          <Button size="sm" onClick={openCreate}>
-            New offer
-          </Button>
+          <>
+            <Link href="/experience/announcements">
+              <Button size="sm" variant="ghost">
+                Store bar
+              </Button>
+            </Link>
+            <Link href="/experience/campaigns">
+              <Button size="sm" variant="ghost">
+                Email campaigns
+              </Button>
+            </Link>
+            <Button size="sm" onClick={openCreate}>
+              New offer
+            </Button>
+          </>
         }
       />
 
@@ -429,6 +457,7 @@ export default function OffersPage() {
           <TableSkeleton rows={6} />
         ) : (
           <>
+            <div className="overflow-x-auto">
             <table className="console-table min-w-[960px]">
               <thead>
                 <tr>
@@ -451,7 +480,9 @@ export default function OffersPage() {
                         <p className="text-[11px] text-muted">{c.label}</p>
                       ) : null}
                       {c.autoApply ? (
-                        <SoftBadge tone="terracotta">Auto</SoftBadge>
+                        <span title="Best eligible auto offer wins at checkout">
+                          <SoftBadge tone="terracotta">Auto</SoftBadge>
+                        </span>
                       ) : (
                         <SoftBadge tone="neutral">Legacy code</SoftBadge>
                       )}
@@ -513,6 +544,7 @@ export default function OffersPage() {
                 ) : null}
               </tbody>
             </table>
+            </div>
             <ListPagination
               page={page}
               totalPages={totalPages}
@@ -556,7 +588,9 @@ export default function OffersPage() {
                   </h2>
                   <p className="mt-1 text-[11px] leading-relaxed text-muted">
                     Auto-applies at checkout when criteria match. Shoppers never
-                    enter a code.
+                    enter a code. Collection and product offers percent-off
+                    matching items only — the rest of the bag stays full price.
+                    Multiple auto offers: the highest discount wins.
                   </p>
                 </div>
                 <Button size="sm" variant="ghost" onClick={closeForm}>
@@ -636,6 +670,22 @@ export default function OffersPage() {
                         { value: "CUSTOMERS", label: "Specific customers" },
                       ]}
                     />
+                    {form.appliesTo === "COLLECTION" ||
+                    form.appliesTo === "PRODUCTS" ? (
+                      <p className="mt-1.5 text-[11px] text-muted">
+                        Percent applies only to matching items. Other bag lines
+                        stay full price. Min order is on those items.
+                      </p>
+                    ) : form.appliesTo === "CUSTOMERS" ? (
+                      <p className="mt-1.5 text-[11px] text-muted">
+                        Qualifying customers get this percent on their whole
+                        bag.
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-[11px] text-muted">
+                        Percent off the entire bag.
+                      </p>
+                    )}
                   </label>
                   {form.appliesTo !== "ALL" ? (
                     <div className="sm:col-span-2">

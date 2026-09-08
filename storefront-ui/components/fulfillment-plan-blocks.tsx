@@ -31,11 +31,7 @@ function FulfillmentPlanSkeleton() {
       aria-label="Loading delivery plan"
     >
       <Skeleton tone="surface" className="h-3 w-40 rounded-none" />
-      {[0, 1].map((i) => (
-        <div
-          key={i}
-          className="border border-ink/10 bg-[#fafafa] px-3 py-3"
-        >
+      <div className="border border-ink/10 bg-[#fafafa] px-3 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Skeleton tone="surface" className="h-3 w-16 rounded-none" />
             <Skeleton tone="surface" className="h-3 w-36 rounded-none" />
@@ -57,8 +53,7 @@ function FulfillmentPlanSkeleton() {
             </div>
           </div>
           <Skeleton tone="surface" className="mt-2 h-3 w-24 rounded-none" />
-        </div>
-      ))}
+      </div>
     </div>
   );
 }
@@ -92,17 +87,20 @@ export function FulfillmentPlanBlocks({
         <p className="text-[11px] text-ink/50">{plan.message}</p>
       ) : null}
 
-      {plan.packs.map((pack) => (
+      {plan.packs.map((pack) => {
+        const single = plan.packs.length === 1;
+        return (
         <div
           key={pack.sequence}
-          className="border border-ink/10 bg-[#fafafa] px-3 py-3"
+          className="sf-card bg-[#fafafa] px-3 py-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-[0.08em]">
-              {pack.label}
+              {single ? "Your delivery" : pack.label}
             </p>
             <p className="text-[11px] text-ink/50">
-              From {pack.warehouseCity} · Arrives by{" "}
+              {single ? "" : `From ${pack.warehouseCity} · `}
+              Arrives by{" "}
               <span className="font-medium text-ink">
                 {eddLabel(pack.estimatedDays)}
               </span>
@@ -138,7 +136,8 @@ export function FulfillmentPlanBlocks({
               : formatINR(pack.shippingPaise / 100)}
           </p>
         </div>
-      ))}
+        );
+      })}
 
       {plan.unavailable.length > 0 ? (
         <div className="border border-ink/40 bg-ink/5 px-3 py-3">

@@ -163,6 +163,7 @@ jobs:
                 echo "SES sandbox: verify storefront login email as identity + recipient before testing."
               fi
               echo ""
+              echo "Razorpay webhook: **${API_PUBLIC%/}/webhooks/razorpay** (synced from CloudFront default if keys are in Secrets Manager)"
               echo "Branch: \`Release_Dev\` · SHA: \`${{ github.sha }}\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
               if [ -n "${MEDIA_CF_DOMAIN:-}" ] && [ "${MEDIA_CF_DOMAIN}" != "None" ]; then
                 echo ""

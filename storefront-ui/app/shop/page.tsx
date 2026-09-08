@@ -91,6 +91,7 @@ function buildShopQuery(state: {
   priceCeil: number;
   /** null = All, true = Originals, false = Selects */
   isOriginal: boolean | null;
+  onOffer: boolean;
 }): string {
   const sp = new URLSearchParams();
   if (state.category && state.category !== "All") {
@@ -110,6 +111,7 @@ function buildShopQuery(state: {
   if (state.sort && state.sort !== "featured") sp.set("sort", state.sort);
   if (state.isOriginal === true) sp.set("isOriginal", "true");
   if (state.isOriginal === false) sp.set("isOriginal", "false");
+  if (state.onOffer) sp.set("offer", "1");
   if (
     state.minPrice != null &&
     Number.isFinite(state.minPrice) &&
@@ -147,6 +149,7 @@ function ShopInner() {
       : isOriginalParam === "false"
         ? false
         : null;
+  const onOffer = params.get("offer") === "1";
   const hasPriceMin = params.has("priceMin");
   const hasPriceMax = params.has("priceMax");
   const minPrice = (() => {
@@ -229,6 +232,7 @@ function ShopInner() {
         clearPrice: boolean;
         q: string;
         isOriginal: boolean | null;
+        onOffer: boolean;
       }>,
     ) => {
       const nextMin =
@@ -257,6 +261,7 @@ function ShopInner() {
         priceCeil: priceCeilRef.current,
         isOriginal:
           patch.isOriginal !== undefined ? patch.isOriginal : isOriginal,
+        onOffer: patch.onOffer !== undefined ? patch.onOffer : onOffer,
       };
       const qs = buildShopQuery(next);
       const href = qs ? `/shop?${qs}` : "/shop";
@@ -275,6 +280,7 @@ function ShopInner() {
       minPrice,
       maxPrice,
       isOriginal,
+      onOffer,
       router,
     ],
   );
@@ -322,6 +328,7 @@ function ShopInner() {
     priceMin: api && hasPriceMin && minPrice != null ? minPrice : undefined,
     priceMax: api && hasPriceMax && maxPrice != null ? maxPrice : undefined,
     isOriginal: api && isOriginal != null ? isOriginal : undefined,
+    onOffer: api && onOffer ? true : undefined,
     sort: api ? apiSort : undefined,
     page: 1,
     pageSize: api ? PAGE_SIZE : undefined,
@@ -500,6 +507,7 @@ function ShopInner() {
     }
     if (key === "_category") writeFilters({ category: "All" });
     else if (key === "_collection") writeFilters({ collection: "All" });
+    else if (key === "_offer") writeFilters({ onOffer: false });
     else toggleAttr(key, value, true);
   };
 
@@ -557,6 +565,7 @@ function ShopInner() {
         priceMin: hasPriceMin && minPrice != null ? minPrice : undefined,
         priceMax: hasPriceMax && maxPrice != null ? maxPrice : undefined,
         isOriginal: isOriginal != null ? isOriginal : undefined,
+        onOffer: onOffer || undefined,
         sort: apiSort,
         page: 1,
         pageSize: 1,
@@ -588,6 +597,7 @@ function ShopInner() {
     minPrice,
     maxPrice,
     isOriginal,
+    onOffer,
     apiSort,
   ]);
 
@@ -608,6 +618,13 @@ function ShopInner() {
         label: `Collection: ${opt?.label || collection}`,
       });
     }
+    if (onOffer) {
+      chips.push({
+        key: "_offer",
+        value: "1",
+        label: "On offer",
+      });
+    }
     for (const [key, values] of Object.entries(attrs)) {
       const facet = liveAttrFacets.find((f) => f.key === key);
       for (const value of values) {
@@ -620,7 +637,7 @@ function ShopInner() {
       }
     }
     return chips;
-  }, [attrs, liveAttrFacets, category, collection, collectionOptions]);
+  }, [attrs, liveAttrFacets, category, collection, collectionOptions, onOffer]);
 
   const draftChips = useMemo(() => {
     if (!draft) return [];
@@ -721,6 +738,7 @@ function ShopInner() {
     if (size) list = list.filter((p) => p.sizes.some((s) => s.value === size));
     if (isOriginal === true) list = list.filter((p) => p.isOriginal);
     if (isOriginal === false) list = list.filter((p) => !p.isOriginal);
+    if (onOffer) list = list.filter((p) => p.onOffer);
     if (sort === "price-asc" || sort === "price_asc")
       list = [...list].sort((a, b) => a.price - b.price);
     if (sort === "price-desc" || sort === "price_desc")
@@ -739,6 +757,7 @@ function ShopInner() {
     q,
     size,
     isOriginal,
+    onOffer,
   ]);
 
   const products = api ? pageQuery.items : mockProducts;
@@ -833,6 +852,26 @@ function ShopInner() {
               writeFilters({ collection: next });
             }}
             allLabel="All collections"
+          />
+        </FilterAccordionSection>
+      ) : null}
+
+      {pageQuery.facets?.offerFilter?.show ? (
+        <FilterAccordionSection
+          id="offer"
+          title="On offer"
+          openId={openFilterId}
+          onOpenChange={setOpenFilterId}
+          activeCount={onOffer ? 1 : 0}
+          summary={onOffer ? "Yes" : null}
+        >
+          <SingleSelectChips
+            options={[{ value: "1", label: "On offer" }]}
+            value={onOffer ? "1" : null}
+            onChange={(v) => {
+              writeFilters({ onOffer: v === "1" });
+            }}
+            allLabel="All pieces"
           />
         </FilterAccordionSection>
       ) : null}

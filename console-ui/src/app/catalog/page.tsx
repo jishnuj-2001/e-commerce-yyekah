@@ -244,7 +244,7 @@ function CatalogProductsList() {
   const dimWhileLoading = loading && hasLoadedOnce.current && products.length > 0;
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="catalog">
       <div className="animate-fade-up">
         <PageHeader
           title="Products"

@@ -5,16 +5,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import StarRating from "@/components/star-rating";
 import Modal from "@/components/modal";
 import { SelectField } from "@/components/select-field";
-import { ReviewsSectionSkeleton } from "@/components/skeletons";
 import {
   getProductReviews,
   type ProductReview,
   type ProductReviewsPayload,
 } from "@/lib/catalog";
 
-const PREVIEW_COUNT = 3;
 const MODAL_PAGE_SIZE = 20;
-const GOOD_RATING_MIN = 4;
 
 type SortKey = "newest" | "highest" | "lowest" | "photos";
 
@@ -68,14 +65,17 @@ export default function ProductReviews({
   productId,
   fallbackRating,
   fallbackCount,
+  open,
+  onClose,
 }: {
   productId: string;
   fallbackRating: number;
   fallbackCount: number;
+  open: boolean;
+  onClose: () => void;
 }) {
   const [data, setData] = useState<ProductReviewsPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [showAllOpen, setShowAllOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(MODAL_PAGE_SIZE);
   const [modalFilter, setModalFilter] = useState<number | null>(null);
   const [modalSort, setModalSort] = useState<SortKey>("newest");
@@ -85,38 +85,16 @@ export default function ProductReviews({
     alt?: string;
   } | null>(null);
   const reviewsScrollRef = useRef<HTMLDivElement>(null);
-  const sectionRef = useRef<HTMLElement>(null);
-  const [inView, setInView] = useState(false);
 
   useEffect(() => {
-    setInView(false);
-    setData(null);
-    setLoading(true);
-    const el = sectionRef.current;
-    if (!el) return;
-    const obs = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setInView(true);
-          obs.disconnect();
-        }
-      },
-      { rootMargin: "240px 0px" },
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [productId]);
-
-  useEffect(() => {
-    if (!showAllOpen) return;
+    if (!open) return;
     reviewsScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
-  }, [showAllOpen, modalFilter, modalSort]);
+  }, [open, modalFilter, modalSort]);
 
   useEffect(() => {
-    if (!inView) return;
+    if (!open) return;
     let cancelled = false;
     setLoading(true);
-    setShowAllOpen(false);
     setModalVisible(MODAL_PAGE_SIZE);
     setModalFilter(null);
     setModalSort("newest");
@@ -130,42 +108,12 @@ export default function ProductReviews({
     return () => {
       cancelled = true;
     };
-  }, [productId, inView]);
+  }, [productId, open]);
 
   const rating = data?.rating ?? (loading ? 0 : fallbackRating);
   const reviewCount = data?.reviewCount ?? (loading ? 0 : fallbackCount);
   const items = data?.items ?? [];
   const distribution = data?.distribution;
-
-  const bars = useMemo(() => {
-    const total = Math.max(
-      1,
-      distribution
-        ? Object.values(distribution).reduce((a, b) => a + b, 0)
-        : reviewCount || 1,
-    );
-    return [5, 4, 3, 2, 1].map((n) => {
-      const count = distribution?.[n as 1 | 2 | 3 | 4 | 5] ?? 0;
-      return { n, count, pct: total ? Math.round((count / total) * 100) : 0 };
-    });
-  }, [distribution, reviewCount]);
-
-  /** Main page: highlight strong reviews only (4–5★), newest first. */
-  const previewItems = useMemo(() => {
-    const good = items.filter((r) => r.rating >= GOOD_RATING_MIN);
-    const source = good.length > 0 ? good : items;
-    return sortReviews(source, "newest").slice(0, PREVIEW_COUNT);
-  }, [items]);
-
-  const photoStrip = useMemo(() => {
-    const photos: { url: string; alt?: string | null; reviewId: string }[] = [];
-    for (const r of items) {
-      for (const img of r.images) {
-        photos.push({ url: img.url, alt: img.alt, reviewId: r.id });
-      }
-    }
-    return photos.slice(0, 12);
-  }, [items]);
 
   const modalFiltered = useMemo(() => {
     let list = items;
@@ -184,155 +132,11 @@ export default function ProductReviews({
     setModalVisible(MODAL_PAGE_SIZE);
   }, [modalFilter, modalSort]);
 
-  function openAllReviews(opts?: { filter?: number | null; sort?: SortKey }) {
-    setModalFilter(opts?.filter ?? null);
-    setModalSort(opts?.sort ?? "newest");
-    setModalVisible(MODAL_PAGE_SIZE);
-    setShowAllOpen(true);
-  }
-
-  if (!inView || loading) {
-    return (
-      <section ref={sectionRef} aria-hidden={!inView}>
-        <ReviewsSectionSkeleton />
-      </section>
-    );
-  }
-
   return (
-    <section ref={sectionRef}>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/45">
-            Patrons
-          </p>
-          <h2 className="mt-1.5 font-serif text-[1.75rem] leading-none text-ink md:text-[2.15rem]">
-            Reviews
-          </h2>
-        </div>
-        {reviewCount > 0 ? (
-          <button
-            type="button"
-            className="text-[11px] font-medium uppercase tracking-[0.16em] text-ink/55 transition hover:text-ink"
-            onClick={() => openAllReviews()}
-          >
-            View all →
-          </button>
-        ) : null}
-      </div>
-
-      <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,11rem)_1fr] lg:items-start lg:gap-14">
-        <div>
-          <p className="font-serif text-5xl leading-none tracking-tight text-ink md:text-6xl">
-            {rating > 0 ? rating.toFixed(1) : "—"}
-          </p>
-          <div className="mt-3">
-            <StarRating rating={rating} />
-          </div>
-          <p className="mt-2 text-[12px] text-ink/50">
-            {reviewCount.toLocaleString()}{" "}
-            {reviewCount === 1 ? "review" : "reviews"}
-          </p>
-        </div>
-
-        {reviewCount > 0 ? (
-          <div className="space-y-2.5 self-center" aria-hidden>
-            {bars.map(({ n, pct, count }) => (
-              <div
-                key={n}
-                className="flex w-full max-w-md items-center gap-3 text-[12px] text-ink/45"
-              >
-                <span className="w-3 tabular-nums text-ink/70">{n}</span>
-                <div className="h-px flex-1 bg-ink/10">
-                  <div
-                    className="h-px bg-ink transition-[width] duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-                <span className="w-7 text-right tabular-nums">{count}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="max-w-md text-[15px] leading-relaxed text-ink/65">
-            Patron notes appear here as reviews are collected. Share yours from
-            order history once your piece has been delivered.
-          </p>
-        )}
-      </div>
-
-      {photoStrip.length > 0 ? (
-        <div className="mt-10">
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-ink/45">
-              In wear
-            </p>
-            <button
-              type="button"
-              className="text-[10px] uppercase tracking-[0.14em] text-ink/55 transition hover:text-ink"
-              onClick={() => openAllReviews({ sort: "photos" })}
-            >
-              Browse photos
-            </button>
-          </div>
-          <div className="mt-4 flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
-            {photoStrip.map((photo, i) => (
-              <button
-                key={`${photo.reviewId}-${i}`}
-                type="button"
-                className="relative aspect-[3/4] h-24 shrink-0 overflow-hidden bg-[#f0f0f0] sm:h-28"
-                onClick={() =>
-                  setLightbox({
-                    urls: photoStrip.map((p) => p.url),
-                    index: i,
-                    alt: photo.alt || undefined,
-                  })
-                }
-                aria-label="Open review photo"
-              >
-                <Image
-                  src={photo.url}
-                  alt={photo.alt || ""}
-                  fill
-                  className="object-cover transition duration-500 ease-[cubic-bezier(0.2,0,0,1)] hover:scale-[1.02]"
-                  sizes="112px"
-                />
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {items.length > 0 ? (
-        <div className="mt-10 border-t border-ink/10">
-          {previewItems.map((review) => (
-            <ReviewCard
-              key={review.id}
-              review={review}
-              onOpenPhoto={(urls, index) => setLightbox({ urls, index })}
-            />
-          ))}
-        </div>
-      ) : null}
-
-      {reviewCount > PREVIEW_COUNT || items.length > PREVIEW_COUNT ? (
-        <button
-          type="button"
-          className="cta-link cta-link-block mt-8 sm:w-auto"
-          onClick={() => openAllReviews()}
-        >
-          View all {reviewCount.toLocaleString()} review
-          {reviewCount === 1 ? "" : "s"}
-        </button>
-      ) : null}
-
-      <p className="mt-6 text-[11px] text-ink/40">
-        Write a review from order history after delivery.
-      </p>
-
+    <>
       <Modal
-        open={showAllOpen}
-        onClose={() => setShowAllOpen(false)}
+        open={open}
+        onClose={onClose}
         variant="drawer"
         panelClassName="flex max-h-[92dvh] w-full flex-col overflow-hidden !p-0 sm:max-h-none sm:!max-w-md"
       >
@@ -343,11 +147,14 @@ export default function ProductReviews({
                 Patrons
               </p>
               <h2 className="mt-1 font-serif text-2xl text-ink sm:text-3xl">
-                All reviews
+                Reviews
               </h2>
               <p className="mt-1 text-sm text-muted">
-                {modalFiltered.length.toLocaleString()}{" "}
-                {modalFiltered.length === 1 ? "review" : "reviews"}
+                {loading
+                  ? "Loading…"
+                  : `${rating > 0 ? `${rating.toFixed(1)} · ` : ""}${reviewCount.toLocaleString()} ${
+                      reviewCount === 1 ? "review" : "reviews"
+                    }`}
                 {modalFilter ? ` · ${modalFilter}★` : ""}
                 {modalSort === "photos" ? " · with photos" : ""}
               </p>
@@ -355,7 +162,7 @@ export default function ProductReviews({
             <button
               type="button"
               className="shrink-0 px-1 py-1 text-[11px] uppercase tracking-[0.14em] text-muted transition hover:text-ink"
-              onClick={() => setShowAllOpen(false)}
+              onClick={onClose}
             >
               Close
             </button>
@@ -402,7 +209,9 @@ export default function ProductReviews({
           ref={reviewsScrollRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6"
         >
-          {modalFiltered.length === 0 ? (
+          {loading ? (
+            <p className="py-10 text-center text-sm text-muted">Loading reviews…</p>
+          ) : modalFiltered.length === 0 ? (
             <div className="py-10 text-center">
               <p className="text-sm text-muted">
                 {modalSort === "photos"
@@ -518,7 +327,7 @@ export default function ProductReviews({
           </>
         ) : null}
       </Modal>
-    </section>
+    </>
   );
 }
 

@@ -13,7 +13,7 @@ export default function StarRating({
         {[1, 2, 3, 4, 5].map((i) => (
           <svg
             key={i}
-            className={`h-3.5 w-3.5 ${i <= Math.round(rating) ? "text-ink" : "text-paper-deep"}`}
+            className={`h-3.5 w-3.5 ${i <= Math.round(rating) ? "text-[color:var(--brass)]" : "text-paper-deep"}`}
             viewBox="0 0 20 20"
             fill="currentColor"
           >

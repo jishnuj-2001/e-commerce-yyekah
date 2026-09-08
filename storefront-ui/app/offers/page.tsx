@@ -33,6 +33,13 @@ function saleScopeLabel(s: PublicSale): string {
   return s.target || "Selected products";
 }
 
+function offerAppliesLabel(o: PublicOffer): string | null {
+  if (o.appliesTo === "COLLECTION") return "Matching collection items";
+  if (o.appliesTo === "PRODUCTS") return "Matching products only";
+  if (o.appliesTo === "CUSTOMERS") return "For selected customers";
+  return null;
+}
+
 function offerSavings(o: PublicOffer): string {
   if (o.type === "PERCENT") return `${o.value}% off`;
   return `${formatINR(o.value / 100)} off`;
@@ -60,10 +67,8 @@ export default function OffersPage() {
   const offerCtx = useMemo(
     () => ({
       marketId,
-      customerEmail: user?.email ?? undefined,
-      customerUserId: user?.id,
     }),
-    [marketId, user?.email, user?.id],
+    [marketId],
   );
 
   useEffect(() => {
@@ -82,7 +87,7 @@ export default function OffersPage() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, offerCtx]);
+  }, [authReady, offerCtx, user?.id]);
 
   const loading =
     !authReady || offers === null || sales === null || banners === null;
@@ -162,10 +167,10 @@ export default function OffersPage() {
 
             {offers.length > 0 ? (
               <div>
-                <h2 className="font-serif text-2xl text-ink">Coupons</h2>
+                <h2 className="font-serif text-2xl text-ink">Offers</h2>
                 <p className="mt-2 text-sm text-muted">
-                  Enter a code at checkout, or use auto offers when your bag
-                  qualifies.
+                  Qualifying auto offers apply at checkout. Collection and
+                  product offers discount matching items only.
                 </p>
                 <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {offers.map((o, i) => {
@@ -173,7 +178,7 @@ export default function OffersPage() {
                     return (
                       <li
                         key={`${o.code || "auto"}-${o.label}-${i}`}
-                        className="group relative overflow-hidden border border-line bg-white/80 p-6 transition duration-300 hover:border-ink/25 hover:bg-white"
+                        className="group relative overflow-hidden border border-[color:var(--madder)]/25 bg-white/80 p-6 transition duration-300 hover:border-[color:var(--madder)]/50 hover:bg-white"
                       >
                         <p className="text-[10px] uppercase tracking-[0.18em] text-muted">
                           {o.autoApply ? "Auto applied" : "Coupon"} ·{" "}
@@ -183,7 +188,7 @@ export default function OffersPage() {
                           {o.label}
                         </h3>
                         {!o.autoApply && o.code ? (
-                          <p className="mt-4 inline-block border border-dashed border-ink/25 bg-ink/5 px-3 py-1.5 font-mono text-sm uppercase tracking-wider text-ink">
+                          <p className="mt-4 inline-block border border-[color:var(--madder)]/30 bg-[color:var(--madder)]/8 px-3 py-1.5 font-mono text-sm uppercase tracking-wider text-ink">
                             {o.code}
                           </p>
                         ) : null}
@@ -196,6 +201,11 @@ export default function OffersPage() {
                             No minimum order
                           </p>
                         )}
+                        {offerAppliesLabel(o) ? (
+                          <p className="mt-1 text-xs text-muted">
+                            {offerAppliesLabel(o)}
+                          </p>
+                        ) : null}
                         {ends ? (
                           <p className="mt-1 text-xs text-muted">Until {ends}</p>
                         ) : null}

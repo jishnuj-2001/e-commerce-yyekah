@@ -624,6 +624,12 @@ class AnswerProductQuestionDto {
   }[];
 }
 
+class ConvertProductQuestionDto {
+  @IsString()
+  @MinLength(3)
+  orderNumber!: string;
+}
+
 @Controller('admin/catalog')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(StaffRole.OWNER, StaffRole.ADMIN)
@@ -781,7 +787,7 @@ export class AdminCatalogController {
   }
 
   @Get('reviews')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  @RequirePermission('reviews')
   listReviews(
     @Query('q') q?: string,
     @Query('hidden') hidden?: string,
@@ -798,7 +804,7 @@ export class AdminCatalogController {
   }
 
   @Patch('reviews/:id')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('reviews')
   setReviewHidden(
     @Param('id') id: string,
     @Body() body: { hidden: boolean },
@@ -844,6 +850,15 @@ export class AdminCatalogController {
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
   rejectProductQuestion(@Param('id') id: string) {
     return this.questions.reject(id);
+  }
+
+  @Post('product-questions/:id/convert-to-support')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  convertProductQuestion(
+    @Param('id') id: string,
+    @Body() body: ConvertProductQuestionDto,
+  ) {
+    return this.questions.convertToSupport(id, body.orderNumber);
   }
 
   @Post('products/bulk-status')

@@ -18,6 +18,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -41,6 +42,7 @@ class CreateCouponDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   value!: number;
 
   @IsOptional()
@@ -50,9 +52,11 @@ class CreateCouponDto {
   minSubtotalPaise?: number;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null)
   @Type(() => Number)
   @IsInt()
-  usageLimit?: number;
+  @Min(1)
+  usageLimit?: number | null;
 
   @IsOptional()
   @IsString()
@@ -79,6 +83,7 @@ class CreateCouponDto {
   targetIds?: string[];
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   marketId?: string | null;
 }
@@ -96,11 +101,13 @@ class UpdateCouponDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   value?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(0)
   minSubtotalPaise?: number;
 
   @IsOptional()
@@ -251,6 +258,7 @@ class CreateSaleDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(90)
   percentOff!: number;
 
   @IsOptional()
@@ -287,6 +295,7 @@ class UpdateSaleDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(90)
   percentOff?: number;
 
   @IsOptional()

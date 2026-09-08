@@ -47,7 +47,7 @@ function CouponRow({
     <li
       className={`flex items-center gap-3 border px-3 py-2.5 ${
         state === "applied"
-          ? "border-ink bg-ink/[0.03]"
+          ? "border-[color:var(--sage)]/40 bg-[color:var(--sage)]/[0.08]"
           : state === "locked"
             ? "border-ink/10 bg-[#fafafa]"
             : "border-ink/15 bg-paper"
@@ -69,7 +69,7 @@ function CouponRow({
       </div>
       {state === "applied" ? (
         <div className="shrink-0 text-right">
-          <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-ink">
+          <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[color:var(--sage-deep)]">
             Applied
           </p>
           {onRemove ? (

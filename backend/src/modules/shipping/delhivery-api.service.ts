@@ -1,6 +1,29 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../common/prisma/prisma.service';
+
+export type ClientWarehouseInput = {
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  line1: string;
+  line2?: string | null;
+  city: string;
+  state: string;
+  pincode: string;
+  country?: string;
+  registeredName?: string | null;
+  returnSameAsPickup?: boolean;
+  returnLine1?: string | null;
+  returnPincode?: string | null;
+  returnCity?: string | null;
+  returnState?: string | null;
+};
+
+export type ClientWarehouseSyncResult = {
+  pickupName: string;
+  action: 'created' | 'updated' | 'exists';
+};
 
 export type ShippingQuoteResult = {
   quoted: boolean;
@@ -304,5 +327,231 @@ export class DelhiveryApiService {
     } catch {
       return null;
     }
+  }
+
+  registeredBusinessName(): string {
+    return (
+      this.config.get<string>('DELHIVERY_REGISTERED_NAME')?.trim() ||
+      this.config.get<string>('DELHIVERY_CLIENT')?.trim() ||
+      'YYEKAH'
+    );
+  }
+
+  private requireToken(): string {
+    const token = this.token();
+    if (!this.isDelhivery() || !token) {
+      throw new BadRequestException(
+        'Delhivery is not connected. Set SHIPPING_PROVIDER=delhivery and DELHIVERY_API_TOKEN.',
+      );
+    }
+    return token;
+  }
+
+  private digitsPhone(phone?: string | null, required = true): string {
+    const d = (phone || '').replace(/\D/g, '');
+    if (d.length >= 10) return d.slice(-10);
+    if (required) {
+      throw new BadRequestException(
+        'Delhivery needs a 10-digit pickup phone on the location.',
+      );
+    }
+    return '9999999999';
+  }
+
+  private sanitize(text: string): string {
+    return text.replace(/[&#%;\\]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  private extractWarehouseNameFromResponse(text: string): string | null {
+    const xmlMatch = text.match(/<name>([^<]+)<\/name>/i);
+    if (xmlMatch?.[1]) return xmlMatch[1].trim();
+    try {
+      const json = JSON.parse(text) as {
+        name?: string;
+        data?: { name?: string };
+      };
+      return json.name?.trim() || json.data?.name?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private extractWarehouseError(text: string): string {
+    try {
+      const json = JSON.parse(text) as {
+        error?: string | string[];
+        data?: { message?: string };
+      };
+      if (Array.isArray(json.error)) return json.error.join('; ');
+      if (typeof json.error === 'string' && json.error) return json.error;
+      if (json.data?.message) return json.data.message;
+    } catch {
+      /* fall through */
+    }
+    const msgMatch = text.match(/<message>([^<]+)<\/message>/i);
+    if (msgMatch?.[1]) return msgMatch[1].trim();
+    return text.replace(/\s+/g, ' ').slice(0, 300);
+  }
+
+  private alreadyExists(errText: string, parsed: { error_code?: number[] }) {
+    return (
+      /already exists|duplicate/i.test(errText) ||
+      (Array.isArray(parsed.error_code) && parsed.error_code.includes(2000))
+    );
+  }
+
+  private buildCreateBody(
+    input: ClientWarehouseInput,
+    opts?: { requirePhone?: boolean },
+  ) {
+    const pickupName = input.name.trim();
+    if (!pickupName) {
+      throw new BadRequestException('Delhivery pickup name is required.');
+    }
+    if (pickupName.includes('_')) {
+      throw new BadRequestException(
+        `Delhivery pickup name "${pickupName}" cannot contain underscores.`,
+      );
+    }
+    const pin = String(input.pincode || '').replace(/\D/g, '').slice(0, 6);
+    if (pin.length !== 6) {
+      throw new BadRequestException(
+        'Delhivery ClientWarehouse needs a 6-digit pincode.',
+      );
+    }
+    const address = this.sanitize(
+      [input.line1, input.line2].filter(Boolean).join(', ') || '',
+    );
+    if (!address) {
+      throw new BadRequestException('Pickup address is required.');
+    }
+    const returnSame = input.returnSameAsPickup !== false;
+    const returnAddress = returnSame
+      ? address
+      : this.sanitize(input.returnLine1 || address);
+    const returnPin = returnSame
+      ? pin
+      : String(input.returnPincode || pin).replace(/\D/g, '').slice(0, 6);
+    return {
+      pickupName,
+      pin,
+      body: {
+        phone: this.digitsPhone(input.phone, opts?.requirePhone !== false),
+        city: this.sanitize(input.city || 'Bengaluru'),
+        name: pickupName,
+        pin,
+        address,
+        country: this.sanitize(input.country || 'India') || 'India',
+        email: (input.email || 'ops@yyekah.com').trim(),
+        registered_name:
+          input.registeredName?.trim() || this.registeredBusinessName(),
+        return_address: returnAddress,
+        return_pin: returnPin,
+        return_city: this.sanitize(
+          (returnSame ? input.city : input.returnCity) || input.city || 'Bengaluru',
+        ),
+        return_state: this.sanitize(
+          (returnSame ? input.state : input.returnState) ||
+            input.state ||
+            'Karnataka',
+        ),
+        return_country: 'India',
+      },
+    };
+  }
+
+  /**
+   * Register a ClientWarehouse (create) or push address/pin/phone (edit).
+   * Delhivery has no list API — name is the identity and cannot be renamed.
+   */
+  async registerOrUpdateClientWarehouse(
+    input: ClientWarehouseInput,
+    opts?: { requirePhone?: boolean },
+  ): Promise<ClientWarehouseSyncResult> {
+    const token = this.requireToken();
+    const { pickupName, pin, body } = this.buildCreateBody(input, opts);
+    const headers = {
+      Authorization: `Token ${token}`,
+      'Content-Type': 'application/json',
+    };
+
+    this.logger.log(`Delhivery ClientWarehouse create "${pickupName}" pin=${pin}`);
+    const createRes = await fetch(
+      `${this.baseUrl()}/api/backend/clientwarehouse/create/`,
+      { method: 'POST', headers, body: JSON.stringify(body) },
+    );
+    const createText = await createRes.text();
+    let created: {
+      success?: boolean;
+      error?: string | string[];
+      error_code?: number[];
+      data?: { name?: string };
+    } = {};
+    try {
+      created = JSON.parse(createText) as typeof created;
+    } catch {
+      /* non-JSON */
+    }
+    const createErr = Array.isArray(created.error)
+      ? created.error.join('; ')
+      : typeof created.error === 'string'
+        ? created.error
+        : createText;
+
+    if (
+      createRes.ok ||
+      createRes.status === 201 ||
+      created.success === true
+    ) {
+      const canonical =
+        created.data?.name?.trim() ||
+        this.extractWarehouseNameFromResponse(createText) ||
+        pickupName;
+      this.logger.log(`Delhivery warehouse registered: ${canonical}`);
+      return { pickupName: canonical, action: 'created' };
+    }
+
+    if (!this.alreadyExists(createErr, created)) {
+      throw new BadRequestException(
+        `Delhivery warehouse registration failed (${createRes.status}): ${
+          createErr || this.extractWarehouseError(createText)
+        }`,
+      );
+    }
+
+    this.logger.log(`Delhivery warehouse exists — updating "${pickupName}"`);
+    const editRes = await fetch(
+      `${this.baseUrl()}/api/backend/clientwarehouse/edit/`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: pickupName,
+          address: body.address,
+          pin,
+          phone: body.phone,
+        }),
+      },
+    );
+    const editText = await editRes.text();
+    let edited: { success?: boolean; error?: string | string[] } = {};
+    try {
+      edited = JSON.parse(editText) as typeof edited;
+    } catch {
+      /* non-JSON */
+    }
+    if (editRes.ok || edited.success === true) {
+      return { pickupName, action: 'updated' };
+    }
+
+    const editErr = Array.isArray(edited.error)
+      ? edited.error.join('; ')
+      : typeof edited.error === 'string'
+        ? edited.error
+        : editText;
+    this.logger.warn(
+      `Delhivery warehouse edit skipped (${editRes.status}): ${editErr.slice(0, 200)}`,
+    );
+    return { pickupName, action: 'exists' };
   }
 }

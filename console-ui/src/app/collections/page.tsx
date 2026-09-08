@@ -45,7 +45,7 @@ function CollectionsHub() {
   const confirm = useConfirm();
   const [rows, setRows] = useState<ApiCollection[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [periodCode, setPeriodCode] = useState("");
@@ -79,7 +79,7 @@ function CollectionsHub() {
       toast.error("Slug is required");
       return;
     }
-    setBusy(true);
+    setPending("create");
     try {
       const season = periodCode.trim().toUpperCase();
       const sectionsJson = buildDefaultSections(templateId, {
@@ -112,12 +112,12 @@ function CollectionsHub() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function toggleFeatured(c: ApiCollection) {
-    setBusy(true);
+    setPending(`feature:${c.id}`);
     try {
       await consoleApi.updateCollection(c.id, {
         featuredOnHome: !c.featuredOnHome,
@@ -129,7 +129,7 @@ function CollectionsHub() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -141,7 +141,7 @@ function CollectionsHub() {
       tone: "danger",
     });
     if (!ok) return;
-    setBusy(true);
+    setPending(`archive:${c.id}`);
     try {
       await consoleApi.updateCollection(c.id, { status: "ARCHIVED" });
       toast.success("Archived");
@@ -149,7 +149,7 @@ function CollectionsHub() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -161,7 +161,7 @@ function CollectionsHub() {
       tone: "danger",
     });
     if (!ok) return;
-    setBusy(true);
+    setPending(`delete:${c.id}`);
     try {
       await consoleApi.deleteCollection(c.id);
       toast.success("Deleted");
@@ -169,12 +169,12 @@ function CollectionsHub() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="catalog">
       <div className="space-y-6">
         <PageHeader
           title="Collections"
@@ -236,7 +236,7 @@ function CollectionsHub() {
                   ))}
                 </select>
               </div>
-              <Button loading={busy} onClick={() => void createDraft()}>
+              <Button loading={pending === "create"} onClick={() => void createDraft()}>
                 Create draft
               </Button>
             </div>
@@ -318,7 +318,7 @@ function CollectionsHub() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={busy}
+                            loading={pending === `feature:${c.id}`}
                             onClick={() => void toggleFeatured(c)}
                           >
                             {c.featuredOnHome ? "Unfeature" : "Feature"}
@@ -327,7 +327,7 @@ function CollectionsHub() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              disabled={busy}
+                              loading={pending === `archive:${c.id}`}
                               onClick={() => void archive(c)}
                             >
                               Archive
@@ -337,7 +337,7 @@ function CollectionsHub() {
                             size="sm"
                             variant="ghost"
                             className="text-[var(--danger)]"
-                            disabled={busy}
+                            loading={pending === `delete:${c.id}`}
                             onClick={() => void remove(c)}
                           >
                             Delete

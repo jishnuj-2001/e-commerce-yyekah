@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
+import Image from "next/image";
 import type {
   CustomerOrder,
   OrderEligibility,
   ReturnReason,
   SupportTicket,
-  SupportTicketCategory,
 } from "@/lib/customer-api";
 import {
   cancelMyOrder,
@@ -18,6 +18,7 @@ import {
   fetchOrderSupportTickets,
   submitSelfShipTracking,
   uploadReviewImages,
+  uploadCustomerAttachments,
 } from "@/lib/customer-api";
 import { formatINR } from "@/lib/format";
 import {
@@ -33,8 +34,13 @@ import { getRefundCopy } from "@/lib/mock-tracking";
 import { toast } from "@/components/toast-host";
 import { BusyContent } from "@/components/loader";
 import Modal from "@/components/modal";
-import { SelectField } from "@/components/select-field";
 import { useAuthStore } from "@/store/auth";
+import {
+  CANCEL_RETURN_CONFIRM,
+  customerCanCancelReturn,
+  ticketKindLabel,
+  ticketStatusLabel,
+} from "@/lib/support-labels";
 import {
   hasVerifiedEmail,
   profileAddEmailHref,
@@ -63,15 +69,14 @@ const RETURN_REASONS: { value: ReturnReason; label: string }[] = [
   { value: "WRONG_ITEM", label: "Wrong item" },
 ];
 
-const SUPPORT_CATEGORIES: {
-  value: SupportTicketCategory;
-  label: string;
-}[] = [
-  { value: "DELIVERY_ISSUE", label: "Delivery issue" },
-  { value: "PAYMENT_ISSUE", label: "Payment & billing" },
-  { value: "DAMAGED_ITEM", label: "Damaged item" },
-  { value: "WRONG_ITEM", label: "Wrong item" },
-];
+const RETURN_REASON_POLICY: Partial<Record<ReturnReason, string>> = {
+  SIZE_FIT:
+    "We do not exchange. Return this piece for a refund, then buy a different size as a new order. Editions are not remade.",
+  DEFECT:
+    "Photos required. After we receive and inspect the piece, we refund to the original payment method. We do not exchange.",
+  WRONG_ITEM:
+    "Photos required. After inspection we refund. Buy the piece you wanted as a new order — we do not exchange.",
+};
 
 const MAX_TICKET_PHOTOS = 3;
 /** Keep under Nest attachment MaxLength (~1.8MB data URL). */
@@ -86,7 +91,7 @@ function ActionChip({
 }) {
   const cls =
     tone === "done"
-      ? "bg-sage/15 text-sage"
+      ? "bg-[color:var(--sage)]/15 text-[color:var(--sage-deep)]"
       : tone === "warn"
         ? "bg-ink/10 text-ink"
         : "bg-paper-muted text-ink/70";
@@ -152,21 +157,154 @@ function capImageFiles(
 }
 
 async function readAttachments(files: File[]) {
-  const out: { name: string; contentType: string; dataUrl: string }[] = [];
-  for (const file of files) {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Could not read file"));
-      reader.readAsDataURL(file);
-    });
-    out.push({
-      name: file.name,
-      contentType: file.type,
-      dataUrl,
-    });
+  return uploadCustomerAttachments(files);
+}
+
+type ActionLine = {
+  id: string;
+  productId?: string | null;
+  productName: string;
+  imageUrl?: string | null;
+  size: string;
+  quantity: number;
+};
+
+/** Return / review only items that actually arrived — never failed packs. */
+function deliveredActionLines(order: CustomerOrder): ActionLine[] {
+  const packs = order.packs ?? [];
+  if (packs.length) {
+    const byId = new Map<string, ActionLine>();
+    for (const pack of packs) {
+      if (pack.status !== "DELIVERED") continue;
+      for (const line of pack.items) {
+        if (!line.id) continue;
+        const prev = byId.get(line.id);
+        if (prev) {
+          prev.quantity += line.quantity;
+          continue;
+        }
+        byId.set(line.id, {
+          id: line.id,
+          productId: line.productId,
+          productName: line.productName,
+          imageUrl: line.imageUrl,
+          size: line.size,
+          quantity: line.quantity,
+        });
+      }
+    }
+    return [...byId.values()];
+  }
+  return order.items
+    .filter((i): i is (typeof i) & { id: string } => Boolean(i.id))
+    .map((i) => ({
+      id: i.id,
+      productId: i.productId,
+      productName: i.productName,
+      imageUrl: i.imageUrl,
+      size: i.size,
+      quantity: i.quantity,
+    }));
+}
+
+function uniqueProducts(lines: ActionLine[]): ActionLine[] {
+  const seen = new Set<string>();
+  const out: ActionLine[] = [];
+  for (const line of lines) {
+    const id = line.productId;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(line);
   }
   return out;
+}
+
+function PhotoPicker({
+  fileInputId,
+  fileRef,
+  pickedFiles,
+  previewUrls,
+  pending,
+  onAdd,
+  onRemove,
+}: {
+  fileInputId: string;
+  fileRef: RefObject<HTMLInputElement | null>;
+  pickedFiles: File[];
+  previewUrls: string[];
+  pending: boolean;
+  onAdd: (list: FileList | null) => void;
+  onRemove: (index: number) => void;
+}) {
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {pickedFiles.map((f, i) => (
+          <div
+            key={`${f.name}-${f.size}-${f.lastModified}`}
+            className="relative h-20 w-20 shrink-0 overflow-hidden bg-paper-muted"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewUrls[i]}
+              alt={f.name}
+              className="h-full w-full object-cover"
+            />
+            <button
+              type="button"
+              aria-label={`Remove ${f.name}`}
+              disabled={pending}
+              className="absolute right-0.5 top-0.5 z-[1] flex h-5 w-5 items-center justify-center bg-ink/75 text-[11px] leading-none text-white transition hover:bg-ink"
+              onClick={() => onRemove(i)}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {pickedFiles.length < MAX_TICKET_PHOTOS ? (
+          <label
+            className={`relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border border-dashed border-line bg-white text-muted transition hover:border-ink hover:text-ink ${
+              pending ? "pointer-events-none opacity-50" : ""
+            }`}
+          >
+            <input
+              id={fileInputId}
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/*"
+              disabled={pending}
+              className="absolute inset-0 z-[1] h-full w-full cursor-pointer opacity-0"
+              onChange={(e) => {
+                const input = e.currentTarget;
+                onAdd(input.files);
+                requestAnimationFrame(() => {
+                  input.value = "";
+                });
+              }}
+            />
+            <svg
+              className="pointer-events-none h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 5v14M5 12h14"
+              />
+            </svg>
+            <span className="pointer-events-none text-[9px] uppercase tracking-[0.12em]">
+              Add
+            </span>
+          </label>
+        ) : null}
+      </div>
+      <p className="text-[11px] text-muted">JPG or PNG · max ~1.2MB each</p>
+    </div>
+  );
 }
 
 export default function OrderActionsPanel({
@@ -184,13 +322,11 @@ export default function OrderActionsPanel({
   const [loadingTickets, setLoadingTickets] = useState(true);
   const [reviewsEnabledBoot, setReviewsEnabledBoot] = useState(true);
   const reviewsEnabled = reviewsEnabledProp ?? reviewsEnabledBoot;
-  const [modal, setModal] = useState<
-    null | "cancel" | "return" | "review" | "support"
-  >(null);
+  const [modal, setModal] = useState<null | "cancel" | "return" | "review">(
+    null,
+  );
   const [note, setNote] = useState("");
   const [returnReason, setReturnReason] = useState<ReturnReason>("SIZE_FIT");
-  const [supportCategory, setSupportCategory] =
-    useState<SupportTicketCategory>("DELIVERY_ISSUE");
   const [selectedItems, setSelectedItems] = useState<Record<string, number>>(
     {},
   );
@@ -219,6 +355,17 @@ export default function OrderActionsPanel({
     if (fileRef.current) fileRef.current.value = "";
   }
   const loadTickets = useCallback(async () => {
+    if (compact) {
+      try {
+        const elig = await fetchOrderEligibility(order.orderNumber).catch(
+          () => null,
+        );
+        setEligibility(elig);
+      } finally {
+        setLoadingTickets(false);
+      }
+      return;
+    }
     setLoadingTickets(true);
     try {
       const [rows, elig] = await Promise.all([
@@ -232,7 +379,7 @@ export default function OrderActionsPanel({
     } finally {
       setLoadingTickets(false);
     }
-  }, [order.orderNumber]);
+  }, [order.orderNumber, compact]);
 
   useEffect(() => {
     void loadTickets();
@@ -258,11 +405,6 @@ export default function OrderActionsPanel({
   // Ops auto-refund tickets are already covered by the refund chip — don't
   // dump raw REFUND_REQUEST OPEN/CLOSED badges on the list tile.
   const visibleTickets = tickets.filter((t) => t.type !== "REFUND_REQUEST");
-  const reviewDone = hasOrderAction(
-    order.orderNumber,
-    "review_submitted",
-    productId,
-  );
 
   const canCancel =
     !cancelled && (eligibility?.canCancel ?? canCancelOrder(order.status));
@@ -279,8 +421,21 @@ export default function OrderActionsPanel({
     order.refundStatus === "PROCESSING";
 
   // Enabled primary CTAs — never both cancel and return together.
+  const actionLines = deliveredActionLines(order);
+  const reviewProducts = uniqueProducts(actionLines);
+  const pendingReviewProducts = reviewProducts.filter(
+    (p) =>
+      !hasOrderAction(
+        order.orderNumber,
+        "review_submitted",
+        p.productId ?? undefined,
+      ),
+  );
+  const allReviewsDone =
+    reviewProducts.length > 0 && pendingReviewProducts.length === 0;
+
   const showCancelEnabled = canCancel;
-  const showReturnEnabled = canReturn && !canCancel;
+  const showReturnEnabled = canReturn && !canCancel && actionLines.length > 0;
   // Disabled + reason when user might still expect the action.
   const showCancelDisabled =
     !canCancel &&
@@ -309,8 +464,7 @@ export default function OrderActionsPanel({
   const showReview =
     reviewsEnabled !== false &&
     canReviewOrder(order.status) &&
-    !reviewDone &&
-    order.items.some((i) => i.productId);
+    pendingReviewProducts.length > 0;
   const returnByLabel = fmtDate(eligibility?.returnBy);
   const selfShipTicket =
     tickets.find(
@@ -338,8 +492,8 @@ export default function OrderActionsPanel({
   async function submitSelfShip() {
     if (!selfShipTicket) return;
     const trackingNumber = selfShipTracking.trim();
-    if (trackingNumber.length < 4) {
-      toast("Enter a valid tracking number", "error");
+    if (trackingNumber.length < 5) {
+      toast("Enter a valid tracking number (at least 5 characters)", "error");
       return;
     }
     setSelfShipPending(true);
@@ -360,6 +514,10 @@ export default function OrderActionsPanel({
   }
 
   async function submitCancel() {
+    if (!order.items.length) {
+      toast("This order has no products to cancel", "error");
+      return;
+    }
     setPending(true);
     try {
       await cancelMyOrder(order.orderNumber, note.trim() || undefined);
@@ -387,6 +545,7 @@ export default function OrderActionsPanel({
   }
 
   async function cancelReturn(ticketId: string) {
+    if (!window.confirm(CANCEL_RETURN_CONFIRM)) return;
     setPending(true);
     try {
       await cancelReturnTicket(ticketId);
@@ -461,40 +620,6 @@ export default function OrderActionsPanel({
     }
   }
 
-  async function submitSupport() {
-    if (!guardEmail()) return;
-    if (!note.trim() || note.trim().length < 3) {
-      toast("Please describe the issue", "error");
-      return;
-    }
-    setPending(true);
-    try {
-      const attachments = await readAttachments(pickedFiles);
-      await createOrderSupportTicket(order.orderNumber, {
-        type: "SUPPORT",
-        category: supportCategory,
-        message: note.trim(),
-        attachments,
-      });
-      addOrderAction({
-        kind: "support_ticket",
-        orderNumber: order.orderNumber,
-        note: note.trim(),
-      });
-      setModal(null);
-      setNote("");
-      resetPhotoPicker();
-      refreshLocal();
-      toast("Support ticket opened", "success");
-      onAction?.();
-      void loadTickets();
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not open ticket", "error");
-    } finally {
-      setPending(false);
-    }
-  }
-
   async function submitReview() {
     if (!productId) return;
     if (!guardEmail()) return;
@@ -522,16 +647,36 @@ export default function OrderActionsPanel({
         rating,
         note: text || undefined,
       });
-      setModal(null);
+      refreshLocal();
+      const remaining = uniqueProducts(actionLines).filter(
+        (p) =>
+          !hasOrderAction(
+            order.orderNumber,
+            "review_submitted",
+            p.productId ?? undefined,
+          ),
+      );
       setNote("");
       resetPhotoPicker();
-      refreshLocal();
-      toast(
-        pickedFiles.length > 0 && images.length === 0
-          ? "Review saved (photos could not be uploaded)"
-          : "Thanks for your feedback",
-        "success",
-      );
+      setRating(5);
+      const more = remaining[0]?.productId;
+      if (more) {
+        setProductId(more);
+        toast(
+          pickedFiles.length > 0 && images.length === 0
+            ? "Saved (photos could not be uploaded). Review the next piece."
+            : "Saved — review the next piece when you’re ready",
+          "success",
+        );
+      } else {
+        setModal(null);
+        toast(
+          pickedFiles.length > 0 && images.length === 0
+            ? "Review saved (photos could not be uploaded)"
+            : "Thanks for your feedback",
+          "success",
+        );
+      }
       onAction?.();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Could not submit review", "error");
@@ -542,15 +687,33 @@ export default function OrderActionsPanel({
 
   function openReturn() {
     if (!guardEmail()) return;
+    if (!actionLines.length) {
+      toast("Failed packs are already refunded — nothing to return", "error");
+      return;
+    }
     const initial: Record<string, number> = {};
-    for (const item of order.items) {
-      if (item.id) initial[item.id] = item.quantity;
+    for (const item of actionLines) {
+      initial[item.id] = item.quantity;
     }
     setSelectedItems(initial);
     setReturnReason("SIZE_FIT");
     setNote("");
     resetPhotoPicker();
     setModal("return");
+  }
+
+  function openReview() {
+    if (!guardEmail()) return;
+    const first = pendingReviewProducts[0];
+    if (!first?.productId) {
+      toast("Nothing left to review on this order", "error");
+      return;
+    }
+    setProductId(first.productId);
+    setRating(5);
+    setNote("");
+    resetPhotoPicker();
+    setModal("review");
   }
 
   return (
@@ -568,12 +731,14 @@ export default function OrderActionsPanel({
               ? `${eligibility.returnWindowDays} day${eligibility.returnWindowDays === 1 ? "" : "s"}`
               : "the return window"}{" "}
             of delivery
-            {returnByLabel ? ` (by ${returnByLabel})` : ""}.
+            {returnByLabel ? ` (by ${returnByLabel})` : ""}. Unused, tags on,
+            packed as delivered, ready at the delivery address.
             {reverseMode === "SELF_SHIP"
-              ? " After approval, ship the parcel back yourself."
+              ? " After approval, ship to the warehouse and submit tracking (at least 5 characters)."
               : reverseMode === "RVP"
-                ? " After approval, we arrange reverse pickup."
-                : ""}
+                ? " After approval we book reverse pickup. Keep the parcel ready by the ship-by date — the courier may check unused and tagged."
+                : ""}{" "}
+            We refund — we do not exchange.
           </p>
         </div>
       )}
@@ -600,7 +765,7 @@ export default function OrderActionsPanel({
         returnPending ||
         refundPending ||
         (!compact && refund) ||
-        reviewDone ||
+        allReviewsDone ||
         visibleTickets.length > 0) && (
         <div className="mb-3 flex flex-wrap gap-1.5">
           {cancelled ? <ActionChip tone="warn">Cancelled</ActionChip> : null}
@@ -621,7 +786,7 @@ export default function OrderActionsPanel({
                 : ""}
             </ActionChip>
           ) : null}
-          {reviewDone ? <ActionChip tone="done">Reviewed</ActionChip> : null}
+          {allReviewsDone ? <ActionChip tone="done">Reviewed</ActionChip> : null}
           {visibleTickets.slice(0, 2).map((t) => (
             <Link
               key={t.id}
@@ -629,14 +794,7 @@ export default function OrderActionsPanel({
               className="inline-flex"
             >
               <ActionChip>
-                {t.type === "RETURN"
-                  ? "Return"
-                  : t.category === "CANCEL_ORDER"
-                    ? "Cancel"
-                    : t.type === "SUPPORT"
-                      ? "Support"
-                      : t.type || t.category}{" "}
-                · {t.status.replace(/_/g, " ")}
+                {ticketKindLabel(t)} · {ticketStatusLabel(t.status)}
               </ActionChip>
             </Link>
           ))}
@@ -687,18 +845,14 @@ export default function OrderActionsPanel({
           <p className="w-full text-[11px] text-muted">{returnReasonMsg}</p>
         ) : null}
         {tickets
-          .filter(
-            (t) =>
-              t.type === "RETURN" &&
-              ["OPEN", "IN_PROGRESS", "AWAITING_SHIPMENT"].includes(t.status) &&
-              !t.receivedAt,
-          )
+          .filter((t) => customerCanCancelReturn(t))
           .slice(0, 1)
           .map((t) => (
             <button
               key={`cancel-${t.id}`}
               type="button"
               className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+              title={CANCEL_RETURN_CONFIRM}
               disabled={pending}
               onClick={() => void cancelReturn(t.id)}
             >
@@ -709,31 +863,14 @@ export default function OrderActionsPanel({
           <button
             type="button"
             className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
-            onClick={() => {
-              resetPhotoPicker();
-              setNote("");
-              setModal("review");
-            }}
+            onClick={openReview}
           >
             Leave review
           </button>
         ) : null}
-        <button
-          type="button"
-          className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
-          onClick={() => {
-            if (!guardEmail()) return;
-            setSupportCategory("DELIVERY_ISSUE");
-            setNote("");
-            resetPhotoPicker();
-            setModal("support");
-          }}
-        >
-          Raise ticket
-        </button>
       </div>
 
-      {loadingTickets ? (
+      {loadingTickets && !compact ? (
         <p className="mt-3 text-xs text-muted">Loading support history…</p>
       ) : null}
 
@@ -777,7 +914,7 @@ export default function OrderActionsPanel({
             disabled={
               selfShipPending ||
               pending ||
-              selfShipTracking.trim().length < 4
+              selfShipTracking.trim().length < 5
             }
             className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink disabled:cursor-not-allowed disabled:opacity-40"
             onClick={() => void submitSelfShip()}
@@ -789,338 +926,373 @@ export default function OrderActionsPanel({
         </div>
       ) : null}
 
-      {!compact ? (
-        <p className="mt-3 text-[11px] text-muted">
-          <Link
-            href={
-              visibleTickets[0]
-                ? `/account?tab=support&ticket=${encodeURIComponent(visibleTickets[0].id)}`
-                : "/account?tab=support"
-            }
-            className="font-medium uppercase tracking-[0.12em] text-ink/55 transition hover:text-ink"
-          >
-            Help & tickets →
-          </Link>
-        </p>
-      ) : null}
-
       <Modal
         open={modal !== null}
         onClose={() => {
           if (!pending) setModal(null);
         }}
+        variant="drawer"
         labelledBy="order-action-modal-title"
-        panelClassName="w-full min-w-0 overflow-x-hidden p-5 sm:p-6"
+        panelClassName="max-sm:h-[min(88dvh,100%)]"
       >
         <div
-          className={`relative w-full min-w-0 space-y-4 ${
+          className={`flex h-full min-h-0 flex-col ${
             pending ? "pointer-events-none opacity-60" : ""
           }`}
         >
-          <h2
-            id="order-action-modal-title"
-            className="font-serif text-xl text-ink"
-          >
-            {modal === "cancel"
-              ? cancelRequiresSupport
-                ? "Request cancellation"
-                : "Cancel order"
-              : modal === "return"
-                ? "Request a return"
-                : modal === "review"
-                  ? "Leave a review"
-                  : "Raise a support ticket"}
-          </h2>
-          <p className="text-sm text-muted">
-            {modal === "cancel"
-              ? order.status === "PENDING_PAYMENT"
-                ? "This will cancel the unpaid order immediately."
-                : "Support will confirm the cancellation, then Finance processes your refund to the original payment method."
-              : modal === "return"
-                ? [
-                    `Raise a return within ${
-                      eligibility?.returnWindowDays != null
-                        ? `${eligibility.returnWindowDays} day${eligibility.returnWindowDays === 1 ? "" : "s"}`
-                        : "the return window"
-                    } of delivery${
-                      returnByLabel ? ` (by ${returnByLabel})` : ""
-                    }.`,
-                    reverseMode === "SELF_SHIP"
-                      ? `After approval, ship back within ${
-                          eligibility?.returnShipBackDays ?? 7
-                        } days — you arrange return shipping.`
-                      : reverseMode === "RVP"
-                        ? `After approval, we arrange reverse pickup. Keep the parcel ready within ${
-                            eligibility?.returnShipBackDays ?? 7
-                          } days.`
-                        : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")
-                : modal === "review"
-                  ? "Share how the piece worked for you."
-                  : `About order ${order.orderNumber}. We'll reply in Account → Tickets.`}
-          </p>
+          <div className="flex shrink-0 items-start justify-between gap-4 border-b border-ink/10 px-5 py-5">
+            <div className="min-w-0">
+              <h2
+                id="order-action-modal-title"
+                className="font-serif text-2xl tracking-tight text-ink"
+              >
+                {modal === "cancel"
+                  ? cancelRequiresSupport
+                    ? "Request cancellation"
+                    : "Cancel order"
+                  : modal === "return"
+                    ? "Request a return"
+                    : "Leave a review"}
+              </h2>
+              <p className="mt-1 text-[11px] uppercase tracking-[0.16em] text-ink/40">
+                {modal === "cancel"
+                  ? order.status === "PENDING_PAYMENT"
+                    ? "Cancels immediately"
+                    : "Support confirms · Finance refunds"
+                    : modal === "return"
+                    ? returnByLabel
+                      ? `By ${returnByLabel}`
+                      : "Delivered pieces only"
+                    : pendingReviewProducts.length > 1
+                      ? `${pendingReviewProducts.length} pieces left · one review each`
+                      : "One review per product"}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setModal(null)}
+              className="shrink-0 text-ink/40 transition hover:text-ink disabled:opacity-40"
+              aria-label="Close"
+            >
+              ✕
+            </button>
+          </div>
 
-          {modal === "return" ? (
-            <div className="space-y-3">
-              <SelectField
-                layout="stack"
-                className="w-full"
-                label="Reason"
-                value={returnReason}
-                onChange={(v) => setReturnReason(v as ReturnReason)}
-                options={RETURN_REASONS}
-              />
-              {returnFeeLabel ? (
-                <p className="text-xs text-ink/70">
-                  Reverse pickup fee of {returnFeeLabel} applies for this
-                  reason
-                  {reverseMode === "SELF_SHIP"
-                    ? " (self-ship may still incur courier charges)."
-                    : "."}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {modal === "cancel" ? (
+              <div className="space-y-5 px-5 py-6">
+                <p className="text-sm leading-relaxed text-ink/60">
+                  {order.status === "PENDING_PAYMENT"
+                    ? "This will cancel the unpaid order immediately."
+                    : "Support will confirm the cancellation, then Finance processes your refund to the original payment method."}
                 </p>
-              ) : (
-                <p className="text-xs text-ink/55">
-                  No reverse pickup fee — size/fit, defect, and wrong item
-                  returns are free.
-                </p>
-              )}
-              <div>
-                <p className="mb-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
-                  Items to return
-                </p>
-                <ul className="space-y-2">
-                  {order.items.map((item, idx) => {
-                    const id = item.id || `idx-${idx}`;
-                    const qty = selectedItems[id] ?? 0;
+                <label className="block">
+                  <span className="field-label">
+                    Reason for cancellation (optional)
+                  </span>
+                  <textarea
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    rows={4}
+                    className="input-field mt-2 min-h-[6rem] resize-y"
+                  />
+                </label>
+              </div>
+            ) : null}
+
+            {modal === "return" ? (
+              <>
+                <div className="space-y-4 px-5 py-5">
+                  <p className="text-sm leading-relaxed text-ink/55">
+                    {[
+                      "Unused, tags on, not washed, worn, or altered. Pack as delivered and keep it ready at the delivery address — pickup uses the order address.",
+                      reverseMode === "SELF_SHIP"
+                        ? `After approval, ship to the warehouse within ${eligibility?.returnShipBackDays ?? 7} days, then submit tracking (at least 5 characters) from your account.`
+                        : reverseMode === "RVP"
+                          ? `After approval we book reverse pickup. Keep the parcel ready by the ship-by date. The courier may check unused and tagged.`
+                          : "",
+                      "We refund — we do not exchange. You can buy a different piece as a new order.",
+                      returnFeeLabel
+                        ? `Reverse pickup fee of ${returnFeeLabel} applies for this reason.`
+                        : "No reverse pickup fee for size/fit, defect, or wrong item.",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </p>
+                  <div>
+                    <p className="field-label mb-2">Reason</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {RETURN_REASONS.map((r) => {
+                        const active = returnReason === r.value;
+                        return (
+                          <button
+                            key={r.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setReturnReason(r.value)}
+                            className={`border px-2.5 py-1.5 text-[11px] uppercase tracking-[0.12em] transition ${
+                              active
+                                ? "border-ink bg-ink text-white"
+                                : "border-ink/15 text-ink/60 hover:border-ink/40 hover:text-ink"
+                            }`}
+                          >
+                            {r.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {RETURN_REASON_POLICY[returnReason] ? (
+                      <p className="mt-2 text-[12px] leading-relaxed text-ink/50">
+                        {RETURN_REASON_POLICY[returnReason]}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <ul className="divide-y divide-line border-y border-line">
+                  {actionLines.map((item) => {
+                    const qty = selectedItems[item.id] ?? 0;
                     return (
-                      <li
-                        key={id}
-                        className="flex min-w-0 items-center justify-between gap-3 border border-line px-3 py-2 text-sm"
-                      >
-                        <span className="min-w-0 truncate">
-                          {item.productName} · {item.size}
+                      <li key={item.id} className="flex gap-3 px-5 py-4">
+                        <span className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted">
+                          {item.imageUrl ? (
+                            <Image
+                              src={item.imageUrl}
+                              alt=""
+                              fill
+                              className="object-cover"
+                              sizes="72px"
+                            />
+                          ) : null}
                         </span>
-                        <label className="flex shrink-0 items-center gap-2 text-xs text-muted">
-                          Qty
-                          <input
-                            type="number"
-                            min={0}
-                            max={item.quantity}
-                            value={qty}
-                            disabled={!item.id}
-                            onChange={(e) =>
-                              setSelectedItems((s) => ({
-                                ...s,
-                                [id]: Math.max(
-                                  0,
-                                  Math.min(
-                                    item.quantity,
-                                    Number(e.target.value) || 0,
-                                  ),
-                                ),
-                              }))
-                            }
-                            className="w-14 border border-line px-2 py-1 text-ink"
-                          />
-                        </label>
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <p className="truncate font-serif text-base text-ink">
+                            {item.productName}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted">
+                            Size {item.size}
+                          </p>
+                          <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                            <div className="flex items-center border border-line">
+                              <button
+                                type="button"
+                                aria-label="Decrease quantity"
+                                className="px-2.5 py-1 text-sm transition hover:bg-paper-muted disabled:opacity-30"
+                                disabled={qty <= 0}
+                                onClick={() =>
+                                  setSelectedItems((s) => ({
+                                    ...s,
+                                    [item.id]: Math.max(0, (s[item.id] ?? 0) - 1),
+                                  }))
+                                }
+                              >
+                                −
+                              </button>
+                              <span className="min-w-[1.5rem] text-center text-sm tabular-nums">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label="Increase quantity"
+                                className="px-2.5 py-1 text-sm transition hover:bg-paper-muted disabled:opacity-30"
+                                disabled={qty >= item.quantity}
+                                onClick={() =>
+                                  setSelectedItems((s) => ({
+                                    ...s,
+                                    [item.id]: Math.min(
+                                      item.quantity,
+                                      (s[item.id] ?? 0) + 1,
+                                    ),
+                                  }))
+                                }
+                              >
+                                +
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-muted">
+                              of {item.quantity}
+                            </p>
+                          </div>
+                        </div>
                       </li>
                     );
                   })}
                 </ul>
-                {!order.items.some((i) => i.id) ? (
-                  <p className="mt-2 text-xs text-ink">
-                    Item ids unavailable — open the order detail and try again,
-                    or contact support.
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          {modal === "support" ? (
-            <SelectField
-              layout="stack"
-              className="w-full"
-              label="Topic"
-              value={supportCategory}
-              onChange={(v) =>
-                setSupportCategory(v as SupportTicketCategory)
-              }
-              options={SUPPORT_CATEGORIES}
-            />
-          ) : null}
-
-          {modal === "review" ? (
-            <div className="space-y-3">
-              <SelectField
-                layout="stack"
-                className="w-full"
-                label="Product"
-                value={productId || ""}
-                onChange={(v) => setProductId(v || undefined)}
-                options={order.items
-                  .filter((i) => i.productId)
-                  .map((i) => ({
-                    value: i.productId as string,
-                    label: i.productName,
-                  }))}
-              />
-              <label className="block text-xs font-medium uppercase tracking-[0.12em] text-muted">
-                Rating
-                <input
-                  type="range"
-                  min={1}
-                  max={5}
-                  value={rating}
-                  onChange={(e) => setRating(Number(e.target.value))}
-                  className="mt-2 w-full"
-                />
-                <span className="mt-1 block text-sm normal-case tracking-normal text-ink">
-                  {rating} / 5
-                </span>
-              </label>
-            </div>
-          ) : null}
-
-          <label className="block min-w-0">
-            <span className="text-xs font-medium uppercase tracking-[0.12em] text-muted">
-              {modal === "cancel"
-                ? "Reason for cancellation (optional)"
-                : modal === "return"
-                  ? "Notes"
-                  : modal === "review"
-                    ? "Comments"
-                    : "Message"}
-            </span>
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              rows={4}
-              className="mt-2 min-h-[6rem] w-full min-w-0 resize-y border border-line bg-white px-3 py-2 text-sm text-ink"
-            />
-          </label>
-
-          {(modal === "support" || modal === "return" || modal === "review") && (
-            <div className="min-w-0 space-y-2">
-              <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">
-                {modal === "review"
-                  ? `Photos (optional, max ${MAX_TICKET_PHOTOS})`
-                  : modal === "return"
-                  ? returnReason === "DEFECT" || returnReason === "WRONG_ITEM"
-                    ? `Photos (required for defect / wrong item, max ${MAX_TICKET_PHOTOS})`
-                    : `Photos (optional for size/fit, max ${MAX_TICKET_PHOTOS})`
-                  : `Photos (optional, max ${MAX_TICKET_PHOTOS})`}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {pickedFiles.map((f, i) => (
-                  <div
-                    key={`${f.name}-${f.size}-${f.lastModified}`}
-                    className="relative h-20 w-20 shrink-0 overflow-hidden border border-line bg-paper-muted"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={previewUrls[i]}
-                      alt={f.name}
-                      className="h-full w-full object-cover"
+                <div className="space-y-5 px-5 py-5">
+                  <label className="block">
+                    <span className="field-label">Notes</span>
+                    <textarea
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      rows={3}
+                      className="input-field mt-2 min-h-[5rem] resize-y"
                     />
-                    <button
-                      type="button"
-                      aria-label={`Remove ${f.name}`}
-                      disabled={pending}
-                      className="absolute right-0.5 top-0.5 z-[1] flex h-5 w-5 items-center justify-center bg-ink/75 text-[11px] leading-none text-white transition hover:bg-ink"
-                      onClick={() =>
+                  </label>
+                  <div>
+                    <p className="field-label">
+                      {returnReason === "DEFECT" ||
+                      returnReason === "WRONG_ITEM"
+                        ? `Photos (required, max ${MAX_TICKET_PHOTOS})`
+                        : `Photos (optional, max ${MAX_TICKET_PHOTOS})`}
+                    </p>
+                    <PhotoPicker
+                      fileInputId={fileInputId}
+                      fileRef={fileRef}
+                      pickedFiles={pickedFiles}
+                      previewUrls={previewUrls}
+                      pending={pending}
+                      onAdd={(list) =>
+                        setPickedFiles((prev) => capImageFiles(list, prev))
+                      }
+                      onRemove={(i) =>
                         setPickedFiles((prev) =>
                           prev.filter((_, idx) => idx !== i),
                         )
                       }
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                {pickedFiles.length < MAX_TICKET_PHOTOS ? (
-                  <label
-                    className={`relative flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border border-dashed border-line bg-white text-muted transition hover:border-ink hover:text-ink ${
-                      pending ? "pointer-events-none opacity-50" : ""
-                    }`}
-                  >
-                    <input
-                      id={fileInputId}
-                      ref={fileRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/*"
-                      disabled={pending}
-                      className="absolute inset-0 z-[1] h-full w-full cursor-pointer opacity-0"
-                      onChange={(e) => {
-                        const input = e.currentTarget;
-                        const list = input.files;
-                        setPickedFiles((prev) => capImageFiles(list, prev));
-                        // Defer clear so the same file can be re-picked after remove
-                        requestAnimationFrame(() => {
-                          input.value = "";
-                        });
-                      }}
                     />
-                    <svg
-                      className="pointer-events-none h-5 w-5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      aria-hidden
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M12 5v14M5 12h14"
-                      />
-                    </svg>
-                    <span className="pointer-events-none text-[9px] uppercase tracking-[0.12em]">
-                      Add
-                    </span>
-                  </label>
-                ) : null}
-              </div>
-              <p className="text-[11px] text-muted">
-                JPG or PNG · max ~1.2MB each
-              </p>
-            </div>
-          )}
+                  </div>
+                </div>
+              </>
+            ) : null}
 
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
-            <button
-              type="button"
-              disabled={pending}
-              className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted transition hover:text-ink disabled:opacity-60"
-              onClick={() => setModal(null)}
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              disabled={pending}
-              className="btn-modal-primary"
-              onClick={() => {
-                if (modal === "cancel") void submitCancel();
-                else if (modal === "return") void submitReturn();
-                else if (modal === "review") void submitReview();
-                else void submitSupport();
-              }}
-            >
-              <BusyContent busy={pending} tone="light">
-                {modal === "cancel"
-                  ? cancelRequiresSupport
-                    ? "Submit request"
-                    : "Confirm cancel"
-                  : modal === "return"
-                    ? "Submit return request"
-                    : modal === "review"
-                      ? "Submit review"
-                      : "Submit ticket"}
-              </BusyContent>
-            </button>
+            {modal === "review" ? (
+              <>
+                <ul className="divide-y divide-line border-b border-line">
+                  {pendingReviewProducts.map((item) => {
+                    const pid = item.productId as string;
+                    const active = productId === pid;
+                    return (
+                      <li key={pid}>
+                        <button
+                          type="button"
+                          onClick={() => setProductId(pid)}
+                          className="flex w-full gap-3 px-5 py-4 text-left transition hover:bg-paper-muted/50"
+                        >
+                          <span className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted">
+                            {item.imageUrl ? (
+                              <Image
+                                src={item.imageUrl}
+                                alt=""
+                                fill
+                                className="object-cover"
+                                sizes="72px"
+                              />
+                            ) : null}
+                          </span>
+                          <div className="flex min-w-0 flex-1 flex-col justify-center">
+                            <p className="truncate font-serif text-base text-ink">
+                              {item.productName}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-muted">
+                              Size {item.size}
+                            </p>
+                            <p
+                              className={`mt-2 text-[10px] uppercase tracking-[0.14em] ${
+                                active ? "text-ink" : "text-ink/35"
+                              }`}
+                            >
+                              {active ? "Selected" : "Tap to review"}
+                            </p>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="space-y-5 px-5 py-5">
+                  <div>
+                    <p className="field-label">Rating</p>
+                    <div className="mt-2 flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          aria-label={`${n} star${n === 1 ? "" : "s"}`}
+                          aria-pressed={rating === n}
+                          onClick={() => setRating(n)}
+                          className="p-1 text-ink transition hover:opacity-80"
+                        >
+                          <svg
+                            className={`h-7 w-7 ${
+                              n <= rating ? "text-ink" : "text-paper-deep"
+                            }`}
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                          </svg>
+                        </button>
+                      ))}
+                      <span className="ml-2 text-sm tabular-nums text-ink/50">
+                        {rating} / 5
+                      </span>
+                    </div>
+                  </div>
+                  <label className="block">
+                    <span className="field-label">Comments</span>
+                    <textarea
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      rows={4}
+                      className="input-field mt-2 min-h-[6rem] resize-y"
+                    />
+                  </label>
+                  <div>
+                    <p className="field-label">
+                      Photos (optional, max {MAX_TICKET_PHOTOS})
+                    </p>
+                    <PhotoPicker
+                      fileInputId={fileInputId}
+                      fileRef={fileRef}
+                      pickedFiles={pickedFiles}
+                      previewUrls={previewUrls}
+                      pending={pending}
+                      onAdd={(list) =>
+                        setPickedFiles((prev) => capImageFiles(list, prev))
+                      }
+                      onRemove={(i) =>
+                        setPickedFiles((prev) =>
+                          prev.filter((_, idx) => idx !== i),
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          <div className="shrink-0 drawer-footer-glass px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
+            <div className="modal-footer-primary">
+              <button
+                type="button"
+                disabled={
+                  pending ||
+                  (modal === "return" &&
+                    !Object.values(selectedItems).some((q) => q > 0)) ||
+                  (modal === "cancel" && order.items.length < 1)
+                }
+                className="btn-modal-primary"
+                onClick={() => {
+                  if (modal === "cancel") void submitCancel();
+                  else if (modal === "return") void submitReturn();
+                  else void submitReview();
+                }}
+              >
+                <BusyContent busy={pending} tone="light">
+                  {modal === "cancel"
+                    ? cancelRequiresSupport
+                      ? "Submit request"
+                      : "Confirm cancel"
+                    : modal === "return"
+                      ? "Submit return"
+                      : pendingReviewProducts.filter((p) => p.productId !== productId)
+                            .length > 0
+                        ? "Save & next"
+                        : "Submit review"}
+                </BusyContent>
+              </button>
+            </div>
           </div>
         </div>
       </Modal>

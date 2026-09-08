@@ -70,6 +70,32 @@ export function isSettingsSectionId(v: string): v is SettingsSectionId {
   return SETTINGS_SECTIONS.some((s) => s.id === v);
 }
 
+export function emailOk(v: string): boolean {
+  return !v.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+}
+
+export function settingsPatch(
+  form: StoreSettingsForm,
+  keys: (keyof StoreSettingsForm)[],
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const key of keys) {
+    const v = form[key];
+    if (typeof v === "boolean") {
+      body[key] = v;
+    } else if (key === "brandAccent") {
+      body[key] = String(v).trim() || "#BFCBB3";
+    } else if (key === "brandBackground") {
+      body[key] = String(v).trim() || "#FAFAF8";
+    } else if (key === "paymentMethods") {
+      body[key] = String(v).trim() || "UPI,Cards,Netbanking,Wallets";
+    } else {
+      body[key] = String(v).trim() || null;
+    }
+  }
+  return body;
+}
+
 export type StoreSettingsForm = {
   storeName: string;
   supportEmail: string;

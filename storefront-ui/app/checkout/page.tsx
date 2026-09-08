@@ -16,7 +16,6 @@ import { fetchBootstrap, quotePromotion } from "@/lib/customer-api";
 import { fetchShippingQuote } from "@/lib/shipping-quote";
 import { savePendingPayment } from "@/lib/last-order";
 import { useCartStore } from "@/store/cart";
-import { useUiStore } from "@/store/ui";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "@/components/toast-host";
 import PaymentHandoff from "@/components/payment-handoff";
@@ -24,7 +23,12 @@ import { BusyContent, ROUTE_PROGRESS_BAR_ONLY_ATTR } from "@/components/loader";
 import { useCatalogProducts } from "@/lib/use-catalog";
 import AddressFormModal from "@/components/address-form-modal";
 import BagOrderSummary from "@/components/bag-order-summary";
+import CheckoutOfferCard, {
+  offerScopeLabel,
+  type OfferAppliesTo,
+} from "@/components/checkout-offer-card";
 import { BagLinesSkeleton } from "@/components/skeletons";
+import AuthGate from "@/components/auth-gate";
 import {
   addressFormError,
   isValidEmail,
@@ -47,9 +51,17 @@ import { productAvailableFor } from "@/lib/product-stock";
 import Link from "next/link";
 
 const HANDOFF_MS = 280;
+const RZP_THEME = "#0A0A0A";
 
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function razorpayBrandImage() {
+  if (typeof window === "undefined") return undefined;
+  const origin = window.location.origin;
+  if (!origin.startsWith("https://")) return undefined;
+  return `${origin}/brand/logo-ink.png`;
 }
 
 function isStockUnavailableCode(code?: string) {
@@ -156,7 +168,6 @@ export default function CheckoutPage() {
   const syncStockFromProducts = useCartStore((s) => s.syncStockFromProducts);
   const cartReady = useCartStore((s) => s._hasHydrated);
   const { products: catalog, loading: catalogLoading } = useCatalogProducts();
-  const { openLogin } = useUiStore();
   const { ready, user, isLoggedIn, refresh } = useAuthStore();
   const [addressId, setAddressId] = useState<string | null>(null);
   const [addressModalOpen, setAddressModalOpen] = useState(false);
@@ -180,8 +191,15 @@ export default function CheckoutPage() {
   const [discountLabel, setDiscountLabel] = useState<string | null>(null);
   const [appliedCode, setAppliedCode] = useState<string | null>(null);
   const [autoApplied, setAutoApplied] = useState(false);
+  const [offerAppliesTo, setOfferAppliesTo] = useState<OfferAppliesTo | null>(
+    null,
+  );
+  const [offerPercent, setOfferPercent] = useState<number | null>(null);
+  const [qualifyingProductIds, setQualifyingProductIds] = useState<string[]>(
+    [],
+  );
   const [handoffOrder, setHandoffOrder] = useState<string | null>(null);
-  const [returnWindowDays, setReturnWindowDays] = useState(7);
+  const [returnWindowDays, setReturnWindowDays] = useState(1);
   const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
   const [checkoutPaused, setCheckoutPaused] = useState(false);
   const [highlightMissing, setHighlightMissing] = useState<
@@ -274,13 +292,9 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (!ready) return;
-    if (!isLoggedIn()) {
-      openLogin();
-      return;
-    }
-    // Ensure addresses from /me are fresh (avoid stale empty list after login).
+    if (!isLoggedIn()) return;
     void refresh().catch(() => {});
-  }, [ready, isLoggedIn, openLogin, refresh]);
+  }, [ready, isLoggedIn, refresh]);
 
   useEffect(() => {
     if (!ready || !isLoggedIn()) return;
@@ -420,7 +434,6 @@ export default function CheckoutPage() {
           pincode: postal,
           countryCode: deliveryCountry,
           market: market?.handle,
-          couponCode: appliedCode ?? undefined,
         });
         if (cancelled || planFetchPausedRef.current) return;
         hasFulfillmentPlanRef.current = true;
@@ -486,6 +499,18 @@ export default function CheckoutPage() {
     [items],
   );
 
+  const promoLines = useMemo(() => {
+    const byProduct = new Map<string, number>();
+    for (const i of items) {
+      const paise = Math.round(i.product.price * i.quantity * 100);
+      byProduct.set(i.productId, (byProduct.get(i.productId) ?? 0) + paise);
+    }
+    return [...byProduct.entries()].map(([productId, paise]) => ({
+      productId,
+      paise,
+    }));
+  }, [items]);
+
   // Best auto-apply offer for this cart
   useEffect(() => {
     let cancelled = false;
@@ -494,33 +519,41 @@ export default function CheckoutPage() {
       setDiscountLabel(null);
       setAppliedCode(null);
       setAutoApplied(false);
+      setOfferAppliesTo(null);
+      setOfferPercent(null);
+      setQualifyingProductIds([]);
       return;
     }
     void (async () => {
       try {
         const q = await quotePromotion(subtotalPaise, {
           productIds: promoProductIds,
+          lines: promoLines,
           marketId: market?.id,
-          customerEmail: email || user?.email || undefined,
-          customerUserId: user?.id,
         });
         if (cancelled) return;
         setDiscountPaise(q.discountPaise);
         setDiscountLabel(q.label || q.code);
         setAppliedCode(q.discountPaise > 0 ? q.code : null);
         setAutoApplied(Boolean(q.autoApplied && q.discountPaise > 0));
+        setOfferAppliesTo(q.appliesTo);
+        setOfferPercent(q.value);
+        setQualifyingProductIds(q.qualifyingProductIds);
       } catch {
         if (cancelled) return;
         setDiscountPaise(0);
         setDiscountLabel(null);
         setAppliedCode(null);
         setAutoApplied(false);
+        setOfferAppliesTo(null);
+        setOfferPercent(null);
+        setQualifyingProductIds([]);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [subtotalPaise, promoProductIds, market?.id, email, user?.email, user?.id]);
+  }, [subtotalPaise, promoProductIds, promoLines, market?.id, user?.id]);
 
   if (handoffOrder) {
     return (
@@ -557,25 +590,11 @@ export default function CheckoutPage() {
 
   if (!ready || !user) {
     return (
-      <main className="container-site page-enter py-16 md:py-24">
-        <div className="mx-auto max-w-md border border-ink/10 bg-white px-6 py-12 text-center md:px-10 md:py-14">
-          <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
-            Checkout
-          </p>
-          <h1 className="mt-3 font-serif text-3xl tracking-tight text-ink">
-            Sign in to continue
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-ink/55">
-            Your bag is saved — sign in to place your order.
-          </p>
-          <button
-            type="button"
-            className="cta-link mt-8"
-            onClick={openLogin}
-          >
-            Sign in
-          </button>
-        </div>
+      <main>
+        <AuthGate
+          title="Sign in to continue"
+          description="Your bag is saved — sign in to place your order."
+        />
       </main>
     );
   }
@@ -583,6 +602,20 @@ export default function CheckoutPage() {
   const orderEmail = email.trim();
   const emailReady = isValidEmail(orderEmail);
   const itemCount = items.reduce((n, i) => n + i.quantity, 0);
+  const qualifyingIdSet = new Set(qualifyingProductIds);
+  const lineOnOffer = (productId: string) => {
+    if (discountPaise <= 0) return false;
+    if (offerAppliesTo === "ALL" || offerAppliesTo === "CUSTOMERS") return true;
+    return qualifyingIdSet.has(productId);
+  };
+  const bagLineCount = items.length;
+  const qualifyingLineCount = items.filter((i) =>
+    lineOnOffer(i.productId),
+  ).length;
+  const offerScope =
+    discountPaise > 0
+      ? offerScopeLabel(offerAppliesTo, qualifyingLineCount, bagLineCount)
+      : null;
 
   const addressPostal = address?.pincode?.trim() ?? "";
   const addressPostalValid = address
@@ -740,7 +773,6 @@ export default function CheckoutPage() {
         pincode: postal,
         countryCode: deliveryCountry,
         market: isMarketsEnabled() ? market?.handle : undefined,
-        couponCode: appliedCode ?? undefined,
       });
 
       if (!freshPlan.canCheckout) {
@@ -786,7 +818,6 @@ export default function CheckoutPage() {
         })),
         email: orderEmail,
         phone: address.phone,
-        couponCode: appliedCode ?? undefined,
         market: isMarketsEnabled() ? market?.handle : undefined,
         currencyCode: isMarketsEnabled() ? market?.currencyCode : undefined,
         shipping: {
@@ -849,9 +880,30 @@ export default function CheckoutPage() {
           currency: rz.currency,
           name: "YYEKAH",
           description: `Order ${orderNumber}`,
+          image: razorpayBrandImage(),
           order_id: rz.orderId,
-          prefill: { email: orderEmail, contact: address.phone },
-          // No theme override — keep Razorpay’s default Checkout UI
+          prefill: {
+            name: address.fullName,
+            email: orderEmail,
+            contact: address.phone,
+          },
+          notes: { orderNumber },
+          theme: { color: RZP_THEME },
+          readonly: { email: true, contact: true },
+          remember_customer: true,
+          modal: {
+            confirm_close: true,
+            animation: true,
+            ondismiss: () => {
+              if (settled) return;
+              void releaseHold("Payment cancelled — your bag is unchanged").then(
+                () => {
+                  settled = true;
+                  reject(new Error("Payment cancelled"));
+                },
+              );
+            },
+          },
           handler: async (response: {
             razorpay_order_id: string;
             razorpay_payment_id: string;
@@ -878,17 +930,6 @@ export default function CheckoutPage() {
               settled = true;
               reject(e);
             }
-          },
-          modal: {
-            ondismiss: () => {
-              if (settled) return;
-              void releaseHold("Payment cancelled — your bag is unchanged").then(
-                () => {
-                  settled = true;
-                  reject(new Error("Payment cancelled"));
-                },
-              );
-            },
           },
         });
         rzp.on("payment.failed", (response: unknown) => {
@@ -964,7 +1005,7 @@ export default function CheckoutPage() {
 
   return (
     <>
-      <main className="mx-auto max-w-[1100px] overflow-x-clip page-enter px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
+      <main className="mx-auto max-w-[1280px] overflow-x-clip page-enter px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
       <div className="stagger-children">
       <CheckoutStepper current={1} />
       <h1 className="font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem] md:text-[2.75rem]">
@@ -980,12 +1021,12 @@ export default function CheckoutPage() {
         </div>
       ) : null}
       {isMarketsEnabled() && marketReady && !indiaDelivery && market?.tax?.dutiesAtDelivery ? (
-        <div className="mb-8 border border-ink/10 bg-paper-muted/30 px-4 py-3 text-[13px] leading-relaxed text-ink/70">
+        <div className="mb-8 sf-card bg-paper-muted/30 px-4 py-3 text-[13px] leading-relaxed text-ink/70">
           Prices include product total in {market.currencyCode}. Import duties and
           taxes may apply on delivery in your country.
         </div>
       ) : null}
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:gap-16 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:gap-20">
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-12 xl:gap-16">
         <div className="space-y-10 sm:space-y-12">
           <section>
             <div className="mb-5 flex items-baseline justify-between gap-3">
@@ -1044,6 +1085,12 @@ export default function CheckoutPage() {
                           <p className="mt-1 text-[12px] text-ink/45">
                             {item.product.color} · Size {item.size}
                           </p>
+                          {lineOnOffer(item.productId) ? (
+                            <p className="mt-1.5 text-[11px] uppercase tracking-[0.12em] text-ink/50">
+                              On offer
+                              {offerPercent ? ` · ${offerPercent}%` : ""}
+                            </p>
+                          ) : null}
                           {stockNote ? (
                             <p
                               className={`mt-1.5 text-[12px] ${oosLine || planHit ? "font-medium text-ink" : "text-ink/70"}`}
@@ -1112,6 +1159,16 @@ export default function CheckoutPage() {
             </ul>
           </section>
 
+          <CheckoutOfferCard
+            discountPaise={discountPaise}
+            label={discountLabel}
+            percent={offerPercent}
+            appliesTo={offerAppliesTo}
+            qualifyingCount={qualifyingLineCount}
+            itemCount={bagLineCount}
+          />
+
+          <div className="grid gap-10 md:grid-cols-2 md:items-start md:gap-8">
           <section
             className={
               highlightMissing === "email" ? "ring-1 ring-ink/20 ring-offset-8" : ""
@@ -1287,6 +1344,7 @@ export default function CheckoutPage() {
               }}
             />
           </section>
+          </div>
         </div>
 
         <BagOrderSummary
@@ -1300,6 +1358,7 @@ export default function CheckoutPage() {
           appliedCode={appliedCode}
           autoApplied={autoApplied}
           discountPaise={discountPaise}
+          offerScopeLabel={offerScope}
           shipping={shippingEstimate}
           total={total}
           freeShipAt={indiaDelivery ? freeShipMin : undefined}
@@ -1313,17 +1372,6 @@ export default function CheckoutPage() {
             removeItem(line.productId, line.size);
             toast("Item removed from bag", "success");
           }}
-          deliverySummary={
-            address
-              ? {
-                  fullName: address.fullName,
-                  city: address.city,
-                  pincode: address.pincode,
-                  phone: address.phone,
-                }
-              : null
-          }
-          orderEmail={orderEmail || null}
           returnWindowDays={returnWindowDays}
           paymentMethods={paymentMethods}
           showTrustStrip
@@ -1391,9 +1439,15 @@ export default function CheckoutPage() {
         ) : null}
         <div className="mx-auto flex max-w-lg items-center gap-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
-              Total
-            </p>
+            {discountPaise > 0 && offerScope ? (
+              <p className="truncate text-[10px] uppercase tracking-[0.14em] text-ink/40">
+                −{formatPrice(discountPaise / 100)} · {offerScope}
+              </p>
+            ) : (
+              <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
+                Total
+              </p>
+            )}
             <p className="font-serif text-xl tabular-nums text-ink">
               {formatPrice(total)}
             </p>

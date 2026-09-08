@@ -118,7 +118,7 @@ export class AuthStack extends cdk.Stack {
         handler: 'define-auth-challenge.handler',
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(10),
-        description: 'CUSTOM_CHALLENGE flow for 4-digit shopper OTP',
+        description: 'CUSTOM_CHALLENGE flow for 6-digit shopper OTP',
       },
     );
 
@@ -132,7 +132,7 @@ export class AuthStack extends cdk.Stack {
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(15),
         environment: otpEnv,
-        description: 'Generate 4-digit OTP and send via SES',
+        description: 'Generate 6-digit OTP and send via SES',
       },
     );
     createAuthChallenge.addToRolePolicy(
@@ -151,7 +151,7 @@ export class AuthStack extends cdk.Stack {
         handler: 'verify-auth-challenge.handler',
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(10),
-        description: 'Verify 4-digit shopper OTP answer',
+        description: 'Verify 6-digit shopper OTP answer',
       },
     );
 
@@ -173,7 +173,7 @@ export class AuthStack extends cdk.Stack {
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       featurePlan: cognito.FeaturePlan.ESSENTIALS,
-      // Passwordless shop login uses CUSTOM_AUTH + SES templates (4-digit).
+      // Passwordless shop login uses CUSTOM_AUTH + SES templates (6-digit).
       // Managed EMAIL_OTP stays available as fallback factor.
       signInPolicy: {
         allowedFirstAuthFactors: {

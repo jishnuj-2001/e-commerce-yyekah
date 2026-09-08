@@ -1,18 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { isAccountPath } from "@/lib/customer-api";
 
 /**
- * Account-only: when the session expires (401), show a calm card and redirect home.
+ * When a signed-in session dies mid-browse, show a calm card.
+ * Do not full-reload public pages — that retriggers hydrate and loops.
  */
 export default function AuthUnauthorizedRedirect() {
   const [visible, setVisible] = useState(false);
   const [seconds, setSeconds] = useState(5);
-  const redirectedRef = useRef(false);
+  const visibleRef = useRef(false);
+  const closedRef = useRef(false);
 
   useEffect(() => {
     function onUnauthorized() {
-      redirectedRef.current = false;
+      if (visibleRef.current || closedRef.current) return;
+      visibleRef.current = true;
       setVisible(true);
       setSeconds(5);
     }
@@ -22,25 +26,35 @@ export default function AuthUnauthorizedRedirect() {
     };
   }, []);
 
+  function finish() {
+    if (closedRef.current) return;
+    closedRef.current = true;
+    visibleRef.current = false;
+    setVisible(false);
+    if (isAccountPath(window.location.pathname)) {
+      window.location.replace("/");
+    }
+  }
+
   useEffect(() => {
-    if (!visible || redirectedRef.current) return;
+    if (!visible || closedRef.current) return;
 
     if (seconds <= 0) {
-      redirectedRef.current = true;
-      window.location.replace("/");
+      finish();
       return;
     }
 
     const t = window.setTimeout(() => setSeconds((s) => s - 1), 1000);
     return () => window.clearTimeout(t);
+    // finish is stable enough for this local overlay
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, seconds]);
 
   if (!visible) return null;
 
-  function goHome() {
-    redirectedRef.current = true;
-    window.location.replace("/");
-  }
+  const onAccount = isAccountPath(
+    typeof window !== "undefined" ? window.location.pathname : "",
+  );
 
   return (
     <div
@@ -60,13 +74,24 @@ export default function AuthUnauthorizedRedirect() {
           Sign in again
         </h2>
         <p className="mt-3 text-[13px] leading-relaxed text-ink/55">
-          Your sign-in expired. We&apos;ll take you back to the shop in{" "}
-          <span className="font-medium tabular-nums text-ink">{seconds}</span>s.
+          {onAccount ? (
+            <>
+              Your sign-in expired. We&apos;ll take you back to the shop in{" "}
+              <span className="font-medium tabular-nums text-ink">{seconds}</span>
+              s.
+            </>
+          ) : (
+            <>
+              Your sign-in expired. This will close in{" "}
+              <span className="font-medium tabular-nums text-ink">{seconds}</span>
+              s.
+            </>
+          )}
         </p>
         <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
           <button
             type="button"
-            onClick={goHome}
+            onClick={finish}
             className="inline-flex h-11 items-center justify-center bg-ink px-6 text-[10px] font-medium uppercase tracking-[0.18em] text-paper transition hover:bg-ink/90"
           >
             Continue shopping
@@ -75,8 +100,10 @@ export default function AuthUnauthorizedRedirect() {
             type="button"
             className="inline-flex h-11 items-center justify-center border border-ink/15 px-6 text-[10px] font-medium uppercase tracking-[0.18em] text-ink/70 transition hover:border-ink/30 hover:text-ink"
             onClick={() => {
-              window.dispatchEvent(new CustomEvent("yyekah-open-login"));
+              closedRef.current = true;
+              visibleRef.current = false;
               setVisible(false);
+              window.dispatchEvent(new CustomEvent("yyekah-open-login"));
             }}
           >
             Sign in

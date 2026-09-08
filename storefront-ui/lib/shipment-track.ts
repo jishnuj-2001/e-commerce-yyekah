@@ -11,9 +11,9 @@ export const TRACK_COPY = {
   copyTrackingNumber: "Copy tracking number",
   trackingCopied: "Tracking number copied",
   trackingPending:
-    "Your tracking number appears here once this pack ships.",
+    "Your tracking number appears here once your order ships.",
   trackEachPack:
-    "Track each shipped pack below — each has its own tracking number.",
+    "Track each shipped shipment below — each has its own tracking number.",
   trackOpensNewTab: "Opens courier tracking in a new tab",
   latestCourierUpdate: "Latest courier update",
 } as const;
@@ -32,10 +32,10 @@ export function friendlyCourierStatus(status: string): string {
 /** Short message for failed packs — hide ops ticket / restock jargon. */
 export function customerPackExceptionMessage(note?: string | null): string {
   if (!note?.trim()) {
-    return "We couldn't ship this pack. A refund has been started.";
+    return "We couldn't ship your order. A refund has been started.";
   }
   if (/refund/i.test(note)) {
-    return "We couldn't ship this pack. A refund has been started.";
+    return "We couldn't ship your order. A refund has been started.";
   }
-  return "We couldn't ship this pack. See the Refund section for details.";
+  return "We couldn't ship your order. See the Refund section for details.";
 }

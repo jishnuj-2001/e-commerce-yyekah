@@ -229,7 +229,12 @@ if ($SfCfDomain -and $SfCfDomain -ne "None") {
     Write-Host "  assets:     $MediaCfDomain"
   }
 }
-Write-Host "Razorpay webhook: $ApiPublic/webhooks/razorpay"
+$RazorpayWebhookUrl = "$($ApiPublic.TrimEnd('/'))/webhooks/razorpay"
+Write-Host "Razorpay webhook: $RazorpayWebhookUrl"
+node "$Root\scripts\sync-razorpay-webhook.mjs" $RazorpayWebhookUrl
+if ($LASTEXITCODE -ne 0) {
+  Write-Warning "Razorpay webhook URL was not updated — set it in the dashboard to $RazorpayWebhookUrl"
+}
 
 # Persist production env templates for manual builds
 $sfEnvPath = Join-Path $Root "storefront-ui\.env.production"

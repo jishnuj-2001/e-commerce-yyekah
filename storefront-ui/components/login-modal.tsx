@@ -215,7 +215,7 @@ export default function LoginModal() {
       ? "One-time code · no password"
       : testAuthMode
         ? "6-digit verification"
-        : "4-digit verification";
+        : "6-digit verification";
 
   return (
     <Modal

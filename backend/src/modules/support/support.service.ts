@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -13,13 +14,16 @@ import {
   ReturnReason,
   RvpStatus,
   StaffRole,
+  FulfillmentPackStatus,
   SupportTicketCategory,
   SupportTicketStatus,
   SupportTicketType,
   TicketMessageAuthor,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { ConfigService } from '@nestjs/config';
 import { RefundOperationException } from '../../common/errors/commerce.exceptions';
+import { normalizeCustomerImageAttachments } from '../../common/http/allowed-media-url';
 import { InventoryService } from '../inventory/inventory.service';
 import { InwardService } from '../inventory/inward.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -32,10 +36,12 @@ import {
   ALLOWED_RETURN_REASONS,
   EligibilityService,
   requiresReturnPhotos,
+  type ResolvedCommercePolicy,
 } from './eligibility.service';
 import {
   allocateReturnRefundNamed,
   formatRefundBreakupText,
+  loadQualifyingProductIdsForRefund,
   type PackRefundBreakup,
 } from '../orders/pack-refund.util';
 import {
@@ -44,10 +50,40 @@ import {
 } from '../orders/refund-remaining.util';
 
 type TicketItemLine = { orderItemId: string; quantity: number };
-type AttachmentIn = { name: string; contentType: string; dataUrl: string };
+type AttachmentIn = {
+  name: string;
+  contentType: string;
+  dataUrl?: string;
+  url?: string;
+};
+
+function customerCanCancelReturn(ticket: {
+  type: SupportTicketType;
+  status: SupportTicketStatus;
+  receivedAt?: Date | null;
+  inspectedAt?: Date | null;
+  rvpStatus?: RvpStatus | null;
+}): boolean {
+  if (ticket.type !== SupportTicketType.RETURN) return false;
+  const okStatus =
+    ticket.status === SupportTicketStatus.OPEN ||
+    ticket.status === SupportTicketStatus.IN_PROGRESS ||
+    ticket.status === SupportTicketStatus.AWAITING_SHIPMENT;
+  if (!okStatus) return false;
+  if (ticket.receivedAt || ticket.inspectedAt) return false;
+  if (
+    ticket.rvpStatus === RvpStatus.IN_TRANSIT ||
+    ticket.rvpStatus === RvpStatus.DELIVERED_TO_WAREHOUSE
+  ) {
+    return false;
+  }
+  return true;
+}
 
 @Injectable()
 export class SupportService {
+  private readonly logger = new Logger(SupportService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
@@ -59,14 +95,34 @@ export class SupportService {
     private readonly alerts: AlertsService,
     private readonly shipping: ShippingService,
     private readonly eligibility: EligibilityService,
+    private readonly config: ConfigService,
   ) {}
+
+  private normalizeCustomerAttachments(raw?: AttachmentIn[]) {
+    return normalizeCustomerImageAttachments(raw, this.config);
+  }
 
   private normalizeAttachments(raw?: AttachmentIn[]) {
     return (raw ?? []).slice(0, 3).map((a) => ({
       name: a.name.slice(0, 120),
       contentType: a.contentType.slice(0, 80),
-      dataUrl: a.dataUrl.slice(0, 1_800_000),
+      dataUrl: (a.dataUrl || a.url || '').slice(0, 1_800_000),
     }));
+  }
+
+  private formatPresentment(minor: number, currency?: string | null) {
+    const code = (currency || 'INR').toUpperCase();
+    const major = minor / 100;
+    try {
+      return new Intl.NumberFormat(code === 'INR' ? 'en-IN' : 'en', {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(major);
+    } catch {
+      return `${code} ${major.toFixed(2)}`;
+    }
   }
 
   /** Support mail goes to verified profile email only (not checkout email). */
@@ -120,10 +176,11 @@ export class SupportService {
         deliveredAt: true,
         refundStatus: true,
         refundAmountPaise: true,
+        presentmentCurrency: true,
         items: true,
       },
     },
-    user: { select: { id: true, email: true, name: true, phone: true } },
+    user: { select: { id: true, email: true, name: true, phone: true, serialReturner: true, returnRequestCount: true } },
   };
 
   private toPublic(ticket: {
@@ -162,6 +219,7 @@ export class SupportService {
       deliveredAt: Date | null;
       refundStatus: RefundStatus;
       refundAmountPaise: number | null;
+      presentmentCurrency?: string | null;
       items: {
         id: string;
         productName: string;
@@ -176,6 +234,8 @@ export class SupportService {
       email: string | null;
       name: string | null;
       phone: string | null;
+      serialReturner?: boolean;
+      returnRequestCount?: number;
     };
     messages: {
       id: string;
@@ -209,6 +269,7 @@ export class SupportService {
       razorpayRefundId: ticket.razorpayRefundId ?? null,
       reverseFeePaise: ticket.reverseFeePaise ?? null,
       rvpStatus: ticket.rvpStatus ?? null,
+      canCancelReturn: customerCanCancelReturn(ticket),
       marketId: ticket.marketId ?? null,
       market: ticket.market
         ? {
@@ -247,7 +308,7 @@ export class SupportService {
     returnReason?: ReturnReason;
     message: string;
     items?: TicketItemLine[];
-    attachments?: { name: string; contentType: string; dataUrl: string }[];
+    attachments?: { name: string; contentType: string; dataUrl?: string; url?: string }[];
   }) {
     if (!params.message?.trim()) {
       throw new BadRequestException('Message is required');
@@ -281,16 +342,24 @@ export class SupportService {
       if (!params.returnReason) {
         throw new BadRequestException('Return reason is required');
       }
+      if (params.returnReason === ReturnReason.WANT_EXCHANGE) {
+        throw new BadRequestException(
+          'We do not offer exchanges. Return the product for a refund, then buy a different piece.',
+        );
+      }
       if (!ALLOWED_RETURN_REASONS.includes(params.returnReason)) {
         throw new BadRequestException(
           'Return reason must be defect, wrong item, or size/fit',
         );
       }
-      if (!params.items?.length) {
+      const returnLines = (params.items ?? []).filter((l) => l.quantity >= 1);
+      if (!returnLines.length) {
         throw new BadRequestException('Select at least one item to return');
       }
-      this.validateReturnItems(order.items, params.items);
-      await this.assertReturnQtyAvailable(order.id, params.items);
+      params.items = returnLines;
+      this.validateReturnItems(order.items, returnLines);
+      await this.assertReturnItemsDelivered(order.id, returnLines);
+      await this.assertReturnQtyAvailable(order.id, returnLines);
       if (requiresReturnPhotos(params.returnReason)) {
         const photoCount = params.attachments?.length ?? 0;
         if (photoCount < 1) {
@@ -308,22 +377,16 @@ export class SupportService {
     }
 
     if (params.type === SupportTicketType.SUPPORT) {
-      if (
-        !params.category ||
-        params.category === SupportTicketCategory.OTHER ||
-        params.category === SupportTicketCategory.RETURN_REFUND
-      ) {
-        throw new BadRequestException(
-          'Choose a topic (delivery, payment, damaged, or wrong item)',
-        );
-      }
+      throw new BadRequestException(
+        'Open a cancellation or return from the order. Follow up by email.',
+      );
     }
 
     if ((params.attachments?.length ?? 0) > 3) {
       throw new BadRequestException('Maximum 3 photos per ticket');
     }
 
-    const attachments = this.normalizeAttachments(params.attachments);
+    const attachments = this.normalizeCustomerAttachments(params.attachments);
 
     const ticketNumber = await this.nextTicketNumber(order.orderNumber);
     const category =
@@ -353,7 +416,10 @@ export class SupportService {
     const policy = await this.eligibility.resolvePolicy(order.marketId);
 
     if (params.type === SupportTicketType.RETURN) {
-      const breakup = this.returnBreakup(order, params.items ?? []);
+      const breakup = await this.returnBreakup(order, params.items ?? [], policy);
+      if (breakup.lines.reduce((s, l) => s + l.quantity, 0) < 1) {
+        throw new BadRequestException('Select at least one product to return');
+      }
       reverseFeePaise = this.eligibility.reverseFeeForReason(
         policy,
         params.returnReason,
@@ -367,6 +433,10 @@ export class SupportService {
       refundBreakupJson = {
         ...breakup,
         reverseFeePaise,
+        restockingFeePaise: policy.restockingFeeMinor,
+        refundOriginalShippingOnFullReturn:
+          policy.refundOriginalShippingOnFullReturn,
+        refundDuties: policy.refundDuties,
         netRefundPaise: refundAmountPaise,
       } as unknown as Prisma.InputJsonValue;
     }
@@ -445,6 +515,9 @@ export class SupportService {
     amountPaise: number;
     detail: string;
   }) {
+    if (!Number.isInteger(params.amountPaise) || params.amountPaise <= 0) {
+      return null;
+    }
     const ticketNumber = await this.nextTicketNumber(params.orderNumber);
     const ticket = await this.prisma.$transaction(async (tx) => {
       const created = await tx.supportTicket.create({
@@ -492,6 +565,9 @@ export class SupportService {
     orderItems: { id: string; quantity: number }[],
     lines: TicketItemLine[],
   ) {
+    if (!lines.length) {
+      throw new BadRequestException('Select at least one item to return');
+    }
     const map = new Map(orderItems.map((i) => [i.id, i.quantity]));
     for (const line of lines) {
       const max = map.get(line.orderItemId);
@@ -499,6 +575,42 @@ export class SupportService {
         throw new BadRequestException('Invalid return item');
       }
       if (line.quantity < 1 || line.quantity > max) {
+        throw new BadRequestException('Invalid return quantity');
+      }
+    }
+  }
+
+  /** Failed / unshipped pack lines cannot be returned — they already refund. */
+  private async assertReturnItemsDelivered(
+    orderId: string,
+    lines: TicketItemLine[],
+  ) {
+    const packs = await this.prisma.fulfillmentPack.findMany({
+      where: { orderId },
+      select: {
+        status: true,
+        lines: { select: { orderItemId: true, quantity: true } },
+      },
+    });
+    if (!packs.length) return;
+    const deliveredQty = new Map<string, number>();
+    for (const pack of packs) {
+      if (pack.status !== FulfillmentPackStatus.DELIVERED) continue;
+      for (const line of pack.lines) {
+        deliveredQty.set(
+          line.orderItemId,
+          (deliveredQty.get(line.orderItemId) ?? 0) + line.quantity,
+        );
+      }
+    }
+    for (const line of lines) {
+      const max = deliveredQty.get(line.orderItemId) ?? 0;
+      if (max < 1) {
+        throw new BadRequestException(
+          'That item could not be shipped and cannot be returned',
+        );
+      }
+      if (line.quantity > max) {
         throw new BadRequestException('Invalid return quantity');
       }
     }
@@ -550,8 +662,41 @@ export class SupportService {
     }
   }
 
-  private returnBreakup(
+  private async arrivedItemsForReturn(
+    orderId: string | undefined,
+    items: { id: string; quantity: number }[],
+  ): Promise<{ id: string; quantity: number }[] | undefined> {
+    if (!orderId) return undefined;
+    const packs = await this.prisma.fulfillmentPack.findMany({
+      where: {
+        orderId,
+        status: {
+          notIn: [
+            FulfillmentPackStatus.EXCEPTION,
+            FulfillmentPackStatus.CANCELLED,
+          ],
+        },
+      },
+      include: { lines: true },
+    });
+    if (!packs.length) return undefined;
+    const qty = new Map<string, number>();
+    for (const pack of packs) {
+      for (const line of pack.lines) {
+        qty.set(
+          line.orderItemId,
+          (qty.get(line.orderItemId) ?? 0) + line.quantity,
+        );
+      }
+    }
+    return items
+      .filter((i) => (qty.get(i.id) ?? 0) > 0)
+      .map((i) => ({ id: i.id, quantity: qty.get(i.id)! }));
+  }
+
+  private async returnBreakup(
     order: {
+      id?: string;
       couponCode: string | null;
       discountPaise: number;
       shippingPaise: number;
@@ -561,26 +706,60 @@ export class SupportService {
         unitPaise: number;
         productName: string;
         size: string;
+        productId?: string | null;
       }[];
     },
     lines: TicketItemLine[],
-  ): PackRefundBreakup {
+    policy?: Pick<
+      ResolvedCommercePolicy,
+      | 'refundOriginalShippingOnFullReturn'
+      | 'restockingFeeMinor'
+      | 'refundDuties'
+    >,
+  ): Promise<PackRefundBreakup> {
     const orderMerchandisePaise = order.items.reduce(
       (s, i) => s + i.unitPaise * i.quantity,
       0,
     );
-    return allocateReturnRefundNamed({
+    const cartProductIds = order.items
+      .map((i) => i.productId)
+      .filter((id): id is string => Boolean(id));
+    const qualifyingProductIds = await loadQualifyingProductIdsForRefund(
+      this.prisma,
+      order.couponCode,
+      cartProductIds,
+    );
+    const arrivedOrderItems = await this.arrivedItemsForReturn(
+      order.id,
+      order.items,
+    );
+    const base = allocateReturnRefundNamed({
       couponCode: order.couponCode,
       orderDiscountPaise: order.discountPaise,
       orderMerchandisePaise,
       orderShippingPaise: order.shippingPaise,
       orderItems: order.items,
       returnLines: lines,
+      qualifyingProductIds,
+      arrivedOrderItems,
     });
+    const shippingPaise =
+      policy && policy.refundOriginalShippingOnFullReturn === false
+        ? 0
+        : base.shippingPaise;
+    const restocking = Math.max(0, policy?.restockingFeeMinor ?? 0);
+    return {
+      ...base,
+      shippingPaise,
+      totalPaise: Math.max(
+        0,
+        base.merchandiseNetPaise + shippingPaise - restocking,
+      ),
+    };
   }
 
   /** @deprecated use returnBreakup — kept for callers expecting gross; prefer named. */
-  private sumReturnPaise(
+  private async sumReturnPaise(
     orderItems: {
       id: string;
       quantity: number;
@@ -590,7 +769,7 @@ export class SupportService {
     }[],
     lines: TicketItemLine[],
   ) {
-    return this.returnBreakup(
+    const breakup = await this.returnBreakup(
       {
         couponCode: null,
         discountPaise: 0,
@@ -604,7 +783,8 @@ export class SupportService {
         })),
       },
       lines,
-    ).totalPaise;
+    );
+    return breakup.totalPaise;
   }
 
   async returnEligibility(userId: string, orderNumber: string) {
@@ -636,6 +816,7 @@ export class SupportService {
       where,
       orderBy: { createdAt: 'desc' },
       include: this.ticketInclude,
+      take: 50,
     });
     return tickets.map((t) => this.toPublic(t));
   }
@@ -643,6 +824,7 @@ export class SupportService {
   async listAdmin(params: {
     type?: SupportTicketType;
     status?: SupportTicketStatus;
+    statuses?: SupportTicketStatus[];
     category?: SupportTicketCategory;
     q?: string;
     page?: number;
@@ -653,10 +835,11 @@ export class SupportService {
     refundSource?: RefundTicketSource;
   }) {
     const page = Math.max(1, params.page ?? 1);
-    const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 30));
+    const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 30));
     const where: Prisma.SupportTicketWhereInput = {};
     if (params.type) where.type = params.type;
-    if (params.status) where.status = params.status;
+    if (params.statuses?.length) where.status = { in: params.statuses };
+    else if (params.status) where.status = params.status;
     if (params.category) {
       where.category = params.category;
     } else if (params.type === SupportTicketType.SUPPORT) {
@@ -733,15 +916,30 @@ export class SupportService {
     if (!ticket) throw new NotFoundException('Ticket not found');
     const pub = this.toPublic(ticket);
     if (ticket.type !== SupportTicketType.RETURN) return pub;
-    const relatedRefundTicket = await this.prisma.supportTicket.findFirst({
-      where: {
-        relatedReturnId: ticket.id,
-        type: SupportTicketType.REFUND_REQUEST,
-      },
-      select: { id: true, ticketNumber: true, status: true },
-      orderBy: { createdAt: 'desc' },
-    });
-    return { ...pub, relatedRefundTicket };
+    const [relatedRefundTicket, inward] = await Promise.all([
+      this.prisma.supportTicket.findFirst({
+        where: {
+          relatedReturnId: ticket.id,
+          type: SupportTicketType.REFUND_REQUEST,
+        },
+        select: { id: true, ticketNumber: true, status: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.inwardReceipt.findFirst({
+        where: {
+          supportTicketId: ticket.id,
+          source: 'RETURN',
+          status: { not: 'CANCELLED' },
+        },
+        select: { id: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+    return {
+      ...pub,
+      relatedRefundTicket,
+      inwardReceiptId: inward?.id ?? null,
+    };
   }
 
   async addMessage(params: {
@@ -763,12 +961,10 @@ export class SupportService {
       },
     });
     if (!ticket) throw new NotFoundException('Ticket not found');
-    if (
-      params.authorKind === TicketMessageAuthor.CUSTOMER &&
-      params.authorUserId &&
-      ticket.userId !== params.authorUserId
-    ) {
-      throw new NotFoundException('Ticket not found');
+    if (params.authorKind === TicketMessageAuthor.CUSTOMER) {
+      throw new BadRequestException(
+        'Follow up by email — we send updates to your verified address.',
+      );
     }
 
     const attachments = this.normalizeAttachments(params.attachments);
@@ -811,15 +1007,6 @@ export class SupportService {
         emailedAt,
       },
     });
-    if (
-      ticket.status === SupportTicketStatus.OPEN &&
-      params.authorKind === TicketMessageAuthor.STAFF
-    ) {
-      await this.prisma.supportTicket.update({
-        where: { id: ticket.id },
-        data: { status: SupportTicketStatus.IN_PROGRESS },
-      });
-    }
     return this.getTicket(params.ticketId);
   }
 
@@ -839,7 +1026,6 @@ export class SupportService {
       throw new BadRequestException(`Cannot approve from ${ticket.status}`);
     }
 
-    await this.assertReturnEligible(ticket.order);
     if (
       ticket.returnReason &&
       !ALLOWED_RETURN_REASONS.includes(ticket.returnReason)
@@ -870,12 +1056,45 @@ export class SupportService {
       throw new BadRequestException('Returns are disabled for this market');
     }
 
+    const claimed = await this.prisma.supportTicket.updateMany({
+      where: {
+        id: ticketId,
+        type: SupportTicketType.RETURN,
+        status: {
+          in: [SupportTicketStatus.OPEN, SupportTicketStatus.IN_PROGRESS],
+        },
+        approvedAt: null,
+      },
+      data: { approvedAt: new Date() },
+    });
+    if (claimed.count === 0) {
+      const latest = await this.prisma.supportTicket.findUnique({
+        where: { id: ticketId },
+        select: { status: true, approvedAt: true },
+      });
+      if (
+        latest?.status === SupportTicketStatus.AWAITING_SHIPMENT ||
+        latest?.status === SupportTicketStatus.RECEIVED ||
+        latest?.status === SupportTicketStatus.RESOLVED
+      ) {
+        throw new BadRequestException('Return is already approved');
+      }
+      if (
+        !latest?.approvedAt ||
+        (latest.status !== SupportTicketStatus.OPEN &&
+          latest.status !== SupportTicketStatus.IN_PROGRESS)
+      ) {
+        throw new BadRequestException('Cannot approve this return');
+      }
+    }
+
     let awbCode = '';
     let externalShipmentId: string | null = null;
     let simulated = true;
     let body: string;
     let rvpStatus: RvpStatus = RvpStatus.NONE;
     let reverseModeUsed = policy.reverseMode;
+    let rvpFailNote: string | null = null;
 
     if (policy.reverseMode === MarketReverseMode.SELF_SHIP) {
       awbCode = `SELF-${ticket.ticketNumber}`;
@@ -886,6 +1105,7 @@ export class SupportService {
           orderId: ticket.orderId,
           ticketId: ticket.id,
           ticketNumber: ticket.ticketNumber,
+          rvpQcEnabled: policy.rvpQcEnabled,
         });
         awbCode = rvp.awbCode;
         externalShipmentId = rvp.externalShipmentId;
@@ -895,23 +1115,12 @@ export class SupportService {
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Reverse pickup failed';
-        await this.prisma.supportTicket.update({
-          where: { id: ticketId },
-          data: { rvpStatus: RvpStatus.FAILED },
-        });
-        await this.prisma.supportTicketMessage.create({
-          data: {
-            ticketId,
-            authorKind: TicketMessageAuthor.SYSTEM,
-            authorUserId: staffUserId,
-            body: `RVP could not be created (${msg}). Falling back to self-ship instructions.`,
-          },
-        });
         reverseModeUsed = MarketReverseMode.SELF_SHIP;
         awbCode = `SELF-${ticket.ticketNumber}`;
         externalShipmentId = null;
         simulated = true;
         rvpStatus = RvpStatus.FAILED;
+        rvpFailNote = `RVP could not be created (${msg}). Falling back to self-ship instructions.`;
         body = `Return approved, but courier pickup could not be arranged (${msg}). Please self-ship the parcel to our warehouse by ${shipByAt.toISOString().slice(0, 10)}. Reply with your tracking number from your account.`;
       }
     }
@@ -921,7 +1130,6 @@ export class SupportService {
         where: { id: ticketId },
         data: {
           status: SupportTicketStatus.AWAITING_SHIPMENT,
-          approvedAt: new Date(),
           shipByAt,
           returnLabelAwb: awbCode,
           returnShipmentExternalId: externalShipmentId,
@@ -934,6 +1142,16 @@ export class SupportService {
           marketId: ticket.order.marketId,
         },
       });
+      if (rvpFailNote) {
+        await tx.supportTicketMessage.create({
+          data: {
+            ticketId,
+            authorKind: TicketMessageAuthor.SYSTEM,
+            authorUserId: staffUserId,
+            body: rvpFailNote,
+          },
+        });
+      }
       await tx.supportTicketMessage.create({
         data: {
           ticketId,
@@ -944,6 +1162,15 @@ export class SupportService {
       });
     });
     void this.mailTicketStatus(ticketId, 'SUPPORT_APPROVED', body);
+    if (simulated && reverseModeUsed === MarketReverseMode.RVP && awbCode) {
+      void this.shipping
+        .startReturnRvpSim({ ticketId, awbCode })
+        .catch((e) =>
+          this.logger.warn(
+            `RVP sim failed to start for ${ticket.ticketNumber}: ${(e as Error).message}`,
+          ),
+        );
+    }
     return this.getTicket(ticketId);
   }
 
@@ -1128,31 +1355,35 @@ export class SupportService {
     if (ticket.type !== SupportTicketType.RETURN) {
       throw new BadRequestException('Not a return ticket');
     }
-    if (ticket.status !== SupportTicketStatus.AWAITING_SHIPMENT) {
+    const claimed = await this.prisma.supportTicket.updateMany({
+      where: {
+        id: ticketId,
+        type: SupportTicketType.RETURN,
+        status: SupportTicketStatus.AWAITING_SHIPMENT,
+      },
+      data: {
+        status: SupportTicketStatus.RECEIVED,
+        receivedAt: new Date(),
+        rvpStatus: RvpStatus.DELIVERED_TO_WAREHOUSE,
+      },
+    });
+    if (claimed.count === 0) {
+      if (ticket.status === SupportTicketStatus.RECEIVED) {
+        return this.getTicket(ticketId);
+      }
       throw new BadRequestException('Return is not awaiting shipment');
     }
-    await this.prisma.$transaction(async (tx) => {
-      await tx.supportTicket.update({
-        where: { id: ticketId },
-        data: {
-          status: SupportTicketStatus.RECEIVED,
-          receivedAt: new Date(),
-          rvpStatus: RvpStatus.DELIVERED_TO_WAREHOUSE,
-        },
-      });
-      await tx.supportTicketMessage.create({
-        data: {
-          ticketId,
-          authorKind: TicketMessageAuthor.SYSTEM,
-          authorUserId: staffUserId,
-          body: 'Parcel marked as received. Awaiting Inventory Inward QA.',
-        },
-      });
+    await this.prisma.supportTicketMessage.create({
+      data: {
+        ticketId,
+        authorKind: TicketMessageAuthor.SYSTEM,
+        authorUserId: staffUserId,
+        body: 'Parcel marked as received. Awaiting Inventory Inward QA.',
+      },
     });
     try {
       await this.inward.ensureReturnInward(ticketId);
     } catch (e) {
-      // Non-fatal: ops can retry from Inventory; ticket is already RECEIVED.
       await this.prisma.supportTicketMessage.create({
         data: {
           ticketId,
@@ -1433,11 +1664,14 @@ export class SupportService {
       });
     }
 
-    const amountInr = (amount / 100).toFixed(2);
+    const paidLabel = this.formatPresentment(
+      amount,
+      ticket.order.presentmentCurrency,
+    );
     void this.mailTicketStatus(
       ticket.id,
       'SUPPORT_REFUND_PAID',
-      `Refund of ₹${amountInr} for order ${ticket.order.orderNumber} has been completed.`,
+      `Refund of ${paidLabel} for order ${ticket.order.orderNumber} has been completed.`,
       `Refund paid · ${ticket.ticketNumber}`,
     );
 
@@ -1593,19 +1827,10 @@ export class SupportService {
         `Cannot cancel return in ${ticket.status.replace(/_/g, ' ').toLowerCase()} status`,
       );
     }
-    // Block once RVP AWB exists and we're past approval with label (in-transit sim/live).
-    if (
-      ticket.returnLabelAwb &&
-      ticket.status !== SupportTicketStatus.OPEN &&
-      ticket.status !== SupportTicketStatus.IN_PROGRESS
-    ) {
-      // Allow cancel only if still awaiting pickup (AWAITING_SHIPMENT) and no receivedAt.
-      if (ticket.receivedAt) {
-        throw new BadRequestException('Return already received — cannot cancel');
-      }
-    }
-    if (ticket.receivedAt || ticket.inspectedAt) {
-      throw new BadRequestException('Return already in warehouse QC');
+    if (!customerCanCancelReturn(ticket)) {
+      throw new BadRequestException(
+        'You can cancel a return until pickup. After the courier collects, we inspect then refund.',
+      );
     }
 
     if (ticket.returnLabelAwb || ticket.returnShipmentExternalId) {
@@ -1613,6 +1838,7 @@ export class SupportService {
         .cancelReturnRvp({
           awbCode: ticket.returnLabelAwb,
           externalShipmentId: ticket.returnShipmentExternalId,
+          ticketId: ticket.id,
         })
         .catch(() => undefined);
     }
@@ -1639,7 +1865,7 @@ export class SupportService {
 
     void this.mailTicketStatus(
       ticket.id,
-      'SUPPORT_RESOLVED',
+      'SUPPORT_CLOSED',
       'Your return request was cancelled as requested.',
       `Return cancelled · ${ticket.ticketNumber}`,
     );
@@ -1681,66 +1907,6 @@ export class SupportService {
     });
   }
 
-  listStaff() {
-    return this.prisma.user.findMany({
-      where: { role: { not: StaffRole.CUSTOMER } },
-      orderBy: { createdAt: 'asc' },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        cognitoSub: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
-  }
-
-  async updateStaffRole(params: {
-    userId: string;
-    role: StaffRole;
-    actorRole: StaffRole;
-  }) {
-    if (
-      params.actorRole !== StaffRole.OWNER &&
-      params.actorRole !== StaffRole.ADMIN
-    ) {
-      throw new BadRequestException('Not allowed');
-    }
-    if (params.role === StaffRole.CUSTOMER) {
-      throw new BadRequestException('Cannot set staff to CUSTOMER here');
-    }
-    if (
-      params.actorRole === StaffRole.ADMIN &&
-      (params.role === StaffRole.OWNER || params.role === StaffRole.ADMIN)
-    ) {
-      throw new BadRequestException('ADMIN cannot assign OWNER/ADMIN');
-    }
-    const user = await this.prisma.user.findUnique({
-      where: { id: params.userId },
-    });
-    if (!user || user.role === StaffRole.CUSTOMER) {
-      throw new NotFoundException('Staff user not found');
-    }
-    if (user.role === StaffRole.OWNER && params.actorRole !== StaffRole.OWNER) {
-      throw new BadRequestException('Cannot change OWNER role');
-    }
-    return this.prisma.user.update({
-      where: { id: user.id },
-      data: { role: params.role },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        cognitoSub: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
-  }
-
   /**
    * Generic status change + optional customer note (emailed).
    * Return/refund RMA still uses the specialized action endpoints.
@@ -1765,23 +1931,17 @@ export class SupportService {
     > = {
       [SupportTicketType.SUPPORT]: [
         SupportTicketStatus.OPEN,
-        SupportTicketStatus.IN_PROGRESS,
         SupportTicketStatus.RESOLVED,
-        SupportTicketStatus.CLOSED,
         SupportTicketStatus.REJECTED,
       ],
       [SupportTicketType.REFUND_REQUEST]: [
         SupportTicketStatus.OPEN,
-        SupportTicketStatus.IN_PROGRESS,
         SupportTicketStatus.RESOLVED,
         SupportTicketStatus.CLOSED,
         SupportTicketStatus.REJECTED,
       ],
       [SupportTicketType.RETURN]: [
         SupportTicketStatus.OPEN,
-        SupportTicketStatus.IN_PROGRESS,
-        SupportTicketStatus.AWAITING_SHIPMENT,
-        SupportTicketStatus.RECEIVED,
         SupportTicketStatus.RESOLVED,
         SupportTicketStatus.CLOSED,
         SupportTicketStatus.REJECTED,
@@ -1791,6 +1951,15 @@ export class SupportService {
     if (!allowed.includes(params.status)) {
       throw new BadRequestException(
         `Cannot set status ${params.status} for ${ticket.type} tickets`,
+      );
+    }
+    if (
+      ticket.type === SupportTicketType.RETURN &&
+      (params.status === SupportTicketStatus.AWAITING_SHIPMENT ||
+        params.status === SupportTicketStatus.RECEIVED)
+    ) {
+      throw new BadRequestException(
+        'Use Approve return or Mark received — do not set this status directly',
       );
     }
 

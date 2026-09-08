@@ -306,3 +306,20 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   CANCELLED: "Cancelled",
   FAILED_PAYMENT: "Payment failed",
 };
+
+/** Pack badges — do not reuse order “Confirmed”; packs pick independently. */
+export const PACK_STATUS_LABEL: Record<string, string> = {
+  PLANNED: "To pick",
+  PICKING: "Picking",
+  PACKING: "Packing",
+  PACKED: "Packed",
+  LABELLED: "Labelled",
+  SHIPPED: "Shipped",
+  DELIVERED: "Delivered",
+  EXCEPTION: "Failed",
+  CANCELLED: "Cancelled",
+};
+
+export function packStatusLabel(status: string) {
+  return PACK_STATUS_LABEL[status] || status;
+}

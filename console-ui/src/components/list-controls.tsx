@@ -3,11 +3,15 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { Thumb } from "@/components/thumb";
 import { Button } from "@/components/ui-kit";
 
@@ -64,6 +68,98 @@ export function ListPagination({
 
 const SEARCH_THRESHOLD = 8;
 
+type MenuPos = {
+  top?: number;
+  bottom?: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+};
+
+function useFloatingMenu(
+  open: boolean,
+  triggerRef: RefObject<HTMLElement | null>,
+) {
+  const [pos, setPos] = useState<MenuPos | null>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const place = () => {
+      const el = triggerRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const gap = 4;
+      const width = Math.round(
+        Math.min(Math.max(r.width, 160), window.innerWidth - 16),
+      );
+      const left = Math.min(
+        Math.max(8, r.left),
+        window.innerWidth - width - 8,
+      );
+      const below = window.innerHeight - r.bottom - 12;
+      const above = r.top - 12;
+      const openUp = below < 200 && above > below;
+      const maxHeight = Math.max(140, Math.min(320, openUp ? above : below));
+      setPos(
+        openUp
+          ? {
+              bottom: window.innerHeight - r.top + gap,
+              left,
+              width,
+              maxHeight,
+            }
+          : { top: r.bottom + gap, left, width, maxHeight },
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, triggerRef]);
+  return pos;
+}
+
+function FloatingSelectMenu({
+  open,
+  triggerRef,
+  menuRef,
+  children,
+}: {
+  open: boolean;
+  triggerRef: RefObject<HTMLElement | null>;
+  menuRef: RefObject<HTMLDivElement | null>;
+  children: (maxHeight: number) => ReactNode;
+}) {
+  const pos = useFloatingMenu(open, triggerRef);
+  if (!open || !pos || typeof document === "undefined") return null;
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="select-menu select-menu--portal !flex flex-col overflow-hidden p-0"
+      data-select-menu
+      style={{
+        position: "fixed",
+        top: pos.top ?? "auto",
+        bottom: pos.bottom ?? "auto",
+        left: pos.left,
+        width: pos.width,
+        minWidth: 0,
+        maxWidth: "calc(100vw - 16px)",
+        zIndex: 400,
+      }}
+      role="presentation"
+    >
+      {children(pos.maxHeight)}
+    </div>,
+    document.body,
+  );
+}
+
 export type ListSelectOption = {
   value: string;
   label: string;
@@ -94,6 +190,8 @@ export function ListSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const selected = options.find((o) => o.value === value);
@@ -117,17 +215,21 @@ export function ListSelect({
       return;
     }
     function onDoc(e: MouseEvent) {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return;
+      setOpen(false);
     }
     function onKey(e: globalThis.KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
     }
     document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     const t = window.setTimeout(() => searchRef.current?.focus(), 20);
     return () => {
       document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       window.clearTimeout(t);
     };
   }, [open]);
@@ -151,6 +253,7 @@ export function ListSelect({
         className={`relative min-w-0 flex-1 ${open ? "z-[100]" : "z-0"}`}
       >
         <button
+          ref={triggerRef}
           type="button"
           aria-haspopup="listbox"
           aria-expanded={open}
@@ -186,11 +289,13 @@ export function ListSelect({
             />
           </svg>
         </button>
-        {open ? (
-          <div
-            className="select-menu !flex !w-full !min-w-[16rem] !max-w-[min(28rem,calc(100vw-2rem))] flex-col overflow-hidden p-0"
-            role="presentation"
-          >
+        <FloatingSelectMenu
+          open={open}
+          triggerRef={triggerRef}
+          menuRef={menuRef}
+        >
+          {(maxHeight) => (
+            <>
             {showSearch ? (
               <div className="select-menu-search shrink-0 p-2">
                 <input
@@ -208,6 +313,7 @@ export function ListSelect({
               id={listId}
               role="listbox"
               className="select-menu-list"
+              style={{ maxHeight: Math.max(120, maxHeight - (showSearch ? 52 : 8)) }}
               aria-label={label || "Options"}
             >
               {filtered.length === 0 ? (
@@ -269,8 +375,9 @@ export function ListSelect({
                 })
               )}
             </ul>
-          </div>
-        ) : null}
+            </>
+          )}
+        </FloatingSelectMenu>
       </div>
     </div>
   );
@@ -296,6 +403,8 @@ export function ListMultiSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const selectedSet = useMemo(() => new Set(value), [value]);
@@ -326,17 +435,21 @@ export function ListMultiSelect({
       return;
     }
     function onDoc(e: MouseEvent) {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return;
+      setOpen(false);
     }
     function onKey(e: globalThis.KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
     }
     document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     const t = window.setTimeout(() => searchRef.current?.focus(), 20);
     return () => {
       document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       window.clearTimeout(t);
     };
   }, [open]);
@@ -361,6 +474,7 @@ export function ListMultiSelect({
       ) : null}
       <div className={`relative min-w-0 ${open ? "z-[100]" : "z-0"}`}>
         <button
+          ref={triggerRef}
           type="button"
           aria-haspopup="listbox"
           aria-expanded={open}
@@ -388,11 +502,19 @@ export function ListMultiSelect({
             />
           </svg>
         </button>
-        {open ? (
-          <div
-            className="select-menu !flex !w-full !min-w-[16rem] !max-w-[min(28rem,calc(100vw-2rem))] flex-col overflow-hidden p-0"
-            role="presentation"
-          >
+        <FloatingSelectMenu
+          open={open}
+          triggerRef={triggerRef}
+          menuRef={menuRef}
+        >
+          {(maxHeight) => {
+            const chips = value.length > 0;
+            const listMax = Math.max(
+              120,
+              maxHeight - (searchable ? 52 : 8) - (chips ? 44 : 0),
+            );
+            return (
+              <>
             {searchable ? (
               <div className="select-menu-search shrink-0 p-2">
                 <input
@@ -406,8 +528,8 @@ export function ListMultiSelect({
                 />
               </div>
             ) : null}
-            {value.length > 0 ? (
-              <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-2">
+            {chips ? (
+              <div className="flex max-h-16 shrink-0 flex-wrap gap-1 overflow-y-auto border-b border-line px-2 py-2">
                 {value.map((id) => {
                   const hit = options.find((o) => o.value === id);
                   return (
@@ -428,7 +550,8 @@ export function ListMultiSelect({
               id={listId}
               role="listbox"
               aria-multiselectable="true"
-              className="select-menu-list max-h-56"
+              className="select-menu-list"
+              style={{ maxHeight: listMax }}
               aria-label={label || "Options"}
             >
               {filtered.length === 0 ? (
@@ -484,8 +607,10 @@ export function ListMultiSelect({
                 })
               )}
             </ul>
-          </div>
-        ) : null}
+              </>
+            );
+          }}
+        </FloatingSelectMenu>
       </div>
     </div>
   );

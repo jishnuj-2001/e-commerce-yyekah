@@ -38,6 +38,7 @@ import {
 import {
   OrderStatus,
   STATUS_LABEL,
+  packStatusLabel,
   formatINR,
   formatDate,
 } from "@/lib/mock-data";
@@ -52,7 +53,7 @@ type Queue =
   | "unassigned";
 
 const PIPELINE: { id: Queue; label: string; hint: string }[] = [
-  { id: "to_pick", label: "Pick", hint: "Confirmed / paid" },
+  { id: "to_pick", label: "Pick", hint: "Confirm, then pick" },
   { id: "packing", label: "Pack", hint: "In packing" },
   { id: "waybill", label: "Label", hint: "Weigh & AWB" },
   { id: "ready", label: "Handoff", hint: "Awaiting courier" },
@@ -89,6 +90,9 @@ function PickPackInner() {
     packId: string | null;
   } | null>(null);
   const deepLinkedOrderIdRef = useRef<string | null>(null);
+  const workGenRef = useRef(0);
+  const selectedPackIdRef = useRef<string | null>(null);
+  const autoAssignedWh = useRef<string | null>(null);
 
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [warehouseFilter, setWarehouseFilter] = useState<string>("ALL");
@@ -140,15 +144,44 @@ function PickPackInner() {
   const pageSize = 20;
   const listReqRef = useRef(0);
   const skipLaneUiRef = useRef(false);
+  const loadedDetailIdRef = useRef<string | null>(null);
 
   const isPackLane = queue !== "unassigned";
   const selectedPackId = isPackLane ? selectedId : null;
+  selectedPackIdRef.current = selectedPackId;
   const pageCount = Math.max(1, Math.ceil(listTotal / pageSize));
+
+  function isCurrentWork(packId: string | null, gen: number) {
+    return (
+      gen === workGenRef.current &&
+      packId != null &&
+      packId === selectedPackIdRef.current
+    );
+  }
+
+  function applySession(
+    next: ApiFulfillmentSession | null,
+    packId: string | null,
+    gen: number,
+  ) {
+    if (!isCurrentWork(packId, gen)) return false;
+    const nextPackId = next?.packId || next?.pack?.id;
+    if (nextPackId && packId && nextPackId !== packId) return false;
+    setSession(next);
+    return true;
+  }
 
   const selectedPack = useMemo(() => {
     if (!order || !selectedPackId) return null;
     return order.packs?.find((p) => p.id === selectedPackId) ?? null;
   }, [order, selectedPackId]);
+
+  const deskSession = useMemo(() => {
+    if (!session || !selectedPackId) return null;
+    const sessionPackId = session.packId || session.pack?.id;
+    if (sessionPackId && sessionPackId !== selectedPackId) return null;
+    return session;
+  }, [session, selectedPackId]);
 
   const workingOrder = useMemo((): ApiOrder | null => {
     if (!order) return null;
@@ -249,8 +282,7 @@ function PickPackInner() {
     } catch (e) {
       if (req === listReqRef.current) toast.error((e as Error).message);
     } finally {
-      if (req !== listReqRef.current) return;
-      if (!opts?.silent) {
+      if (req === listReqRef.current) {
         setLoading(false);
         setLaneSwitching(false);
       }
@@ -364,11 +396,13 @@ function PickPackInner() {
 
   function switchLane(next: Queue) {
     if (next === queue && !laneSwitching) return;
+    skipLaneUiRef.current = false;
     setLaneSwitching(true);
     setLoading(true);
     setSelectedId(null);
     setOrder(null);
     setSession(null);
+    workGenRef.current += 1;
     setNextLaneHint(null);
     deepLinkedOrderIdRef.current = null;
     setPage(1);
@@ -376,14 +410,43 @@ function PickPackInner() {
     router.replace(pickPackHref({ stage: next }), { scroll: false });
   }
 
+  function advanceToLane(next: Queue, packId: string, orderId: string) {
+    skipLaneUiRef.current = true;
+    loadedDetailIdRef.current = packId;
+    setNextLaneHint(null);
+    setLaneSwitching(false);
+    const moving = packList.find((p) => p.packId === packId);
+    if (next !== queue) {
+      setPage(1);
+      setPackList(moving ? [moving] : []);
+      setQueue(next);
+    }
+    if (packId !== selectedId) setSelectedId(packId);
+    router.replace(
+      pickPackHref({ stage: next, pack: packId, order: orderId }),
+      { scroll: false },
+    );
+    if (next === queue) {
+      void loadList({ silent: true, forQueue: next });
+      void loadQueueCounts();
+    }
+  }
+
   useEffect(() => {
     if (!selectedId) {
       setOrder(null);
       setSession(null);
       setDetailLoading(false);
+      loadedDetailIdRef.current = null;
+      return;
+    }
+    if (loadedDetailIdRef.current === selectedId) {
+      setDetailLoading(false);
       return;
     }
     let cancelled = false;
+    workGenRef.current += 1;
+    const gen = workGenRef.current;
     setDetailLoading(true);
     setSession(null);
     setOrder(null);
@@ -393,6 +456,7 @@ function PickPackInner() {
         .getOrder(selectedId)
         .then((o) => {
           if (cancelled) return;
+          loadedDetailIdRef.current = selectedId;
           setOrder(o);
           setManualAwb(o.trackingNumber || "");
           setManualCourier(o.courier || "Delhivery");
@@ -432,8 +496,9 @@ function PickPackInner() {
     ])
       .then(([o, s]) => {
         if (cancelled) return;
+        loadedDetailIdRef.current = selectedId;
         setOrder(o);
-        setSession(s);
+        applySession(s, selectedId, gen);
         const pack = o.packs?.find((p) => p.id === selectedId);
         setManualAwb(pack?.awbCode || o.trackingNumber || "");
         setManualCourier(o.courier || "Delhivery");
@@ -455,22 +520,34 @@ function PickPackInner() {
 
   function selectOrder(id: string) {
     if (id === selectedId) return;
+    workGenRef.current += 1;
     // Instant feedback before the fetch effect runs
     setSelectedId(id);
     setDetailLoading(true);
     setOrder(null);
     setSession(null);
+    loadedDetailIdRef.current = null;
   }
 
   const listPreview = useMemo(() => {
     if (!selectedId) return undefined;
     if (queue === "unassigned") {
-      return orderList.find((o) => o.id === selectedId);
+      const o = orderList.find((row) => row.id === selectedId);
+      if (!o) return undefined;
+      return {
+        orderNumber: o.orderNumber,
+        packLabel: undefined as string | undefined,
+        shipping: {
+          city: o.shipping.city ?? "",
+          pincode: o.shipping.pincode ?? "",
+        },
+      };
     }
     const pack = packList.find((p) => p.packId === selectedId);
     if (!pack) return undefined;
     return {
       orderNumber: pack.order.orderNumber,
+      packLabel: pack.label,
       shipping: {
         city: pack.order.shippingCity ?? "",
         pincode: pack.order.shippingPincode ?? "",
@@ -480,34 +557,72 @@ function PickPackInner() {
 
   async function refreshSelected() {
     if (!selectedId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     if (queue === "unassigned") {
       const o = await consoleApi.getOrder(selectedId);
+      if (!isCurrentWork(selectedId, gen) && packId) return;
+      if (workGenRef.current !== gen) return;
       setOrder(o);
-    } else if (selectedPackId) {
-      const deskPack = packList.find((p) => p.packId === selectedPackId);
+    } else if (packId) {
+      const deskPack = packList.find((p) => p.packId === packId);
       const orderId = deskPack?.order.id ?? order?.id;
       if (!orderId) return;
       const [o, s] = await Promise.all([
         consoleApi.getOrder(orderId),
         consoleApi
-          .getFulfillmentSession(orderId, selectedPackId)
+          .getFulfillmentSession(orderId, packId)
           .catch(() => null as ApiFulfillmentSession | null),
       ]);
+      if (!isCurrentWork(packId, gen)) return;
       setOrder(o);
-      setSession(s);
+      applySession(s, packId, gen);
     }
     await loadList({ silent: true });
   }
 
+  useEffect(() => {
+    if (warehouses.length !== 1 || !selected?.id) return;
+    if (selected.fulfillmentWarehouseId) return;
+    if (autoAssignedWh.current === selected.id) return;
+    autoAssignedWh.current = selected.id;
+    void consoleApi
+      .assignOrderWarehouse(
+        selected.id,
+        warehouses[0].id,
+        "Single active warehouse",
+      )
+      .then(() => refreshSelected())
+      .catch((e) => toast.error((e as Error).message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, selected?.fulfillmentWarehouseId, warehouses]);
+
   async function startPick() {
     if (!selected || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
+    if (selected.status === "PAID") {
+      toast.info("Confirm the order first — one confirm for all packs");
+      return;
+    }
     if (!selected.fulfillmentWarehouseId) {
       toast.info("Assign a fulfillment warehouse before picking");
       return;
     }
+    if (
+      selectedPack &&
+      selectedPack.status !== "PLANNED" &&
+      selectedPack.status !== "PICKING"
+    ) {
+      toast.info(
+        `${selectedPack.label} is already ${packStatusLabel(selectedPack.status)} — open Pack or pick another pack`,
+      );
+      return;
+    }
     setBusy("start");
     try {
-      setSession(await consoleApi.startPick(selected.id, selectedPackId));
+      const next = await consoleApi.startPick(selected.id, packId);
+      if (!applySession(next, packId, gen)) return;
       toast.success("Pick started — tap each line");
     } catch (e) {
       toast.error((e as Error).message);
@@ -518,6 +633,8 @@ function PickPackInner() {
 
   async function pickLine(itemId: string) {
     if (!selected || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     if (!selected.fulfillmentWarehouseId) {
       toast.info("Assign a fulfillment warehouse before picking");
       return;
@@ -525,8 +642,8 @@ function PickPackInner() {
     const item = selected.items.find((i) => i.id === itemId);
     setBusy(`pick-${itemId}`);
     try {
-      const next = await consoleApi.pickLine(selected.id, selectedPackId, itemId);
-      setSession(next);
+      const next = await consoleApi.pickLine(selected.id, packId, itemId);
+      if (!applySession(next, packId, gen)) return;
       await refreshSelected();
       const line = next.lines.find((l) => l.orderItemId === itemId);
       const qty = line?.pickedQty ?? item?.quantity ?? 0;
@@ -545,11 +662,13 @@ function PickPackInner() {
 
   async function unpickLine(itemId: string) {
     if (!selected || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     const item = selected.items.find((i) => i.id === itemId);
     setBusy(`pick-${itemId}`);
     try {
-      const next = await consoleApi.unpickLine(selected.id, selectedPackId, itemId);
-      setSession(next);
+      const next = await consoleApi.unpickLine(selected.id, packId, itemId);
+      if (!applySession(next, packId, gen)) return;
       toast.success(
         item ? `Unpicked ${item.productName}` : "Line unpicked",
       );
@@ -562,11 +681,13 @@ function PickPackInner() {
 
   async function unpackLine(itemId: string) {
     if (!selected || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     const item = selected.items.find((i) => i.id === itemId);
     setBusy(`pack-${itemId}`);
     try {
-      const next = await consoleApi.unpackLine(selected.id, selectedPackId, itemId);
-      setSession(next);
+      const next = await consoleApi.unpackLine(selected.id, packId, itemId);
+      if (!applySession(next, packId, gen)) return;
       toast.success(
         item ? `Unpacked ${item.productName}` : "Line unpacked",
       );
@@ -578,7 +699,9 @@ function PickPackInner() {
   }
 
   async function completePick() {
-    if (!selected || !session || !selectedPackId) return;
+    if (!selected || !deskSession || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     const exceptionIds = new Set(
       (selected.packs ?? [])
         .filter((p) => p.status === "EXCEPTION" || p.status === "CANCELLED")
@@ -591,7 +714,7 @@ function PickPackInner() {
     );
     const incomplete = selected.items.filter((item) => {
       if (exceptionIds.has(item.id) || stagedIds.has(item.id)) return false;
-      const line = session.lines.find((l) => l.orderItemId === item.id);
+      const line = deskSession.lines.find((l) => l.orderItemId === item.id);
       return !line || line.pickedQty < item.quantity;
     });
     if (incomplete.length > 0) {
@@ -605,19 +728,17 @@ function PickPackInner() {
     ).length;
     setBusy("complete");
     try {
-      const nextSession = await consoleApi.completePick(selected.id, selectedPackId!);
-      setSession(nextSession);
+      const nextSession = await consoleApi.completePick(selected.id, packId);
+      if (!applySession(nextSession, packId, gen)) return;
       const o = await consoleApi.getOrder(selected.id);
+      if (!isCurrentWork(packId, gen)) return;
       setOrder(o);
-      skipLaneUiRef.current = true;
-      void loadList({ silent: true, forQueue: queue });
-      void loadQueueCounts();
-      setNextLaneHint({ stage: "packing", label: "Open Pack" });
       toast.success(
         stagedCount > 0
           ? `Pick complete · ${stagedCount} pack${stagedCount === 1 ? "" : "s"} failed & refunded`
           : "Pick complete — pack next",
       );
+      advanceToLane("packing", packId, selected.id);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -627,9 +748,12 @@ function PickPackInner() {
 
   async function startPack() {
     if (!selected || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     setBusy("start");
     try {
-      setSession(await consoleApi.startPack(selected.id, selectedPackId));
+      const next = await consoleApi.startPack(selected.id, packId);
+      if (!applySession(next, packId, gen)) return;
       toast.success("Pack started — tap each line");
     } catch (e) {
       toast.error((e as Error).message);
@@ -640,11 +764,13 @@ function PickPackInner() {
 
   async function packLine(itemId: string) {
     if (!selected || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     const item = selected.items.find((i) => i.id === itemId);
     setBusy(`pack-${itemId}`);
     try {
-      const next = await consoleApi.packLine(selected.id, selectedPackId, itemId);
-      setSession(next);
+      const next = await consoleApi.packLine(selected.id, packId, itemId);
+      if (!applySession(next, packId, gen)) return;
       const line = next.lines.find((l) => l.orderItemId === itemId);
       const qty = line?.packedQty ?? item?.quantity ?? 0;
       const total = line?.pickedQty ?? item?.quantity ?? qty;
@@ -661,14 +787,16 @@ function PickPackInner() {
   }
 
   async function completePack() {
-    if (!selected || !session || !selectedPackId) return;
+    if (!selected || !deskSession || !selectedPackId) return;
+    const packId = selectedPackId;
+    const gen = workGenRef.current;
     const exceptionIds = new Set(
       (selected.packs ?? [])
         .filter((p) => p.status === "EXCEPTION" || p.status === "CANCELLED")
         .flatMap((p) => p.items.map((i) => i.id)),
     );
     const blockedUnpicked = selected.items.filter((item) => {
-      const line = session.lines.find((l) => l.orderItemId === item.id);
+      const line = deskSession.lines.find((l) => l.orderItemId === item.id);
       const picked = line?.pickedQty ?? 0;
       return picked < 1 && !exceptionIds.has(item.id);
     });
@@ -683,18 +811,15 @@ function PickPackInner() {
     );
     setBusy("complete");
     try {
-      setSession(
-        await consoleApi.completePack(selected.id, selectedPackId!, {
-          allowIncomplete,
-        }),
-      );
+      const next = await consoleApi.completePack(selected.id, packId, {
+        allowIncomplete,
+      });
+      if (!applySession(next, packId, gen)) return;
       const o = await consoleApi.getOrder(selected.id);
+      if (!isCurrentWork(packId, gen)) return;
       setOrder(o);
-      skipLaneUiRef.current = true;
-      void loadList({ silent: true, forQueue: queue });
-      void loadQueueCounts();
-      setNextLaneHint({ stage: "waybill", label: "Open Label" });
       toast.success("Packed — weigh and print label");
+      advanceToLane("waybill", packId, selected.id);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -748,13 +873,12 @@ function PickPackInner() {
           restock: reason.restock,
         });
         setFailDialog(null);
-        skipLaneUiRef.current = true;
-        void loadList({ silent: true, forQueue: queue });
-        void loadQueueCounts();
-        setNextLaneHint({ stage: "failed", label: "Open Exceptions" });
+        const o = await consoleApi.getOrder(selected.id);
+        setOrder(o);
         toast.success(
           `${res.packLabel} failed · restocked · refund ${res.refundTicketNumber}`,
         );
+        advanceToLane("failed", failDialog.packId, selected.id);
       }
     } catch (e) {
       toast.error((e as Error).message);
@@ -796,7 +920,7 @@ function PickPackInner() {
       return;
     }
     const mode =
-      deskStep === "to_pick" || session?.phase === "PICKING"
+      deskStep === "to_pick" || deskSession?.phase === "PICKING"
         ? "stage"
         : "commit";
     openFailPack(
@@ -830,20 +954,18 @@ function PickPackInner() {
           heightCm: Number(htCm) || undefined,
           packId: targetPackId,
         });
-        // Stay on Label — do not switch train. Ready for pickup starts sim.
-        await refreshSelected();
-        void loadQueueCounts();
+        const o = await consoleApi.getOrder(selected.id);
+        setOrder(o);
         toast.success(
           targetPack
-            ? `Waybill ready · ${targetPack.label} — open Handoff for pickup`
-            : "Waybill ready — open Handoff for pickup",
+            ? `Waybill ready · ${targetPack.label} — ready for pickup`
+            : "Waybill ready — ready for pickup",
         );
-        setNextLaneHint({ stage: "ready", label: "Open Handoff" });
-        skipLaneUiRef.current = true;
-        void loadList({ silent: true, forQueue: queue });
-        void loadQueueCounts();
+        if (targetPackId) {
+          advanceToLane("ready", targetPackId, selected.id);
+        }
       }
-      await consoleApi.printShippingLabel(selected.id);
+      await consoleApi.printShippingLabel(selected.id, targetPackId);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -858,11 +980,8 @@ function PickPackInner() {
       const res = await consoleApi.readyForPickup(selected.id, {
         packId: selectedPack?.id,
       });
-      await refreshSelected();
-      skipLaneUiRef.current = true;
-      void loadList({ silent: true, forQueue: queue });
-      void loadQueueCounts();
-      setNextLaneHint({ stage: "out", label: "Open In transit" });
+      const o = await consoleApi.getOrder(selected.id);
+      setOrder(o);
       if (res.simulation?.started) {
         toast.success("Pickup simulated — scans run for ~5 minutes");
       } else {
@@ -871,6 +990,9 @@ function PickPackInner() {
             ? `Pickup scheduled · ${res.pickupExternalId}`
             : "Pickup scheduled",
         );
+      }
+      if (selectedPack?.id) {
+        advanceToLane("out", selectedPack.id, selected.id);
       }
     } catch (e) {
       toast.error((e as Error).message);
@@ -960,11 +1082,11 @@ function PickPackInner() {
   const scans = selected?.scans || selected?.shipment?.scans || [];
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS"]}>
+    <RequireRole permission="pick_pack">
       <div className="animate-fade-up">
       <PageHeader
         title="Pick & pack"
-        description="One pack at a time — pick → pack → weigh & label → hand off per warehouse."
+        description="Pick → pack → weigh & label → one waybill from the default warehouse."
         actions={
           (simPickup || simAfterPickup) && shippingProvider === "delhivery" ? (
             <Link href={ROUTES.shippingSim} className="text-xs text-[var(--accent)] hover:underline">
@@ -1001,6 +1123,7 @@ function PickPackInner() {
               placeholder="Search order # or name…"
               className="min-w-[14rem]"
             />
+            {warehouses.length > 1 ? (
             <ListSelect
               label="Warehouse"
               value={warehouseFilter}
@@ -1010,6 +1133,7 @@ function PickPackInner() {
                 ...warehouses.map((w) => ({ value: w.id, label: w.code })),
               ]}
             />
+            ) : null}
           </div>
         </div>
       </Panel>
@@ -1023,14 +1147,18 @@ function PickPackInner() {
             minHeight={360}
             dimContent={false}
           >
-            <ul className="divide-y divide-line">
+            <ul key={queue} className="divide-y divide-line">
               {isPackLane
-                ? packList.map((p) => {
+                ? packList.map((p, i) => {
                     const qty = p.items.reduce((n, i) => n + i.quantity, 0);
                     const isActive = p.packId === selectedId;
                     const isLoadingRow = isActive && detailLoading;
                     return (
-                      <li key={p.packId}>
+                      <li
+                        key={p.packId}
+                        className="desk-list-row"
+                        style={{ animationDelay: `${Math.min(i, 10) * 28}ms` }}
+                      >
                         <button
                           type="button"
                           onClick={() => selectOrder(p.packId)}
@@ -1057,7 +1185,9 @@ function PickPackInner() {
                               {isLoadingRow ? (
                                 <Spinner size="sm" />
                               ) : (
-                                <SoftBadge>{p.status}</SoftBadge>
+                                <SoftBadge>
+                                  {packStatusLabel(p.status)}
+                                </SoftBadge>
                               )}
                             </span>
                           </span>
@@ -1066,14 +1196,18 @@ function PickPackInner() {
                       </li>
                     );
                   })
-                : orderList.map((o) => {
+                : orderList.map((o, i) => {
                     const qty = o.items.reduce((n, i) => n + i.quantity, 0);
                     const isActive = o.id === selectedId;
                     const isLoadingRow = isActive && detailLoading;
                     const wh = o.fulfillmentWarehouse;
                     const packCount = o.packs?.length ?? 0;
                     return (
-                      <li key={o.id}>
+                      <li
+                        key={o.id}
+                        className="desk-list-row"
+                        style={{ animationDelay: `${Math.min(i, 10) * 28}ms` }}
+                      >
                         <button
                           type="button"
                           onClick={() => selectOrder(o.id)}
@@ -1167,6 +1301,7 @@ function PickPackInner() {
                 </p>
                 <h2 className="mt-1 text-sm font-semibold">
                   {listPreview?.orderNumber || "…"}
+                  {listPreview?.packLabel ? ` · ${listPreview.packLabel}` : ""}
                 </h2>
                 {listPreview ? (
                   <p className="mt-1 text-xs text-muted">
@@ -1221,7 +1356,7 @@ function PickPackInner() {
                           void consoleApi
                             .updateOrder(selected.id, { status: "CONFIRMED" })
                             .then(() => refreshSelected())
-                            .then(() => toast.success("Order confirmed"))
+                            .then(() => toast.success("Order confirmed — start pick for this pack"))
                             .catch((e) => toast.error((e as Error).message))
                             .finally(() => setConfirmBusy(false));
                         }}
@@ -1248,7 +1383,9 @@ function PickPackInner() {
 
                 {selected.status === "PAID" ? (
                   <div className="mt-3 rounded-[8px] border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3 py-2 text-xs text-ink">
-                    Paid but not confirmed — confirm before generating a waybill.
+                    {(selected.packs?.length ?? 0) > 1
+                      ? `Confirm this order once (covers every pack). Then start pick for ${selectedPack?.label || "this pack"} — packs pick independently.`
+                      : `Confirm this order, then start pick${selectedPack?.label ? ` for ${selectedPack.label}` : ""}.`}
                   </div>
                 ) : null}
 
@@ -1258,6 +1395,17 @@ function PickPackInner() {
                       selected.fulfillmentWarehouse?.code ||
                       "No warehouse"}
                   </SoftBadge>
+                  {selectedPack ? (
+                    <SoftBadge>{packStatusLabel(selectedPack.status)}</SoftBadge>
+                  ) : (
+                    <StatusBadge
+                      status={selected.status}
+                      label={
+                        STATUS_LABEL[selected.status as OrderStatus] ||
+                        selected.status
+                      }
+                    />
+                  )}
                   <span className="text-[11px] text-muted">
                     {formatINR(selected.totalPaise / 100)} ·{" "}
                     {formatDate(selected.createdAt)}
@@ -1288,6 +1436,7 @@ function PickPackInner() {
                   </div>
                 ) : null}
 
+                {warehouses.length > 1 ? (
                 <label className="mt-4 block">
                   <FieldLabel info="Must match Delhivery pickup location for this warehouse. Required before pick.">
                     Fulfillment warehouse
@@ -1310,6 +1459,20 @@ function PickPackInner() {
                     </p>
                   ) : null}
                 </label>
+                ) : (
+                  <p className="mt-4 text-sm text-muted">
+                    Pickup:{" "}
+                    <span className="font-medium text-ink">
+                      {warehouses[0]?.code || "—"}
+                      {warehouses[0]?.name ? ` — ${warehouses[0].name}` : ""}
+                    </span>
+                    {!selected.fulfillmentWarehouseId ? (
+                      <span className="mt-1 block text-[11px] text-[var(--accent)]">
+                        Assigning the active warehouse…
+                      </span>
+                    ) : null}
+                  </p>
+                )}
                 {reassignWhId &&
                 reassignWhId !== (selected.fulfillmentWarehouseId || "") ? (
                   <div className="mt-2 space-y-2">
@@ -1343,7 +1506,7 @@ function PickPackInner() {
                       <dt className="text-muted">Pack status</dt>
                       <dd>
                         <SoftBadge tone="danger">
-                          {selectedPack?.status || "EXCEPTION"}
+                          {packStatusLabel(selectedPack?.status || "EXCEPTION")}
                         </SoftBadge>
                       </dd>
                     </div>
@@ -1372,14 +1535,47 @@ function PickPackInner() {
               ) : null}
 
               {deskStep === "to_pick" ? (
+                selectedPack &&
+                selectedPack.status !== "PLANNED" &&
+                selectedPack.status !== "PICKING" ? (
+                  <Panel>
+                    <h3 className="text-sm font-semibold text-ink">
+                      {selectedPack.label} is {packStatusLabel(selectedPack.status)}
+                    </h3>
+                    <p className="mt-1 text-xs text-muted">
+                      Pick is done for this pack. Open Pack to continue, or
+                      select another pack on the left.
+                    </p>
+                    <div className="mt-3">
+                      <Button
+                        size="sm"
+                        onClick={() => switchLane("packing")}
+                      >
+                        Open Pack
+                      </Button>
+                    </div>
+                  </Panel>
+                ) : (
                 <GuidedLinesPanel
+                  key={selectedPackId || "pick"}
                   title="Pick from shelf"
                   order={selected}
-                  session={session?.phase === "PICKING" ? session : null}
+                  session={
+                    deskSession?.phase === "PICKING" ? deskSession : null
+                  }
                   phase="PICKING"
                   busy={busy}
-                  blocked={!selected.fulfillmentWarehouseId}
-                  blockedReason="Select and confirm a fulfillment warehouse above, then start picking."
+                  blocked={
+                    !selected.fulfillmentWarehouseId ||
+                    (selected.status === "PAID" &&
+                      (selectedPack?.status === "PLANNED" || !selectedPack) &&
+                      deskSession?.phase !== "PICKING")
+                  }
+                  blockedReason={
+                    !selected.fulfillmentWarehouseId
+                      ? "Select and confirm a fulfillment warehouse above, then start picking."
+                      : `Confirm the order first — one confirm for all packs. Then start pick for ${selectedPack?.label || "this pack"}.`
+                  }
                   onStart={() => void startPick()}
                   onLine={(id) => void pickLine(id)}
                   onComplete={() => void completePick()}
@@ -1387,13 +1583,17 @@ function PickPackInner() {
                   onCantFulfillLine={(id) => void cantFulfillLine(id)}
                   onClearFailIntent={(id) => void clearFailIntent(id)}
                 />
+                )
               ) : null}
 
               {deskStep === "packing" ? (
                 <GuidedLinesPanel
+                  key={selectedPackId || "pack"}
                   title="Pack into parcel"
                   order={selected}
-                  session={session?.phase === "PACKING" ? session : null}
+                  session={
+                    deskSession?.phase === "PACKING" ? deskSession : null
+                  }
                   phase="PACKING"
                   busy={busy}
                   blocked={!selected.fulfillmentWarehouseId}
@@ -1682,6 +1882,7 @@ function PickPackInner() {
           itemName={failDialog.itemName}
           lines={failDialog.lines}
           mode={failDialog.mode}
+          multiPack={(order?.packs?.length ?? 0) > 1}
           busy={busy === `fail-${failDialog.packId}`}
           onCancel={() => {
             if (busy?.startsWith("fail-")) return;

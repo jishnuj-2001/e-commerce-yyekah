@@ -10,7 +10,7 @@ const LINKS = [
   { href: ROUTES.catalog, label: "Catalog", desc: "Products & HSN" },
   { href: ROUTES.markets, label: "Markets", desc: "Regions & delivery" },
   { href: ROUTES.demand, label: "Demand", desc: "Interest signals" },
-  { href: ROUTES.finance, label: "Finance", desc: "GST & settlements" },
+  { href: ROUTES.finance, label: "Finance", desc: "Overview & refunds" },
   { href: ROUTES.support, label: "Support", desc: "Returns & tickets" },
   { href: ROUTES.settingsTaxes, label: "Taxes", desc: "GST settings" },
   { href: ROUTES.settingsShipping, label: "Shipping", desc: "Delhivery & zones" },

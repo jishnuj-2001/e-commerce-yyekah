@@ -1,28 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, usePathname } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
-import { Button, FieldLabel, SoftBadge } from "@/components/ui-kit";
+import { Button, FieldLabel } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { S3ImageField } from "@/components/s3-image-field";
 import { CollectionProductPicker } from "@/components/collection-product-picker";
 import { CollectionSectionInspector } from "@/components/collection-section-inspector";
+import { CollectionEditorTopbar } from "@/components/collection-editor-topbar";
 import {
   CollectionBlueprint,
   CollectionPageRail,
 } from "@/components/collection-blueprint";
+import {
+  IconCatalog,
+  IconEditorPages,
+  IconSettings,
+} from "@/components/icons";
 import {
   consoleApi,
   type ApiCollection,
   type CollectionSection,
 } from "@/lib/api";
 import {
-  applyTemplateSwitch,
+  collectionDraftPayload,
+  collectionEditorSnapshot,
   emptyEditorForm,
   fromIstDatetimeLocal,
-  normalizeSectionsForSave,
   normalizeSectionsToTemplate,
   parseLook,
   parseSections,
@@ -30,10 +36,7 @@ import {
   toIstDatetimeLocal,
   type EditorForm,
 } from "@/lib/collection-editor-utils";
-import {
-  TEMPLATE_LIST,
-  type CollectionTemplateId,
-} from "@/lib/collection-templates";
+import { type CollectionTemplateId } from "@/lib/collection-templates";
 import { formatINR } from "@/lib/mock-data";
 
 const STOREFRONT_URL = (
@@ -56,13 +59,21 @@ function FieldHint({ children }: { children: React.ReactNode }) {
   );
 }
 
-function statusTone(
-  status: string,
-): "olive" | "terracotta" | "neutral" | "gold" {
-  if (status === "LIVE") return "olive";
-  if (status === "ARCHIVED") return "terracotta";
-  if (status === "SCHEDULED") return "gold";
-  return "neutral";
+function SettingsBlock({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="canva-settings-block">
+      <p className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
+        {title}
+      </p>
+      <div className="space-y-3">{children}</div>
+    </div>
+  );
 }
 
 function hydrateForm(c: ApiCollection): EditorForm {
@@ -130,9 +141,10 @@ function CollectionEditorInner({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [sideTab, setSideTab] = useState<SideTab>("sections");
-  const [showSchedule, setShowSchedule] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
   const [autosaving, setAutosaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [lastSavedSnapshot, setLastSavedSnapshot] = useState("");
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
@@ -172,7 +184,10 @@ function CollectionEditorInner({ id }: { id: string }) {
     skipAutosave.current = true;
     try {
       const c = await consoleApi.getCollection(id);
-      setForm(hydrateForm(c));
+      const hydrated = hydrateForm(c);
+      setForm(hydrated);
+      setLastSavedSnapshot(collectionEditorSnapshot(hydrated));
+      setSaveFailed(false);
       setLiveStatus(c.status);
       setSlugLocked(
         c.status === "LIVE" ||
@@ -213,6 +228,18 @@ function CollectionEditorInner({ id }: { id: string }) {
     });
   }
 
+  const currentSnapshot = useMemo(
+    () => collectionEditorSnapshot(form),
+    [form],
+  );
+  const dirty =
+    lastSavedSnapshot.length > 0 && currentSnapshot !== lastSavedSnapshot;
+
+  useEffect(() => {
+    if (loading || lastSavedSnapshot.length > 0) return;
+    setLastSavedSnapshot(collectionEditorSnapshot(form));
+  }, [loading, lastSavedSnapshot, form]);
+
   function toggleVisible(idx: number) {
     setForm((f) => {
       const sections = [...f.sections];
@@ -223,67 +250,38 @@ function CollectionEditorInner({ id }: { id: string }) {
     });
   }
 
-  function switchTemplate(nextId: CollectionTemplateId) {
-    if (nextId === form.templateId) return;
-    setForm((f) => applyTemplateSwitch(f, nextId));
-    setSelectedIdx(0);
-  }
-
   function buildDraftBody() {
-    const sections = normalizeSectionsForSave(form.sections);
-    const hero = sections.find((s) => s.key === "hero" || s.type === "hero");
-    const look = {
-      ...form.look,
-      templateId: form.templateId,
-      featuredProductIds: form.featuredProductIds,
-      announcementEnabled:
-        form.look.announcementEnabled === undefined
-          ? true
-          : Boolean(form.look.announcementEnabled),
-      announcementText: String(form.look.announcementText || ""),
-    };
-    return {
-      title: form.title.trim(),
-      subtitle: form.subtitle.trim() || null,
-      status: form.status,
-      periodCode: form.periodCode.trim() || null,
-      publishAt: fromIstDatetimeLocal(form.publishAt),
-      featuredOnHome: form.featuredOnHome,
-      coverImageUrl: form.coverImageUrl.trim() || null,
-      heroImageUrl:
-        String(hero?.imageUrl || form.heroImageUrl).trim() || null,
-      mobileHeroImageUrl:
-        String(hero?.mobileImageUrl || form.mobileHeroImageUrl).trim() ||
-        null,
-      navLabel: form.navLabel.trim() || null,
-      lookJson: look,
-      sectionsJson: sections,
-      productIds: form.productIds,
-    };
+    return collectionDraftPayload(form);
   }
 
   async function saveDraftQuiet() {
+    const snapshot = collectionEditorSnapshot(form);
     const saved = await consoleApi.saveCollectionDraft(id, buildDraftBody());
     setHasPendingDraft(Boolean(saved.draftJson));
     setLiveStatus(saved.status);
+    setLastSavedSnapshot(snapshot);
+    setSaveFailed(false);
     return saved;
   }
 
   useEffect(() => {
     if (loading || skipAutosave.current) return;
+    if (!dirty) return;
     if (!form.title.trim() && !form.sections.length) return;
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     autosaveTimer.current = setTimeout(() => {
       setAutosaving(true);
       void saveDraftQuiet()
-        .catch(() => {})
+        .catch(() => {
+          setSaveFailed(true);
+        })
         .finally(() => setAutosaving(false));
     }, 1500);
     return () => {
       if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, loading]);
+  }, [form, loading, dirty]);
 
   async function saveDraft() {
     if (!form.title.trim()) {
@@ -298,9 +296,11 @@ function CollectionEditorInner({ id }: { id: string }) {
           slug: form.slug.trim(),
           sortOrder: Number(form.sortOrder) || 0,
         });
+        setLastSavedSnapshot(collectionEditorSnapshot(form));
       }
       toast.success("Draft saved");
     } catch (e) {
+      setSaveFailed(true);
       toast.error((e as Error).message);
     } finally {
       setBusy(false);
@@ -308,11 +308,13 @@ function CollectionEditorInner({ id }: { id: string }) {
   }
 
   async function discard() {
+    const live = liveStatus === "LIVE";
     const ok = await confirm({
-      title: "Discard unpublished changes?",
-      description:
-        "Reverts the working copy to the last published magazine. Live storefront is unchanged.",
-      confirmLabel: "Discard",
+      title: live ? "Reset to live?" : "Discard draft?",
+      description: live
+        ? "Reverts the working copy to the last published magazine. Live storefront is unchanged."
+        : "Clears unpublished edits and reloads the last saved copy.",
+      confirmLabel: live ? "Reset to live" : "Discard draft",
       tone: "danger",
     });
     if (!ok) return;
@@ -426,6 +428,19 @@ function CollectionEditorInner({ id }: { id: string }) {
     URL.revokeObjectURL(url);
   }
 
+  const saveDraftRef = useRef(saveDraft);
+  saveDraftRef.current = saveDraft;
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveDraftRef.current();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-muted">
@@ -436,125 +451,53 @@ function CollectionEditorInner({ id }: { id: string }) {
 
   return (
     <div className="canva-editor flex h-[100dvh] flex-col bg-[#1a1a1a]">
-      <header className="canva-editor-topbar flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-white">
-            {form.title || "Untitled collection"}
-          </p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-            <SoftBadge tone={statusTone(liveStatus)}>{liveStatus}</SoftBadge>
-            {hasPendingDraft ? (
-              <SoftBadge tone="gold">Unpublished changes</SoftBadge>
-            ) : null}
-            {autosaving ? (
-              <span className="text-[10px] text-white/45">Saving…</span>
-            ) : null}
-            <span className="font-mono text-[10px] text-white/45">
-              /{form.slug}
-            </span>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => void saveDraft()}
-          >
-            Save draft
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy || !hasPendingDraft}
-            onClick={() => void discard()}
-            className="!text-white/70 hover:!text-white"
-          >
-            Discard
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => void preview()}
-            className="!text-white/70 hover:!text-white"
-          >
-            Preview
-          </Button>
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => void publish({ status: "LIVE", publishAt: null })}
-          >
-            Publish
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => setShowSchedule((v) => !v)}
-          >
-            Schedule
-          </Button>
-        </div>
-      </header>
+      <CollectionEditorTopbar
+        title={form.title}
+        slug={form.slug}
+        liveStatus={liveStatus}
+        hasPendingDraft={hasPendingDraft}
+        dirty={dirty}
+        saving={autosaving || busy}
+        saveFailed={saveFailed}
+        busy={busy}
+        publishAt={form.publishAt}
+        onTitleChange={(title) => setForm((f) => ({ ...f, title }))}
+        onPublishAtChange={(publishAt) =>
+          setForm((f) => ({ ...f, publishAt }))
+        }
+        onSave={() => void saveDraft()}
+        onPreview={() => void preview()}
+        onPublish={() =>
+          void publish({ status: "LIVE", publishAt: null })
+        }
+        onSchedule={() =>
+          void publish({
+            status: "SCHEDULED",
+            publishAt: fromIstDatetimeLocal(form.publishAt),
+          })
+        }
+        onReset={() => void discard()}
+      />
 
-      {showSchedule ? (
-        <div className="flex flex-wrap items-end gap-2 border-b border-white/10 bg-[#222] px-3 py-2">
-          <label className="block">
-            <span className="field-label text-white/50">Publish at (IST)</span>
-            <input
-              type="datetime-local"
-              className="field mt-1"
-              value={form.publishAt}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, publishAt: e.target.value }))
-              }
-            />
-          </label>
-          <Button
-            size="sm"
-            disabled={busy || !form.publishAt}
-            onClick={() =>
-              void publish({
-                status: "SCHEDULED",
-                publishAt: fromIstDatetimeLocal(form.publishAt),
-              })
-            }
-          >
-            Schedule publish
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setShowSchedule(false)}
-            className="!text-white/70"
-          >
-            Close
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[200px_minmax(0,1fr)_340px]">
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[220px_minmax(0,1fr)_340px]">
         <aside className="flex min-h-0 flex-col border-r border-white/10 bg-[#141414]">
           <div className="flex border-b border-white/10">
             {(
               [
-                ["sections", "Pages"],
-                ["products", "Products"],
-                ["settings", "File"],
+                ["sections", "Pages", IconEditorPages],
+                ["products", "Products", IconCatalog],
+                ["settings", "Settings", IconSettings],
               ] as const
-            ).map(([idTab, label]) => (
+            ).map(([idTab, label, Icon]) => (
               <button
                 key={idTab}
                 type="button"
                 onClick={() => setSideTab(idTab)}
-                className={`flex-1 px-2 py-2.5 text-[10px] font-medium uppercase tracking-wide ${
-                  sideTab === idTab
-                    ? "border-b-2 border-white text-white"
-                    : "text-white/40 hover:text-white/70"
+                className={`canva-side-tab ${
+                  sideTab === idTab ? "is-active" : ""
                 }`}
               >
+                <Icon className="h-4 w-4" />
                 {label}
               </button>
             ))}
@@ -571,34 +514,6 @@ function CollectionEditorInner({ id }: { id: string }) {
                     setMobileInspectorOpen(true);
                   }}
                 />
-                <div className="shrink-0 border-t border-line p-2.5">
-                  <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted">
-                    Template
-                  </p>
-                  {TEMPLATE_LIST.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => switchTemplate(t.id)}
-                      className={`mb-1 w-full rounded-[8px] border px-2.5 py-2 text-left ${
-                        form.templateId === t.id
-                          ? "border-ink bg-ink text-white"
-                          : "border-line hover:border-ink/40"
-                      }`}
-                    >
-                      <p className="text-[11px] font-medium">{t.name}</p>
-                      <p
-                        className={`mt-0.5 text-[10px] ${
-                          form.templateId === t.id
-                            ? "text-white/70"
-                            : "text-muted"
-                        }`}
-                      >
-                        {t.tagline}
-                      </p>
-                    </button>
-                  ))}
-                </div>
               </div>
             ) : null}
 
@@ -666,7 +581,7 @@ function CollectionEditorInner({ id }: { id: string }) {
 
             {sideTab === "settings" ? (
               <div className="h-full overflow-y-auto bg-white p-3">
-                <div className="space-y-3">
+                <SettingsBlock title="Identity">
                   <label className="block">
                     <FieldLabel>Name</FieldLabel>
                     <input
@@ -725,6 +640,8 @@ function CollectionEditorInner({ id }: { id: string }) {
                       }
                     />
                   </label>
+                </SettingsBlock>
+                <SettingsBlock title="Placement">
                   <label className="flex items-start gap-2 text-sm">
                     <input
                       type="checkbox"
@@ -782,6 +699,8 @@ function CollectionEditorInner({ id }: { id: string }) {
                       </label>
                     </div>
                   ) : null}
+                </SettingsBlock>
+                <SettingsBlock title="Cover">
                   <S3ImageField
                     label="Cover thumbnail"
                     value={form.coverImageUrl}
@@ -790,7 +709,24 @@ function CollectionEditorInner({ id }: { id: string }) {
                       setForm((f) => ({ ...f, coverImageUrl: url }))
                     }
                   />
-                </div>
+                </SettingsBlock>
+                <SettingsBlock title="Publishing">
+                  <p className="text-[12px] text-ink">
+                    Storefront: <span className="font-medium">{liveStatus}</span>
+                    {hasPendingDraft ? " · unpublished draft" : ""}
+                  </p>
+                  <label className="block">
+                    <FieldLabel>Schedule (IST)</FieldLabel>
+                    <input
+                      type="datetime-local"
+                      className="field mt-1"
+                      value={form.publishAt}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, publishAt: e.target.value }))
+                      }
+                    />
+                  </label>
+                </SettingsBlock>
               </div>
             ) : null}
           </div>
@@ -915,7 +851,7 @@ export default function CollectionEditorPage() {
       ? idFromPath
       : String(params?.id || "").replace(/^_$/, "");
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="catalog">
       {id ? <CollectionEditorInner id={id} /> : null}
     </RequireRole>
   );

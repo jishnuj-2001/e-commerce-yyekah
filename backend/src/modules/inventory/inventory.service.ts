@@ -457,6 +457,202 @@ export class InventoryService {
     return updated;
   }
 
+  /**
+   * Move available-to-promise units (onHand − reserved) between warehouses.
+   * Reserved units stay at source. Optional activateTo makes dest the only origin.
+   */
+  async transfer(params: {
+    fromWarehouseId: string;
+    toWarehouseId: string;
+    mode: 'all' | 'selected';
+    lines?: { variantId: string; quantity: number }[];
+    activateTo?: boolean;
+    createdBy?: string;
+  }) {
+    if (params.fromWarehouseId === params.toWarehouseId) {
+      throw new BadRequestException('Choose two different warehouses');
+    }
+    const [fromWh, toWh] = await Promise.all([
+      this.prisma.warehouse.findUnique({
+        where: { id: params.fromWarehouseId },
+      }),
+      this.prisma.warehouse.findUnique({
+        where: { id: params.toWarehouseId },
+      }),
+    ]);
+    if (!fromWh) throw new NotFoundException('Source warehouse not found');
+    if (!toWh) throw new NotFoundException('Destination warehouse not found');
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      type Move = { variantId: string; quantity: number; sku: string };
+      let planned: Move[] = [];
+
+      if (params.mode === 'all') {
+        const levels = await tx.stockLevel.findMany({
+          where: { warehouseId: params.fromWarehouseId },
+          include: { variant: { select: { sku: true } } },
+        });
+        planned = levels
+          .map((l) => ({
+            variantId: l.variantId,
+            quantity: l.onHand - l.reserved,
+            sku: l.variant.sku,
+          }))
+          .filter((m) => m.quantity > 0);
+      } else {
+        if (!params.lines?.length) {
+          throw new BadRequestException('Select at least one SKU');
+        }
+        for (const line of params.lines) {
+          if (!Number.isInteger(line.quantity) || line.quantity < 1) {
+            throw new BadRequestException('Quantity must be a positive integer');
+          }
+        }
+        const ids = [...new Set(params.lines.map((l) => l.variantId))];
+        const variants = await tx.productVariant.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, sku: true },
+        });
+        const skuById = new Map(variants.map((v) => [v.id, v.sku]));
+        for (const line of params.lines) {
+          const sku = skuById.get(line.variantId);
+          if (!sku) {
+            throw new NotFoundException(`Variant ${line.variantId} not found`);
+          }
+          planned.push({
+            variantId: line.variantId,
+            quantity: line.quantity,
+            sku,
+          });
+        }
+      }
+
+      if (!planned.length) {
+        throw new BadRequestException(
+          'No available stock to transfer (reserved units stay at source)',
+        );
+      }
+
+      planned.sort((a, b) => a.variantId.localeCompare(b.variantId));
+      const moved: Move[] = [];
+
+      for (const m of planned) {
+        await this.lockStockLevel(tx, params.fromWarehouseId, m.variantId);
+        await this.lockStockLevel(tx, params.toWarehouseId, m.variantId);
+
+        const src = await tx.stockLevel.findUnique({
+          where: {
+            warehouseId_variantId: {
+              warehouseId: params.fromWarehouseId,
+              variantId: m.variantId,
+            },
+          },
+        });
+        const atp = (src?.onHand ?? 0) - (src?.reserved ?? 0);
+        if (m.quantity > atp) {
+          throw new InsufficientStockException({
+            sku: m.sku,
+            need: m.quantity,
+            available: atp,
+          });
+        }
+        if (!src) continue;
+
+        await tx.stockLevel.update({
+          where: { id: src.id },
+          data: { onHand: src.onHand - m.quantity },
+        });
+
+        const dest = await tx.stockLevel.findUnique({
+          where: {
+            warehouseId_variantId: {
+              warehouseId: params.toWarehouseId,
+              variantId: m.variantId,
+            },
+          },
+        });
+        if (!dest) {
+          await tx.stockLevel.create({
+            data: {
+              warehouseId: params.toWarehouseId,
+              variantId: m.variantId,
+              onHand: m.quantity,
+              reserved: 0,
+              lowStockAt: src.lowStockAt,
+            },
+          });
+        } else {
+          await tx.stockLevel.update({
+            where: { id: dest.id },
+            data: { onHand: dest.onHand + m.quantity },
+          });
+        }
+
+        await tx.inventoryAdjustment.createMany({
+          data: [
+            {
+              variantId: m.variantId,
+              warehouseId: params.fromWarehouseId,
+              delta: -m.quantity,
+              reason: 'transfer_out',
+              note: `To ${toWh.code}`,
+              createdBy: params.createdBy,
+            },
+            {
+              variantId: m.variantId,
+              warehouseId: params.toWarehouseId,
+              delta: m.quantity,
+              reason: 'transfer_in',
+              note: `From ${fromWh.code}`,
+              createdBy: params.createdBy,
+            },
+          ],
+        });
+        await this.syncVariantTotals(tx, m.variantId);
+        moved.push(m);
+      }
+
+      let activated = false;
+      if (params.activateTo) {
+        await tx.warehouse.updateMany({
+          where: { id: { not: params.toWarehouseId } },
+          data: { isActive: false, isPrimary: false },
+        });
+        await tx.warehouse.update({
+          where: { id: params.toWarehouseId },
+          data: { isActive: true, isPrimary: true },
+        });
+        activated = true;
+      }
+
+      return {
+        from: { id: fromWh.id, code: fromWh.code },
+        to: { id: toWh.id, code: toWh.code },
+        moved,
+        units: moved.reduce((n, m) => n + m.quantity, 0),
+        activated,
+      };
+    });
+
+    void this.audit
+      .record({
+        actorId: params.createdBy ?? null,
+        action: 'inventory.transfer',
+        entity: 'Warehouse',
+        entityId: params.toWarehouseId,
+        meta: {
+          from: result.from.code,
+          to: result.to.code,
+          units: result.units,
+          skus: result.moved.length,
+          activated: result.activated,
+        },
+      })
+      .catch(() => {});
+
+    return result;
+  }
+
   async list(params?: {
     lowStockOnly?: boolean;
     q?: string;

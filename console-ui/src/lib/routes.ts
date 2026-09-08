@@ -47,6 +47,11 @@ export const ROUTES = {
   profile: "/profile",
   finance: "/finance",
   financeRefunds: "/finance/refunds",
+  financePayments: "/finance/payments",
+  financeSettlements: "/finance/settlements",
+  financeTax: "/finance/tax",
+  financeExpenses: "/finance/expenses",
+  financeLedger: "/finance/ledger",
   shippingSim: "/shipping/sim",
 } as const;
 

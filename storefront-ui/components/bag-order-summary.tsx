@@ -57,35 +57,12 @@ type Props = {
   showTrustStrip?: boolean;
   paymentMethods?: string[];
   /**
-   * bag = full pre-pay aside (coupons + delivery preview).
+   * bag = pre-pay aside (totals, packs, pay).
    * checkout kept as alias of bag (single page before payment).
    */
   mode?: "bag" | "checkout";
+  offerScopeLabel?: string | null;
 };
-
-function AutoOfferBadge({
-  discountPaise,
-  discountLabel,
-  appliedCode,
-  autoApplied,
-}: {
-  discountPaise: number;
-  discountLabel: string | null;
-  appliedCode: string | null;
-  autoApplied: boolean;
-}) {
-  const formatPrice = useFormatPrice();
-  if (discountPaise <= 0) return null;
-  const pctOrAmount = discountLabel?.trim() || appliedCode || "Offer";
-  return (
-    <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border border-ink/15 bg-[#fafafa] px-3 py-1.5 text-[12px] text-ink">
-      <span className="font-medium">
-        {autoApplied ? "Auto offer" : "Offer"} · −{formatPrice(discountPaise / 100)}
-      </span>
-      <span className="truncate text-ink/55">{pctOrAmount}</span>
-    </div>
-  );
-}
 
 function FreeShipBar({
   freeShipAt,
@@ -153,50 +130,14 @@ function DeliveryEstimateBlock({
   );
 }
 
-function CheckoutPreview({
-  delivery,
-  email,
-}: {
-  delivery?: DeliverySummary | null;
-  email?: string | null;
-}) {
-  if (!delivery && !email) return null;
-  return (
-    <div className="space-y-2.5 text-[12px]">
-      {delivery ? (
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
-            Deliver to
-          </p>
-          <p className="mt-1 font-medium text-ink">{delivery.fullName}</p>
-          <p className="mt-0.5 text-ink/50">
-            {delivery.city} · PIN {delivery.pincode}
-            {delivery.phone ? ` · ${delivery.phone}` : ""}
-          </p>
-        </div>
-      ) : null}
-      {email ? (
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
-            Order updates
-          </p>
-          <p className="mt-1 text-ink">{email}</p>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function PriceBreakup({
   pricing,
-  appliedCode,
-  autoApplied,
+  offerScopeLabel,
   payableLabel,
   taxFootnote,
 }: {
   pricing: ReturnType<typeof computeBagPricing>;
-  appliedCode: string | null;
-  autoApplied: boolean;
+  offerScopeLabel?: string | null;
   payableLabel: string;
   taxFootnote: string | null;
 }) {
@@ -240,11 +181,10 @@ function PriceBreakup({
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-ink/50">
-            Coupon discount
-            {appliedCode && couponDiscount > 0 ? (
+            Offer
+            {couponDiscount > 0 && offerScopeLabel ? (
               <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em] text-ink/45">
-                {autoApplied ? "Auto · " : ""}
-                {appliedCode}
+                {offerScopeLabel}
               </span>
             ) : null}
           </dt>
@@ -298,10 +238,6 @@ export default function BagOrderSummary({
   showLineItems = false,
   subtotal,
   discount,
-  discountLabel,
-  appliedCode,
-  autoApplied,
-  discountPaise,
   shipping,
   total,
   freeShipAt,
@@ -312,18 +248,16 @@ export default function BagOrderSummary({
   deliveryServiceable,
   deliveryEtaMessage,
   deliveryFromPin,
-  deliverySummary,
   fulfillmentPlan = null,
   fulfillmentPlanLoading,
   fulfillmentPlanError,
   onRemoveUnavailable,
-  orderEmail,
   returnWindowDays,
   editBagHref,
   footer,
   showTrustStrip = true,
   paymentMethods,
-  mode = "bag",
+  offerScopeLabel,
 }: Props) {
   const formatPrice = useFormatPrice();
   const { payableFootnote } = useMarketTaxCopy();
@@ -362,6 +296,7 @@ export default function BagOrderSummary({
 
   return (
     <aside className="h-fit lg:sticky lg:top-[calc(6rem+0.5rem)]">
+      <div className="sf-card px-4 py-5 sm:px-5">
       <div className="flex items-baseline justify-between gap-3 pb-4">
         <div>
           <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/40">
@@ -435,28 +370,11 @@ export default function BagOrderSummary({
         </div>
       ) : null}
 
-      {deliverySummary || orderEmail ? (
-        <div className="border-t border-ink/10 py-5">
-          <CheckoutPreview delivery={deliverySummary} email={orderEmail} />
-        </div>
-      ) : null}
-
       {freeShipAt != null && afterDiscount != null ? (
         <div className="border-t border-ink/10 py-5">
           <FreeShipBar freeShipAt={freeShipAt} afterDiscount={afterDiscount} />
         </div>
       ) : null}
-
-      {(discountPaise > 0 || appliedCode) && (
-        <div className="border-t border-ink/10 py-5">
-          <AutoOfferBadge
-            discountPaise={discountPaise}
-            discountLabel={discountLabel}
-            appliedCode={appliedCode}
-            autoApplied={autoApplied}
-          />
-        </div>
-      )}
 
       {fulfillmentPlan || fulfillmentPlanLoading || fulfillmentPlanError ? (
         <div className="border-t border-ink/10 py-5">
@@ -479,8 +397,7 @@ export default function BagOrderSummary({
       <div className="border-t border-ink/10 py-5">
         <PriceBreakup
           pricing={pricing}
-          appliedCode={appliedCode}
-          autoApplied={autoApplied}
+          offerScopeLabel={offerScopeLabel}
           payableLabel={payableLabel}
           taxFootnote={payableFootnote}
         />
@@ -496,6 +413,7 @@ export default function BagOrderSummary({
           />
         </div>
       ) : null}
+      </div>
     </aside>
   );
 }

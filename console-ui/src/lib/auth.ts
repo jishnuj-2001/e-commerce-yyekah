@@ -10,6 +10,7 @@ export type SessionUser = {
   role: StaffRole;
   permissions?: string[];
   staffStatus?: string;
+  consoleRole?: { id: string; name: string } | null;
 };
 
 const API_URL =
@@ -30,18 +31,26 @@ function looksLikeSub(value: string): boolean {
 export function profileFromMe(me: {
   sub: string;
   email?: string;
+  name?: string | null;
   role: StaffRole;
   permissions?: string[];
   staffStatus?: string;
+  consoleRole?: { id: string; name: string } | null;
 }): SessionUser {
   const email = me.email || `${me.role.toLowerCase()}@yyekah.local`;
+  const rawName = me.name?.trim();
+  const name =
+    rawName && !looksLikeSub(rawName)
+      ? rawName
+      : email.split("@")[0] || "Staff";
   return {
     sub: me.sub,
     email,
-    name: email.split("@")[0] || "Staff",
+    name,
     role: me.role,
     permissions: me.permissions,
     staffStatus: me.staffStatus,
+    consoleRole: me.consoleRole ?? null,
   };
 }
 
@@ -65,6 +74,7 @@ function migrateLegacyStorage() {
       role: parsed.role,
       permissions: parsed.permissions,
       staffStatus: parsed.staffStatus,
+      consoleRole: parsed.consoleRole ?? null,
     };
     localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   } catch {
@@ -228,9 +238,9 @@ export async function refreshConsoleSession(): Promise<SessionUser | null> {
 
 export function canAccess(
   role: StaffRole,
-  allowed: StaffRole[] | "staff",
+  allowed?: StaffRole[] | "staff",
 ): boolean {
-  if (allowed === "staff") return true;
+  if (!allowed || allowed === "staff") return true;
   if (role === "OWNER") return true;
   return allowed.includes(role);
 }
@@ -240,9 +250,26 @@ export function canPermission(
   permission: string,
 ): boolean {
   if (!user) return false;
-  if (user.role === "OWNER" || user.role === "ADMIN") return true;
+  if (user.role === "OWNER") return true;
   const granted = user.permissions ?? [];
   return granted.includes("*") || granted.includes(permission);
+}
+
+export function displayStaffRole(
+  user: {
+    role: StaffRole;
+    consoleRole?: { name: string } | null;
+  } | null | undefined,
+): string {
+  if (!user) return "Staff";
+  if (user.role === "OWNER") return "Owner";
+  return user.consoleRole?.name || "Staff";
+}
+
+export function canSeeSettings(
+  user: { role: StaffRole; permissions?: string[] } | null | undefined,
+): boolean {
+  return canPermission(user, "settings.store") || canPermission(user, "iam");
 }
 
 export function authHeaders(extra?: HeadersInit): HeadersInit {
@@ -275,9 +302,11 @@ export async function fetchAdminMe(opts?: { role?: StaffRole }) {
   return res.json() as Promise<{
     sub: string;
     email?: string;
+    name?: string | null;
     role: StaffRole;
     groups: string[];
     permissions?: string[];
     staffStatus?: string;
+    consoleRole?: { id: string; name: string } | null;
   }>;
 }

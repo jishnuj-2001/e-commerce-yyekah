@@ -204,6 +204,9 @@ export class PaymentsService {
     amountPaise: number;
     notes?: Record<string, string>;
   }): Promise<{ id: string; status: string }> {
+    if (!Number.isInteger(params.amountPaise) || params.amountPaise <= 0) {
+      throw new Error('Refund amount must be greater than zero');
+    }
     if (this.paymentsDisabled() || params.paymentId.startsWith('mock_')) {
       const id = `mock_refund_${Date.now()}`;
       this.logger.log(

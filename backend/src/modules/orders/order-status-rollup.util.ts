@@ -53,21 +53,13 @@ export function rollupOrderStatusFromPacks(
     return OrderStatus.PACKED;
   }
 
-  // Any pack past pick (PACKING+) → CONFIRMED; else stay PAID while picking/planned
+  // Any pack past pick (PACKING+) → CONFIRMED
   const anyPastPick = active.some(
     (p) =>
       p.status === FulfillmentPackStatus.PACKING || isPackedOrBeyond(p.status),
   );
   if (anyPastPick) return OrderStatus.CONFIRMED;
 
-  if (
-    current === OrderStatus.PAID ||
-    current === OrderStatus.CONFIRMED ||
-    current === OrderStatus.PARTIALLY_SHIPPED ||
-    current === OrderStatus.PACKED
-  ) {
-    return OrderStatus.PAID;
-  }
-
+  // Packs still PLANNED/PICKING. Keep ops confirm; don't demote CONFIRMED → PAID.
   return current;
 }

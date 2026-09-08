@@ -76,11 +76,6 @@ class UpdateStatusDto {
   note?: string;
 }
 
-class UpdateStaffRoleDto {
-  @IsEnum(StaffRole)
-  role!: StaffRole;
-}
-
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AdminSupportController {
@@ -95,6 +90,7 @@ export class AdminSupportController {
   list(
     @Query('type') type?: SupportTicketType,
     @Query('status') status?: SupportTicketStatus,
+    @Query('statusIn') statusIn?: string,
     @Query('category') category?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
@@ -107,6 +103,12 @@ export class AdminSupportController {
     return this.support.listAdmin({
       type,
       status,
+      statuses: statusIn
+        ? (statusIn
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean) as SupportTicketStatus[])
+        : undefined,
       category: category as SupportTicketCategory | undefined,
       q,
       page: page ? Number(page) : 1,
@@ -252,26 +254,6 @@ export class AdminSupportController {
       status: body.status,
       note: body.note,
       staffUserId: staff.id,
-    });
-  }
-
-  @Get('staff')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
-  listStaff() {
-    return this.support.listStaff();
-  }
-
-  @Patch('staff/:id/role')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
-  updateStaffRole(
-    @Param('id') id: string,
-    @Body() body: UpdateStaffRoleDto,
-    @CurrentUser() user: AuthUser,
-  ) {
-    return this.support.updateStaffRole({
-      userId: id,
-      role: body.role,
-      actorRole: user.role,
     });
   }
 }

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsEmail,
@@ -7,6 +8,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -16,6 +18,7 @@ import {
 export class CheckoutLineDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(64)
   productId!: string;
 
   @IsString()
@@ -26,6 +29,7 @@ export class CheckoutLineDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(99)
   quantity!: number;
 }
 
@@ -71,6 +75,7 @@ export class ShippingDto {
 export class CreateCheckoutSessionDto {
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => CheckoutLineDto)
   items!: CheckoutLineDto[];
@@ -107,6 +112,7 @@ export class CreateCheckoutSessionDto {
 export class PreviewFulfillmentPlanDto {
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => CheckoutLineDto)
   items!: CheckoutLineDto[];

@@ -11,6 +11,14 @@ type StatusEventRow = {
   createdAt: Date;
 };
 
+type PackScanRow = {
+  status: string;
+  statusType?: string | null;
+  location: string | null;
+  instructions: string | null;
+  scannedAt: Date;
+};
+
 type PackRow = {
   id: string;
   sequence: number;
@@ -18,16 +26,12 @@ type PackRow = {
   status: string;
   awbCode: string | null;
   exceptionNote: string | null;
+  updatedAt?: Date;
   warehouse?: { city: string } | null;
   shipment?: {
     awbCode: string | null;
     pickupScheduledAt: Date | null;
-    scans?: {
-      status: string;
-      location: string | null;
-      instructions: string | null;
-      scannedAt: Date;
-    }[];
+    scans?: PackScanRow[];
   } | null;
 };
 
@@ -98,7 +102,7 @@ function parsePackMilestone(
       detail: 'This pack could not be shipped. A refund has been started.',
     };
   }
-  if (lower.includes('pack delivered') || lower.includes('delivered')) {
+  if (/\bpack delivered\b/i.test(note)) {
     return {
       kind: 'courier',
       label: 'Delivered',
@@ -120,7 +124,6 @@ function milestoneRank(label: string): number {
   return idx >= 0 ? idx : 99;
 }
 
-/** One row per milestone — keep the earliest timestamp for each label. */
 function collapseMilestones(events: PackTimelineEvent[]): PackTimelineEvent[] {
   const byLabel = new Map<string, PackTimelineEvent>();
   for (const e of events) {
@@ -136,25 +139,85 @@ function collapseMilestones(events: PackTimelineEvent[]): PackTimelineEvent[] {
   );
 }
 
-/** Customer-facing milestones for one pack — no courier scan replay. */
+function courierScanLabel(status: string, statusType?: string | null): string {
+  const type = (statusType || '').toUpperCase();
+  const s = status.trim().toLowerCase();
+  if (type === 'DL' || (s.includes('deliver') && !s.includes('out'))) {
+    return 'Delivered';
+  }
+  if (s.includes('out for delivery') || type === 'OFD') return 'Out for delivery';
+  if (type === 'RT' || s.includes('rto') || s.includes('return to origin')) {
+    return 'Returning to warehouse';
+  }
+  if (
+    type === 'UD' ||
+    s.includes('transit') ||
+    s === 'pending' ||
+    s === 'manifested' ||
+    s.includes('dispatched')
+  ) {
+    return 'In transit';
+  }
+  if (s.includes('pickup') || s.includes('picked')) return 'Shipped';
+  return status.trim() || 'Courier update';
+}
+
+function isDeliveredScan(sc: PackScanRow): boolean {
+  const type = (sc.statusType || '').toUpperCase();
+  const s = sc.status.trim().toLowerCase();
+  return type === 'DL' || (s.includes('deliver') && !s.includes('out'));
+}
+
+function iso(d: Date | string | null | undefined): string | null {
+  if (!d) return null;
+  const dt = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toISOString();
+}
+
+/** Never let later steps stamp an earlier clock than a previous step. */
+function clampMonotonic(events: PackTimelineEvent[]): PackTimelineEvent[] {
+  let last = 0;
+  return events.map((e) => {
+    let t = new Date(e.at).getTime();
+    if (Number.isNaN(t)) t = last;
+    if (t < last) t = last;
+    last = t;
+    return { ...e, at: new Date(t).toISOString() };
+  });
+}
+
+/**
+ * Customer status updates: fulfillment milestones with real times, then courier scans.
+ * Never stamp Ready / Shipped / Delivered with order paidAt.
+ */
 export function buildPackTimeline(
   pack: PackRow,
-  order: { paidAt: Date | null; createdAt: Date; updatedAt: Date },
+  order: {
+    paidAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    deliveredAt?: Date | null;
+  },
   statusEvents: StatusEventRow[],
 ): PackTimelineEvent[] {
-  const events: PackTimelineEvent[] = [];
-  const fallbackAt = (order.paidAt ?? order.createdAt).toISOString();
   const city = pack.warehouse?.city?.trim();
+  const scans = pack.shipment?.scans ?? [];
+  const fromNotes: PackTimelineEvent[] = [];
 
   for (const e of statusEvents) {
     if (!noteTargetsPack(pack, e.note)) continue;
     const parsed = parsePackMilestone(e.note || '');
     if (parsed) {
-      events.push({ ...parsed, at: e.createdAt.toISOString() });
+      fromNotes.push({ ...parsed, at: e.createdAt.toISOString() });
     }
   }
 
-  const labels = new Set(events.map((e) => e.label));
+  const milestones = collapseMilestones(
+    fromNotes.filter((e) => e.label === 'Preparing' || e.label === 'Ready'),
+  );
+  const labels = new Set(milestones.map((e) => e.label));
+  const preparingFallback = iso(order.paidAt) ?? iso(order.createdAt);
 
   if (
     !labels.has('Preparing') &&
@@ -162,62 +225,100 @@ export function buildPackTimeline(
       pack.status,
     )
   ) {
-    events.push({
+    milestones.push({
       kind: 'fulfillment',
       label: 'Preparing',
       detail: city
         ? `We're preparing your items in ${city}.`
         : "We're preparing your items.",
-      at: fallbackAt,
+      at: preparingFallback!,
     });
     labels.add('Preparing');
   }
+
+  // Ready must be a real pack/waybill time — never pay time.
   if (
     !labels.has('Ready') &&
-    ['PACKED', 'LABELLED', 'SHIPPED', 'DELIVERED'].includes(pack.status)
+    ['PACKED', 'LABELLED'].includes(pack.status)
   ) {
-    events.push({
-      kind: 'fulfillment',
-      label: 'Ready',
-      detail: 'Packed and ready to ship.',
-      at: fallbackAt,
-    });
-    labels.add('Ready');
+    const readyAt = iso(pack.updatedAt);
+    if (readyAt) {
+      milestones.push({
+        kind: 'fulfillment',
+        label: 'Ready',
+        detail: 'Packed and ready to ship.',
+        at: readyAt,
+      });
+      labels.add('Ready');
+    }
   }
+
+  const fulfillment = collapseMilestones(milestones).filter(
+    (e) => e.label === 'Preparing' || e.label === 'Ready',
+  );
+
+  const scanEvents: PackTimelineEvent[] = scans.map((sc) => ({
+    kind: 'courier' as const,
+    label: courierScanLabel(sc.status, sc.statusType),
+    detail: [sc.location, sc.instructions].filter(Boolean).join(' · '),
+    at: sc.scannedAt.toISOString(),
+  }));
+
+  const events: PackTimelineEvent[] = [...fulfillment, ...scanEvents];
+  const hasShippedScan = scanEvents.some((e) => e.label === 'Shipped');
+  const deliveredScan = [...scans].reverse().find(isDeliveredScan);
+
   if (
-    !labels.has('Shipped') &&
+    !hasShippedScan &&
+    !scanEvents.length &&
     ['SHIPPED', 'DELIVERED'].includes(pack.status)
   ) {
-    events.push({
-      kind: 'courier',
-      label: 'Shipped',
-      detail: 'On the way to you.',
-      at: pack.shipment?.pickupScheduledAt?.toISOString() ?? fallbackAt,
-    });
-    labels.add('Shipped');
+    const shippedAt = iso(pack.shipment?.pickupScheduledAt);
+    if (shippedAt) {
+      events.push({
+        kind: 'courier',
+        label: 'Shipped',
+        detail: 'On the way to you.',
+        at: shippedAt,
+      });
+    }
   }
-  if (pack.status === 'DELIVERED' && !labels.has('Delivered')) {
-    events.push({
-      kind: 'courier',
-      label: 'Delivered',
-      detail: 'Delivered to your address.',
-      at: fallbackAt,
-    });
+
+  if (pack.status === 'DELIVERED' && !deliveredScan) {
+    const deliveredAt =
+      iso(order.deliveredAt) ?? iso(pack.updatedAt);
+    if (deliveredAt) {
+      events.push({
+        kind: 'courier',
+        label: 'Delivered',
+        detail: 'Delivered to your address.',
+        at: deliveredAt,
+      });
+    }
   }
+
   if (
     (pack.status === 'EXCEPTION' || pack.status === 'CANCELLED') &&
-    !labels.has("Couldn't ship")
+    !events.some((e) => e.label === "Couldn't ship")
   ) {
+    const failAt =
+      iso(fromNotes.find((e) => e.label === "Couldn't ship")?.at) ??
+      iso(pack.updatedAt) ??
+      iso(order.updatedAt);
     events.push({
       kind: 'refund',
       label: "Couldn't ship",
-      detail:
-        'This pack could not be shipped. A refund has been started.',
-      at: fallbackAt,
+      detail: 'This pack could not be shipped. A refund has been started.',
+      at: failAt!,
     });
   }
 
-  return collapseMilestones(events);
+  events.sort(
+    (a, b) =>
+      new Date(a.at).getTime() - new Date(b.at).getTime() ||
+      milestoneRank(a.label) - milestoneRank(b.label),
+  );
+  return clampMonotonic(events);
 }
 
 export function buildAllPackTimelines(
@@ -225,6 +326,7 @@ export function buildAllPackTimelines(
     paidAt: Date | null;
     createdAt: Date;
     updatedAt: Date;
+    deliveredAt?: Date | null;
     statusEvents?: StatusEventRow[];
   },
   packs: PackRow[],

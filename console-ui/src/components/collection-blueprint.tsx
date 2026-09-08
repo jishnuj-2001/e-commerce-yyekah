@@ -6,6 +6,7 @@ import {
   type CollectionTemplateId,
 } from "@/lib/collection-templates";
 import { sectionLabel } from "@/lib/collection-editor-utils";
+import { IconEditorDesktop, IconEditorMobile } from "@/components/icons";
 
 type PreviewProduct = {
   id: string;
@@ -469,28 +470,27 @@ export function CollectionBlueprint({
   return (
     <div className="canva-workspace flex h-full min-h-0 flex-col">
       <div className="canva-workspace-toolbar shrink-0">
-        <div className="flex items-center gap-1">
-          {(
-            [
-              ["desktop", "Desktop"],
-              ["mobile", "Mobile"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onDeviceChange(id)}
-              className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
-                device === id
-                  ? "bg-white text-ink"
-                  : "text-white/55 hover:bg-white/10 hover:text-white"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onDeviceChange("desktop")}
+            className={`canva-icon-btn ${device === "desktop" ? "is-active" : ""}`}
+            aria-label="Desktop artboard"
+            title="Desktop"
+          >
+            <IconEditorDesktop className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDeviceChange("mobile")}
+            className={`canva-icon-btn ${device === "mobile" ? "is-active" : ""}`}
+            aria-label="Mobile artboard"
+            title="Mobile"
+          >
+            <IconEditorMobile className="h-4 w-4" />
+          </button>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             className="canva-zoom-btn"
@@ -512,14 +512,14 @@ export function CollectionBlueprint({
           </button>
           <button
             type="button"
-            className="canva-zoom-btn ml-1"
+            className="canva-zoom-btn ml-1 px-2"
             onClick={() => onZoomChange(100)}
           >
             Fit
           </button>
         </div>
         <p className="hidden text-[11px] text-white/45 sm:block">
-          {tpl.name} · click a page to edit
+          {tpl.name}
         </p>
       </div>
 
@@ -665,7 +665,7 @@ export function CollectionPageRail({
         <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
           Pages
         </p>
-        <p className="mt-0.5 text-[11px] text-muted">{tpl.tagline}</p>
+        <p className="mt-0.5 text-[11px] text-muted">{tpl.name}</p>
       </div>
       <ol className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
         {sections.map((s, i) => {

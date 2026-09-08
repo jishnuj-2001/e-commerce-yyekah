@@ -139,7 +139,8 @@ The deploy script runs **sequentially** (`set -e` — later steps skip on failur
 4. **API** — ECR `:latest` → ECS restart → wait stable
 5. **Storefront** — build → S3 sync → CloudFront invalidation
 6. **Console** — build → S3 sync → CloudFront invalidation
-7. **Smoke** — API health, storefront 200, console 200
+7. **Razorpay webhook** — `scripts/sync-razorpay-webhook.mjs` points Dashboard URL at `{ApiPublicUrl}/webhooks/razorpay` (custom domain, not CloudFront)
+8. **Smoke** — API health, storefront 200, console 200
 
 **Order rule for coordinated releases:** database → **API before UIs**. Never deploy web before API when the UI needs new API behavior.
 

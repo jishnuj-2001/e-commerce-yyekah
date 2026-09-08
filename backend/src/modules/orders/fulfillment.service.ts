@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -21,6 +22,7 @@ import { rollupOrderStatusFromPacks } from './order-status-rollup.util';
 import {
   allocatePackRefund,
   formatRefundBreakupText,
+  loadQualifyingProductIdsForRefund,
 } from './pack-refund.util';
 import { remainingRefundablePaise } from './refund-remaining.util';
 
@@ -28,6 +30,8 @@ type DeskStage = 'to_pick' | 'packing' | 'waybill' | 'ready' | 'out' | 'failed';
 
 @Injectable()
 export class FulfillmentService {
+  private readonly logger = new Logger(FulfillmentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventory: InventoryService,
@@ -193,23 +197,41 @@ export class FulfillmentService {
     return session;
   }
 
-  async startPick(orderIdOrNumber: string, packId: string) {
-    const { order, pack } = await this.loadPack(orderIdOrNumber, packId);
+  /** New pick needs ops confirm; resume a PICKING pack even if the order is still PAID. */
+  private assertPickAllowed(
+    orderStatus: OrderStatus,
+    packStatus: FulfillmentPackStatus,
+  ) {
     if (
-      order.status !== OrderStatus.PAID &&
-      order.status !== OrderStatus.CONFIRMED &&
-      order.status !== OrderStatus.PARTIALLY_SHIPPED
-    ) {
-      throw new BadRequestException(
-        'Order must be paid (or in progress) to start picking',
-      );
-    }
-    if (
-      pack.status === FulfillmentPackStatus.EXCEPTION ||
-      pack.status === FulfillmentPackStatus.CANCELLED
+      packStatus === FulfillmentPackStatus.EXCEPTION ||
+      packStatus === FulfillmentPackStatus.CANCELLED
     ) {
       throw new BadRequestException('Cannot pick a failed pack');
     }
+    const inProgress =
+      orderStatus === OrderStatus.PAID ||
+      orderStatus === OrderStatus.CONFIRMED ||
+      orderStatus === OrderStatus.PARTIALLY_SHIPPED;
+    if (packStatus === FulfillmentPackStatus.PICKING) {
+      if (!inProgress) {
+        throw new BadRequestException(
+          'Order must be paid (or in progress) to continue picking',
+        );
+      }
+      return;
+    }
+    if (
+      orderStatus !== OrderStatus.CONFIRMED &&
+      orderStatus !== OrderStatus.PARTIALLY_SHIPPED
+    ) {
+      throw new BadRequestException(
+        'Confirm the order before starting pick',
+      );
+    }
+  }
+
+  async startPick(orderIdOrNumber: string, packId: string) {
+    const { order, pack } = await this.loadPack(orderIdOrNumber, packId);
     if (
       pack.status !== FulfillmentPackStatus.PLANNED &&
       pack.status !== FulfillmentPackStatus.PICKING
@@ -218,6 +240,7 @@ export class FulfillmentService {
         `Pack is ${pack.status} — start pick only from PLANNED/PICKING`,
       );
     }
+    this.assertPickAllowed(order.status, pack.status);
     if (!pack.warehouseId) {
       throw new BadRequestException('Pack has no warehouse');
     }
@@ -259,6 +282,7 @@ export class FulfillmentService {
     ) {
       throw new BadRequestException('Pack is not in pick stage');
     }
+    this.assertPickAllowed(order.status, pack.status);
     if (pack.status === FulfillmentPackStatus.PLANNED) {
       await this.prisma.fulfillmentPack.update({
         where: { id: pack.id },
@@ -693,6 +717,14 @@ export class FulfillmentService {
       (s, i) => s + i.unitPaise * i.quantity,
       0,
     );
+    const cartProductIds = order.items
+      .map((i) => i.productId)
+      .filter((id): id is string => Boolean(id));
+    const qualifyingProductIds = await loadQualifyingProductIdsForRefund(
+      this.prisma,
+      order.couponCode,
+      cartProductIds,
+    );
     const packLabel = this.packLabel(pack.sequence);
     const breakup = allocatePackRefund({
       packLabel,
@@ -705,7 +737,14 @@ export class FulfillmentService {
         size: l.orderItem.size,
         quantity: l.quantity,
         unitPaise: l.orderItem.unitPaise,
+        productId: l.orderItem.productId,
       })),
+      orderLines: order.items.map((i) => ({
+        productId: i.productId,
+        unitPaise: i.unitPaise,
+        quantity: i.quantity,
+      })),
+      qualifyingProductIds,
     });
     const refundTickets = await this.prisma.supportTicket.findMany({
       where: { orderId: order.id },
@@ -727,10 +766,8 @@ export class FulfillmentService {
         ? breakup
         : { ...breakup, totalPaise: cappedRefund };
 
-    const itemNames = pack.lines.map(
-      (l) =>
-        `${l.orderItem.productName} · ${l.orderItem.size} ×${l.quantity}`,
-    );
+    const productQty = pack.lines.reduce((s, l) => s + l.quantity, 0);
+    const openRefund = cappedRefund > 0 && productQty >= 1;
 
     const result = await this.prisma.$transaction(async (tx) => {
       if (stockLines.length) {
@@ -748,35 +785,38 @@ export class FulfillmentService {
         },
       });
 
-      const ticketNumber = await this.nextTicketNumber(tx, order.orderNumber);
-      const refundTicket = await tx.supportTicket.create({
-        data: {
-          ticketNumber,
-          userId,
-          orderId: order.id,
-          type: SupportTicketType.REFUND_REQUEST,
-          category: SupportTicketCategory.DELIVERY_ISSUE,
-          message: `${packLabel} undeliverable (${pack.warehouse.code}): ${reason}`,
-          status: SupportTicketStatus.OPEN,
-          refundAmountPaise: cappedRefund,
-          refundBreakupJson: breakupForStore as unknown as Prisma.InputJsonValue,
-          refundSource: RefundTicketSource.PACK_FAIL,
-          marketId: order.marketId,
-        },
-      });
-      await tx.supportTicketMessage.create({
-        data: {
-          ticketId: refundTicket.id,
-          authorKind: TicketMessageAuthor.SYSTEM,
-          authorUserId: null,
-          body: `Ops marked ${packLabel} EXCEPTION at ${pack.warehouse.code}. Restock: ${restockSummary.join('; ')}. Refund ${formatRefundBreakupText(breakupForStore)} awaiting Finance approval.`,
-        },
-      });
+      let ticketNumber: string | null = null;
+      if (openRefund) {
+        ticketNumber = await this.nextTicketNumber(tx, order.orderNumber);
+        const refundTicket = await tx.supportTicket.create({
+          data: {
+            ticketNumber,
+            userId,
+            orderId: order.id,
+            type: SupportTicketType.REFUND_REQUEST,
+            category: SupportTicketCategory.DELIVERY_ISSUE,
+            message: `${packLabel} undeliverable (${pack.warehouse.code}): ${reason}`,
+            status: SupportTicketStatus.OPEN,
+            refundAmountPaise: cappedRefund,
+            refundBreakupJson: breakupForStore as unknown as Prisma.InputJsonValue,
+            refundSource: RefundTicketSource.PACK_FAIL,
+            marketId: order.marketId,
+          },
+        });
+        await tx.supportTicketMessage.create({
+          data: {
+            ticketId: refundTicket.id,
+            authorKind: TicketMessageAuthor.SYSTEM,
+            authorUserId: null,
+            body: `Ops marked ${packLabel} EXCEPTION at ${pack.warehouse.code}. Restock: ${restockSummary.join('; ')}. Refund ${formatRefundBreakupText(breakupForStore)} awaiting Finance approval.`,
+          },
+        });
+      }
 
       const nextRefundTotal =
         (order.refundStatus === RefundStatus.NONE
           ? 0
-          : order.refundAmountPaise ?? 0) + cappedRefund;
+          : order.refundAmountPaise ?? 0) + (openRefund ? cappedRefund : 0);
 
       const packs = await tx.fulfillmentPack.findMany({
         where: { orderId: order.id },
@@ -788,26 +828,45 @@ export class FulfillmentService {
         where: { id: order.id },
         data: {
           status: nextStatus,
-          refundStatus: RefundStatus.PENDING,
-          refundAmountPaise: nextRefundTotal,
+          ...(openRefund
+            ? {
+                refundStatus: RefundStatus.PENDING,
+                refundAmountPaise: nextRefundTotal,
+              }
+            : {}),
         },
       });
       await tx.orderStatusEvent.create({
         data: {
           orderId: order.id,
           status: nextStatus,
-          note: `${packLabel} EXCEPTION · restocked · refund ${formatRefundBreakupText(breakupForStore)} · ticket ${ticketNumber}`,
+          note: openRefund
+            ? `${packLabel} EXCEPTION · restocked · refund ${formatRefundBreakupText(breakupForStore)} · ticket ${ticketNumber}`
+            : `${packLabel} EXCEPTION · restocked · no refund due`,
         },
       });
 
       return {
         refundTicketNumber: ticketNumber,
-        refundAmountPaise: cappedRefund,
+        refundAmountPaise: openRefund ? cappedRefund : 0,
         refundBreakup: breakupForStore,
         orderStatus: nextStatus,
         restockSummary,
       };
     });
+
+    if (order.email) {
+      void this.notifications
+        .sendOrderCouldntShip({
+          email: order.email,
+          orderNumber: order.orderNumber,
+        })
+        .catch((e) =>
+          this.logger.warn(
+            `Couldn’t-ship email failed for ${order.orderNumber}: ${(e as Error).message}`,
+          ),
+        );
+    }
 
     return {
       packId: pack.id,

@@ -35,6 +35,7 @@ export default function PolicyView() {
     email?: string | null;
     phone?: string | null;
   } | null>(null);
+  const [livePolicy, setLivePolicy] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -56,6 +57,23 @@ export default function PolicyView() {
         } else {
           setGrievanceContact(null);
         }
+        if (slug === "returns" || slug === "refunds") {
+          const windowDays = bootstrap?.returnWindowDays ?? 1;
+          const shipBack = bootstrap?.returnShipBackDays ?? 7;
+          const reverse =
+            bootstrap?.reverseMode === "SELF_SHIP"
+              ? "After approval you ship to the warehouse, then submit tracking (at least 5 characters) from your account."
+              : bootstrap?.reverseMode === "DISABLED"
+                ? "Returns are not offered in this market."
+                : "After approval we book reverse pickup. Keep the parcel packed as delivered and ready at the delivery address by the ship-by date. The courier may check unused and tagged.";
+          const exchange =
+            "We do not offer exchanges. Return the piece for a refund, then buy a different size or style as a new order.";
+          setLivePolicy(
+            `Current policy\n\nRaise a return from Account → Orders within ${windowDays} day${windowDays === 1 ? "" : "s"} of delivery.\nItems must be unused, tags on, not washed, worn, or altered. Pack as delivered.\nSend the parcel back within ${shipBack} day${shipBack === 1 ? "" : "s"} of approval. ${reverse}\n${exchange}`,
+          );
+        } else {
+          setLivePolicy(null);
+        }
       })
       .catch(() => setBody("Policy coming soon."))
       .finally(() => setReady(true));
@@ -76,9 +94,9 @@ export default function PolicyView() {
     return lines.join("\n\n");
   }, [slug, grievanceContact]);
 
-  const displayBody = grievanceBlock
-    ? [body || "", grievanceBlock].filter(Boolean).join("\n\n")
-    : body || "";
+  const displayBody = [livePolicy, body || "", grievanceBlock]
+    .filter(Boolean)
+    .join("\n\n");
 
   if (!meta) {
     return (

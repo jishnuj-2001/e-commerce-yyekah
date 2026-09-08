@@ -232,10 +232,24 @@ export class AdminWarehousesController {
     return this.warehouses.create(body);
   }
 
+  @Post(':id/activate')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  @RequirePermission('warehouses')
+  activate(@Param('id') id: string) {
+    return this.warehouses.activate(id);
+  }
+
   @Patch(':id')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   @RequirePermission('warehouses')
   update(@Param('id') id: string, @Body() body: UpdateWarehouseDto) {
     return this.warehouses.update(id, body);
+  }
+
+  @Post(':id/delhivery')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  @RequirePermission('warehouses')
+  syncDelhivery(@Param('id') id: string) {
+    return this.warehouses.syncToDelhivery(id);
   }
 }

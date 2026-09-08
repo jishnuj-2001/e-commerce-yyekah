@@ -227,6 +227,7 @@ model User {
   wishlistItems   WishlistItem[]
   savedCartItems  SavedCartItem[]
   announcementDeliveries AnnouncementDelivery[]
+  productQuestions ProductQuestion[]
 }
 
 model OpsAlert {
@@ -540,6 +541,7 @@ model ProductQuestion {
   productId       String
   product         Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
   userId          String?
+  user            User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
   /// Staff-only contact — never expose on public GET
   email           String
   /// Optional first name for display ("Priya" / "Customer")
@@ -553,6 +555,7 @@ model ProductQuestion {
 
   @@index([productId, status, createdAt])
   @@index([status, createdAt])
+  @@index([userId, status, createdAt])
 }
 
 model ProductQuestionAnswer {
@@ -993,8 +996,13 @@ enum DeliverySimStatus {
 
 model DeliverySimulationRun {
   id          String            @id @default(cuid())
-  shipmentId  String
-  shipment    Shipment          @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  /// Forward runs point at a Shipment. RVP runs point at a SupportTicket (no reverse Shipment).
+  shipmentId  String?
+  shipment    Shipment?         @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  ticketId    String?
+  ticket      SupportTicket?    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  /// FORWARD | RVP
+  kind        String            @default("FORWARD")
   awbCode     String
   stepIndex   Int               @default(0)
   status      DeliverySimStatus @default(RUNNING)
@@ -1004,6 +1012,8 @@ model DeliverySimulationRun {
 
   @@index([status, startedAt])
   @@index([shipmentId])
+  @@index([ticketId])
+  @@index([kind])
 }
 
 model WarehouseReassignment {
@@ -1444,6 +1454,7 @@ model SupportTicket {
   updatedAt       DateTime            @updatedAt
   messages        SupportTicketMessage[]
   inwardReceipts  InwardReceipt[]
+  simulationRuns  DeliverySimulationRun[]
 
   @@index([userId, createdAt])
   @@index([orderId])
@@ -1495,6 +1506,8 @@ model AnnouncementCampaign {
   bodyText      String
   couponId      String?
   saleWindowId  String?
+  ctaLabel      String?
+  ctaHref       String?
   status        AnnouncementCampaignStatus  @default(DRAFT)
   total         Int                         @default(0)
   sent          Int                         @default(0)

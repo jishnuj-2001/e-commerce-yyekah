@@ -31,7 +31,7 @@ export default function ExperienceAnnouncementsPage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [preview, setPreview] = useState<PreviewLine[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [form, setForm] = useState({
     text: "",
     link: "",
@@ -60,7 +60,7 @@ export default function ExperienceAnnouncementsPage() {
       toast.error("Message text is required");
       return;
     }
-    setBusy(true);
+    setPending("create");
     try {
       await consoleApi.createStorefrontAnnouncement({
         text: form.text.trim(),
@@ -74,12 +74,12 @@ export default function ExperienceAnnouncementsPage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function toggleActive(row: Row) {
-    setBusy(true);
+    setPending(`toggle:${row.id}`);
     try {
       await consoleApi.updateStorefrontAnnouncement(row.id, {
         active: !row.active,
@@ -88,12 +88,12 @@ export default function ExperienceAnnouncementsPage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function remove(id: string) {
-    setBusy(true);
+    setPending(`delete:${id}`);
     try {
       await consoleApi.deleteStorefrontAnnouncement(id);
       await reload();
@@ -101,20 +101,34 @@ export default function ExperienceAnnouncementsPage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="announcements">
       <PageHeader
         eyebrow="Experience"
         title="Storefront announcements"
-        description="Custom top-bar messages plus read-only preview of auto collection and offer lines."
+        description="Top-bar ticker on the store — custom lines plus auto collection and offer copy. This is not email. Email blasts live under Campaigns."
+        actions={
+          <>
+            <Link href="/experience/offers">
+              <Button size="sm" variant="ghost">
+                Offers
+              </Button>
+            </Link>
+            <Link href="/experience/campaigns">
+              <Button size="sm" variant="ghost">
+                Email campaigns
+              </Button>
+            </Link>
+          </>
+        }
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <Panel className="min-w-0">
           <PanelHeader
             title="Custom messages"
             description="Staff-authored lines shown in the storefront announcement bar."
@@ -131,10 +145,10 @@ export default function ExperienceAnnouncementsPage() {
                     key={row.id}
                     className="flex items-start justify-between gap-3 border-b border-line pb-3 last:border-0"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-sm text-ink">{row.text}</p>
                       {row.link ? (
-                        <p className="mt-0.5 text-xs text-muted">{row.link}</p>
+                        <p className="mt-0.5 break-all text-xs text-muted">{row.link}</p>
                       ) : null}
                       <div className="mt-2">
                         <SoftBadge tone={row.active ? "olive" : undefined}>
@@ -146,7 +160,7 @@ export default function ExperienceAnnouncementsPage() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busy}
+                        loading={pending === `toggle:${row.id}`}
                         onClick={() => void toggleActive(row)}
                       >
                         {row.active ? "Disable" : "Enable"}
@@ -154,7 +168,7 @@ export default function ExperienceAnnouncementsPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={busy}
+                        loading={pending === `delete:${row.id}`}
                         onClick={() => void remove(row.id)}
                       >
                         Delete
@@ -200,7 +214,7 @@ export default function ExperienceAnnouncementsPage() {
           <Button
             className="mt-4"
             size="sm"
-            loading={busy}
+            loading={pending === "create"}
             onClick={() => void createMessage()}
           >
             Add message
@@ -208,7 +222,7 @@ export default function ExperienceAnnouncementsPage() {
         </Panel>
       </div>
 
-      <Panel className="mt-4">
+      <Panel className="mt-4 min-w-0">
         <PanelHeader
           title="Storefront preview"
           description="Rotation order on the live site — auto lines are derived from featured collections and active offers."
@@ -224,7 +238,7 @@ export default function ExperienceAnnouncementsPage() {
                 key={`${line.text}-${i}`}
                 className="flex items-center justify-between gap-3 text-sm"
               >
-                <span className="text-ink">{line.text}</span>
+                <span className="min-w-0 break-words text-ink">{line.text}</span>
                 <SoftBadge tone={line.auto ? undefined : "olive"}>
                   {line.auto ? "Auto" : "Custom"}
                 </SoftBadge>

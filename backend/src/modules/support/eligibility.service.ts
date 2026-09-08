@@ -54,7 +54,7 @@ export type OrderEligibility = {
   exchangePreferred: boolean;
 };
 
-/** Customer-facing return reasons (small-scale policy). */
+/** Customer-facing return reasons. We refund — we do not exchange. */
 export const ALLOWED_RETURN_REASONS: ReturnReason[] = [
   ReturnReason.DEFECT,
   ReturnReason.WRONG_ITEM,
@@ -144,7 +144,7 @@ export class EligibilityService {
         refundOriginalShippingOnFullReturn: true,
         refundDuties: false,
         rvpQcEnabled: india,
-        exchangePreferred: false,
+        exchangePreferred: true,
         restockingFeeMinor: 0,
         serialReturnerWindowDays: null,
         serialReturnerFeeBumpMinor: 0,
@@ -162,7 +162,7 @@ export class EligibilityService {
       refundOriginalShippingOnFullReturn: true,
       refundDuties: false,
       rvpQcEnabled: true,
-      exchangePreferred: false,
+      exchangePreferred: true,
       restockingFeeMinor: 0,
       serialReturnerWindowDays: null,
       serialReturnerFeeBumpMinor: 0,

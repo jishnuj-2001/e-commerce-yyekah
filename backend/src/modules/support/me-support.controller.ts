@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -15,6 +16,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   ArrayMaxSize,
+  ArrayMinSize,
   IsEnum,
   IsInt,
   IsOptional,
@@ -24,7 +26,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { TicketMessageAuthor } from '@prisma/client';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '../../common/auth/public.decorator';
 import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
 import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
@@ -40,9 +42,15 @@ class AttachmentDto {
   @MaxLength(80)
   contentType!: string;
 
+  @IsOptional()
   @IsString()
-  @MaxLength(1_800_000)
-  dataUrl!: string;
+  @MaxLength(2000)
+  url?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  dataUrl?: string;
 }
 
 class ReturnItemDto {
@@ -74,6 +82,7 @@ class CreateTicketDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => ReturnItemDto)
   items?: ReturnItemDto[];
@@ -84,13 +93,6 @@ class CreateTicketDto {
   @ValidateNested({ each: true })
   @Type(() => AttachmentDto)
   attachments?: AttachmentDto[];
-}
-
-class ReplyDto {
-  @IsString()
-  @MinLength(1)
-  @MaxLength(4000)
-  body!: string;
 }
 
 class SelfShipTrackingDto {
@@ -133,12 +135,19 @@ export class MeSupportController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @Post('me/orders/:orderNumber/support')
   create(
     @CurrentCustomer() customer: CustomerUser,
     @Param('orderNumber') orderNumber: string,
     @Body() body: CreateTicketDto,
   ) {
+    if (body.type === SupportTicketType.RETURN) {
+      const lines = (body.items ?? []).filter((l) => l.quantity >= 1);
+      if (!lines.length) {
+        throw new BadRequestException('Select at least one item to return');
+      }
+    }
     return this.support.createCustomerTicket({
       userId: customer.userId,
       orderNumber,
@@ -167,17 +176,10 @@ export class MeSupportController {
   @Public()
   @UseGuards(CustomerAuthGuard)
   @Post('me/support/tickets/:id/reply')
-  reply(
-    @CurrentCustomer() customer: CustomerUser,
-    @Param('id') id: string,
-    @Body() body: ReplyDto,
-  ) {
-    return this.support.addMessage({
-      ticketId: id,
-      body: body.body,
-      authorKind: TicketMessageAuthor.CUSTOMER,
-      authorUserId: customer.userId,
-    });
+  reply() {
+    throw new BadRequestException(
+      'Follow up by email — we send updates to your verified address.',
+    );
   }
 
   @Public()

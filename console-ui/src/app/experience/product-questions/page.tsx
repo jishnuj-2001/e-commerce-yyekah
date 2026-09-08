@@ -59,9 +59,14 @@ function ProductQuestionsInner() {
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reply, setReply] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [convertOrder, setConvertOrder] = useState("");
 
   const selected = items.find((i) => i.id === selectedId) ?? null;
+
+  useEffect(() => {
+    setConvertOrder(selected?.customerOrders?.[0]?.orderNumber ?? "");
+  }, [selected?.id, selected?.customerOrders]);
 
   useEffect(() => {
     setStatus(
@@ -113,7 +118,7 @@ function ProductQuestionsInner() {
       toast.error("Write an answer first");
       return;
     }
-    setBusy(true);
+    setPending("answer");
     try {
       await consoleApi.answerProductQuestion(selected.id, {
         body: reply.trim(),
@@ -123,7 +128,7 @@ function ProductQuestionsInner() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -131,12 +136,13 @@ function ProductQuestionsInner() {
     if (!selected) return;
     const ok = await confirm({
       title: "Reject this question?",
-      description: "It will leave the public storefront and stay in Rejected.",
+      description:
+        "It will stay hidden on the storefront. We email the asker to use Support if this is about an order.",
       confirmLabel: "Reject",
       tone: "danger",
     });
     if (!ok) return;
-    setBusy(true);
+    setPending("reject");
     try {
       await consoleApi.rejectProductQuestion(selected.id);
       toast.success("Question rejected");
@@ -144,17 +150,43 @@ function ProductQuestionsInner() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
+    }
+  }
+
+  async function convertToSupport() {
+    if (!selected || !convertOrder.trim()) {
+      toast.error("Pick an order first");
+      return;
+    }
+    const ok = await confirm({
+      title: "Move to a private support ticket?",
+      description: `Creates a ticket on ${convertOrder} and hides this question from the product page.`,
+      confirmLabel: "Convert",
+    });
+    if (!ok) return;
+    setPending("convert");
+    try {
+      const res = await consoleApi.convertProductQuestionToSupport(
+        selected.id,
+        convertOrder.trim(),
+      );
+      toast.success(`Opened ${res.ticketNumber}`);
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setPending(null);
     }
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="catalog">
       <div className="animate-fade-up">
         <PageHeader
           eyebrow="Experience"
           title="Product Q&A"
-          description="Answer customer questions on product pages. Email stays staff-only."
+          description="Answer catalog questions. They stay private until you publish. Order issues belong in Support."
         />
 
         <Panel flush className="overflow-hidden">
@@ -232,6 +264,16 @@ function ProductQuestionsInner() {
                     <p className="mt-1 font-medium text-ink">
                       {selected.product.name}
                     </p>
+                    {selected.storefrontHref ? (
+                      <a
+                        href={selected.storefrontHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-block text-xs text-terracotta hover:underline"
+                      >
+                        Open product Q&A
+                      </a>
+                    ) : null}
                   </div>
                   <div>
                     <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
@@ -264,7 +306,7 @@ function ProductQuestionsInner() {
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Button
                           type="button"
-                          disabled={busy}
+                          loading={pending === "answer"}
                           onClick={() => void submitAnswer()}
                         >
                           {selected.answer ? "Update answer" : "Publish answer"}
@@ -273,13 +315,53 @@ function ProductQuestionsInner() {
                           <Button
                             type="button"
                             variant="ghost"
-                            disabled={busy}
+                            loading={pending === "reject"}
                             onClick={() => void rejectQuestion()}
                           >
                             Reject
                           </Button>
                         ) : null}
                       </div>
+                      {selected.status === "OPEN" ? (
+                        <div className="mt-5 space-y-2 border-t border-line pt-4">
+                          <FieldLabel>Convert to support</FieldLabel>
+                          <p className="text-xs text-muted">
+                            Use this when the ask is about an order, return, or
+                            refund — not catalog.
+                          </p>
+                          {(selected.customerOrders?.length ?? 0) > 0 ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                className="field min-w-[12rem]"
+                                value={convertOrder}
+                                onChange={(e) => setConvertOrder(e.target.value)}
+                              >
+                                {selected.customerOrders!.map((o) => (
+                                  <option
+                                    key={o.orderNumber}
+                                    value={o.orderNumber}
+                                  >
+                                    {o.orderNumber} · {o.status}
+                                  </option>
+                                ))}
+                              </select>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                loading={pending === "convert"}
+                                disabled={!convertOrder}
+                                onClick={() => void convertToSupport()}
+                              >
+                                Convert
+                              </Button>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-muted">
+                              No orders on this account.
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                   ) : (
                     <p className="text-sm text-muted">

@@ -11,6 +11,7 @@ import { InwardSource, InwardStatus, StaffRole } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -53,6 +54,37 @@ class AdjustDto {
   @IsOptional()
   @IsString()
   warehouseId?: string;
+}
+
+class TransferLineDto {
+  @IsString()
+  variantId!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+}
+
+class TransferStockDto {
+  @IsString()
+  fromWarehouseId!: string;
+
+  @IsString()
+  toWarehouseId!: string;
+
+  @IsIn(['all', 'selected'])
+  mode!: 'all' | 'selected';
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TransferLineDto)
+  lines?: TransferLineDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  activateTo?: boolean;
 }
 
 class InwardLineDto {
@@ -150,6 +182,18 @@ export class AdminInventoryController {
     return this.inventory.adjust({
       ...body,
       warehouseId: body.warehouseId,
+      createdBy: user.email || user.sub,
+    });
+  }
+
+  @Post('transfer')
+  transfer(@Body() body: TransferStockDto, @CurrentUser() user: AuthUser) {
+    return this.inventory.transfer({
+      fromWarehouseId: body.fromWarehouseId,
+      toWarehouseId: body.toWarehouseId,
+      mode: body.mode,
+      lines: body.lines,
+      activateTo: body.activateTo,
       createdBy: user.email || user.sub,
     });
   }

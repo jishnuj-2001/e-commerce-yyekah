@@ -66,12 +66,20 @@ export function PackProgressBar({ status }: { status?: string }) {
           <li key={step} className="min-w-0 text-center">
             <div
               className={`mx-auto h-1 w-full ${
-                done ? "bg-ink" : "bg-paper-deep"
-              } ${active ? "ring-1 ring-ink/40" : ""}`}
+                done
+                  ? active
+                    ? "bg-[color:var(--madder)]"
+                    : "bg-[color:var(--sage)]"
+                  : "bg-paper-deep"
+              } ${active ? "sf-pipeline-current" : ""}`}
             />
             <p
               className={`mt-1.5 truncate text-[8px] uppercase tracking-wider sm:text-[9px] ${
-                done ? "text-ink" : "text-muted"
+                active
+                  ? "text-[color:var(--madder)]"
+                  : done
+                    ? "text-ink"
+                    : "text-muted"
               }`}
             >
               {step}
@@ -103,10 +111,10 @@ function TimelineRail({
       <span
         className={`relative z-[1] mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full ${
           current
-            ? "bg-ink ring-4 ring-ink/20"
+            ? "bg-[color:var(--madder)] sf-pipeline-current"
             : refund
-              ? "bg-ink"
-              : "bg-ink"
+              ? "bg-[color:var(--brass)]"
+              : "bg-[color:var(--sage)]"
         }`}
       />
     </div>
@@ -154,11 +162,13 @@ function TimelineBody({ events }: { events: PackTimelineEvent[] }) {
 export function PackTimelineList({
   events,
   compact = false,
+  defaultOpen = false,
 }: {
   events: PackTimelineEvent[];
   compact?: boolean;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   if (!events.length) return null;
 
   const latest = events[events.length - 1];

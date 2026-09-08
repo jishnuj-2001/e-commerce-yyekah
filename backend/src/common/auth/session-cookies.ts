@@ -59,8 +59,8 @@ export function setCustomerAuthCookies(
   res.cookie(CUSTOMER_REFRESH_COOKIE, tokens.refreshToken, {
     ...base,
     maxAge: ttlToMs(
-      config.get<string>('CUSTOMER_JWT_REFRESH_TTL') || '90d',
-      7_776_000_000,
+      config.get<string>('CUSTOMER_JWT_REFRESH_TTL') || '14d',
+      1_209_600_000,
     ),
   });
 }

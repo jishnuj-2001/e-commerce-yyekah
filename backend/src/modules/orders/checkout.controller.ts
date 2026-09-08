@@ -28,7 +28,8 @@ export class CheckoutController {
       pincode: body.pincode,
       countryCode: body.countryCode,
       market: body.market,
-      couponCode: body.couponCode,
+      email: _customer.email,
+      userId: _customer.userId,
     });
   }
 
@@ -46,6 +47,8 @@ export class CheckoutController {
       userId: customer.userId,
       email: body.email || customer.email || '',
       phone: body.phone || customer.phone,
+      accountEmail: customer.email,
+      couponCode: undefined,
     });
   }
 }

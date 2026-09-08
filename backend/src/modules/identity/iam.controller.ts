@@ -21,7 +21,6 @@ import {
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthUser } from '../../common/auth/current-user.decorator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { AuditService } from '../alerts/alerts.service';
@@ -84,17 +83,12 @@ class CreateStaffDto {
   @MaxLength(120)
   name?: string;
 
-  @IsEnum(StaffRole)
-  role!: StaffRole;
-
-  @IsOptional()
   @IsString()
-  consoleRoleId?: string | null;
+  consoleRoleId!: string;
 }
 
 @Controller('admin/iam')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
 @RequirePermission('iam')
 export class IamController {
   constructor(private readonly iam: IamService) {}
@@ -150,7 +144,6 @@ export class IamController {
 
 @Controller('admin/audit')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
 @RequirePermission('audit')
 export class AuditController {
   constructor(private readonly audit: AuditService) {}

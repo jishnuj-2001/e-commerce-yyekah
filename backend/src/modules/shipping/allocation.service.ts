@@ -146,10 +146,10 @@ export class AllocationService {
       };
     }
 
-    const warehouses = await db.warehouse.findMany({
-      where: { isActive: true },
-      orderBy: [{ isPrimary: 'desc' }, { code: 'asc' }],
+    const primary = await db.warehouse.findFirst({
+      where: { isPrimary: true, isActive: true },
     });
+    const warehouses = primary ? [primary] : [];
 
     type Eligible = {
       warehouseId: string;
@@ -288,77 +288,16 @@ export class AllocationService {
       assignable.push({ line, eligible });
     }
 
-    // Minimize packs (greedy set cover)
-    const remaining = [...assignable];
-    const packsRaw: { warehouseId: string; lines: PlanLineInput[] }[] = [];
-
-    while (remaining.length) {
-      // Prefer a WH that covers all remaining
-      const allWhIds = new Set(
-        remaining.flatMap((r) => r.eligible.map((e) => e.warehouseId)),
-      );
-      let bestWh: string | null = null;
-      let bestScore = -1;
-      let bestDays = Infinity;
-      let bestPrimary = false;
-
-      for (const whId of allWhIds) {
-        const covered = remaining.filter((r) =>
-          r.eligible.some((e) => e.warehouseId === whId),
-        );
-        if (!covered.length) continue;
-        const days = Math.min(
-          ...covered
-            .map(
-              (r) =>
-                r.eligible.find((e) => e.warehouseId === whId)?.days ?? 99,
-            ),
-        );
-        const isPrimary =
-          covered[0]?.eligible.find((e) => e.warehouseId === whId)
-            ?.isPrimary ?? false;
-        const score = covered.length;
-        if (
-          score > bestScore ||
-          (score === bestScore && days < bestDays) ||
-          (score === bestScore &&
-            days === bestDays &&
-            isPrimary &&
-            !bestPrimary)
-        ) {
-          bestScore = score;
-          bestWh = whId;
-          bestDays = days;
-          bestPrimary = isPrimary;
-        }
-      }
-
-      if (!bestWh) break;
-
-      const taken: PlanLineInput[] = [];
-      for (let i = remaining.length - 1; i >= 0; i--) {
-        if (remaining[i].eligible.some((e) => e.warehouseId === bestWh)) {
-          taken.push(remaining[i].line);
-          remaining.splice(i, 1);
-        }
-      }
-      packsRaw.push({ warehouseId: bestWh, lines: taken.reverse() });
-    }
-
-    // If somehow leftover assignable failed to place
-    for (const left of remaining) {
-      unavailable.push({
-        key: left.line.key,
-        variantId: left.line.variantId,
-        productId: left.line.productId,
-        productName: left.line.productName,
-        imageUrl: left.line.imageUrl,
-        size: left.line.size,
-        quantity: left.line.quantity,
-        code: 'NO_ELIGIBLE_WAREHOUSE',
-        message: 'Could not allocate to a delivery pack',
-      });
-    }
+    // Single default warehouse: one pack for every assignable line.
+    const packsRaw: { warehouseId: string; lines: PlanLineInput[] }[] =
+      assignable.length && primary
+        ? [
+            {
+              warehouseId: primary.id,
+              lines: assignable.map((a) => a.line),
+            },
+          ]
+        : [];
 
     const whById = new Map(warehouses.map((w) => [w.id, w]));
     const freeShippingMinMinor = delivery.freeShippingMinMinor;
@@ -453,8 +392,6 @@ export class AllocationService {
       } else {
         message = `${unavailable.length} item(s) cannot be fulfilled — adjust your bag`;
       }
-    } else if (packs.length > 1) {
-      message = `Ships in ${packs.length} packages from different warehouses`;
     }
 
     return {

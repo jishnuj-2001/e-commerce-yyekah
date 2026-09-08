@@ -71,6 +71,75 @@ export class FinanceService {
     });
   }
 
+  private currencyOf(code?: string | null) {
+    const c = code?.trim().toUpperCase();
+    return c || 'INR';
+  }
+
+  private indiaAvailable(market: {
+    countryCodes: string[];
+    currencyCode: string;
+  } | null) {
+    if (!market) return true;
+    const countries = market.countryCodes.map((c) => c.toUpperCase());
+    return countries.includes('IN') || market.currencyCode.toUpperCase() === 'INR';
+  }
+
+  private async resolveMarket(marketId?: string) {
+    if (!marketId) return null;
+    const market = await this.prisma.market.findUnique({
+      where: { id: marketId },
+      select: {
+        id: true,
+        name: true,
+        handle: true,
+        currencyCode: true,
+        countryCodes: true,
+      },
+    });
+    if (!market) throw new BadRequestException('Unknown market');
+    return market;
+  }
+
+  private paidOrderWhere(params?: {
+    from?: Date;
+    to?: Date;
+    marketId?: string;
+  }): Prisma.OrderWhereInput {
+    const paidAt: Prisma.DateTimeNullableFilter = { not: null };
+    if (params?.from) paidAt.gte = params.from;
+    if (params?.to) paidAt.lte = params.to;
+    return {
+      paidAt,
+      ...(params?.marketId ? { marketId: params.marketId } : {}),
+    };
+  }
+
+  private ledgerWhere(params?: {
+    from?: Date;
+    to?: Date;
+    marketId?: string;
+    direction?: LedgerDirection;
+    includeExpenses?: boolean;
+  }): Prisma.CashLedgerEntryWhereInput {
+    const where: Prisma.CashLedgerEntryWhereInput = {};
+    if (params?.direction) where.direction = params.direction;
+    if (params?.from || params?.to) {
+      where.createdAt = {};
+      if (params.from) where.createdAt.gte = params.from;
+      if (params.to) where.createdAt.lte = params.to;
+    }
+    if (params?.marketId) {
+      const orderMatch: Prisma.CashLedgerEntryWhereInput = {
+        order: { marketId: params.marketId },
+      };
+      where.OR = params.includeExpenses
+        ? [orderMatch, { expenseId: { not: null } }]
+        : [orderMatch];
+    }
+    return where;
+  }
+
   async postIn(params: {
     amountPaise: number;
     label: string;
@@ -242,15 +311,14 @@ export class FinanceService {
    * Three-book overview: Commerce GMV/Net/Refunds/Expenses, Bank matched settlements.
    * GMV ≠ bank — never collapse them. Ledger IN/OUT live on the Ledger tab.
    */
-  async moneyMeshOverview(params?: { from?: Date; to?: Date }) {
-    const orderWhere: Prisma.OrderWhereInput = {};
-    if (params?.from || params?.to) {
-      orderWhere.paidAt = {};
-      if (params.from) orderWhere.paidAt.gte = params.from;
-      if (params.to) orderWhere.paidAt.lte = params.to;
-    } else {
-      orderWhere.paidAt = { not: null };
-    }
+  async moneyMeshOverview(params?: {
+    from?: Date;
+    to?: Date;
+    marketId?: string;
+  }) {
+    const market = await this.resolveMarket(params?.marketId);
+    const indiaAvailable = this.indiaAvailable(market);
+    const orderWhere = this.paidOrderWhere(params);
     const expenseWhere: Prisma.ExpenseWhereInput = {
       status: ExpenseStatus.APPROVED,
     };
@@ -259,48 +327,70 @@ export class FinanceService {
       if (params.from) expenseWhere.approvedAt.gte = params.from;
       if (params.to) expenseWhere.approvedAt.lte = params.to;
     }
-    const [gmvAgg, refundAgg, expenseAgg, settlements, unmatched] =
-      await Promise.all([
-        this.prisma.order.aggregate({
-          where: orderWhere,
-          _sum: { totalPaise: true },
-          _count: true,
-        }),
-        this.prisma.order.aggregate({
-          where: {
-            ...orderWhere,
-            refundAmountPaise: { gt: 0 },
-          },
-          _sum: { refundAmountPaise: true },
-        }),
-        this.prisma.expense.aggregate({
-          where: expenseWhere,
-          _sum: { amountPaise: true },
-          _count: true,
-        }),
-        this.prisma.gatewaySettlement.aggregate({
-          where: {
-            matchedAt: { not: null },
-            ...(params?.from || params?.to
-              ? {
-                  settledAt: {
-                    ...(params.from ? { gte: params.from } : {}),
-                    ...(params.to ? { lte: params.to } : {}),
-                  },
-                }
-              : {}),
-          },
-          _sum: { amountPaise: true, feesPaise: true, taxPaise: true },
-          _count: true,
-        }),
-        this.prisma.gatewaySettlement.count({
-          where: { matchedAt: null },
-        }),
-      ]);
-    const gmvPaise = gmvAgg._sum.totalPaise ?? 0;
-    const refundPaise = refundAgg._sum.refundAmountPaise ?? 0;
-    const expensesPaise = expenseAgg._sum.amountPaise ?? 0;
+    const [buckets, expenseAgg, settlements, unmatched] = await Promise.all([
+      this.prisma.order.groupBy({
+        by: ['presentmentCurrency'],
+        where: orderWhere,
+        _sum: { totalPaise: true, refundAmountPaise: true },
+        _count: true,
+      }),
+      indiaAvailable
+        ? this.prisma.expense.aggregate({
+            where: expenseWhere,
+            _sum: { amountPaise: true },
+            _count: true,
+          })
+        : Promise.resolve({ _sum: { amountPaise: 0 }, _count: 0 }),
+      indiaAvailable
+        ? this.prisma.gatewaySettlement.aggregate({
+            where: {
+              matchedAt: { not: null },
+              ...(params?.from || params?.to
+                ? {
+                    settledAt: {
+                      ...(params.from ? { gte: params.from } : {}),
+                      ...(params.to ? { lte: params.to } : {}),
+                    },
+                  }
+                : {}),
+            },
+            _sum: { amountPaise: true, feesPaise: true, taxPaise: true },
+            _count: true,
+          })
+        : Promise.resolve({
+            _sum: { amountPaise: 0, feesPaise: 0, taxPaise: 0 },
+            _count: 0,
+          }),
+      indiaAvailable
+        ? this.prisma.gatewaySettlement.count({
+            where: { matchedAt: null },
+          })
+        : Promise.resolve(0),
+    ]);
+    const currencyBuckets = buckets.map((b) => {
+      const gmvPaise = b._sum.totalPaise ?? 0;
+      const refundPaise = b._sum.refundAmountPaise ?? 0;
+      return {
+        currency: this.currencyOf(b.presentmentCurrency),
+        gmvPaise,
+        refundPaise,
+        netPaise: gmvPaise - refundPaise,
+        paidOrderCount: b._count,
+      };
+    });
+    const mixed = currencyBuckets.length > 1;
+    const primary = mixed ? null : (currencyBuckets[0] ?? null);
+    const expensesPaise = indiaAvailable
+      ? (expenseAgg._sum.amountPaise ?? 0)
+      : 0;
     return {
+      marketId: market?.id ?? null,
+      currency: market?.currencyCode ?? primary?.currency ?? null,
+      mixedCurrencies: mixed,
+      indiaAvailable,
+      indiaUnavailableReason: indiaAvailable
+        ? null
+        : 'Razorpay settlements, expenses, and GST are India / INR only',
       definitions: {
         gmv: 'Gross paid order totals (commerce book)',
         net: 'GMV − completed refunds',
@@ -308,84 +398,126 @@ export class FinanceService {
         expenses: 'Approved expenses (ops costs, fee invoices, etc.)',
         bank: 'Matched Razorpay settlement credits (not equal to GMV)',
       },
-      commerce: {
-        gmvPaise,
-        refundPaise,
-        netPaise: gmvPaise - refundPaise,
-        expensesPaise,
-        expenseCount: expenseAgg._count,
-        paidOrderCount: gmvAgg._count,
-      },
-      bank: {
-        matchedSettlementPaise: settlements._sum.amountPaise ?? 0,
-        feesPaise: settlements._sum.feesPaise ?? 0,
-        taxOnFeesPaise: settlements._sum.taxPaise ?? 0,
-        matchedCount: settlements._count,
-        unmatchedCount: unmatched,
-      },
+      currencyBuckets,
+      commerce: primary
+        ? {
+            currency: primary.currency,
+            gmvPaise: primary.gmvPaise,
+            refundPaise: primary.refundPaise,
+            netPaise: primary.netPaise,
+            expensesPaise,
+            expenseCount: expenseAgg._count,
+            paidOrderCount: primary.paidOrderCount,
+          }
+        : null,
+      bank: indiaAvailable
+        ? {
+            available: true as const,
+            matchedSettlementPaise: settlements._sum.amountPaise ?? 0,
+            feesPaise: settlements._sum.feesPaise ?? 0,
+            taxOnFeesPaise: settlements._sum.taxPaise ?? 0,
+            matchedCount: settlements._count,
+            unmatchedCount: unmatched,
+          }
+        : {
+            available: false as const,
+            reason: 'Razorpay settlements are India / INR only',
+            matchedSettlementPaise: 0,
+            feesPaise: 0,
+            taxOnFeesPaise: 0,
+            matchedCount: 0,
+            unmatchedCount: 0,
+          },
     };
   }
 
-  async overview(params?: { from?: Date; to?: Date }) {
-    const where: Prisma.CashLedgerEntryWhereInput = {};
-    if (params?.from || params?.to) {
-      where.createdAt = {};
-      if (params.from) where.createdAt.gte = params.from;
-      if (params.to) where.createdAt.lte = params.to;
-    }
-    const paidWhere: Prisma.OrderWhereInput = {
-      paidAt: {
-        not: null,
-        ...(params?.from ? { gte: params.from } : {}),
-        ...(params?.to ? { lte: params.to } : {}),
-      },
-    };
+  async overview(params?: { from?: Date; to?: Date; marketId?: string }) {
+    const market = await this.resolveMarket(params?.marketId);
+    const indiaAvailable = this.indiaAvailable(market);
+    const paidWhere = this.paidOrderWhere(params);
+    const ledgerWhere = this.ledgerWhere({
+      from: params?.from,
+      to: params?.to,
+      marketId: params?.marketId,
+      includeExpenses: indiaAvailable,
+    });
     const missingWhere: Prisma.OrderWhereInput = {
       ...paidWhere,
       ledgerEntries: { none: { direction: LedgerDirection.IN } },
     };
-    const [rows, missingCount, missingSum, missingOrders, gmvAgg] =
-      await Promise.all([
-        this.prisma.cashLedgerEntry.groupBy({
-          by: ['direction'],
-          where,
-          _sum: { amountPaise: true },
-        }),
-        this.prisma.order.count({ where: missingWhere }),
-        this.prisma.order.aggregate({
-          where: missingWhere,
-          _sum: { totalPaise: true },
-        }),
-        this.prisma.order.findMany({
-          where: missingWhere,
-          select: {
-            id: true,
-            orderNumber: true,
-            totalPaise: true,
-            paidAt: true,
-          },
-          orderBy: { paidAt: 'desc' },
-          take: 25,
-        }),
-        this.prisma.order.aggregate({
-          where: paidWhere,
-          _sum: { totalPaise: true },
-          _count: true,
-        }),
-      ]);
+    const [buckets, rows, missingCount, missingOrders] = await Promise.all([
+      this.prisma.order.groupBy({
+        by: ['presentmentCurrency'],
+        where: paidWhere,
+        _sum: { totalPaise: true, refundAmountPaise: true },
+        _count: true,
+      }),
+      this.prisma.cashLedgerEntry.groupBy({
+        by: ['direction'],
+        where: ledgerWhere,
+        _sum: { amountPaise: true },
+      }),
+      this.prisma.order.count({ where: missingWhere }),
+      this.prisma.order.findMany({
+        where: missingWhere,
+        select: {
+          id: true,
+          orderNumber: true,
+          totalPaise: true,
+          paidAt: true,
+          presentmentCurrency: true,
+          marketId: true,
+        },
+        orderBy: { paidAt: 'desc' },
+        take: 25,
+      }),
+    ]);
+    const currencyBuckets = buckets.map((b) => {
+      const gmvPaise = b._sum.totalPaise ?? 0;
+      const refundPaise = b._sum.refundAmountPaise ?? 0;
+      return {
+        currency: this.currencyOf(b.presentmentCurrency),
+        gmvPaise,
+        refundPaise,
+        netPaise: gmvPaise - refundPaise,
+        paidOrderCount: b._count,
+      };
+    });
+    const mixed = currencyBuckets.length > 1;
+    const ledgerSumSafe = Boolean(params?.marketId) || !mixed;
     let inPaise = 0;
     let outPaise = 0;
-    for (const r of rows) {
-      const sum = r._sum.amountPaise ?? 0;
-      if (r.direction === LedgerDirection.IN) inPaise = sum;
-      else outPaise = sum;
+    if (ledgerSumSafe) {
+      for (const r of rows) {
+        const sum = r._sum.amountPaise ?? 0;
+        if (r.direction === LedgerDirection.IN) inPaise = sum;
+        else outPaise = sum;
+      }
     }
-    const missingLedgerInPaise = missingSum._sum.totalPaise ?? 0;
-    const gmvPaise = gmvAgg._sum.totalPaise ?? 0;
+    const missingCurrencies = new Set(
+      missingOrders.map((o) => this.currencyOf(o.presentmentCurrency)),
+    );
+    const missingMixed = missingCurrencies.size > 1;
+    const missingLedgerInPaise = missingMixed
+      ? null
+      : missingOrders.reduce((s, o) => s + o.totalPaise, 0);
+    const gmvPaise = mixed
+      ? null
+      : (currencyBuckets[0]?.gmvPaise ?? 0);
+    const paidOrderCount = currencyBuckets.reduce(
+      (s, b) => s + b.paidOrderCount,
+      0,
+    );
     return {
-      inPaise,
-      outPaise,
-      netPaise: inPaise - outPaise,
+      marketId: market?.id ?? null,
+      currency: market?.currencyCode ?? (mixed ? null : currencyBuckets[0]?.currency ?? 'INR'),
+      mixedCurrencies: mixed,
+      indiaAvailable,
+      ledgerSumSafe,
+      inPaise: ledgerSumSafe ? inPaise : null,
+      outPaise: ledgerSumSafe ? outPaise : null,
+      netPaise: ledgerSumSafe ? inPaise - outPaise : null,
+      currencyBuckets,
       issues: {
         missingLedgerInCount: missingCount,
         missingLedgerInPaise,
@@ -393,12 +525,13 @@ export class FinanceService {
           id: o.id,
           orderNumber: o.orderNumber,
           totalPaise: o.totalPaise,
+          presentmentCurrency: this.currencyOf(o.presentmentCurrency),
           paidAt: o.paidAt?.toISOString() ?? null,
         })),
-        /** GMV (paidAt range) vs ledger IN (createdAt range) — large gap ⇒ missing posts or date skew. */
         gmvPaise,
-        gmvVsLedgerInGapPaise: gmvPaise - inPaise,
-        paidOrderCount: gmvAgg._count,
+        gmvVsLedgerInGapPaise:
+          ledgerSumSafe && gmvPaise != null ? gmvPaise - inPaise : null,
+        paidOrderCount,
       },
     };
   }
@@ -422,7 +555,7 @@ export class FinanceService {
   }
 
   /** Cash + GST books for the console Finance section (not a GSTR filer). */
-  async report(params?: { from?: string; to?: string }) {
+  async report(params?: { from?: string; to?: string; marketId?: string }) {
     let start = this.parseDay(params?.from);
     let end = this.parseDay(params?.to);
     if (!end) {
@@ -441,26 +574,42 @@ export class FinanceService {
     const endExclusive = new Date(end);
     endExclusive.setDate(endExclusive.getDate() + 1);
 
-    const cashWhere: Prisma.CashLedgerEntryWhereInput = {
-      createdAt: { gte: start, lt: endExclusive },
+    const market = await this.resolveMarket(params?.marketId);
+    const indiaAvailable = this.indiaAvailable(market);
+    const rangeEnd = new Date(endExclusive.getTime() - 1);
+    const cashWhere = this.ledgerWhere({
+      from: start,
+      to: rangeEnd,
+      marketId: params?.marketId,
+      includeExpenses: indiaAvailable,
+    });
+    const orderWhere: Prisma.OrderWhereInput = {
+      paidAt: { gte: start, lt: endExclusive },
+      ...(params?.marketId ? { marketId: params.marketId } : {}),
     };
     const [cash, ledgerRows, expensesApproved, orders] = await Promise.all([
-      this.overview({ from: start, to: new Date(endExclusive.getTime() - 1) }),
+      this.overview({
+        from: start,
+        to: rangeEnd,
+        marketId: params?.marketId,
+      }),
       this.prisma.cashLedgerEntry.findMany({
         where: cashWhere,
         select: { createdAt: true, direction: true, amountPaise: true },
         orderBy: { createdAt: 'asc' },
       }),
-      this.prisma.expense.aggregate({
-        where: {
-          status: ExpenseStatus.APPROVED,
-          approvedAt: { gte: start, lt: endExclusive },
-        },
-        _sum: { amountPaise: true },
-        _count: true,
-      }),
+      indiaAvailable
+        ? this.prisma.expense.aggregate({
+            where: {
+              status: ExpenseStatus.APPROVED,
+              approvedAt: { gte: start, lt: endExclusive },
+            },
+            _sum: { amountPaise: true },
+            _count: true,
+          })
+        : Promise.resolve({ _sum: { amountPaise: 0 }, _count: 0 }),
       this.prisma.order.findMany({
-        where: { paidAt: { gte: start, lt: endExclusive } },
+        where: orderWhere,
         select: {
           orderNumber: true,
           paidAt: true,
@@ -470,6 +619,8 @@ export class FinanceService {
           shippingPaise: true,
           refundAmountPaise: true,
           shippingState: true,
+          presentmentCurrency: true,
+          marketId: true,
           items: {
             select: {
               productId: true,
@@ -534,9 +685,16 @@ export class FinanceService {
     let igstPaise = 0;
     let intraStateCount = 0;
     let interStateCount = 0;
-    let gmvPaise = 0;
-    let refundPaise = 0;
-    let refundCount = 0;
+    const salesByCurrency = new Map<
+      string,
+      {
+        currency: string;
+        gmvPaise: number;
+        refundPaise: number;
+        refundCount: number;
+        invoiceCount: number;
+      }
+    >();
     const hsnMap = new Map<
       string,
       { hsn: string; gstPct: number; taxablePaise: number; taxPaise: number; lines: number }
@@ -555,15 +713,30 @@ export class FinanceService {
     }[] = [];
 
     for (const order of orders) {
-      gmvPaise += order.totalPaise;
+      const currency = this.currencyOf(order.presentmentCurrency);
+      const bucket = salesByCurrency.get(currency) ?? {
+        currency,
+        gmvPaise: 0,
+        refundPaise: 0,
+        refundCount: 0,
+        invoiceCount: 0,
+      };
+      bucket.gmvPaise += order.totalPaise;
+      bucket.invoiceCount += 1;
       if ((order.refundAmountPaise ?? 0) > 0) {
-        refundPaise += order.refundAmountPaise ?? 0;
-        refundCount += 1;
+        bucket.refundPaise += order.refundAmountPaise ?? 0;
+        bucket.refundCount += 1;
       }
+      salesByCurrency.set(currency, bucket);
+
       const paid = order.paidAt || order.createdAt;
       const salesKey = this.isoDay(paid);
       const salesBucket = seriesMap.get(salesKey);
-      if (salesBucket) salesBucket.salesPaise += order.totalPaise;
+      if (salesBucket && params?.marketId) {
+        salesBucket.salesPaise += order.totalPaise;
+      }
+
+      if (!indiaAvailable || currency !== 'INR') continue;
 
       const posName = order.shippingState?.trim() || seller.state;
       const posCode = stateCode(posName) || seller.stateCode;
@@ -628,29 +801,66 @@ export class FinanceService {
 
     invoices.sort((a, b) => (a.date < b.date ? 1 : -1));
 
-    const creditNotes = await this.prisma.creditNote.findMany({
-      where: { createdAt: { gte: start, lt: endExclusive } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-      include: { order: { select: { orderNumber: true } } },
-    });
+    const currencyBuckets = [...salesByCurrency.values()].map((b) => ({
+      currency: b.currency,
+      gmvPaise: b.gmvPaise,
+      refundPaise: b.refundPaise,
+      netPaise: b.gmvPaise - b.refundPaise,
+      refundCount: b.refundCount,
+      invoiceCount: b.invoiceCount,
+    }));
+    const mixed = currencyBuckets.length > 1;
+    const primary = mixed ? null : (currencyBuckets[0] ?? null);
+    const gmvPaise = primary?.gmvPaise ?? null;
+    const refundPaise = primary?.refundPaise ?? 0;
+    const refundCount = primary?.refundCount ?? 0;
+
+    const creditNotes = indiaAvailable
+      ? await this.prisma.creditNote.findMany({
+          where: {
+            createdAt: { gte: start, lt: endExclusive },
+            ...(params?.marketId
+              ? { order: { marketId: params.marketId } }
+              : {
+                  order: {
+                    OR: [
+                      { presentmentCurrency: 'INR' },
+                      { presentmentCurrency: null },
+                    ],
+                  },
+                }),
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+          include: { order: { select: { orderNumber: true } } },
+        })
+      : [];
     const cnTaxable = creditNotes.reduce((s, c) => s + c.taxablePaise, 0);
     const cnCgst = creditNotes.reduce((s, c) => s + c.cgstPaise, 0);
     const cnSgst = creditNotes.reduce((s, c) => s + c.sgstPaise, 0);
     const cnIgst = creditNotes.reduce((s, c) => s + c.igstPaise, 0);
 
-    const purchaseExpenses = await this.prisma.expense.findMany({
-      where: {
-        status: ExpenseStatus.APPROVED,
-        approvedAt: { gte: start, lt: endExclusive },
-      },
-      orderBy: { approvedAt: 'desc' },
-      take: 200,
-    });
+    const purchaseExpenses = indiaAvailable
+      ? await this.prisma.expense.findMany({
+          where: {
+            status: ExpenseStatus.APPROVED,
+            approvedAt: { gte: start, lt: endExclusive },
+          },
+          orderBy: { approvedAt: 'desc' },
+          take: 200,
+        })
+      : [];
 
     return {
       from: this.isoDay(start),
       to: this.isoDay(end),
+      marketId: market?.id ?? null,
+      currency: market?.currencyCode ?? primary?.currency ?? null,
+      mixedCurrencies: mixed,
+      indiaAvailable,
+      indiaUnavailableReason: indiaAvailable
+        ? null
+        : 'GST reporting is India / INR only',
       definitions: {
         gmv: 'Gross paid order totals',
         net: 'GMV − refunds',
@@ -658,91 +868,102 @@ export class FinanceService {
         gstOutput: 'Invoice tax − credit note tax (not GSTR)',
       },
       cash,
+      currencyBuckets,
       sales: {
+        currency: primary?.currency ?? null,
         invoiceCount: orders.length,
         gmvPaise,
         refundPaise,
         refundCount,
-        netPaise: gmvPaise - refundPaise,
-        expensePaise: expensesApproved._sum.amountPaise ?? 0,
+        netPaise: gmvPaise != null ? gmvPaise - refundPaise : null,
+        expensePaise: indiaAvailable
+          ? (expensesApproved._sum.amountPaise ?? 0)
+          : 0,
         expenseCount: expensesApproved._count,
       },
       series: [...seriesMap.values()],
-      tax: {
-        gstin: store.gstin ?? null,
-        pan: store.pan ?? null,
-        sellerState: seller.state,
-        sellerStateCode: seller.stateCode,
-        invoiceCount: orders.length,
-        taxablePaise,
-        cgstPaise,
-        sgstPaise,
-        igstPaise,
-        taxPaise: cgstPaise + sgstPaise + igstPaise,
-        creditNoteTaxablePaise: cnTaxable,
-        creditNoteCgstPaise: cnCgst,
-        creditNoteSgstPaise: cnSgst,
-        creditNoteIgstPaise: cnIgst,
-        netTaxablePaise: taxablePaise - cnTaxable,
-        netCgstPaise: cgstPaise - cnCgst,
-        netSgstPaise: sgstPaise - cnSgst,
-        netIgstPaise: igstPaise - cnIgst,
-        netTaxPaise:
-          cgstPaise +
-          sgstPaise +
-          igstPaise -
-          (cnCgst + cnSgst + cnIgst),
-        intraStateCount,
-        interStateCount,
-        byHsn: [...hsnMap.values()].sort((a, b) => b.taxablePaise - a.taxablePaise),
-        invoices: invoices.slice(0, 200),
-        creditNotes: creditNotes.map((c) => ({
-          creditNoteNumber: c.creditNoteNumber,
-          orderNumber: c.order.orderNumber,
-          date: c.createdAt.toISOString(),
-          amountPaise: c.amountPaise,
-          taxablePaise: c.taxablePaise,
-          cgstPaise: c.cgstPaise,
-          sgstPaise: c.sgstPaise,
-          igstPaise: c.igstPaise,
-        })),
-        purchases: purchaseExpenses.map((e) => ({
-          id: e.id,
-          title: e.title,
-          category: e.category,
-          vendorName: e.vendorName,
-          vendorGstin: e.vendorGstin,
-          billNumber: e.billNumber,
-          billDate: e.billDate?.toISOString() ?? null,
-          billUrl: e.billUrl,
-          amountPaise: e.amountPaise,
-          taxablePaise: e.taxablePaise,
-          cgstPaise: e.cgstPaise,
-          sgstPaise: e.sgstPaise,
-          igstPaise: e.igstPaise,
-          itcEligible: e.itcEligible,
-          approvedAt: e.approvedAt?.toISOString() ?? null,
-        })),
-      },
+      tax: indiaAvailable
+        ? {
+            gstin: store.gstin ?? null,
+            pan: store.pan ?? null,
+            sellerState: seller.state,
+            sellerStateCode: seller.stateCode,
+            invoiceCount: invoices.length,
+            taxablePaise,
+            cgstPaise,
+            sgstPaise,
+            igstPaise,
+            taxPaise: cgstPaise + sgstPaise + igstPaise,
+            creditNoteTaxablePaise: cnTaxable,
+            creditNoteCgstPaise: cnCgst,
+            creditNoteSgstPaise: cnSgst,
+            creditNoteIgstPaise: cnIgst,
+            netTaxablePaise: taxablePaise - cnTaxable,
+            netCgstPaise: cgstPaise - cnCgst,
+            netSgstPaise: sgstPaise - cnSgst,
+            netIgstPaise: igstPaise - cnIgst,
+            netTaxPaise:
+              cgstPaise +
+              sgstPaise +
+              igstPaise -
+              (cnCgst + cnSgst + cnIgst),
+            intraStateCount,
+            interStateCount,
+            byHsn: [...hsnMap.values()].sort(
+              (a, b) => b.taxablePaise - a.taxablePaise,
+            ),
+            invoices: invoices.slice(0, 200),
+            creditNotes: creditNotes.map((c) => ({
+              creditNoteNumber: c.creditNoteNumber,
+              orderNumber: c.order.orderNumber,
+              date: c.createdAt.toISOString(),
+              amountPaise: c.amountPaise,
+              taxablePaise: c.taxablePaise,
+              cgstPaise: c.cgstPaise,
+              sgstPaise: c.sgstPaise,
+              igstPaise: c.igstPaise,
+            })),
+            purchases: purchaseExpenses.map((e) => ({
+              id: e.id,
+              title: e.title,
+              category: e.category,
+              vendorName: e.vendorName,
+              vendorGstin: e.vendorGstin,
+              billNumber: e.billNumber,
+              billDate: e.billDate?.toISOString() ?? null,
+              billUrl: e.billUrl,
+              amountPaise: e.amountPaise,
+              taxablePaise: e.taxablePaise,
+              cgstPaise: e.cgstPaise,
+              sgstPaise: e.sgstPaise,
+              igstPaise: e.igstPaise,
+              itcEligible: e.itcEligible,
+              approvedAt: e.approvedAt?.toISOString() ?? null,
+            })),
+          }
+        : null,
     };
   }
 
-  listEntries(params?: {
+  async listEntries(params?: {
     from?: Date;
     to?: Date;
     direction?: LedgerDirection;
     page?: number;
     pageSize?: number;
+    marketId?: string;
   }) {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, params?.pageSize ?? 50));
-    const where: Prisma.CashLedgerEntryWhereInput = {};
-    if (params?.direction) where.direction = params.direction;
-    if (params?.from || params?.to) {
-      where.createdAt = {};
-      if (params.from) where.createdAt.gte = params.from;
-      if (params.to) where.createdAt.lte = params.to;
-    }
+    const market = await this.resolveMarket(params?.marketId);
+    const indiaAvailable = this.indiaAvailable(market);
+    const where = this.ledgerWhere({
+      from: params?.from,
+      to: params?.to,
+      marketId: params?.marketId,
+      direction: params?.direction,
+      includeExpenses: indiaAvailable,
+    });
     return this.prisma.$transaction(async (tx) => {
       const [total, items] = await Promise.all([
         tx.cashLedgerEntry.count({ where }),
@@ -752,7 +973,13 @@ export class FinanceService {
           skip: (page - 1) * pageSize,
           take: pageSize,
           include: {
-            order: { select: { orderNumber: true } },
+            order: {
+              select: {
+                orderNumber: true,
+                presentmentCurrency: true,
+                marketId: true,
+              },
+            },
             expense: { select: { title: true, status: true } },
           },
         }),
@@ -768,6 +995,9 @@ export class FinanceService {
           label: e.label,
           orderId: e.orderId,
           orderNumber: e.order?.orderNumber ?? null,
+          presentmentCurrency: e.order
+            ? this.currencyOf(e.order.presentmentCurrency)
+            : 'INR',
           razorpayPaymentId: e.razorpayPaymentId,
           razorpayRefundId: e.razorpayRefundId,
           expenseId: e.expenseId,
@@ -779,15 +1009,28 @@ export class FinanceService {
     });
   }
 
-  listExpenses(params?: {
+  async listExpenses(params?: {
     status?: ExpenseStatus;
     page?: number;
     pageSize?: number;
     from?: Date;
     to?: Date;
+    marketId?: string;
   }) {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, params?.pageSize ?? 50));
+    const market = await this.resolveMarket(params?.marketId);
+    const indiaAvailable = this.indiaAvailable(market);
+    if (!indiaAvailable) {
+      return {
+        available: false as const,
+        reason: 'Expenses are booked in INR (India ops)',
+        total: 0,
+        page,
+        pageSize,
+        items: [],
+      };
+    }
     const where: Prisma.ExpenseWhereInput = {};
     if (params?.status) where.status = params.status;
     if (params?.from || params?.to) {
@@ -809,7 +1052,7 @@ export class FinanceService {
           },
         }),
       ]);
-      return { total, page, pageSize, items };
+      return { available: true as const, total, page, pageSize, items };
     });
   }
 
@@ -898,7 +1141,7 @@ export class FinanceService {
         type: 'expense.submitted',
         severity: 'warning',
         title: `Expense submitted · ${expense.title}`,
-        href: '/finance',
+        href: '/finance/expenses',
         payload: { expenseId: expense.id, amountPaise: expense.amountPaise },
       })
       .catch(() => {});
@@ -910,20 +1153,11 @@ export class FinanceService {
     pageSize?: number;
     from?: Date;
     to?: Date;
+    marketId?: string;
   }) {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, params?.pageSize ?? 50));
-    const where: Prisma.OrderWhereInput = { paidAt: { not: null } };
-    if (params?.from || params?.to) {
-      where.paidAt = { not: null };
-      if (params.from || params.to) {
-        where.paidAt = {
-          not: null,
-          ...(params.from ? { gte: params.from } : {}),
-          ...(params.to ? { lte: params.to } : {}),
-        };
-      }
-    }
+    const where = this.paidOrderWhere(params);
     const [total, items] = await Promise.all([
       this.prisma.order.count({ where }),
       this.prisma.order.findMany({
@@ -943,10 +1177,20 @@ export class FinanceService {
           refundAmountPaise: true,
           razorpayRefundId: true,
           status: true,
+          presentmentCurrency: true,
+          marketId: true,
         },
       }),
     ]);
-    return { total, page, pageSize, items };
+    return {
+      total,
+      page,
+      pageSize,
+      items: items.map((p) => ({
+        ...p,
+        presentmentCurrency: this.currencyOf(p.presentmentCurrency),
+      })),
+    };
   }
 
   async listBanks() {
@@ -997,9 +1241,22 @@ export class FinanceService {
     pageSize?: number;
     from?: Date;
     to?: Date;
+    marketId?: string;
   }) {
+    const market = await this.resolveMarket(params?.marketId);
+    const indiaAvailable = this.indiaAvailable(market);
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, params?.pageSize ?? 50));
+    if (!indiaAvailable) {
+      return {
+        available: false as const,
+        reason: 'Razorpay settlements are India / INR only',
+        total: 0,
+        page,
+        pageSize,
+        items: [],
+      };
+    }
     const where: Prisma.GatewaySettlementWhereInput = {};
     if (params?.from || params?.to) {
       where.settledAt = {};
@@ -1016,7 +1273,7 @@ export class FinanceService {
         include: { bankAccount: true },
       }),
     ]);
-    return { total, page, pageSize, items };
+    return { available: true as const, total, page, pageSize, items };
   }
 
   /** Pull settlements from Razorpay and upsert locally (test mode often returns []). */

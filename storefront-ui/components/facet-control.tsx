@@ -33,8 +33,8 @@ export function FilterAccordionSection({
 
   return (
     <div
-      className={`border-b border-line last:border-b-0 transition-colors duration-300 ${
-        hasActive && !open ? "bg-ink/[0.04]" : ""
+      className={`border-b border-line last:border-b-0 transition-colors duration-150 ${
+        hasActive && !open ? "bg-[color:var(--madder)]/[0.06]" : ""
       }`}
     >
       <button
@@ -154,8 +154,10 @@ export function FacetOptionList({
                   background: o.hex || "#C4A484",
                   animationDelay: `${Math.min(i, 12) * 28}ms`,
                 }}
-                className={`facet-option-chip h-7 w-7 shrink-0 rounded-full border transition duration-300 ${
-                  on ? "border-ink ring-2 ring-ink/30 scale-105" : "border-line"
+                className={`facet-option-chip h-7 w-7 shrink-0 rounded-full border transition duration-150 ${
+                  on
+                    ? "border-[color:var(--madder)] ring-2 ring-[color:var(--madder)]/35 scale-105"
+                    : "border-line"
                 }`}
                 aria-pressed={on}
               />
@@ -173,15 +175,15 @@ export function FacetOptionList({
                 onClick={() => onToggle(o.value)}
                 aria-pressed={on}
                 style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}
-                className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-300 ${
+                className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-150 ${
                   on
-                    ? "border-ink bg-ink text-white"
+                    ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
                     : "border-line text-ink/75 hover:border-ink/35"
                 }`}
               >
                 <span className="break-words">{o.label}</span>
                 {showCounts && o.count != null && o.count > 0 ? (
-                  <span className={on ? "text-white/70" : "text-muted"}>
+                  <span className={on ? "text-[color:var(--madder)]" : "text-muted"}>
                     {" "}
                     · {o.count}
                   </span>
@@ -325,7 +327,7 @@ export function SingleSelectChips({
         style={{ animationDelay: "0ms" }}
         className={`facet-option-chip border px-2.5 py-1.5 text-[11px] transition duration-300 ${
           active === null
-            ? "border-ink bg-ink text-white"
+            ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
             : "border-ink/15 text-ink/70 hover:border-ink/40"
         }`}
       >
@@ -341,7 +343,7 @@ export function SingleSelectChips({
             style={{ animationDelay: `${Math.min(i + 1, 12) * 28}ms` }}
             className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-300 ${
               on
-                ? "border-ink bg-ink text-white"
+                ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
                 : "border-ink/15 text-ink/70 hover:border-ink/40"
             }`}
           >
@@ -380,7 +382,7 @@ export function SizeOptionGrid({
             onClick={() => onToggle(s)}
             className={`border px-1 py-1.5 text-[11px] transition ${
               selected === s
-                ? "border-ink bg-ink text-white"
+                ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
                 : "border-line hover:border-ink/40"
             }`}
           >

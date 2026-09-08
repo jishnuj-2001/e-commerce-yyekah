@@ -19,7 +19,7 @@ export function MetaobjectsPanel() {
   const toast = useToast();
   const [defs, setDefs] = useState<ApiMetaobjectDefinition[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [newType, setNewType] = useState("");
   const [newLabel, setNewLabel] = useState("");
   const [newFacet, setNewFacet] = useState("");
@@ -57,7 +57,7 @@ export function MetaobjectsPanel() {
       });
       return;
     }
-    setBusy(true);
+    setPending("create-def");
     try {
       await consoleApi.createMetaobjectDefinition({
         type: newType.trim(),
@@ -79,7 +79,7 @@ export function MetaobjectsPanel() {
         message: (e as Error).message,
       });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -92,7 +92,7 @@ export function MetaobjectsPanel() {
       });
       return;
     }
-    setBusy(true);
+    setPending(`add:${definitionId}`);
     try {
       const handle = slugHandle(draft.title, draft.handle);
       await consoleApi.createMetaobject({
@@ -115,12 +115,12 @@ export function MetaobjectsPanel() {
         message: (e as Error).message,
       });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   async function toggleEntry(e: ApiMetaobject) {
-    setBusy(true);
+    setPending(`toggle:${e.id}`);
     try {
       await consoleApi.updateMetaobject(e.id, { active: !e.active });
       await load();
@@ -130,7 +130,7 @@ export function MetaobjectsPanel() {
         message: (err as Error).message,
       });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -147,7 +147,7 @@ export function MetaobjectsPanel() {
       });
       return;
     }
-    setBusy(true);
+    setPending(`save:${id}`);
     try {
       await consoleApi.updateMetaobject(id, {
         title: editDraft.title.trim(),
@@ -162,7 +162,7 @@ export function MetaobjectsPanel() {
         message: (err as Error).message,
       });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -174,7 +174,7 @@ export function MetaobjectsPanel() {
     ) {
       return;
     }
-    setBusy(true);
+    setPending(`delete:${e.id}`);
     try {
       await consoleApi.deleteMetaobject(e.id);
       if (editingId === e.id) setEditingId(null);
@@ -186,7 +186,7 @@ export function MetaobjectsPanel() {
         message: (err as Error).message,
       });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -234,7 +234,10 @@ export function MetaobjectsPanel() {
             />
           </div>
           <div className="flex items-end">
-            <Button loading={busy} onClick={() => void createDefinition()}>
+            <Button
+              loading={pending === "create-def"}
+              onClick={() => void createDefinition()}
+            >
               Create type
             </Button>
           </div>
@@ -287,7 +290,7 @@ export function MetaobjectsPanel() {
                         />
                         <Button
                           size="sm"
-                          loading={busy}
+                          loading={pending === `save:${e.id}`}
                           onClick={() => void saveEdit(e.id)}
                         >
                           Save
@@ -313,7 +316,6 @@ export function MetaobjectsPanel() {
                           <Button
                             size="sm"
                             variant="secondary"
-                            loading={busy}
                             onClick={() => startEdit(e)}
                           >
                             Edit
@@ -321,7 +323,7 @@ export function MetaobjectsPanel() {
                           <Button
                             size="sm"
                             variant="secondary"
-                            loading={busy}
+                            loading={pending === `toggle:${e.id}`}
                             onClick={() => void toggleEntry(e)}
                           >
                             {e.active ? "Disable" : "Enable"}
@@ -329,7 +331,7 @@ export function MetaobjectsPanel() {
                           <Button
                             size="sm"
                             variant="secondary"
-                            loading={busy}
+                            loading={pending === `delete:${e.id}`}
                             onClick={() => void removeEntry(e)}
                           >
                             Delete
@@ -369,7 +371,10 @@ export function MetaobjectsPanel() {
                     }))
                   }
                 />
-                <Button loading={busy} onClick={() => void addEntry(def.id)}>
+                <Button
+                  loading={pending === `add:${def.id}`}
+                  onClick={() => void addEntry(def.id)}
+                >
                   Add entry
                 </Button>
               </div>

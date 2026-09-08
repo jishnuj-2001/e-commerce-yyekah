@@ -17,7 +17,7 @@ export class ShiprocketSimulator implements ShippingProvider {
     const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
     const awbCode = `SRSIM${stamp}${rand}`;
     const externalShipmentId = `SIM-SHP-${input.orderNumber}-${rand}`;
-    const courierName = 'Shiprocket Simulator';
+    const courierName = 'Delhivery';
     const labelHtml = this.buildLabelHtml({
       ...input,
       awbCode,
@@ -56,7 +56,7 @@ export class ShiprocketSimulator implements ShippingProvider {
     return {
       externalShipmentId: `SIM-RVP-${input.orderNumber}-${rand}`,
       awbCode,
-      courierName: 'Shiprocket Simulator RVP',
+      courierName: 'Delhivery',
       labelHtml: `<html><body><p>Sim reverse ${awbCode}</p></body></html>`,
       status: ShipmentStatus.LABEL_READY,
     };
@@ -88,7 +88,7 @@ export class ShiprocketSimulator implements ShippingProvider {
   <p class="meta muted"><strong>Pickup</strong> ${input.pickupName}<br/>
     ${wh.line1}, ${wh.city} ${wh.pincode}
   </p>
-  <p class="meta muted">Simulator label — not a live courier waybill</p>
+  <p class="meta muted">Test waybill — not a live courier label</p>
 </div>
 <script>window.print&&setTimeout(()=>window.print(),400)</script>
 </body></html>`;

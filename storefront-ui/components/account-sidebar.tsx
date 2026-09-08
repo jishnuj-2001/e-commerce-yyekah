@@ -2,14 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { ACCOUNT_NAV } from "@/lib/account-nav";
 import { AccountSidebarSkeleton } from "@/components/skeletons";
 import { useAuthStore } from "@/store/auth";
-
-const ITEMS = [
-  { id: "orders", label: "Orders" },
-  { id: "profile", label: "Profile" },
-  { id: "support", label: "Tickets" },
-] as const;
 
 export default function AccountSidebar() {
   const pathname = usePathname();
@@ -48,8 +43,8 @@ export default function AccountSidebar() {
         aria-label="Account"
       >
         <ul className="flex gap-0 overflow-x-auto lg:flex-col lg:gap-0.5 lg:p-1.5">
-          {ITEMS.map((item) => {
-            const href = `/account?tab=${item.id}`;
+          {ACCOUNT_NAV.map((item) => {
+            const href = item.href;
             const active =
               !onOrderDetail && pathname === "/account" && tab === item.id;
             return (

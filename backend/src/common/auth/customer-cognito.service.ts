@@ -85,14 +85,15 @@ export class CustomerCognitoService {
     }
 
     const clientId = this.storefrontClientId();
-    if (clientId) {
-      const audiences = [
-        ...this.asAudienceList(payload.aud),
-        ...(payload.client_id ? [payload.client_id] : []),
-      ];
-      if (!audiences.includes(clientId)) {
-        throw new UnauthorizedException('Token audience not allowed');
-      }
+    if (!clientId) {
+      throw new UnauthorizedException('Customer Cognito client not configured');
+    }
+    const audiences = [
+      ...this.asAudienceList(payload.aud),
+      ...(payload.client_id ? [payload.client_id] : []),
+    ];
+    if (!audiences.includes(clientId)) {
+      throw new UnauthorizedException('Token audience not allowed');
     }
 
     if (!payload.sub) throw new UnauthorizedException('Invalid token subject');

@@ -26,18 +26,26 @@ import {
   type ApiInwardReceipt,
   type ApiInventoryRow,
   type ApiProduct,
+  type ApiWarehouse,
   type InventoryAdjustment,
 } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
+import { ROUTES } from "@/lib/routes";
 
 const PAGE_SIZE = 25;
 const HISTORY_PAGE_SIZE = 10;
 const INWARD_PAGE_SIZE = 30;
 
-type Tab = "stock" | "adjustments" | "inward";
+type Tab = "stock" | "adjustments" | "inward" | "transfer";
 
 function resolveInventoryView(raw: string | null): Tab {
-  if (raw === "adjustments" || raw === "inward" || raw === "stock") return raw;
+  if (
+    raw === "adjustments" ||
+    raw === "inward" ||
+    raw === "stock" ||
+    raw === "transfer"
+  )
+    return raw;
   if (raw === "goods-in" || raw === "goods_in") return "inward";
   return "stock";
 }
@@ -49,6 +57,8 @@ function reasonLabel(reason: string) {
     damaged: "Damaged",
     returned: "Returned",
     correction: "Correction",
+    transfer_out: "Transfer out",
+    transfer_in: "Transfer in",
   };
   return map[reason] || reason;
 }
@@ -117,10 +127,17 @@ function InventoryPageInner() {
   const [productHits, setProductHits] = useState<ApiProduct[]>([]);
   const [productSearching, setProductSearching] = useState(false);
 
-  const [warehouses, setWarehouses] = useState<
-    { id: string; code: string; name: string; isPrimary: boolean }[]
-  >([]);
+  const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [warehouseId, setWarehouseId] = useState("");
+  const [fromWhId, setFromWhId] = useState("");
+  const [toWhId, setToWhId] = useState("");
+  const [transferMode, setTransferMode] = useState<"all" | "selected">("all");
+  const [transferActivate, setTransferActivate] = useState(true);
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferRows, setTransferRows] = useState<ApiInventoryRow[]>([]);
+  const [transferSelected, setTransferSelected] = useState<
+    Record<string, number>
+  >({});
 
   async function load(silent = false) {
     if (!silent) setLoading(true);
@@ -195,13 +212,73 @@ function InventoryPageInner() {
     }
   }
 
+  async function loadTransferRows() {
+    if (!fromWhId) {
+      setTransferRows([]);
+      return;
+    }
+    try {
+      const res = await consoleApi.listInventory({
+        warehouseId: fromWhId,
+        page: 1,
+        pageSize: 200,
+        sort: "available_desc",
+      });
+      setTransferRows(res.items.filter((r) => r.available > 0));
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+
+  async function submitTransfer() {
+    if (!fromWhId || !toWhId) {
+      toast.error("Choose source and destination warehouses");
+      return;
+    }
+    setTransferBusy(true);
+    try {
+      const lines =
+        transferMode === "selected"
+          ? Object.entries(transferSelected)
+              .filter(([, qty]) => qty > 0)
+              .map(([variantId, quantity]) => ({ variantId, quantity }))
+          : undefined;
+      if (transferMode === "selected" && !lines?.length) {
+        toast.error("Select at least one SKU");
+        return;
+      }
+      const res = await consoleApi.transferInventory({
+        fromWarehouseId: fromWhId,
+        toWarehouseId: toWhId,
+        mode: transferMode,
+        lines,
+        activateTo: transferActivate,
+      });
+      setTransferSelected({});
+      await loadTransferRows();
+      if (tab === "stock") void load(false);
+      toast.success(
+        res.activated
+          ? `Moved ${res.units} units to ${res.to.code} — it is now the active origin`
+          : `Moved ${res.units} units to ${res.to.code}`,
+      );
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
   useEffect(() => {
     void consoleApi
-      .listWarehouses({ activeOnly: true })
+      .listWarehouses()
       .then((rows) => {
         setWarehouses(rows);
-        const primary = rows.find((w) => w.isPrimary) ?? rows[0];
+        const primary = rows.find((w) => w.isActive && w.isPrimary) ?? rows[0];
         if (primary) setWarehouseId(primary.id);
+        const other = rows.find((w) => w.id !== primary?.id);
+        if (primary) setFromWhId(primary.id);
+        if (other) setToWhId(other.id);
       })
       .catch((e) => toast.error((e as Error).message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -274,8 +351,9 @@ function InventoryPageInner() {
   useEffect(() => {
     if (tab === "adjustments") void loadGlobalAdjustments(1);
     if (tab === "inward") void loadInwards(1);
+    if (tab === "transfer") void loadTransferRows();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, inwardStatus, inwardSource, inwardQDebounced, warehouseId]);
+  }, [tab, inwardStatus, inwardSource, inwardQDebounced, warehouseId, fromWhId]);
 
   useEffect(() => {
     if (tab !== "inward") return;
@@ -539,12 +617,12 @@ function InventoryPageInner() {
     warehouses.find((w) => w.id === warehouseId)?.code ?? "";
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS"]}>
+    <RequireRole permission="inventory">
       <div className="animate-fade-up">
         <PageHeader
           eyebrow="Stock"
           title="Inventory"
-          description="On-hand, reserved, available — plus Inward receipts with QA before stock post."
+          description="On-hand, reserved, available — inward QA, and warehouse-to-warehouse transfers."
         />
 
         <Panel flush className="overflow-hidden">
@@ -555,22 +633,27 @@ function InventoryPageInner() {
             options={[
               { value: "stock", label: "Stock" },
               { value: "inward", label: "Inward" },
+              { value: "transfer", label: "Transfer" },
               { value: "adjustments", label: "Adjustments" },
             ]}
           />
 
           <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
             <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-              {tab !== "inward" || showCreateInward ? (
+              {tab === "stock" ||
+              tab === "adjustments" ||
+              (tab === "inward" && showCreateInward) ? (
+                warehouses.length > 1 ? (
                 <ListSelect
                   label="Warehouse"
                   value={warehouseId}
                   onChange={setWarehouseId}
                   options={warehouses.map((w) => ({
                     value: w.id,
-                    label: `${w.code}${w.isPrimary ? " (primary)" : ""}`,
+                    label: `${w.code}${w.isActive ? " (active)" : ""}`,
                   }))}
                 />
+                ) : null
               ) : null}
               {tab === "stock" ? (
                 <>
@@ -948,6 +1031,164 @@ function InventoryPageInner() {
           </div>,
           document.body,
         )}
+
+      {tab === "transfer" && (
+        <div className="space-y-4 px-3 py-4">
+          {warehouses.length < 2 ? (
+            <p className="text-sm text-muted">
+              Create another location under{" "}
+              <a
+                href={ROUTES.warehouses || "/warehouses"}
+                className="font-medium text-[var(--accent)] hover:underline"
+              >
+                Warehouses
+              </a>
+              , then move stock here. Only available units transfer — reserved
+              stays at source.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-muted">
+                Move available stock (on-hand minus reserved) to another
+                warehouse. After a full move, activate the destination so
+                fulfillment ships from there.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <ListSelect
+                  label="From"
+                  value={fromWhId}
+                  onChange={(id) => {
+                    setFromWhId(id);
+                    setTransferSelected({});
+                    if (id === toWhId) {
+                      const other = warehouses.find((w) => w.id !== id);
+                      if (other) setToWhId(other.id);
+                    }
+                  }}
+                  options={warehouses.map((w) => ({
+                    value: w.id,
+                    label: `${w.code}${w.isActive ? " (active)" : ""}`,
+                  }))}
+                />
+                <ListSelect
+                  label="To"
+                  value={toWhId}
+                  onChange={setToWhId}
+                  options={warehouses
+                    .filter((w) => w.id !== fromWhId)
+                    .map((w) => ({
+                      value: w.id,
+                      label: `${w.code}${w.isActive ? " (active)" : ""}`,
+                    }))}
+                />
+              </div>
+              <ListSelect
+                label="What to move"
+                value={transferMode}
+                onChange={(v) => setTransferMode(v as "all" | "selected")}
+                options={[
+                  { value: "all", label: "All available SKUs" },
+                  { value: "selected", label: "Selected SKUs" },
+                ]}
+              />
+              {transferMode === "selected" ? (
+                transferRows.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    No available units at the source warehouse.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="console-table console-table--dense">
+                      <thead>
+                        <tr>
+                          <th className="w-10" />
+                          <th>SKU</th>
+                          <th>Product</th>
+                          <th>Available</th>
+                          <th>Qty</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {transferRows.map((r) => {
+                          const checked = r.id in transferSelected;
+                          return (
+                            <tr key={r.id}>
+                              <td>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    setTransferSelected((prev) => {
+                                      const next = { ...prev };
+                                      if (e.target.checked) next[r.id] = r.available;
+                                      else delete next[r.id];
+                                      return next;
+                                    });
+                                  }}
+                                />
+                              </td>
+                              <td className="font-mono text-[11px]">{r.sku}</td>
+                              <td>
+                                {r.product.name} · {r.size}
+                              </td>
+                              <td className="tabular-nums">{r.available}</td>
+                              <td>
+                                {checked ? (
+                                  <input
+                                    className="field w-20"
+                                    type="number"
+                                    min={1}
+                                    max={r.available}
+                                    value={transferSelected[r.id] ?? r.available}
+                                    onChange={(e) => {
+                                      const n = Number(e.target.value);
+                                      setTransferSelected((prev) => ({
+                                        ...prev,
+                                        [r.id]: Math.min(
+                                          r.available,
+                                          Math.max(1, Number.isFinite(n) ? n : 1),
+                                        ),
+                                      }));
+                                    }}
+                                  />
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : (
+                <p className="text-sm text-muted">
+                  {transferRows.reduce((n, r) => n + r.available, 0)} available
+                  units across {transferRows.length} SKUs. Reserved units stay.
+                </p>
+              )}
+              <label className="inline-flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={transferActivate}
+                  onChange={(e) => setTransferActivate(e.target.checked)}
+                />
+                Make destination the active ship origin after transfer
+              </label>
+              <div>
+                <Button
+                  loading={transferBusy}
+                  disabled={!fromWhId || !toWhId || fromWhId === toWhId}
+                  onClick={() => void submitTransfer()}
+                >
+                  Transfer stock
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {tab === "adjustments" && (
         <PanelLoaderStage

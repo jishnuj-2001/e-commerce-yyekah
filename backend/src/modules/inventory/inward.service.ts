@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   InwardLineQa,
@@ -17,6 +18,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
+import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from './inventory.service';
 
 type CreateLine = {
@@ -30,6 +32,7 @@ export class InwardService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventory: InventoryService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   private async nextNumber() {
@@ -43,6 +46,64 @@ export class InwardService {
   private async nextTicketNumber(orderNumber: string) {
     const tail = orderNumber.replace(/\W/g, '').slice(-4).toUpperCase();
     return `YK-${tail}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  }
+
+  private profileEmail(
+    user: { email: string | null; emailVerifiedAt?: Date | null } | null,
+  ): string | null {
+    if (!user?.emailVerifiedAt) return null;
+    const u = user.email?.trim().toLowerCase();
+    if (u && u.includes('@')) return u;
+    return null;
+  }
+
+  private async mailRefundPending(ticketId: string) {
+    if (!this.notifications) return;
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: ticketId },
+      include: {
+        user: { select: { email: true, emailVerifiedAt: true } },
+        order: { select: { orderNumber: true } },
+      },
+    });
+    if (!ticket) return;
+    const to = this.profileEmail(ticket.user);
+    if (!to) return;
+    await this.notifications
+      .sendSupportStatus({
+        to,
+        ticketNumber: ticket.ticketNumber,
+        orderNumber: ticket.order.orderNumber,
+        event: 'SUPPORT_REFUND_PENDING',
+        subject: `Refund in progress · ${ticket.ticketNumber}`,
+        summary: `We're processing your refund for order ${ticket.order.orderNumber}. You'll get another email when payout is complete.`,
+      })
+      .catch(() => {});
+  }
+
+  private async mailQaFailed(ticketId: string, note?: string) {
+    if (!this.notifications) return;
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: ticketId },
+      include: {
+        user: { select: { email: true, emailVerifiedAt: true } },
+        order: { select: { orderNumber: true } },
+      },
+    });
+    if (!ticket) return;
+    const to = this.profileEmail(ticket.user);
+    if (!to) return;
+    const extra = note?.trim() ? ` ${note.trim()}` : '';
+    await this.notifications
+      .sendSupportStatus({
+        to,
+        ticketNumber: ticket.ticketNumber,
+        orderNumber: ticket.order.orderNumber,
+        event: 'SUPPORT_CLOSED',
+        subject: `Return not approved · ${ticket.ticketNumber}`,
+        summary: `We inspected your return for order ${ticket.order.orderNumber} and could not approve a refund.${extra} The ticket is closed.`,
+      })
+      .catch(() => {});
   }
 
   private receiptInclude() {
@@ -234,12 +295,11 @@ export class InwardService {
     }
 
     const warehouseId =
-      ticket.order.fulfillmentWarehouseId ||
       (
         await this.prisma.warehouse.findFirst({
           where: { isPrimary: true, isActive: true },
         })
-      )?.id;
+      )?.id || ticket.order.fulfillmentWarehouseId;
     if (!warehouseId) {
       throw new BadRequestException('No warehouse for return inward');
     }
@@ -374,6 +434,9 @@ export class InwardService {
     if (pass) {
       return this.post(params.id, params.staffLabel);
     }
+    if (!pass && receipt.supportTicketId) {
+      void this.mailQaFailed(receipt.supportTicketId, params.note);
+    }
     return this.get(params.id);
   }
 
@@ -397,6 +460,8 @@ export class InwardService {
     if (receipt.status !== InwardStatus.QA_PASSED) {
       throw new BadRequestException('QA pass required before post');
     }
+
+    let refundPendingTicketId: string | null = null;
 
     const passLines = receipt.lines.filter(
       (l) => !l.qaResult || l.qaResult === InwardLineQa.PASS,
@@ -510,10 +575,15 @@ export class InwardService {
                 body: `Refund request from inward ${receipt.number}. Awaiting Finance approval.`,
               },
             });
+            refundPendingTicketId = refundTicket.id;
           }
         }
       }
     });
+
+    if (refundPendingTicketId) {
+      void this.mailRefundPending(refundPendingTicketId);
+    }
 
     return this.get(id);
   }

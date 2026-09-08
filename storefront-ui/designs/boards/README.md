@@ -13,6 +13,10 @@ Oshadi-inspired pacing; YYEKAH chrome and logo. Approve before code relayout.
 | Shop mobile | [yyekah-shop-mobile.png](./yyekah-shop-mobile.png) |
 | PDP desktop | [yyekah-pdp-desktop.png](./yyekah-pdp-desktop.png) |
 | PDP mobile | [yyekah-pdp-mobile.png](./yyekah-pdp-mobile.png) |
+| PDP desktop — proposed | [yyekah-pdp-proposed-desktop.png](./yyekah-pdp-proposed-desktop.png) |
+| PDP desktop full — proposed | [yyekah-pdp-proposed-desktop-full.png](./yyekah-pdp-proposed-desktop-full.png) |
+| PDP mobile — proposed | [yyekah-pdp-proposed-mobile.png](./yyekah-pdp-proposed-mobile.png) |
+| PDP mobile full — proposed | [yyekah-pdp-proposed-mobile-full.png](./yyekah-pdp-proposed-mobile-full.png) |
 | Bag drawer | [yyekah-bag-drawer-desktop.png](./yyekah-bag-drawer-desktop.png) |
 | Sign-in drawer | [yyekah-signin-drawer-desktop.png](./yyekah-signin-drawer-desktop.png) |
 | Checkout | [yyekah-checkout-desktop.png](./yyekah-checkout-desktop.png) |

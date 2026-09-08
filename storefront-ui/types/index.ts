@@ -25,6 +25,7 @@ export interface Product {
   stock: { [size: string]: number };
   badge?: string;
   badges?: string[];
+  onOffer?: boolean;
   craftBadges?: { slug: string; label: string; iconUrl: string | null }[];
   models?: {
     id: string;

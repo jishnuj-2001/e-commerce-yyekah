@@ -43,26 +43,20 @@ import PdpModelProfiles from "@/components/pdp-model-profiles";
 import { merchBadgesFromProduct, promoBadgeClass } from "@/lib/product-badges";
 import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
 
-function DetailBlock({
+function OpenFact({
   title,
   children,
-  defaultOpen = false,
 }: {
   title: string;
   children: React.ReactNode;
-  defaultOpen?: boolean;
 }) {
   return (
-    <details
-      open={defaultOpen}
-      className="group border-t border-ink/10 py-4"
-    >
-      <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-medium uppercase tracking-[0.2em] text-ink [&::-webkit-details-marker]:hidden">
+    <div className="border-t border-ink/10 py-5">
+      <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/40">
         {title}
-        <span className="text-ink/30 transition group-open:rotate-45">+</span>
-      </summary>
-      <div className="mt-4 text-sm leading-relaxed text-ink/65">{children}</div>
-    </details>
+      </p>
+      <div className="mt-3 text-sm leading-relaxed text-ink/65">{children}</div>
+    </div>
   );
 }
 
@@ -202,6 +196,8 @@ export default function ProductView() {
   const [showInterestEnabled, setShowInterestEnabled] = useState(true);
   const [reviewsEnabled, setReviewsEnabled] = useState(true);
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
+  const [questionsOpen, setQuestionsOpen] = useState(false);
   const addAction = useAction(600);
   const lookAction = useAction(800);
   const requireAuth = useRequireAuth();
@@ -246,6 +242,13 @@ export default function ProductView() {
     setImage(0);
     setSize("");
     setSizeGuideOpen(false);
+    setReviewsOpen(false);
+    setQuestionsOpen(false);
+  }, [id]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash === "#questions") setQuestionsOpen(true);
   }, [id]);
 
   useEffect(() => {
@@ -394,13 +397,18 @@ export default function ProductView() {
     freeOrOne,
   );
   const pdpAttrs = (product.attributes || []).filter((a) => a.showOnPdp !== false);
+  const specGroups = groupedPdpAttributes(pdpAttrs);
+  const specHasCraft = specGroups.some(
+    ([group]) => group.trim().toLowerCase() === "craft",
+  );
+  const craftBadges = product.craftBadges ?? [];
+  const showCraftBadges = craftBadges.length > 0 && !specHasCraft;
   const hasSizeGuide = !freeOrOne && hasSizeGuideMeasurements(product.measurements);
   const hasDetailSections =
     styleSpotlightItems.length > 0 ||
-    Boolean(product.description?.trim()) ||
     pdpAttrs.length > 0 ||
     Boolean(product.care?.trim()) ||
-    (product.craftBadges?.length ?? 0) > 0;
+    showCraftBadges;
 
   return (
     <main className="bg-paper pb-28 md:pb-16">
@@ -445,6 +453,34 @@ export default function ProductView() {
               </span>
             ) : null}
           </p>
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
+            {reviewsEnabled ? (
+              <button
+                type="button"
+                onClick={() => setReviewsOpen(true)}
+                className="text-[13px] font-medium text-ink underline decoration-ink/35 underline-offset-[5px] transition hover:decoration-ink"
+              >
+                {(product.rating ?? 0) > 0
+                  ? `${(product.rating ?? 0).toFixed(1)} ★  Reviews`
+                  : "Reviews"}
+                {product.reviewCount
+                  ? ` (${product.reviewCount.toLocaleString()})`
+                  : ""}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setQuestionsOpen(true)}
+              className="text-[13px] font-medium text-ink underline decoration-ink/35 underline-offset-[5px] transition hover:decoration-ink"
+            >
+              Ask a question
+            </button>
+          </div>
+          {product.description?.trim() ? (
+            <p className="mt-5 max-w-[36ch] text-sm leading-relaxed text-ink/65">
+              {product.description.trim()}
+            </p>
+          ) : null}
 
           {product.models && product.models.length > 0 ? (
             <PdpModelProfiles models={product.models} />
@@ -478,7 +514,7 @@ export default function ProductView() {
                 ) : null}
               </div>
             ) : (
-              <div className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-4">
+              <div className="pdp-size-row mt-4">
                 {sizes.map((s) => {
                   const inStock = productSizeInStock(product, s.value);
                   const selected = size === s.value;
@@ -491,19 +527,14 @@ export default function ProductView() {
                         !inStock ? "is-oos" : ""
                       }`}
                     >
-                      <span>{s.label}</span>
-                      {!inStock ? (
-                        <span className="pdp-size-oos">Sold out</span>
-                      ) : null}
+                      {s.label}
                     </button>
                   );
                 })}
               </div>
             )}
             {selectedSku ? (
-              <p className="mt-3 font-mono text-[11px] tracking-wide text-ink/40">
-                SKU {selectedSku}
-              </p>
+              <p className="sr-only">SKU {selectedSku}</p>
             ) : null}
           </div>
 
@@ -592,21 +623,15 @@ export default function ProductView() {
           {hasDetailSections ? (
             <div className="mt-10">
               {styleSpotlightItems.length > 0 ? (
-                <DetailBlock title="Style spotlight" defaultOpen>
+                <OpenFact title="Style spotlight">
                   <ul className="space-y-2">{styleSpotlightItems}</ul>
-                </DetailBlock>
-              ) : null}
-
-              {product.description?.trim() ? (
-                <DetailBlock title="Product details">
-                  <p className="whitespace-pre-line">{product.description}</p>
-                </DetailBlock>
+                </OpenFact>
               ) : null}
 
               {pdpAttrs.length > 0 ? (
-                <DetailBlock title="Specifications">
+                <OpenFact title="Specifications">
                   <div className="space-y-4">
-                    {groupedPdpAttributes(pdpAttrs).map(([group, rows]) => (
+                    {specGroups.map(([group, rows]) => (
                       <div key={group || "specs"}>
                         {group ? (
                           <p className="mb-2 text-[10px] uppercase tracking-[0.18em] text-ink/40">
@@ -624,22 +649,22 @@ export default function ProductView() {
                       </div>
                     ))}
                   </div>
-                </DetailBlock>
+                </OpenFact>
               ) : null}
 
               {product.care?.trim() ? (
-                <DetailBlock title="Care">
+                <OpenFact title="Care">
                   <p className="whitespace-pre-line">{product.care}</p>
-                </DetailBlock>
+                </OpenFact>
               ) : null}
 
-              {product.craftBadges && product.craftBadges.length > 0 ? (
-                <DetailBlock title="Craft">
+              {showCraftBadges ? (
+                <OpenFact title="Craft">
                   <ul className="flex flex-wrap gap-2">
-                    {product.craftBadges.map((b) => (
+                    {craftBadges.map((b) => (
                       <li
                         key={b.slug}
-                        className="flex items-center gap-2 border border-ink/15 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em]"
+                        className="flex items-center gap-2 text-[12px] uppercase tracking-[0.12em] text-ink/70"
                       >
                         {b.iconUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -653,7 +678,7 @@ export default function ProductView() {
                       </li>
                     ))}
                   </ul>
-                </DetailBlock>
+                </OpenFact>
               ) : null}
             </div>
           ) : null}
@@ -724,20 +749,23 @@ export default function ProductView() {
           </SectionReveal>
         )}
 
-        {reviewsEnabled ? (
-          <SectionReveal className="mt-20 border-t border-ink/10 pt-16 md:mt-28">
-            <ProductReviews
-              productId={product.id}
-              fallbackRating={product.rating ?? 0}
-              fallbackCount={product.reviewCount ?? 0}
-            />
-          </SectionReveal>
-        ) : null}
-
-        <SectionReveal className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20">
-          <PdpQuestions productId={product.id} />
-        </SectionReveal>
       </div>
+
+      {reviewsEnabled ? (
+        <ProductReviews
+          productId={product.id}
+          fallbackRating={product.rating ?? 0}
+          fallbackCount={product.reviewCount ?? 0}
+          open={reviewsOpen}
+          onClose={() => setReviewsOpen(false)}
+        />
+      ) : null}
+
+      <PdpQuestions
+        productId={product.id}
+        open={questionsOpen}
+        onClose={() => setQuestionsOpen(false)}
+      />
 
       {hasSizeGuide && product.measurements ? (
         <PdpSizeGuideDrawer

@@ -15,6 +15,8 @@ import MarketSwitchOverlay from "@/components/market-switch-overlay";
 import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
 import MaintenanceGate from "@/components/maintenance-gate";
+import AuthUnauthorizedRedirect from "@/components/auth-unauthorized-redirect";
+import CookieBanner from "@/components/cookie-banner";
 import { marketDeepLinkInlineScript } from "@/lib/market-deep-link-script";
 
 const display = Cormorant_Garamond({
@@ -93,6 +95,8 @@ export default function RootLayout({
             <Footer />
           </div>
           <LoginModal />
+          <AuthUnauthorizedRedirect />
+          <CookieBanner />
           <BagDrawer />
           <Suspense fallback={null}>
             <SearchModal />

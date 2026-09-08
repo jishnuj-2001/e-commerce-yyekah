@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import type { Request, Response } from 'express';
 import { Public } from '../../common/auth/public.decorator';
@@ -30,7 +30,7 @@ import { CustomerSavedService } from './customer-saved.service';
 
 class RequestOtpDto {
   @IsOptional()
-  @IsString()
+  @IsEmail({}, { message: 'Enter a valid email address' })
   email?: string;
 
   @IsOptional()
@@ -40,7 +40,7 @@ class RequestOtpDto {
 
 class VerifyOtpDto {
   @IsOptional()
-  @IsString()
+  @IsEmail({}, { message: 'Enter a valid email address' })
   email?: string;
 
   @IsOptional()
@@ -59,13 +59,6 @@ class CognitoCompleteDto {
 
   @IsOptional()
   @IsString()
-  refreshToken?: string;
-}
-
-class RefreshTokenDto {
-  @IsOptional()
-  @IsString()
-  @MinLength(10)
   refreshToken?: string;
 }
 
@@ -206,14 +199,13 @@ export class CustomerAuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @Post('auth/token/refresh')
   async refreshToken(
-    @Body() body: RefreshTokenDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const refresh =
-      readCustomerRefreshToken(req) || body.refreshToken?.trim() || '';
+    const refresh = readCustomerRefreshToken(req) || '';
     const pair = await this.auth.refreshSession(refresh);
     setCustomerAuthCookies(res, this.config, pair);
     return { ok: true };

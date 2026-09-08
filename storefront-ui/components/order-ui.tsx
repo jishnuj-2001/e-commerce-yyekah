@@ -5,9 +5,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatINR } from "@/lib/format";
 
-/** Shared surfaces — matches checkout / bag summary. */
+/** Shared surfaces — spaced white cards, square corners. */
 export const orderSurface =
-  "border border-ink/10 bg-white";
+  "sf-card bg-white";
 
 export function OrderEyebrow({
   children,
@@ -70,10 +70,10 @@ export function OrderStatusPill({
   tone?: "active" | "muted" | "done" | "alert";
 }) {
   const styles = {
-    active: "bg-ink text-white",
+    active: "bg-[color:var(--madder)] text-white",
     muted: "bg-ink/[0.06] text-ink/55",
-    done: "bg-ink/[0.06] text-ink/70",
-    alert: "border border-ink/20 bg-transparent text-ink/60",
+    done: "bg-[color:var(--sage)] text-white",
+    alert: "border border-[color:var(--madder)]/40 bg-[color:var(--madder)]/10 text-[color:var(--madder)]",
   }[tone];
 
   return (
@@ -171,9 +171,9 @@ export function OrderTimeline({ steps }: { steps: OrderTimelineStep[] }) {
             <span
               className={`relative z-[1] mt-1 flex h-[0.875rem] w-[0.875rem] shrink-0 items-center justify-center ${
                 step.current
-                  ? "bg-ink ring-4 ring-ink/10"
+                  ? "bg-[color:var(--madder)] sf-pipeline-current"
                   : step.done
-                    ? "bg-ink"
+                    ? "bg-[color:var(--sage)]"
                     : "border border-ink/15 bg-paper"
               }`}
               aria-hidden

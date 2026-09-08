@@ -10,7 +10,7 @@ export default function CatalogMetadataPage() {
   const router = useRouter();
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="catalog">
       <div className="animate-fade-up">
         <PageHeader
           title="Metadata"

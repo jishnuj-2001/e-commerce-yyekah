@@ -27,6 +27,7 @@ import {
   customerPrimaryLabel,
   customerProfileKey,
 } from "@/lib/customer-display";
+import { gmailComposeUrl } from "@/lib/gmail";
 
 const PAGE_SIZE = 20;
 
@@ -147,7 +148,7 @@ export default function CustomersPage() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]} permission="customers">
+    <RequireRole permission="customers">
       <PageHeader
         eyebrow="Experience"
         title="Customers"
@@ -184,7 +185,9 @@ export default function CustomersPage() {
                 </Button>
                 <a
                   className="inline-flex"
-                  href={`mailto:?bcc=${encodeURIComponent(actionEmails.join(","))}`}
+                  href={gmailComposeUrl({ bcc: actionEmails })}
+                  target="_blank"
+                  rel="noopener noreferrer"
                 >
                   <Button size="sm" variant="ghost">
                     Email
@@ -234,7 +237,8 @@ export default function CustomersPage() {
               }
             />
           ) : (
-            <table className="console-table">
+            <div className="console-table-wrap overflow-x-auto">
+            <table className="console-table min-w-[720px]">
               <thead>
                 <tr>
                   <th className="w-8">
@@ -311,6 +315,7 @@ export default function CustomersPage() {
                 )}
               </tbody>
             </table>
+            </div>
           )}
           <ListPagination
             page={page}

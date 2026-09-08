@@ -93,7 +93,7 @@ export default function DemandPage() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS"]} permission="catalog">
+    <RequireRole permission="catalog">
       <PageHeader
         eyebrow="Catalog"
         title="Demand"

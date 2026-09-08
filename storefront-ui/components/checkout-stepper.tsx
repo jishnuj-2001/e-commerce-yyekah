@@ -36,7 +36,11 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
                   <StepMark n={n} done={done} active={active} />
                   <span
                     className={`hidden text-[10px] font-medium uppercase tracking-[0.16em] sm:inline ${
-                      active ? "text-ink" : "text-ink/35"
+                      active
+                        ? "text-[color:var(--madder)]"
+                        : done
+                          ? "text-ink"
+                          : "text-ink/35"
                     }`}
                   >
                     {label}
@@ -50,7 +54,11 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
                   <StepMark n={n} done={done} active={active} />
                   <span
                     className={`hidden text-[10px] font-medium uppercase tracking-[0.16em] sm:inline ${
-                      active ? "text-ink" : "text-ink/35"
+                      active
+                        ? "text-[color:var(--madder)]"
+                        : done
+                          ? "text-ink"
+                          : "text-ink/35"
                     }`}
                   >
                     {label}
@@ -60,7 +68,7 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
               {i < STEPS.length - 1 ? (
                 <span
                   className={`mx-2 h-px w-6 shrink-0 sm:mx-4 sm:w-14 ${
-                    n < current ? "bg-ink" : "bg-ink/12"
+                    n < current ? "bg-[color:var(--sage)]" : "bg-ink/12"
                   }`}
                   aria-hidden
                 />
@@ -107,7 +115,11 @@ function StepMark({
   return (
     <span
       className={`flex h-5 w-5 shrink-0 items-center justify-center text-[9px] tabular-nums ${
-        done || active ? "bg-ink text-white" : "text-ink/30"
+        done
+          ? "bg-[color:var(--sage)] text-white"
+          : active
+            ? "bg-[color:var(--madder)] text-white sf-pipeline-current"
+            : "text-ink/30"
       }`}
       aria-current={active ? "step" : undefined}
     >

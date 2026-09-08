@@ -163,13 +163,43 @@ export function Panel({
 }) {
   return (
     <div
+      data-flush={flush ? "" : undefined}
       className={`${
         quiet
           ? "bg-transparent"
           : "glass-panel"
-      } ${flush ? "overflow-hidden" : ""} ${flush || quiet ? "" : "p-4"} ${className}`}
+      } ${flush ? "overflow-hidden" : ""} ${flush || quiet ? "" : "p-4"} min-w-0 ${className}`}
     >
       {children}
+    </div>
+  );
+}
+
+function PanelHeading({
+  title,
+  description,
+  info,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  info?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+          {title}
+          {info ? <InfoTip content={info} /> : null}
+        </h2>
+        {description ? (
+          <p className="mt-0.5 text-xs text-muted">{description}</p>
+        ) : null}
+      </div>
+      {actions ? (
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      ) : null}
     </div>
   );
 }
@@ -179,21 +209,38 @@ export function DataPanel({
   children,
   className = "",
   toolbar,
+  title,
+  description,
+  info,
+  actions,
 }: {
   children: ReactNode;
   className?: string;
   toolbar?: ReactNode;
+  title?: string;
+  description?: string;
+  info?: string;
+  actions?: ReactNode;
 }) {
+  const bar =
+    toolbar ??
+    (title ? (
+      <PanelHeading
+        title={title}
+        description={description}
+        info={info}
+        actions={actions}
+      />
+    ) : null);
+
   return (
-    <div
-      className={`glass-panel overflow-hidden ${className}`}
-    >
-      {toolbar ? (
-        <div className="panel-toolbar border-b border-line/70 px-3 py-2.5 sm:px-4">
-          {toolbar}
+    <div className={`glass-panel min-w-0 overflow-hidden ${className}`}>
+      {bar ? (
+        <div className="panel-toolbar border-b border-line/70 px-4 py-3">
+          {bar}
         </div>
       ) : null}
-      {children}
+      <div className="min-w-0 overflow-x-auto">{children}</div>
     </div>
   );
 }
@@ -210,19 +257,13 @@ export function PanelHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-line/70 pb-3">
-      <div className="min-w-0">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-          {title}
-          {info ? <InfoTip content={info} /> : null}
-        </h2>
-        {description ? (
-          <p className="mt-0.5 text-xs text-muted">{description}</p>
-        ) : null}
-      </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
-      ) : null}
+    <div className="panel-header mb-4 border-b border-line/70 pb-3 [[data-flush]_>_&]:mb-0 [[data-flush]_>_&]:px-4 [[data-flush]_>_&]:pt-4">
+      <PanelHeading
+        title={title}
+        description={description}
+        info={info}
+        actions={actions}
+      />
     </div>
   );
 }
@@ -408,6 +449,7 @@ export function StatTile({
     info: "border-sky-200 bg-sky-50/60",
     success: "border-emerald-200 bg-emerald-50/60",
   };
+  const cls = `min-w-0 overflow-hidden rounded-lg border bg-surface px-4 py-3.5 transition duration-150 ${tones[tone]}`;
   const inner = (
     <>
       <p className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
@@ -415,17 +457,22 @@ export function StatTile({
         {info ? <InfoTip content={info} /> : null}
       </p>
       {loading ? (
-        <div className="skeleton mt-2 h-7 w-20" />
+        <Spinner size="sm" className="mt-2" />
       ) : (
-        <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-ink">
+        <p
+          className="mt-1 truncate font-mono text-xl font-semibold tracking-tight text-ink sm:text-2xl"
+          title={value}
+        >
           {value}
         </p>
       )}
-      {hint ? <p className="mt-1 text-[11px] text-muted">{hint}</p> : null}
+      {hint ? (
+        <p className="mt-1 truncate text-[11px] text-muted" title={hint}>
+          {hint}
+        </p>
+      ) : null}
     </>
   );
-
-  const cls = `rounded-lg border bg-surface px-4 py-3.5 transition duration-150 ${tones[tone]}`;
 
   if (href) {
     return (
@@ -447,7 +494,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="empty-state">
+    <div className="empty-state [[data-flush]_>_&]:mx-4 [[data-flush]_>_&]:my-4">
       <p className="text-sm font-semibold text-ink">{title}</p>
       {description ? (
         <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted">

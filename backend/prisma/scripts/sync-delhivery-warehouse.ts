@@ -122,22 +122,42 @@ async function main() {
       });
     }
 
-    for (const wh of others) {
-      await tx.order.updateMany({
-        where: { fulfillmentWarehouseId: wh.id },
-        data: { fulfillmentWarehouseId: target.id },
-      });
-      await tx.shipment.updateMany({
-        where: { warehouseId: wh.id },
+    const otherIds = others.map((w) => w.id);
+    if (otherIds.length) {
+      await tx.fulfillmentPack.updateMany({
+        where: { warehouseId: { in: otherIds } },
         data: { warehouseId: target.id },
       });
-      await tx.warehouse.update({
-        where: { id: wh.id },
-        data: {
-          isActive: false,
-          isPrimary: false,
-          shiprocketPickupName: null,
-        },
+      await tx.shipment.updateMany({
+        where: { warehouseId: { in: otherIds } },
+        data: { warehouseId: target.id },
+      });
+      await tx.inwardReceipt.updateMany({
+        where: { warehouseId: { in: otherIds } },
+        data: { warehouseId: target.id },
+      });
+      await tx.order.updateMany({
+        where: { fulfillmentWarehouseId: { in: otherIds } },
+        data: { fulfillmentWarehouseId: target.id },
+      });
+      await tx.orderItem.updateMany({
+        where: { fulfillmentWarehouseId: { in: otherIds } },
+        data: { fulfillmentWarehouseId: target.id },
+      });
+      await tx.warehouseReassignment.updateMany({
+        where: { toWarehouseId: { in: otherIds } },
+        data: { toWarehouseId: target.id },
+      });
+      await tx.warehouseReassignment.updateMany({
+        where: { fromWarehouseId: { in: otherIds } },
+        data: { fromWarehouseId: target.id },
+      });
+      await tx.inventoryAdjustment.updateMany({
+        where: { warehouseId: { in: otherIds } },
+        data: { warehouseId: target.id },
+      });
+      await tx.warehouse.deleteMany({
+        where: { id: { in: otherIds } },
       });
     }
 
@@ -160,7 +180,7 @@ async function main() {
   );
 
   console.log(
-    `Synced ${fixture.targetWarehouseCode} → "${d.facilityName}"; inventory consolidated.`,
+    `Synced ${fixture.targetWarehouseCode} → "${d.facilityName}"; extra warehouses remapped and deleted.`,
   );
 }
 

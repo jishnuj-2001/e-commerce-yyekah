@@ -423,6 +423,7 @@ function OrdersInner() {
               onChange={setQ}
               placeholder="Order, AWB, phone, email…"
             />
+            {warehouses.length > 1 ? (
             <ListSelect
               label="Warehouse"
               value={warehouseId}
@@ -435,6 +436,7 @@ function OrdersInner() {
                 })),
               ]}
             />
+            ) : null}
             {view === "all" ? (
               <ListSelect
                 label="Payment"
@@ -686,7 +688,7 @@ function OrdersInner() {
 
 export default function OrdersPage() {
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="orders.read">
       <Suspense
         fallback={
           <SectionLoader label="Loading orders…" minHeightClass="min-h-[480px]" />

@@ -1,10 +1,13 @@
 import {
   Body,
   Controller,
+  Get,
   Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -30,9 +33,15 @@ class QuestionAttachmentDto {
   @MaxLength(80)
   contentType!: string;
 
+  @IsOptional()
   @IsString()
-  @MaxLength(1_800_000)
-  dataUrl!: string;
+  @MaxLength(2000)
+  url?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  dataUrl?: string;
 }
 
 class CreateProductQuestionDto {
@@ -55,6 +64,7 @@ export class MeProductQuestionsController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @Post(':productId/questions')
   create(
     @CurrentCustomer() customer: CustomerUser,
@@ -62,5 +72,24 @@ export class MeProductQuestionsController {
     @Body() body: CreateProductQuestionDto,
   ) {
     return this.questions.createFromCustomer(customer.userId, productId, body);
+  }
+}
+
+@Controller('me/questions')
+export class MeQuestionsInboxController {
+  constructor(private readonly questions: ProductQuestionsService) {}
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get()
+  listMine(
+    @CurrentCustomer() customer: CustomerUser,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.questions.listMine(customer.userId, {
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
   }
 }

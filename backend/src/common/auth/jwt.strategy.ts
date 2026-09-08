@@ -20,10 +20,9 @@ type CognitoPayload = {
 function mapGroupsToRole(groups: string[] = []): StaffRole {
   const normalized = groups.map((g) => g.toUpperCase());
   if (normalized.includes('OWNER')) return StaffRole.OWNER;
-  if (normalized.includes('ADMIN')) return StaffRole.ADMIN;
-  if (normalized.includes('OPS')) return StaffRole.OPS;
-  if (normalized.includes('VIEWER')) return StaffRole.VIEWER;
-  return StaffRole.CUSTOMER;
+  // Console-pool tokens are staff. Cognito groups are not authorization —
+  // StaffStatusGuard overwrites role from the User row.
+  return StaffRole.OPS;
 }
 
 function asAudienceList(aud?: string | string[]): string[] {

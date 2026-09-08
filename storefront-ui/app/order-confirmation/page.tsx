@@ -7,11 +7,16 @@ import { PostPaymentShell } from "@/components/checkout-stepper";
 import PaymentBridge from "@/components/payment-bridge";
 import { OrderConfirmationDetails } from "@/components/order-confirmation-details";
 import { fetchMyOrder, type CustomerOrder } from "@/lib/customer-api";
-import { clearPendingPayment, type ConfirmedOrder } from "@/lib/last-order";
+import {
+  clearPendingPayment,
+  readOrderPaidHint,
+  type ConfirmedOrder,
+} from "@/lib/last-order";
 import DocumentTitle from "@/components/document-title";
 import { useAuthStore } from "@/store/auth";
 import { useUiStore } from "@/store/ui";
 import { OrderConfirmationPageSkeleton } from "@/components/skeletons";
+import AuthGate from "@/components/auth-gate";
 
 const POLL_MS = 1500;
 const TIMEOUT_MS = 45_000;
@@ -71,7 +76,9 @@ function Content() {
 
   const [order, setOrder] = useState<ConfirmedOrder | null>(null);
   const [hydratedFromApi, setHydratedFromApi] = useState(false);
-  const [confirming, setConfirming] = useState(true);
+  const [confirming, setConfirming] = useState(
+    () => !readOrderPaidHint(orderId),
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -157,11 +164,25 @@ function Content() {
   }, [orderId, ready, isLoggedIn, router, openLogin, setPendingAfterLogin]);
 
   const statusPaid = Boolean(order?.status && PAID_STATUSES.has(order.status));
-  const waiting = confirming && !statusPaid;
+  const failedStatus =
+    order?.status === "CANCELLED" || order?.status === "FAILED_PAYMENT";
+  const waiting = confirming && !statusPaid && !failedStatus;
   const multiPack = (order?.packs?.length ?? 0) > 1;
+  const bridgeStage = failedStatus
+    ? "failed"
+    : waiting
+      ? "pending"
+      : "placed";
 
   if (!ready || !isLoggedIn()) {
-    return <OrderConfirmationPageSkeleton />;
+    return (
+      <main>
+        <AuthGate
+          title="Sign in"
+          description="Sign in to view this order confirmation — same account you used at checkout."
+        />
+      </main>
+    );
   }
 
   if (error && !order) {
@@ -191,24 +212,31 @@ function Content() {
       />
       <PostPaymentShell step={3}>
         <PaymentBridge
-          stage={waiting ? "pending" : "placed"}
-          orderId={order?.orderNumber || orderId}
+          stage={bridgeStage}
+          orderId={waiting || failedStatus ? order?.orderNumber || orderId : undefined}
           subOverride={
             waiting
               ? "We're confirming your payment — this usually takes a moment."
-              : multiPack
-                ? "Items may arrive in separate packs on different days."
-                : undefined
+              : failedStatus
+                ? "This order was cancelled or payment did not complete."
+                : multiPack
+                  ? "Items may arrive in separate packs on different days."
+                  : undefined
+          }
+          onAccount={
+            failedStatus
+              ? () => router.push("/account?tab=orders")
+              : undefined
           }
         />
 
-        {!waiting && hydratedFromApi && order ? (
+        {statusPaid && hydratedFromApi && order ? (
           <OrderConfirmationDetails order={order} />
-        ) : !waiting && (!hydratedFromApi || !order) ? (
+        ) : !waiting && !failedStatus ? (
           <OrderConfirmationDetails loading animate={false} />
         ) : null}
 
-        {!waiting ? (
+        {!waiting && !failedStatus ? (
           <div className="order-details-enter mt-10 flex flex-col items-stretch gap-3 sm:mt-12 sm:flex-row sm:justify-center">
           <button
             type="button"

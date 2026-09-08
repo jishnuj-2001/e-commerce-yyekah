@@ -17,5 +17,15 @@ export default function AuthProvider({
     void useRecentlyViewedStore.persist.rehydrate();
   }, [hydrate]);
 
+  useEffect(() => {
+    function onUnauthorized() {
+      useAuthStore.getState().logout();
+    }
+    window.addEventListener("yyekah-auth-unauthorized", onUnauthorized);
+    return () => {
+      window.removeEventListener("yyekah-auth-unauthorized", onUnauthorized);
+    };
+  }, []);
+
   return <>{children}</>;
 }

@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
 import { PrismaModule } from '../prisma/prisma.module';
 import { CustomerAuthGuard } from './customer-auth.guard';
+import { OptionalCustomerAuthGuard } from './optional-customer-auth.guard';
 import { CustomerCognitoService } from './customer-cognito.service';
 import { JwtStrategy } from './jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
@@ -24,6 +25,7 @@ import { StaffStatusGuard } from './staff-status.guard';
     StaffAuthService,
     CustomerCognitoService,
     CustomerAuthGuard,
+    OptionalCustomerAuthGuard,
     RolesGuard,
     PermissionsGuard,
     StaffStatusGuard,
@@ -33,6 +35,7 @@ import { StaffStatusGuard } from './staff-status.guard';
     StaffAuthService,
     CustomerCognitoService,
     CustomerAuthGuard,
+    OptionalCustomerAuthGuard,
     RolesGuard,
     PermissionsGuard,
     StaffStatusGuard,

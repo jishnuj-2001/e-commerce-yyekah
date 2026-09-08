@@ -119,11 +119,9 @@ async function main() {
   });
   if (warehouses.length < 1) throw new Error('No active warehouses');
   const primary = warehouses.find((w) => w.isPrimary) || warehouses[0];
-  const secondary =
-    warehouses.find((w) => w.id !== primary.id) || warehouses[0];
-  pass(`Warehouses primary=${primary.code} secondary=${secondary.code}`);
+  pass(`Warehouse primary=${primary.code} (count=${warehouses.length})`);
 
-  // --- Stock setup: two published variants, split across WH for multi-pack ---
+  // --- Stock setup: two published variants on the default warehouse ---
   const variants = await prisma.productVariant.findMany({
     where: { product: { status: ProductStatus.PUBLISHED } },
     include: { product: true },
@@ -132,7 +130,6 @@ async function main() {
   if (variants.length < 2) throw new Error('Need ≥2 published variants');
   const [vA, vB] = variants;
 
-  // Reset stock levels for test: A only at primary, B only at secondary
   for (const wh of warehouses) {
     for (const v of [vA, vB]) {
       await prisma.stockLevel.upsert({
@@ -149,35 +146,23 @@ async function main() {
       });
     }
   }
-  await prisma.stockLevel.update({
-    where: {
-      warehouseId_variantId: {
-        warehouseId: primary.id,
-        variantId: vA.id,
+  for (const v of [vA, vB]) {
+    await prisma.stockLevel.update({
+      where: {
+        warehouseId_variantId: {
+          warehouseId: primary.id,
+          variantId: v.id,
+        },
       },
-    },
-    data: { onHand: 5, reserved: 0 },
-  });
-  await prisma.stockLevel.update({
-    where: {
-      warehouseId_variantId: {
-        warehouseId: secondary.id,
-        variantId: vB.id,
-      },
-    },
-    data: { onHand: 5, reserved: 0 },
-  });
-  // Keep variant aggregates in sync if still used anywhere
-  await prisma.productVariant.update({
-    where: { id: vA.id },
-    data: { onHand: 5, reserved: 0 },
-  });
-  await prisma.productVariant.update({
-    where: { id: vB.id },
-    data: { onHand: 5, reserved: 0 },
-  });
+      data: { onHand: 5, reserved: 0 },
+    });
+    await prisma.productVariant.update({
+      where: { id: v.id },
+      data: { onHand: 5, reserved: 0 },
+    });
+  }
   pass(
-    `Stock seeded: ${vA.sku}@${primary.code}=5, ${vB.sku}@${secondary.code}=5`,
+    `Stock seeded: ${vA.sku}@${primary.code}=5, ${vB.sku}@${primary.code}=5`,
   );
 
   // --- Scenario: stock adjust clamp (mirrors console Apply) ---
@@ -345,7 +330,7 @@ async function main() {
   }
 
   // --- Multi-pack: A + B across warehouses ---
-  console.log('\n-- Fulfillment plan: multi-pack --');
+  console.log('\n-- Fulfillment plan: two SKUs, one pack --');
   const plan2 = await json<{
     canCheckout?: boolean;
     packs?: {
@@ -379,28 +364,21 @@ async function main() {
       'fulfillment-plan',
       `Multi cart blocked: undeliverable=${JSON.stringify(plan2.body.undeliverable)} packs=${plan2.body.packs?.length}`,
     );
-  } else if ((plan2.body.packs?.length || 0) < 2) {
+  } else if ((plan2.body.packs?.length || 0) !== 1) {
     note(
       'logic',
       'fulfillment-plan',
-      `Expected ≥2 packs for split WH stock, got ${plan2.body.packs?.length}: ${JSON.stringify(plan2.body.packs)}`,
+      `Expected 1 pack from primary warehouse, got ${plan2.body.packs?.length}: ${JSON.stringify(plan2.body.packs)}`,
     );
   } else {
     pass(
-      `Multi-pack plan: ${plan2.body.packs!.length} packs, ship=${plan2.body.shippingPaise}`,
+      `Two-SKU plan: ${plan2.body.packs!.length} pack, ship=${plan2.body.shippingPaise}`,
     );
-    const whIds = new Set(plan2.body.packs!.map((p) => p.warehouseId));
-    if (whIds.size < 2) {
-      note('logic', 'fulfillment-plan', 'Multi packs but same warehouseId');
-    }
-    if (
-      (plan2.body.shippingListPaise || 0) > 0 &&
-      (plan2.body.shippingPaise || 0) === 0
-    ) {
+    if (plan2.body.packs![0]?.warehouseId !== primary.id) {
       note(
         'logic',
-        'shipping',
-        `Multi-pack free shipping wiped both pack freights (list=${plan2.body.shippingListPaise} charged=0) — confirm intentional vs per-pack charge`,
+        'fulfillment-plan',
+        `Expected primary warehouse ${primary.id}, got ${plan2.body.packs![0]?.warehouseId}`,
       );
     }
   }
@@ -435,8 +413,8 @@ async function main() {
     );
   }
 
-  // --- Checkout multi-pack ---
-  console.log('\n-- Checkout session (multi-pack) --');
+  // --- Checkout one pack ---
+  console.log('\n-- Checkout session (one pack) --');
   const checkout = await json<{
     mockPaid?: boolean;
     order?: {
@@ -525,14 +503,14 @@ async function main() {
     pass(`Order ${order.orderNumber} is ${order.status}`);
   }
 
-  if (order.fulfillmentPacks.length < 2) {
+  if (order.fulfillmentPacks.length !== 1) {
     note(
       'logic',
       'checkout.packs',
-      `Expected ≥2 FulfillmentPack rows, got ${order.fulfillmentPacks.length}`,
+      `Expected 1 FulfillmentPack row, got ${order.fulfillmentPacks.length}`,
     );
   } else {
-    pass(`Persisted ${order.fulfillmentPacks.length} fulfillment packs`);
+    pass(`Persisted ${order.fulfillmentPacks.length} fulfillment pack`);
   }
 
   // Reserved stock per pack WH
@@ -603,6 +581,20 @@ async function main() {
         'Multi-pack order had no fulfillmentWarehouseId — packs are WH-scoped; primary WH assigned for compat',
       );
       pass('Assigned primary WH to unblock start-pick');
+    }
+  }
+
+  if ((detail.body.status || order.status) === OrderStatus.PAID) {
+    const confirm = await json(`/admin/orders/${order.id}`, {
+      method: 'PATCH',
+      headers: hdr,
+      role: 'OWNER',
+      body: JSON.stringify({ status: 'CONFIRMED' }),
+    });
+    if (confirm.status >= 400) {
+      note('bug', 'confirm-order', confirm.raw);
+    } else {
+      pass('Confirmed order before start-pick');
     }
   }
 

@@ -12,15 +12,14 @@ import {
 } from '@nestjs/common';
 import { CollectionStatus } from '@prisma/client';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
-import { StaffRole } from '@prisma/client';
+import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { CollectionsService } from './collections.service';
 import { Public } from '../../common/auth/public.decorator';
 
 @Controller('admin/collections')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
+@RequirePermission('catalog')
 export class AdminCollectionsController {
   constructor(private readonly collections: CollectionsService) {}
 

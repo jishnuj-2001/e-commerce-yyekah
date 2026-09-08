@@ -67,6 +67,8 @@ type Props = {
   /** During pick: stage only. After pick: immediate fail + refund. */
   mode?: "stage" | "commit";
   busy?: boolean;
+  /** Legacy multi-pack orders: other packs keep going. */
+  multiPack?: boolean;
   onCancel: () => void;
   onConfirm: (reason: FailPackReason) => void | Promise<void>;
 };
@@ -78,6 +80,7 @@ export function FailPackReasonDialog({
   itemName,
   lines,
   mode = "commit",
+  multiPack = false,
   busy = false,
   onCancel,
   onConfirm,
@@ -230,8 +233,8 @@ export function FailPackReasonDialog({
                   ? `${itemName} can’t be picked right now. ${packLabel} will be staged (no refund yet). You can still pick it if you find stock. Restock + refund run when you Complete pick.`
                   : `${packLabel} will be staged until Complete pick. You can undo or still pick lines.`
                 : itemName
-                  ? `${itemName} can’t be fulfilled. The whole ${packLabel} will be marked exception. Other packs continue.`
-                  : `The whole ${packLabel} will be marked exception. Other packs continue.`
+                  ? `${itemName} can’t be fulfilled. The whole ${packLabel} will be marked exception.${multiPack ? " Other packs continue." : ""}`
+                  : `The whole ${packLabel} will be marked exception.${multiPack ? " Other packs continue." : ""}`
               : mode === "stage"
                 ? "Draft restock qty for when this pack commits on Complete pick (default = ordered)."
                 : "Adjust units returning to on-hand (default = ordered). Lower qty if shelf count is wrong or units are write-off / shrink."}

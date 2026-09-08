@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Skeleton } from "@/components/skeletons";
 import { useAuthStore } from "@/store/auth";
 import { useMarketStore } from "@/store/market";
+import { safeStorefrontHref } from "@/lib/safe-href";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
@@ -17,17 +18,13 @@ type BarLine = { text: string; href: string };
 
 async function fetchStorefrontBar(params: {
   marketId?: string;
-  customerEmail?: string;
-  customerUserId?: string;
 }): Promise<BarLine[]> {
   const qs = new URLSearchParams();
   if (params.marketId) qs.set("marketId", params.marketId);
-  if (params.customerEmail) qs.set("customerEmail", params.customerEmail);
-  if (params.customerUserId) qs.set("customerUserId", params.customerUserId);
   const suffix = qs.toString();
   const res = await fetch(
     `${API_URL}/storefront/announcements${suffix ? `?${suffix}` : ""}`,
-    { cache: "no-store" },
+    { cache: "no-store", credentials: "include" },
   );
   if (!res.ok) return [];
   const data = (await res.json()) as { lines?: BarLine[] };
@@ -51,10 +48,8 @@ export default function AnnouncementBar({
   const barParams = useMemo(
     () => ({
       marketId,
-      customerEmail: user?.email ?? undefined,
-      customerUserId: user?.id,
     }),
-    [marketId, user?.email, user?.id],
+    [marketId],
   );
 
   const [lines, setLines] = useState<BarLine[]>([]);
@@ -79,7 +74,7 @@ export default function AnnouncementBar({
     return () => {
       cancelled = true;
     };
-  }, [authReady, barParams]);
+  }, [authReady, barParams, user?.id]);
 
   useEffect(() => {
     if (lines.length <= 1) {
@@ -120,7 +115,7 @@ export default function AnnouncementBar({
             aria-live="polite"
           >
             <Link
-              href={active.href}
+              href={safeStorefrontHref(active.href)}
               className="block max-w-full truncate transition hover:text-white"
             >
               {active.text}

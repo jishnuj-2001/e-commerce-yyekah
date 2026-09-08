@@ -13,6 +13,31 @@ import {
   loadSavedItemsForUser,
 } from "@/lib/saved-items-sync";
 
+const PROFILE_CACHE_KEY = "yyekah_customer_profile";
+
+function readCachedProfile(): CustomerProfile | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(PROFILE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CustomerProfile;
+    if (!parsed?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(user: CustomerProfile | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!user) sessionStorage.removeItem(PROFILE_CACHE_KEY);
+    else sessionStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(user));
+  } catch {
+    /* ignore quota */
+  }
+}
+
 interface AuthStore {
   ready: boolean;
   user: CustomerProfile | null;
@@ -60,18 +85,25 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   hydrate: async () => {
     try {
       const user = await fetchMe();
+      writeCachedProfile(user);
       set({ ready: true, user });
       await loadSavedItemsForUser().catch(() => {});
-    } catch {
-      clearStoredAuth();
-      clearLocalSavedItems();
-      set({ ready: true, user: null });
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status === 401 || status === 403) {
+        writeCachedProfile(null);
+        set({ ready: true, user: null });
+        return;
+      }
+      const cached = readCachedProfile();
+      set({ ready: true, user: cached ?? get().user });
     }
   },
 
   loginWithOtp: async (input) => {
     const { user, isNewUser } = await verifyOtp(input);
     const profile = await profileAfterLogin(user);
+    writeCachedProfile(profile);
     set({ user: profile, ready: true });
     await loadSavedItemsForUser().catch(() => {});
     return { isNewUser: Boolean(isNewUser) };
@@ -80,6 +112,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   loginWithCognito: async (input) => {
     const { user, isNewUser } = await completeCognitoLogin(input);
     const profile = await profileAfterLogin(user);
+    writeCachedProfile(profile);
     set({ user: profile, ready: true });
     await loadSavedItemsForUser().catch(() => {});
     return { isNewUser: Boolean(isNewUser) };
@@ -87,12 +120,24 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
   refresh: async () => {
     if (!get().user) return;
-    const user = await fetchMe();
-    set({ user });
+    try {
+      const user = await fetchMe();
+      writeCachedProfile(user);
+      set({ user });
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status === 401 || status === 403) {
+        writeCachedProfile(null);
+        set({ user: null });
+        return;
+      }
+      /* keep last known user on network/5xx */
+    }
   },
 
   logout: () => {
     clearStoredAuth();
+    writeCachedProfile(null);
     clearLocalSavedItems();
     set({ user: null });
   },

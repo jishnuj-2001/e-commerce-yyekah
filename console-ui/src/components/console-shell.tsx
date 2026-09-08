@@ -19,7 +19,7 @@ import {
   IconSearch,
   IconSettings,
 } from "@/components/icons";
-import { StaffRole, canAccess, canPermission, logoutConsoleSession } from "@/lib/auth";
+import { canPermission, canSeeSettings, displayStaffRole, logoutConsoleSession } from "@/lib/auth";
 import { consoleApi } from "@/lib/api";
 import { ROUTES } from "@/lib/routes";
 import { Tooltip } from "@/components/tooltip";
@@ -31,7 +31,6 @@ import { SETTINGS_SECTIONS } from "@/app/settings/settings-config";
 type NavItem = {
   href: string;
   label: string;
-  roles: StaffRole[] | "staff";
   permission?: string;
   /** Only used for top-level category links; group children are text-only when expanded. */
   icon?: React.ComponentType<{ className?: string }>;
@@ -55,7 +54,6 @@ const NAV: NavEntry[] = [
     item: {
       href: "/",
       label: "Home",
-      roles: "staff",
       permission: "dashboard",
       icon: IconDashboard,
     },
@@ -70,13 +68,11 @@ const NAV: NavEntry[] = [
         {
           href: ROUTES.orders,
           label: "Orders",
-          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "orders.read",
         },
         {
           href: ROUTES.pickPack,
           label: "Pick & pack",
-          roles: ["OWNER", "ADMIN", "OPS"],
           permission: "pick_pack",
         },
       ],
@@ -92,44 +88,37 @@ const NAV: NavEntry[] = [
         {
           href: ROUTES.catalog,
           label: "All products",
-          roles: ["OWNER", "ADMIN"],
           permission: "catalog",
         },
         {
           href: ROUTES.collections,
           label: "Collections",
-          roles: ["OWNER", "ADMIN"],
           permission: "catalog",
         },
         {
           href: ROUTES.models,
           label: "Models",
-          roles: ["OWNER", "ADMIN"],
           permission: "catalog",
         },
         {
           href: ROUTES.inventory,
           label: "Inventory",
-          roles: ["OWNER", "ADMIN", "OPS"],
           permission: "inventory",
         },
         {
           href: ROUTES.demand,
           label: "Demand",
-          roles: ["OWNER", "ADMIN", "OPS"],
           permission: "catalog",
         },
         {
           href: ROUTES.media,
           label: "Media",
-          roles: ["OWNER", "ADMIN"],
           permission: "media",
         },
         {
           href: ROUTES.reviews,
           label: "Reviews",
-          roles: ["OWNER", "ADMIN"],
-          permission: "catalog",
+          permission: "reviews",
         },
       ],
     },
@@ -144,37 +133,31 @@ const NAV: NavEntry[] = [
         {
           href: "/experience/customers",
           label: "Customers",
-          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "customers",
         },
         {
           href: "/experience/offers",
           label: "Offers",
-          roles: ["OWNER", "ADMIN"],
           permission: "promotions",
         },
         {
           href: "/experience/campaigns",
           label: "Campaigns",
-          roles: ["OWNER", "ADMIN"],
           permission: "announcements",
         },
         {
           href: "/experience/announcements",
           label: "Announcements",
-          roles: ["OWNER", "ADMIN"],
           permission: "announcements",
         },
         {
           href: ROUTES.support,
           label: "Support",
-          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "support",
         },
         {
           href: "/experience/product-questions",
           label: "Product Q&A",
-          roles: ["OWNER", "ADMIN", "OPS", "VIEWER"],
           permission: "catalog",
         },
       ],
@@ -189,34 +172,110 @@ const NAV: NavEntry[] = [
       items: [
         {
           href: "/finance",
-          label: "Books",
-          roles: ["OWNER"],
+          label: "Overview",
           permission: "finance",
         },
         {
           href: "/finance/refunds",
           label: "Refunds",
-          roles: ["OWNER"],
+          permission: "finance",
+        },
+        {
+          href: "/finance/payments",
+          label: "Payments",
+          permission: "finance",
+        },
+        {
+          href: "/finance/settlements",
+          label: "Settlements",
+          permission: "finance",
+        },
+        {
+          href: "/finance/tax",
+          label: "Tax",
+          permission: "finance",
+        },
+        {
+          href: "/finance/expenses",
+          label: "Expenses",
+          permission: "finance",
+        },
+        {
+          href: "/finance/ledger",
+          label: "Ledger",
           permission: "finance",
         },
       ],
     },
   },
-  { kind: "divider", id: "admin-footer" },
   {
-    kind: "link",
-    item: {
-      href: ROUTES.settingsGeneral,
+    kind: "group",
+    group: {
+      id: "settings",
       label: "Settings",
-      roles: ["OWNER", "ADMIN"],
-      permission: "settings.store",
       icon: IconSettings,
+      items: [
+        {
+          href: ROUTES.settingsGeneral,
+          label: "General",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.settingsStorefront,
+          label: "Storefront",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.settingsContent,
+          label: "Content",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.markets,
+          label: "Markets",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.settingsPayments,
+          label: "Payments",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.settingsShipping,
+          label: "Shipping",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.settingsTaxes,
+          label: "Taxes",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.warehouses,
+          label: "Locations",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.settingsPolicies,
+          label: "Policies",
+          permission: "settings.store",
+        },
+        {
+          href: ROUTES.access,
+          label: "Users",
+          permission: "iam",
+        },
+        {
+          href: ROUTES.settingsInfrastructure,
+          label: "Infrastructure",
+          permission: "settings.store",
+        },
+      ],
     },
   },
 ];
 
 const COLLAPSE_KEY = "yyekah-console-sidebar-collapsed";
-const GROUPS_KEY = "yyekah-console-sidebar-groups";
 
 function hrefPath(href: string) {
   return href.split("?")[0] || href;
@@ -302,10 +361,8 @@ function pageTitle(pathname: string, searchParams: URLSearchParams, items: NavIt
 }
 
 function filterItem(user: NonNullable<ReturnType<typeof useAuth>["user"]>, item: NavItem) {
-  return (
-    canAccess(user.role, item.roles) &&
-    (!item.permission || canPermission(user, item.permission))
-  );
+  if (!item.permission) return true;
+  return canPermission(user, item.permission);
 }
 
 function ConsoleShellInner({ children }: { children: React.ReactNode }) {
@@ -317,7 +374,10 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   const { isPendingHref, pending } = useNavLoading();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  /** undefined = follow the active route; null = all closed; string = that group only. */
+  const [manualGroupId, setManualGroupId] = useState<string | null | undefined>(
+    undefined,
+  );
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
@@ -341,8 +401,6 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       setCollapsed(localStorage.getItem(COLLAPSE_KEY) === "1");
-      const raw = localStorage.getItem(GROUPS_KEY);
-      if (raw) setOpenGroups(JSON.parse(raw) as Record<string, boolean>);
     } catch {
       /* ignore */
     }
@@ -359,6 +417,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
     setUserMenuOpen(false);
     setNotifyOpen(false);
     setNavQuery("");
+    setManualGroupId(undefined);
   }, [pathname]);
 
   useEffect(() => {
@@ -522,26 +581,13 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   }
 
   function isGroupOpen(groupId: string, items: NavItem[]) {
-    if (groupHasActive(items)) return true;
-    const stored = openGroups[groupId];
-    if (typeof stored === "boolean") return stored;
-    return false;
+    if (manualGroupId !== undefined) return manualGroupId === groupId;
+    return groupHasActive(items);
   }
 
   function toggleGroup(groupId: string, items: NavItem[]) {
-    setOpenGroups((prev) => {
-      const hasActive = groupHasActive(items);
-      const stored = prev[groupId];
-      const currently =
-        hasActive || (typeof stored === "boolean" ? stored : false);
-      const next = { ...prev, [groupId]: !currently };
-      try {
-        localStorage.setItem(GROUPS_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
+    const currently = isGroupOpen(groupId, items);
+    setManualGroupId(currently ? null : groupId);
   }
 
   async function onSignOut() {
@@ -980,14 +1026,22 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
                       {user.email}
                     </p>
                     <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--accent)]">
-                      {user.role}
+                      {displayStaffRole(user)}
                     </p>
                   </div>
                   <Link href="/profile" role="menuitem" className="!gap-0">
                     Profile
                   </Link>
-                  {canAccess(user.role, ["OWNER", "ADMIN"]) ? (
-                    <Link href={ROUTES.settingsGeneral} role="menuitem" className="!gap-0">
+                  {canSeeSettings(user) ? (
+                    <Link
+                      href={
+                        canPermission(user, "settings.store")
+                          ? ROUTES.settingsGeneral
+                          : ROUTES.access
+                      }
+                      role="menuitem"
+                      className="!gap-0"
+                    >
                       Settings
                     </Link>
                   ) : null}

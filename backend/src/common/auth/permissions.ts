@@ -43,7 +43,7 @@ export const PERMISSION_CATALOG: {
   { key: 'content', label: 'Store content', group: 'Marketing' },
   { key: 'announcements', label: 'Announcements', group: 'Marketing' },
   { key: 'promotions', label: 'Promotions', group: 'Marketing' },
-  { key: 'finance', label: 'Finance (owner)', group: 'Finance' },
+  { key: 'finance', label: 'Finance', group: 'Finance' },
   { key: 'email', label: 'Email', group: 'Admin' },
   { key: 'settings.store', label: 'Store settings', group: 'Admin' },
   { key: 'iam', label: 'Access (IAM)', group: 'Admin' },
@@ -72,9 +72,40 @@ export const VIEWER_PERMISSIONS: ConsolePermission[] = [
   'email',
 ];
 
+/** Named Administrator role — all catalog keys, not the OWNER `*` bypass. */
+export const ADMINISTRATOR_PERMISSIONS: ConsolePermission[] = [
+  ...CONSOLE_PERMISSIONS,
+];
+
 export function parsePermissionList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((x): x is string => typeof x === 'string');
+}
+
+/** DB staff: only OWNER is uncapped. Everyone else uses their Console role. */
+export function permissionsForDbStaff(
+  role: string,
+  consoleRolePermissions: unknown,
+): string[] {
+  if (role === 'OWNER') return ['*'];
+  return parsePermissionList(consoleRolePermissions);
+}
+
+/** Local mock login — ADMIN maps to Administrator keys, not `*`. */
+export function mockPermissionsForRole(role: string): string[] {
+  if (role === 'OWNER') return ['*'];
+  if (role === 'ADMIN') return [...ADMINISTRATOR_PERMISSIONS];
+  if (role === 'OPS') return [...OPS_PERMISSIONS];
+  if (role === 'VIEWER') return [...VIEWER_PERMISSIONS];
+  return [];
+}
+
+export function mockConsoleRoleName(role: string): string | null {
+  if (role === 'OWNER') return 'Owner';
+  if (role === 'ADMIN') return 'Administrator';
+  if (role === 'OPS') return 'Ops';
+  if (role === 'VIEWER') return 'Viewer';
+  return null;
 }
 
 export function hasPermission(

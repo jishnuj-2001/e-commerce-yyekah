@@ -16,7 +16,6 @@ import {
   Tabs,
 } from "@/components/ui-kit";
 import { ListSelect } from "@/components/list-controls";
-import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
 import { useToast } from "@/components/toast";
 import { consoleApi, type ApiMarket } from "@/lib/api";
 import {
@@ -45,6 +44,11 @@ const CANCEL_UNTIL_OPTIONS = [
   { value: "PACKED", label: "Packed" },
 ] as const;
 
+const CANCEL_REFUND_MODE_OPTIONS = [
+  { value: "FINANCE_APPROVAL", label: "Finance approval (recommended)" },
+  { value: "AUTO_UNDER_LIMIT", label: "Auto-refund under a limit" },
+] as const;
+
 const REVERSE_MODE_OPTIONS = [
   { value: "RVP", label: "RVP (reverse pickup)" },
   { value: "SELF_SHIP", label: "Self-ship" },
@@ -52,7 +56,9 @@ const REVERSE_MODE_OPTIONS = [
 ] as const;
 
 function parseFreeReasons(raw: unknown): string[] {
-  const allowed = new Set<string>(DEFAULT_FREE_RETURN_REASONS);
+  const allowed = new Set<string>(
+    FREE_RETURN_REASON_OPTIONS.map((o) => o.value),
+  );
   if (Array.isArray(raw)) {
     const filtered = raw.filter(
       (r): r is string => typeof r === "string" && allowed.has(r),
@@ -98,7 +104,7 @@ export default function MarketDetailView() {
   const [market, setMarket] = useState<ApiMarket | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("overview");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [pricing, setPricing] = useState({
     strategy: "AUTOMATIC",
     fixedRate: "",
@@ -125,11 +131,13 @@ export default function MarketDetailView() {
     refundOriginalShippingOnFullReturn: true,
     refundDuties: false,
     rvpQcEnabled: true,
-    exchangePreferred: false,
+    exchangePreferred: true,
     restockingFeeRupees: "0",
     serialReturnerWindowDays: "",
     serialReturnerFeeBumpRupees: "0",
     cancelUntilStatus: "CONFIRMED",
+    cancelRefundMode: "FINANCE_APPROVAL",
+    autoRefundMaxRupees: "",
   });
   const [countryCodes, setCountryCodes] = useState<string[]>([]);
   const [savedCountryCodes, setSavedCountryCodes] = useState<string[]>([]);
@@ -206,7 +214,7 @@ export default function MarketDetailView() {
               cp.refundOriginalShippingOnFullReturn ?? true,
             refundDuties: cp.refundDuties ?? false,
             rvpQcEnabled: cp.rvpQcEnabled ?? india,
-            exchangePreferred: cp.exchangePreferred ?? false,
+            exchangePreferred: cp.exchangePreferred ?? true,
             restockingFeeRupees: String(
               ((cp.restockingFeeMinor ?? 0) / 100).toFixed(
                 (cp.restockingFeeMinor ?? 0) % 100 === 0 ? 0 : 2,
@@ -222,6 +230,15 @@ export default function MarketDetailView() {
               ),
             ),
             cancelUntilStatus: cp.cancelUntilStatus ?? "CONFIRMED",
+            cancelRefundMode: cp.cancelRefundMode ?? "FINANCE_APPROVAL",
+            autoRefundMaxRupees:
+              cp.autoRefundMaxMinor != null
+                ? String(
+                    (cp.autoRefundMaxMinor / 100).toFixed(
+                      cp.autoRefundMaxMinor % 100 === 0 ? 0 : 2,
+                    ),
+                  )
+                : "",
           });
         }
       })
@@ -231,7 +248,7 @@ export default function MarketDetailView() {
 
   async function savePricing() {
     if (!market) return;
-    setBusy(true);
+    setBusy("pricing");
     try {
       await consoleApi.updateMarket(market.id, {
         pricing: {
@@ -245,13 +262,13 @@ export default function MarketDetailView() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   async function saveTax() {
     if (!market) return;
-    setBusy(true);
+    setBusy("tax");
     try {
       await consoleApi.updateMarket(market.id, {
         tax: {
@@ -264,13 +281,13 @@ export default function MarketDetailView() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   async function saveDelivery() {
     if (!market) return;
-    setBusy(true);
+    setBusy("delivery");
     try {
       const india = isIndiaMarketRow(market);
       await consoleApi.updateMarket(market.id, {
@@ -286,7 +303,7 @@ export default function MarketDetailView() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -318,6 +335,21 @@ export default function MarketDetailView() {
       toast.error("Serial returner window must be at least 1 day");
       return;
     }
+    const autoMaxRaw = commerce.autoRefundMaxRupees.trim();
+    const autoMaxRupees = autoMaxRaw ? Number(autoMaxRaw) : null;
+    if (
+      commerce.cancelRefundMode === "AUTO_UNDER_LIMIT" &&
+      (autoMaxRupees == null ||
+        !Number.isFinite(autoMaxRupees) ||
+        autoMaxRupees <= 0)
+    ) {
+      toast.error("Set an auto-refund limit greater than zero, or use Finance approval");
+      return;
+    }
+    if (autoMaxRupees != null && (!Number.isFinite(autoMaxRupees) || autoMaxRupees < 0)) {
+      toast.error("Auto-refund limit must be zero or more");
+      return;
+    }
     const windowDays = Number(commerce.returnWindowDays);
     const shipBackDays = Number(commerce.returnShipBackDays);
     if (!Number.isFinite(windowDays) || windowDays < 1) {
@@ -328,7 +360,7 @@ export default function MarketDetailView() {
       toast.error("Ship-back days must be at least 1");
       return;
     }
-    setBusy(true);
+    setBusy("commerce");
     try {
       const updated = await consoleApi.updateMarket(market.id, {
         commercePolicy: {
@@ -337,16 +369,24 @@ export default function MarketDetailView() {
           returnShipBackDays: shipBackDays,
           reverseMode: commerce.reverseMode,
           reversePickupFeeMinor: Math.round(feeRupees * 100),
-          freeReturnReasons: [...DEFAULT_FREE_RETURN_REASONS],
+          freeReturnReasons: commerce.freeReturnReasons.length
+            ? commerce.freeReturnReasons
+            : [...DEFAULT_FREE_RETURN_REASONS],
           refundOriginalShippingOnFullReturn:
             commerce.refundOriginalShippingOnFullReturn,
           refundDuties: commerce.refundDuties,
           rvpQcEnabled: commerce.rvpQcEnabled,
-          exchangePreferred: false,
+          exchangePreferred: commerce.exchangePreferred,
           restockingFeeMinor: Math.round(restockRupees * 100),
           serialReturnerWindowDays: serialWindowDays,
           serialReturnerFeeBumpMinor: Math.round(serialBumpRupees * 100),
           cancelUntilStatus: commerce.cancelUntilStatus,
+          cancelRefundMode: commerce.cancelRefundMode,
+          autoRefundMaxMinor:
+            commerce.cancelRefundMode === "AUTO_UNDER_LIMIT" &&
+            autoMaxRupees != null
+              ? Math.round(autoMaxRupees * 100)
+              : null,
         },
       });
       setMarket(updated);
@@ -354,7 +394,7 @@ export default function MarketDetailView() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -364,7 +404,7 @@ export default function MarketDetailView() {
       toast.error("Select at least one country.");
       return;
     }
-    setBusy(true);
+    setBusy("countries");
     try {
       const updated = await consoleApi.updateMarket(market.id, {
         countryCodes,
@@ -376,7 +416,7 @@ export default function MarketDetailView() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -401,7 +441,7 @@ export default function MarketDetailView() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]} permission="settings.store">
+    <RequireRole permission="settings.store">
       <PageHeader
         eyebrow="Settings"
         title={market.name}
@@ -414,7 +454,6 @@ export default function MarketDetailView() {
           </Link>
         }
       />
-      <SettingsHubShell active="markets">
         <Panel flush className="overflow-hidden">
           <Tabs
             className="px-2 sm:px-3"
@@ -474,7 +513,7 @@ export default function MarketDetailView() {
               <Button
                 size="sm"
                 className="mt-3"
-                loading={busy}
+                loading={busy === "countries"}
                 disabled={!countriesDirty}
                 onClick={() => void saveCountryCodes()}
               >
@@ -598,7 +637,7 @@ export default function MarketDetailView() {
                 </label>
                 <Button
                   size="sm"
-                  loading={busy}
+                  loading={busy === "delivery"}
                   onClick={() => void saveDelivery()}
                 >
                   Save delivery offers
@@ -708,6 +747,40 @@ export default function MarketDetailView() {
                   Highest order status that can still request cancel.
                 </p>
               </label>
+              <label className="block">
+                <FieldLabel>Paid cancel / refund payout</FieldLabel>
+                <ListSelect
+                  className="mt-1 w-full max-w-sm"
+                  value={commerce.cancelRefundMode}
+                  onChange={(v) =>
+                    setCommerce((c) => ({ ...c, cancelRefundMode: v }))
+                  }
+                  options={[...CANCEL_REFUND_MODE_OPTIONS]}
+                />
+                <p className="mt-1 text-[12px] text-muted">
+                  Keep Finance approval for live Razorpay. Auto-under-limit is
+                  for small unpaid or test payouts only — never auto-refund
+                  captured payments in production unless you accept the risk.
+                </p>
+              </label>
+              {commerce.cancelRefundMode === "AUTO_UNDER_LIMIT" ? (
+                <label className="block max-w-sm">
+                  <FieldLabel>Auto-refund max ({market.currencyCode})</FieldLabel>
+                  <input
+                    className="field mt-1"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={commerce.autoRefundMaxRupees}
+                    onChange={(e) =>
+                      setCommerce((c) => ({
+                        ...c,
+                        autoRefundMaxRupees: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              ) : null}
             </div>
 
             <div className="space-y-2">
@@ -758,16 +831,44 @@ export default function MarketDetailView() {
 
             <div className="space-y-2">
               <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                Reasons
+                Reasons that waive reverse fee
               </p>
-              <div className="flex flex-wrap gap-2">
-                {FREE_RETURN_REASON_OPTIONS.map((opt) => (
-                  <SoftBadge key={opt.value}>{opt.label}</SoftBadge>
-                ))}
+              <div className="flex flex-col gap-2">
+                {FREE_RETURN_REASON_OPTIONS.map((opt) => {
+                  const checked = commerce.freeReturnReasons.includes(opt.value);
+                  return (
+                    <label
+                      key={opt.value}
+                      className="flex items-center gap-2 text-[13px]"
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-[var(--accent)]"
+                        checked={checked}
+                        disabled={!commerce.returnsEnabled}
+                        onChange={(e) =>
+                          setCommerce((c) => {
+                            const next = e.target.checked
+                              ? [...c.freeReturnReasons, opt.value]
+                              : c.freeReturnReasons.filter((r) => r !== opt.value);
+                            return {
+                              ...c,
+                              freeReturnReasons: next.length
+                                ? next
+                                : [...DEFAULT_FREE_RETURN_REASONS],
+                            };
+                          })
+                        }
+                      />
+                      {opt.label}
+                    </label>
+                  );
+                })}
               </div>
               <p className="text-[12px] text-muted">
-                Only these three reasons are accepted. All are free (no return
-                fee).
+                Defect, wrong item, and size/fit returns are accepted. We
+                refund — we do not exchange. Unchecked reasons still work —
+                they may charge the reverse fee.
               </p>
             </div>
 
@@ -851,21 +952,27 @@ export default function MarketDetailView() {
                 Refund original shipping on full return
               </label>
               {!isIndiaMarketRow(market) ? (
-                <label className="flex items-center gap-2 text-[13px]">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 accent-[var(--accent)]"
-                    checked={commerce.refundDuties}
-                    disabled={!commerce.returnsEnabled}
-                    onChange={(e) =>
-                      setCommerce((c) => ({
-                        ...c,
-                        refundDuties: e.target.checked,
-                      }))
-                    }
-                  />
-                  Refund duties
-                </label>
+                <>
+                  <label className="flex items-center gap-2 text-[13px]">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[var(--accent)]"
+                      checked={commerce.refundDuties}
+                      disabled={!commerce.returnsEnabled}
+                      onChange={(e) =>
+                        setCommerce((c) => ({
+                          ...c,
+                          refundDuties: e.target.checked,
+                        }))
+                      }
+                    />
+                    Refund duties
+                  </label>
+                  <p className="text-[12px] text-muted">
+                    Stored for when an order has a duties line (DDP). Not applied
+                    to refund math until then.
+                  </p>
+                </>
               ) : null}
             </div>
 
@@ -936,7 +1043,7 @@ export default function MarketDetailView() {
 
             <Button
               size="sm"
-              loading={busy}
+              loading={busy === "commerce"}
               onClick={() => void saveCommercePolicy()}
             >
               Save returns & cancel
@@ -987,7 +1094,7 @@ export default function MarketDetailView() {
                 }
               />
             </label>
-            <Button size="sm" loading={busy} onClick={() => void savePricing()}>
+            <Button size="sm" loading={busy === "pricing"} onClick={() => void savePricing()}>
               Save pricing
             </Button>
           </Panel>
@@ -1051,7 +1158,7 @@ export default function MarketDetailView() {
               />
               Duties and import taxes at delivery
             </label>
-            <Button size="sm" loading={busy} onClick={() => void saveTax()}>
+            <Button size="sm" loading={busy === "tax"} onClick={() => void saveTax()}>
               Save taxes
             </Button>
               </>
@@ -1060,7 +1167,6 @@ export default function MarketDetailView() {
         ) : null}
           </div>
         </Panel>
-      </SettingsHubShell>
     </RequireRole>
   );
 }

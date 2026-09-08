@@ -1,10 +1,14 @@
-import { Body, Controller, Logger, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  Logger,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../../common/auth/public.decorator';
-import {
-  TrackingWebhookService,
-  type DelhiveryScanPayload,
-} from './tracking-webhook.service';
+import { TrackingWebhookService } from './tracking-webhook.service';
 
 @Controller('webhooks/delhivery')
 export class DelhiveryWebhookController {
@@ -16,20 +20,17 @@ export class DelhiveryWebhookController {
   @SkipThrottle()
   @Post('tracking')
   async ingestTracking(
-    @Body() body: DelhiveryScanPayload | DelhiveryScanPayload[],
+    @Body() body: unknown,
+    @Query('token') queryToken?: string,
+    @Headers('x-delhivery-token') headerToken?: string,
   ) {
-    const payloads = Array.isArray(body) ? body : [body];
-    const results = [];
-    for (const payload of payloads) {
-      try {
-        results.push(
-          await this.tracking.ingestDelhiveryPayload(payload, 'webhook'),
-        );
-      } catch (e) {
-        this.logger.error(`Delhivery webhook error: ${(e as Error).message}`);
-        results.push({ ok: false, error: (e as Error).message });
-      }
+    this.tracking.assertWebhookToken(headerToken || queryToken);
+    try {
+      const results = await this.tracking.ingestRawBody(body, 'webhook');
+      return { ok: true, results };
+    } catch (e) {
+      this.logger.error(`Delhivery webhook error: ${(e as Error).message}`);
+      return { ok: false, error: (e as Error).message };
     }
-    return { ok: true, results };
   }
 }

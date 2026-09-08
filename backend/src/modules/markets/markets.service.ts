@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CancelRefundMode,
   MarketPricingStrategy,
   MarketReverseMode,
   MarketStatus,
@@ -101,6 +102,8 @@ export class MarketsService {
     };
     commercePolicy?: {
       cancelUntilStatus?: OrderStatus;
+      cancelRefundMode?: CancelRefundMode;
+      autoRefundMaxMinor?: number | null;
       returnsEnabled?: boolean;
       returnWindowDays?: number;
       returnShipBackDays?: number;
@@ -164,6 +167,11 @@ export class MarketsService {
             create: {
               cancelUntilStatus:
                 body.commercePolicy?.cancelUntilStatus ?? OrderStatus.CONFIRMED,
+              cancelRefundMode:
+                body.commercePolicy?.cancelRefundMode ??
+                CancelRefundMode.FINANCE_APPROVAL,
+              autoRefundMaxMinor:
+                body.commercePolicy?.autoRefundMaxMinor ?? null,
               returnsEnabled: body.commercePolicy?.returnsEnabled ?? true,
               returnWindowDays: body.commercePolicy?.returnWindowDays ?? 1,
               returnShipBackDays: body.commercePolicy?.returnShipBackDays ?? 7,
@@ -232,6 +240,8 @@ export class MarketsService {
       };
       commercePolicy?: {
         cancelUntilStatus?: OrderStatus;
+        cancelRefundMode?: CancelRefundMode;
+        autoRefundMaxMinor?: number | null;
         returnsEnabled?: boolean;
         returnWindowDays?: number;
         returnShipBackDays?: number;
@@ -390,6 +400,9 @@ export class MarketsService {
           create: {
             marketId: market.id,
             cancelUntilStatus: cp.cancelUntilStatus ?? OrderStatus.CONFIRMED,
+            cancelRefundMode:
+              cp.cancelRefundMode ?? CancelRefundMode.FINANCE_APPROVAL,
+            autoRefundMaxMinor: cp.autoRefundMaxMinor ?? null,
             returnsEnabled: cp.returnsEnabled ?? true,
             returnWindowDays: cp.returnWindowDays ?? 1,
             returnShipBackDays: cp.returnShipBackDays ?? 7,
@@ -412,6 +425,12 @@ export class MarketsService {
           update: {
             ...(cp.cancelUntilStatus != null
               ? { cancelUntilStatus: cp.cancelUntilStatus }
+              : {}),
+            ...(cp.cancelRefundMode != null
+              ? { cancelRefundMode: cp.cancelRefundMode }
+              : {}),
+            ...(cp.autoRefundMaxMinor !== undefined
+              ? { autoRefundMaxMinor: cp.autoRefundMaxMinor }
               : {}),
             ...(cp.returnsEnabled != null
               ? { returnsEnabled: cp.returnsEnabled }

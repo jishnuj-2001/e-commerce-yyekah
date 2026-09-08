@@ -15,6 +15,7 @@ import { PromotionsService, type CheckoutDiscountContext } from '../promotions/p
 import { SettingsService } from '../settings/settings.service';
 import { DelhiveryApiService } from '../shipping/delhivery-api.service';
 import { AllocationService } from '../shipping/allocation.service';
+import { TrackingWebhookService } from '../shipping/tracking-webhook.service';
 import { SupportService } from '../support/support.service';
 import { CancelWorkflowService } from '../support/cancel-workflow.service';
 import { AlertsService } from '../alerts/alerts.service';
@@ -83,21 +84,41 @@ export class OrdersService {
     private readonly markets: MarketResolutionService,
     private readonly marketShipping: MarketShippingService,
     private readonly marketDelivery: MarketDeliveryService,
+    private readonly tracking: TrackingWebhookService,
   ) {}
 
   private discountContext(
     resolved: PlanLineInput[],
     subtotalPaise: number,
     market?: ResolvedMarket,
-    opts?: { email?: string; userId?: string; couponCode?: string },
+    opts?: {
+      email?: string;
+      userId?: string;
+      couponCode?: string;
+      allowExplicitCode?: boolean;
+    },
   ): CheckoutDiscountContext {
     return {
       subtotalPaise,
       productIds: [...new Set(resolved.map((l) => l.productId))],
+      linePaise: (() => {
+        const byProduct = new Map<string, number>();
+        for (const l of resolved) {
+          byProduct.set(
+            l.productId,
+            (byProduct.get(l.productId) ?? 0) + l.unitPaise * l.quantity,
+          );
+        }
+        return [...byProduct.entries()].map(([productId, paise]) => ({
+          productId,
+          paise,
+        }));
+      })(),
       marketId: market?.id,
       customerEmail: opts?.email,
       customerUserId: opts?.userId,
-      couponCode: opts?.couponCode,
+      couponCode: opts?.allowExplicitCode ? opts?.couponCode : undefined,
+      allowExplicitCode: Boolean(opts?.allowExplicitCode),
     };
   }
 
@@ -416,6 +437,7 @@ export class OrdersService {
               shippingPaise: number;
               awbCode: string | null;
               exceptionNote: string | null;
+              updatedAt: Date;
               failIntentReason?: string | null;
               failIntentRestock?: unknown;
               failIntentAt?: Date | null;
@@ -509,6 +531,7 @@ export class OrdersService {
               status: p.status,
               awbCode: p.awbCode,
               exceptionNote: p.exceptionNote,
+              updatedAt: p.updatedAt,
               warehouse: p.warehouse,
               shipment: p.shipment
                 ? {
@@ -579,15 +602,58 @@ export class OrdersService {
     return `${productId}::${size}`;
   }
 
+  private clampDiscountPaise(discountPaise: number, subtotalPaise: number) {
+    return Math.min(
+      Math.max(0, Math.floor(Number(discountPaise) || 0)),
+      Math.max(0, subtotalPaise),
+    );
+  }
+
+  private coalesceCheckoutItems(
+    items: CheckoutItemInput[],
+    maxQty: number,
+  ): CheckoutItemInput[] {
+    const merged = new Map<string, CheckoutItemInput>();
+    for (const line of items) {
+      const productId = line.productId?.trim() ?? '';
+      const size = line.size?.trim() ?? '';
+      const quantity = Math.floor(Number(line.quantity) || 0);
+      if (!productId || !size || quantity < 1) {
+        throw new BadRequestException('Invalid cart line');
+      }
+      const key = this.lineKey(productId, size);
+      const prev = merged.get(key);
+      const nextQty = (prev?.quantity ?? 0) + quantity;
+      if (nextQty > maxQty) {
+        throw new BadRequestException(
+          `Quantity for a single item cannot exceed ${maxQty}`,
+        );
+      }
+      merged.set(key, {
+        productId,
+        size,
+        quantity: nextQty,
+        unitPaise: line.unitPaise ?? prev?.unitPaise,
+      });
+    }
+    return [...merged.values()];
+  }
+
   async resolveCheckoutLines(
     items: CheckoutItemInput[],
     marketHandle?: string | null,
+    opts?: { allowPriceOverride?: boolean },
   ) {
+    const allowOverride = Boolean(opts?.allowPriceOverride);
+    const coalesced = this.coalesceCheckoutItems(
+      items,
+      allowOverride ? 500 : 99,
+    );
     const market = await this.markets.resolve(marketHandle);
     const overrides =
       market != null
         ? await this.markets.productPriceMap(
-            items.map((i) => i.productId),
+            coalesced.map((i) => i.productId),
             market.id,
           )
         : new Map();
@@ -604,8 +670,8 @@ export class OrdersService {
       compareAtPaise: number;
     }[] = [];
 
-    for (const line of items) {
-      if (line.quantity < 1) {
+    for (const line of coalesced) {
+      if (line.quantity < 1 || line.quantity > (allowOverride ? 500 : 99)) {
         throw new BadRequestException('Invalid quantity');
       }
       const product = await this.prisma.product.findFirst({
@@ -631,7 +697,7 @@ export class OrdersService {
         collection: product.collection,
       });
       let unitPaise =
-        line.unitPaise != null && line.unitPaise > 0
+        allowOverride && line.unitPaise != null && line.unitPaise > 0
           ? Math.round(line.unitPaise)
           : catalogInr;
       let compareBase = Math.max(
@@ -640,7 +706,7 @@ export class OrdersService {
         catalogInr,
       );
 
-      if (market && !(line.unitPaise != null && line.unitPaise > 0)) {
+      if (market && !(allowOverride && line.unitPaise != null && line.unitPaise > 0)) {
         const priced = this.markets.resolveProductPrice({
           basePricePaise: catalogInr,
           baseCompareAtPaise: product.compareAtPaise,
@@ -849,6 +915,8 @@ export class OrdersService {
     countryCode?: string;
     market?: string;
     couponCode?: string;
+    email?: string;
+    userId?: string;
   }) {
     if (!input.items?.length) {
       throw new BadRequestException('Cart is empty');
@@ -868,11 +936,15 @@ export class OrdersService {
     let appliedCode: string | null = null;
     const quoted = await this.promotions.resolveCheckoutDiscount(
       this.discountContext(resolved, subtotalPaise, market, {
-        couponCode: input.couponCode,
+        email: input.email,
+        userId: input.userId,
       }),
     );
     if (quoted) {
-      discountPaise = quoted.discountPaise;
+      discountPaise = this.clampDiscountPaise(
+        quoted.discountPaise,
+        subtotalPaise,
+      );
       appliedCode = quoted.coupon.code;
     }
 
@@ -947,6 +1019,8 @@ export class OrdersService {
     shipping: ShippingInput;
     couponCode?: string;
     userId?: string;
+    /** Signed-in account email — used for CUSTOMERS offers, not the receipt field. */
+    accountEmail?: string;
     market?: string;
     currencyCode?: string;
   }) {
@@ -1002,13 +1076,15 @@ export class OrdersService {
     let appliedCode: string | null = null;
     const quoted = await this.promotions.resolveCheckoutDiscount(
       this.discountContext(resolved, subtotalPaise, market, {
-        email: input.email,
+        email: input.accountEmail,
         userId: input.userId,
-        couponCode: input.couponCode,
       }),
     );
     if (quoted) {
-      discountPaise = quoted.discountPaise;
+      discountPaise = this.clampDiscountPaise(
+        quoted.discountPaise,
+        subtotalPaise,
+      );
       appliedCode = quoted.coupon.code;
     }
 
@@ -1312,7 +1388,9 @@ export class OrdersService {
       select: { id: true },
     });
 
-    const resolved = await this.resolveCheckoutLines(input.items);
+    const resolved = await this.resolveCheckoutLines(input.items, undefined, {
+      allowPriceOverride: true,
+    });
     const subtotalPaise = resolved.reduce(
       (s, l) => s + l.unitPaise * l.quantity,
       0,
@@ -1326,10 +1404,14 @@ export class OrdersService {
         email,
         userId: user?.id,
         couponCode: input.couponCode,
+        allowExplicitCode: true,
       }),
     );
     if (quoted) {
-      discountPaise = quoted.discountPaise;
+      discountPaise = this.clampDiscountPaise(
+        quoted.discountPaise,
+        subtotalPaise,
+      );
       appliedCode = quoted.coupon.code;
     }
 
@@ -2432,7 +2514,12 @@ export class OrdersService {
         order.email.toLowerCase() === user.email.toLowerCase());
     if (!owns) throw new NotFoundException('Order not found');
 
-    return this.toPublicOrder(order);
+    await this.tracking.hydrateOrderShipments(order.id).catch(() => {});
+    const fresh = await this.prisma.order.findUnique({
+      where: { orderNumber },
+      include: this.orderItemInclude,
+    });
+    return this.toPublicOrder(fresh ?? order);
   }
 
   private buildAdminOrderWhere(params: {
@@ -2637,7 +2724,12 @@ export class OrdersService {
       include: this.orderItemInclude,
     });
     if (!order) throw new NotFoundException('Order not found');
-    return this.toPublicOrder(order);
+    await this.tracking.hydrateOrderShipments(order.id).catch(() => {});
+    const fresh = await this.prisma.order.findFirst({
+      where: { id: order.id },
+      include: this.orderItemInclude,
+    });
+    return this.toPublicOrder(fresh ?? order);
   }
 
   async adminUpdate(

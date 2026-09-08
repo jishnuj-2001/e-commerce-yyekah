@@ -612,7 +612,7 @@ export function ProductEditor({
         : undefined;
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
+    <RequireRole permission="catalog">
       {loading ? (
         <FormSkeleton />
       ) : (

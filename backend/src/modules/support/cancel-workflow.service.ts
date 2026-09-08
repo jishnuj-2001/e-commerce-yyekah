@@ -15,6 +15,7 @@ import {
   TicketMessageAuthor,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { AlertsService } from '../alerts/alerts.service';
 import { EligibilityService } from './eligibility.service';
@@ -84,7 +85,49 @@ export class CancelWorkflowService {
     private readonly inventory: InventoryService,
     private readonly alerts: AlertsService,
     private readonly eligibility: EligibilityService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  private profileEmail(
+    user: { email: string | null; emailVerifiedAt?: Date | null } | null,
+  ): string | null {
+    if (!user?.emailVerifiedAt) return null;
+    const u = user.email?.trim().toLowerCase();
+    if (u && u.includes('@')) return u;
+    return null;
+  }
+
+  private mailSupport(params: {
+    userId: string;
+    ticketNumber: string;
+    orderNumber: string;
+    event:
+      | 'SUPPORT_TICKET_OPENED'
+      | 'SUPPORT_REFUND_PENDING'
+      | 'SUPPORT_RESOLVED'
+      | 'SUPPORT_CLOSED';
+    summary: string;
+    subject: string;
+  }) {
+    void this.prisma.user
+      .findUnique({
+        where: { id: params.userId },
+        select: { email: true, emailVerifiedAt: true },
+      })
+      .then((user) => {
+        const to = this.profileEmail(user);
+        if (!to) return;
+        return this.notifications.sendSupportStatus({
+          to,
+          ticketNumber: params.ticketNumber,
+          orderNumber: params.orderNumber,
+          event: params.event,
+          summary: params.summary,
+          subject: params.subject,
+        });
+      })
+      .catch(() => undefined);
+  }
 
   private async nextTicketNumber(tx: Prisma.TransactionClient | PrismaService) {
     const n = await tx.supportTicket.count();
@@ -119,6 +162,11 @@ export class CancelWorkflowService {
 
     if (order.status === OrderStatus.CANCELLED) {
       return { order, ticket: null, alreadyCancelled: true };
+    }
+
+    const productQty = order.items.reduce((s, i) => s + i.quantity, 0);
+    if (order.status !== OrderStatus.PENDING_PAYMENT && productQty < 1) {
+      throw new BadRequestException('This order has no products to cancel');
     }
 
     const elig = await this.eligibility.forOrder(order);
@@ -229,6 +277,15 @@ export class CancelWorkflowService {
       })
       .catch(() => undefined);
 
+    this.mailSupport({
+      userId: params.userId,
+      ticketNumber: ticket.ticketNumber,
+      orderNumber: order.orderNumber,
+      event: 'SUPPORT_TICKET_OPENED',
+      summary: `We received your cancellation request for order ${order.orderNumber}. Support will confirm, then Finance processes the refund to your original payment method.`,
+      subject: `Cancel requested · ${order.orderNumber}`,
+    });
+
     const updated = await this.prisma.order.findUniqueOrThrow({
       where: { id: order.id },
     });
@@ -247,7 +304,7 @@ export class CancelWorkflowService {
     const ticket = await this.prisma.supportTicket.findUnique({
       where: { id: params.ticketId },
       include: {
-        order: true,
+        order: { include: { items: true } },
       },
     });
     if (!ticket) throw new NotFoundException('Ticket not found');
@@ -286,7 +343,9 @@ export class CancelWorkflowService {
       order.totalPaise,
       existingRefunds,
     );
+    const productQty = order.items.reduce((s, i) => s + i.quantity, 0);
     const refundPaise = Math.min(order.totalPaise, remaining);
+    const openRefund = refundPaise > 0 && productQty >= 1;
 
     const result = await this.prisma.$transaction(async (tx) => {
       const groups = await stockLinesByPackWarehouse(
@@ -304,8 +363,12 @@ export class CancelWorkflowService {
         where: { id: order.id },
         data: {
           status: OrderStatus.CANCELLED,
-          refundStatus: RefundStatus.PENDING,
-          refundAmountPaise: refundPaise,
+          ...(openRefund
+            ? {
+                refundStatus: RefundStatus.PENDING,
+                refundAmountPaise: refundPaise,
+              }
+            : {}),
         },
       });
       await tx.orderStatusEvent.create({
@@ -325,33 +388,38 @@ export class CancelWorkflowService {
           ticketId: ticket.id,
           authorKind: TicketMessageAuthor.STAFF,
           authorUserId: params.staffUserId,
-          body: 'Cancellation confirmed. Inventory restocked. Refund queued for Finance.',
+          body: openRefund
+            ? 'Cancellation confirmed. Inventory restocked. Refund queued for Finance.'
+            : 'Cancellation confirmed. Inventory restocked. No refund due.',
         },
       });
 
-      const refundTicketNumber = await this.nextTicketNumber(tx);
-      const refundTicket = await tx.supportTicket.create({
-        data: {
-          ticketNumber: refundTicketNumber,
-          userId: ticket.userId,
-          orderId: order.id,
-          type: SupportTicketType.REFUND_REQUEST,
-          category: SupportTicketCategory.CANCEL_ORDER,
-          message: `Refund for cancelled order ${order.orderNumber}`,
-          status: SupportTicketStatus.OPEN,
-          marketId: order.marketId,
-          refundAmountPaise: refundPaise,
-          refundSource: RefundTicketSource.CANCEL,
-          relatedReturnId: ticket.id,
-          messages: {
-            create: {
-              authorKind: TicketMessageAuthor.STAFF,
-              authorUserId: params.staffUserId,
-              body: `Refund of ${refundPaise} paise queued after cancel confirmation.`,
+      let refundTicket: { id: string } | null = null;
+      if (openRefund) {
+        const refundTicketNumber = await this.nextTicketNumber(tx);
+        refundTicket = await tx.supportTicket.create({
+          data: {
+            ticketNumber: refundTicketNumber,
+            userId: ticket.userId,
+            orderId: order.id,
+            type: SupportTicketType.REFUND_REQUEST,
+            category: SupportTicketCategory.CANCEL_ORDER,
+            message: `Refund for cancelled order ${order.orderNumber}`,
+            status: SupportTicketStatus.OPEN,
+            marketId: order.marketId,
+            refundAmountPaise: refundPaise,
+            refundSource: RefundTicketSource.CANCEL,
+            relatedReturnId: ticket.id,
+            messages: {
+              create: {
+                authorKind: TicketMessageAuthor.STAFF,
+                authorUserId: params.staffUserId,
+                body: `Refund of ${refundPaise} paise queued after cancel confirmation.`,
+              },
             },
           },
-        },
-      });
+        });
+      }
 
       await tx.fulfillmentPack.updateMany({
         where: {
@@ -375,11 +443,24 @@ export class CancelWorkflowService {
       .emit({
         type: 'cancel_confirmed',
         severity: 'info',
-        title: `Cancel confirmed · ${order.orderNumber} — refund queued`,
+        title: openRefund
+          ? `Cancel confirmed · ${order.orderNumber} — refund queued`
+          : `Cancel confirmed · ${order.orderNumber}`,
         href: `/finance/refunds`,
       })
       .catch(() => undefined);
 
-    return { refundTicketId: result.id, orderId: order.id };
+    this.mailSupport({
+      userId: ticket.userId,
+      ticketNumber: ticket.ticketNumber,
+      orderNumber: order.orderNumber,
+      event: openRefund ? 'SUPPORT_REFUND_PENDING' : 'SUPPORT_RESOLVED',
+      summary: openRefund
+        ? `Your cancellation for order ${order.orderNumber} is confirmed. Finance will refund the original payment method.`
+        : `Your cancellation for order ${order.orderNumber} is confirmed. No refund is due.`,
+      subject: `Cancel confirmed · ${order.orderNumber}`,
+    });
+
+    return { refundTicketId: result?.id ?? null, orderId: order.id };
   }
 }

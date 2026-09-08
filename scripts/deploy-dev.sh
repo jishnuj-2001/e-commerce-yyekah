@@ -200,7 +200,12 @@ MEDIA_ASSETS_HOST=${MEDIA_ASSETS_HOST:-}
 STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH}
 SEED_MARKETS=${SEED_MARKETS}
 ROOT_DOMAIN=${ROOT_DOMAIN:-}
+RAZORPAY_WEBHOOK_URL=${API_PUBLIC%/}/webhooks/razorpay
 EOF
+
+echo "==> Razorpay webhook ${API_PUBLIC%/}/webhooks/razorpay"
+node "$ROOT/scripts/sync-razorpay-webhook.mjs" "${API_PUBLIC%/}/webhooks/razorpay" || \
+  echo "WARN: Razorpay webhook URL was not updated — set it in the dashboard to ${API_PUBLIC%/}/webhooks/razorpay"
 
 sync_api_storefront_test_auth() {
   local cluster="yyekah-api-${ENV_NAME}"
@@ -214,11 +219,13 @@ sync_api_storefront_test_auth() {
   if [[ "$STOREFRONT_TEST_AUTH" != "true" ]]; then
     otp_code=""
   fi
-  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} OTP_DEV_CODE=${otp_code:-<cleared>}"
-  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH" "$otp_code"
+  local storefront_public="${SF_URL:-}"
+  storefront_public="${storefront_public%/}"
+  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} OTP_DEV_CODE=${otp_code:-<cleared>} STOREFRONT_PUBLIC_URL=${storefront_public:-<unset>}"
+  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH" "$otp_code" "$storefront_public"
 import json, subprocess, sys
 
-cluster, service, region, auth_value, otp_code = sys.argv[1:6]
+cluster, service, region, auth_value, otp_code, storefront_public = sys.argv[1:7]
 
 def aws_json(args):
     return json.loads(subprocess.check_output(["aws", *args, "--region", region], text=True))
@@ -260,6 +267,13 @@ for container in td.get("containerDefinitions", []):
     env = list(container.get("environment") or [])
     env = upsert_env(env, "STOREFRONT_TEST_AUTH", auth_value)
     env = upsert_env(env, "OTP_DEV_CODE", otp_code)
+    env = upsert_env(env, "STOREFRONT_PUBLIC_URL", storefront_public)
+    cookie_samesite = (
+        "none"
+        if (not storefront_public or "cloudfront.net" in storefront_public)
+        else "lax"
+    )
+    env = upsert_env(env, "COOKIE_SAMESITE", cookie_samesite)
     container["environment"] = env
 
 new_td = aws_json(["ecs", "register-task-definition", "--cli-input-json", json.dumps(td)])
@@ -391,6 +405,7 @@ else
 fi
 echo "  Console:    $CO_URL  (Cognito staff login · pool $POOL_ID)"
 echo "  API:        $API_PUBLIC"
+echo "  Razorpay webhook: ${API_PUBLIC%/}/webhooks/razorpay"
 echo "  Customer pool: $CUSTOMER_POOL_ID · storefront client: $STOREFRONT_CLIENT_ID"
 if [[ -n "${SF_CF_DOMAIN:-}" && "$SF_CF_DOMAIN" != "None" ]]; then
   echo "  CF targets: sf=$SF_CF_DOMAIN co=$CO_CF_DOMAIN api=$API_CF_DOMAIN"

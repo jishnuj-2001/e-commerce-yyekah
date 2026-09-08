@@ -41,7 +41,7 @@ const STATUS_COPY: Record<
   },
   CONFIRMED: {
     label: "Confirmed",
-    headline: "Order confirmed. Packs are being prepared for courier pickup.",
+    headline: "Order confirmed. We're preparing it for courier pickup.",
   },
   CANCEL_REQUESTED: {
     label: "Cancel requested",

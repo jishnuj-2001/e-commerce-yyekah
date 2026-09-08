@@ -11,8 +11,10 @@ import {
   StaffRole,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { safeCampaignHref } from '../../common/http/safe-href';
 import { AlertsService } from '../alerts/alerts.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { absoluteStorefrontHref } from '../notifications/email-layout';
 
 @Injectable()
 export class AnnouncementsService {
@@ -63,6 +65,89 @@ export class AnnouncementsService {
       byEmail.set(email, { userId: u.id, email });
     }
     return [...byEmail.values()];
+  }
+
+  async resolveSendAudience(requested?: string[]): Promise<{
+    customers: number;
+    optedIn: number;
+    optedInWithEmail: number;
+    optedInNoEmail: number;
+    optedOut: number;
+    override: boolean;
+    eligible: { userId: string; email: string }[];
+    skipped: { email: string; reason: string }[];
+  }> {
+    const stats = await this.audienceStats();
+    const all = await this.listOptedInRecipients();
+    const wanted = [
+      ...new Set(
+        (requested ?? [])
+          .map((e) => e.trim().toLowerCase())
+          .filter((e) => e.includes("@")),
+      ),
+    ];
+    if (!wanted.length) {
+      return {
+        ...stats,
+        override: false,
+        eligible: all,
+        skipped: [],
+      };
+    }
+
+    const optedByEmail = new Map(all.map((r) => [r.email, r]));
+    const eligible: { userId: string; email: string }[] = [];
+    const skipped: { email: string; reason: string }[] = [];
+
+    const shoppers = await this.prisma.user.findMany({
+      where: {
+        AND: [
+          this.shopperAudienceWhere(),
+          {
+            OR: wanted.map((email) => ({
+              email: { equals: email, mode: 'insensitive' as const },
+            })),
+          },
+        ],
+      },
+      select: {
+        email: true,
+        emailVerifiedAt: true,
+        announceEmailOptIn: true,
+      },
+    });
+    const byEmail = new Map(
+      shoppers
+        .filter((u) => u.email?.includes("@"))
+        .map((u) => [u.email!.trim().toLowerCase(), u]),
+    );
+
+    for (const email of wanted) {
+      const hit = optedByEmail.get(email);
+      if (hit) {
+        eligible.push(hit);
+        continue;
+      }
+      const row = byEmail.get(email);
+      let reason = "Not a storefront customer";
+      if (row) {
+        const verified = Boolean(
+          row.emailVerifiedAt && row.email?.includes("@"),
+        );
+        if (!row.announceEmailOptIn) reason = "Opted out of announcement emails";
+        else if (!verified) reason = "No verified profile email";
+        else reason = "Not eligible";
+      }
+      skipped.push({ email, reason });
+    }
+
+    return {
+      ...stats,
+      override: true,
+      optedInWithEmail: eligible.length,
+      eligible,
+      skipped,
+    };
   }
 
   async audienceStats() {
@@ -161,6 +246,8 @@ export class AnnouncementsService {
         bodyText: `Hello,\n\nUse code ${coupon.code} for ${off} on your next order at YYEKAH.\n\nShop now and treat yourself to something lasting.\n\n— YYEKAH`,
         couponId: coupon.id,
         saleWindowId: null,
+        ctaLabel: 'Shop the offer',
+        ctaHref: '/offers',
       };
     }
     if (params.type === AnnouncementType.SALE) {
@@ -177,6 +264,8 @@ export class AnnouncementsService {
         bodyText: `Hello,\n\n${sale.name} is on — enjoy ${pct} savings on selected pieces.\n\nVisit the shop while it lasts.\n\n— YYEKAH`,
         couponId: null,
         saleWindowId: sale.id,
+        ctaLabel: 'Shop the offer',
+        ctaHref: '/offers',
       };
     }
     return {
@@ -185,6 +274,8 @@ export class AnnouncementsService {
         'Hello,\n\nWe have something new for you from the atelier.\n\n— YYEKAH',
       couponId: null,
       saleWindowId: null,
+      ctaLabel: null,
+      ctaHref: null,
     };
   }
 
@@ -194,13 +285,31 @@ export class AnnouncementsService {
     bodyText: string;
     couponId?: string | null;
     saleWindowId?: string | null;
+    ctaLabel?: string | null;
+    ctaHref?: string | null;
+    emails?: string[] | null;
     createdBy?: string;
   }) {
     if (!params.subject.trim() || !params.bodyText.trim()) {
       throw new BadRequestException('Subject and body are required');
     }
 
-    const recipients = await this.listOptedInRecipients();
+    const ctaLabel = params.ctaLabel?.trim() || null;
+    const ctaHrefRaw = params.ctaHref?.trim() || null;
+    if ((ctaLabel && !ctaHrefRaw) || (!ctaLabel && ctaHrefRaw)) {
+      throw new BadRequestException(
+        'CTA label and URL must both be set, or both left empty',
+      );
+    }
+    const ctaHref = ctaHrefRaw ? safeCampaignHref(ctaHrefRaw) : null;
+    if (ctaHrefRaw && !ctaHref) {
+      throw new BadRequestException(
+        'CTA URL must be a /path or https://*.yyekah.com',
+      );
+    }
+
+    const audience = await this.resolveSendAudience(params.emails ?? undefined);
+    const recipients = audience.eligible;
 
     if (!recipients.length) {
       throw new BadRequestException(
@@ -215,6 +324,8 @@ export class AnnouncementsService {
         bodyText: params.bodyText.trim(),
         couponId: params.couponId || null,
         saleWindowId: params.saleWindowId || null,
+        ctaLabel,
+        ctaHref,
         status: AnnouncementCampaignStatus.SENDING,
         total: recipients.length,
         createdBy: params.createdBy,
@@ -254,6 +365,10 @@ export class AnnouncementsService {
         subject: campaign.subject,
         bodyText: campaign.bodyText,
         campaignId: campaign.id,
+        ctaLabel: campaign.ctaLabel,
+        ctaHref: campaign.ctaHref
+          ? absoluteStorefrontHref(campaign.ctaHref)
+          : null,
       });
       if (result.ok && !result.skipped) {
         await this.prisma.announcementDelivery.update({
@@ -294,7 +409,7 @@ export class AnnouncementsService {
             type: 'announcement.failed',
             severity: 'danger',
             title: `Announcement failed · ${row.email}`,
-            href: '/announcements',
+            href: '/experience/campaigns',
             payload: { campaignId, deliveryId: row.id },
           })
           .catch(() => {});

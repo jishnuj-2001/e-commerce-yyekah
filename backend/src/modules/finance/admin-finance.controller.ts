@@ -11,7 +11,6 @@ import {
   ExpenseCategory,
   ExpenseStatus,
   LedgerDirection,
-  StaffRole,
 } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
@@ -27,7 +26,6 @@ import {
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthUser } from '../../common/auth/current-user.decorator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { FinanceService } from './finance.service';
@@ -175,30 +173,43 @@ class SettlementDto {
 
 @Controller('admin/finance')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER)
 @RequirePermission('finance')
 export class AdminFinanceController {
   constructor(private readonly finance: FinanceService) {}
 
   @Get('overview')
-  overview(@Query('from') from?: string, @Query('to') to?: string) {
+  overview(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('marketId') marketId?: string,
+  ) {
     return this.finance.overview({
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
+      marketId: marketId || undefined,
     });
   }
 
   @Get('money-mesh')
-  moneyMesh(@Query('from') from?: string, @Query('to') to?: string) {
+  moneyMesh(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('marketId') marketId?: string,
+  ) {
     return this.finance.moneyMeshOverview({
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
+      marketId: marketId || undefined,
     });
   }
 
   @Get('report')
-  report(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.finance.report({ from, to });
+  report(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('marketId') marketId?: string,
+  ) {
+    return this.finance.report({ from, to, marketId: marketId || undefined });
   }
 
   @Get('payments')
@@ -207,12 +218,14 @@ export class AdminFinanceController {
     @Query('pageSize') pageSize?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('marketId') marketId?: string,
   ) {
     return this.finance.listPayments({
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 50,
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
+      marketId: marketId || undefined,
     });
   }
 
@@ -232,12 +245,14 @@ export class AdminFinanceController {
     @Query('pageSize') pageSize?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('marketId') marketId?: string,
   ) {
     return this.finance.listSettlements({
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 50,
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
+      marketId: marketId || undefined,
     });
   }
 
@@ -287,6 +302,7 @@ export class AdminFinanceController {
     @Query('direction') direction?: LedgerDirection,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('marketId') marketId?: string,
   ) {
     return this.finance.listEntries({
       from: from ? new Date(from) : undefined,
@@ -294,6 +310,7 @@ export class AdminFinanceController {
       direction,
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 50,
+      marketId: marketId || undefined,
     });
   }
 
@@ -304,6 +321,7 @@ export class AdminFinanceController {
     @Query('pageSize') pageSize?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('marketId') marketId?: string,
   ) {
     return this.finance.listExpenses({
       status,
@@ -311,6 +329,7 @@ export class AdminFinanceController {
       pageSize: pageSize ? Number(pageSize) : 50,
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
+      marketId: marketId || undefined,
     });
   }
 

@@ -68,7 +68,7 @@ Prod CDK: `TEST_OTP=false`, Delhivery sim flags `false`, live Delhivery base URL
 - Secret name: `yyekah/{env}/razorpay` (JSON: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`)
 - Task env: `PAYMENTS_DISABLED=false` (use `rzp_test_*` for dev)
 - Setup: paste keys into GitHub Environment `dev` or `.\scripts\put-razorpay-secret.ps1` → redeploy ECS
-- Webhook URL in Razorpay Dashboard: `{ApiUrl}/api/webhooks/razorpay` (ApiUrl from deploy summary)
+- Webhook URL: `{ApiPublicUrl}/webhooks/razorpay` (dev: `https://api.dev.yyekah.com/api/webhooks/razorpay`). Deploy · Dev syncs this from Secrets Manager keys so it is not left on the old CloudFront host.
 
 ### Resend (AWS)
 

@@ -21,16 +21,18 @@ function cognitoConfig() {
   return { region, userPoolId, clientId };
 }
 
-/** Shopper Cognito custom-auth OTP (SES branded) — 4 digits. */
-export const COGNITO_EMAIL_OTP_LEN = 4;
+/** Shopper Cognito custom-auth OTP (SES branded) — 6 digits. */
+export const COGNITO_EMAIL_OTP_LEN = 6;
 export const TEST_OTP_LEN = 6;
 
+let runtimeTestAuth: boolean | null = null;
+
+export function setRuntimeStorefrontTestAuth(value: boolean) {
+  runtimeTestAuth = value;
+}
+
 export function isStorefrontTestAuthMode(): boolean {
-  const api = (process.env.NEXT_PUBLIC_API_URL || "").toLowerCase();
-  const prodHost =
-    /(?:^|\/\/)api\.yyekah\.com/.test(api) &&
-    !/api\.(dev|qa|staging)\./.test(api);
-  if (!prodHost) return true;
+  if (runtimeTestAuth !== null) return runtimeTestAuth;
   const raw = (
     process.env.NEXT_PUBLIC_STOREFRONT_TEST_AUTH ?? "false"
   )

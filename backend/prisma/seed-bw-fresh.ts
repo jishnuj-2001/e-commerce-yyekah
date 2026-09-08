@@ -194,25 +194,7 @@ async function ensureWarehouses() {
     });
   }
 
-  let secondary = await prisma.warehouse.findFirst({
-    where: { code: 'DEL-01' },
-  });
-  if (!secondary) {
-    secondary = await prisma.warehouse.create({
-      data: {
-        code: 'DEL-01',
-        name: 'Delhi Fulfillment',
-        isPrimary: false,
-        isActive: true,
-        line1: 'Okhla Industrial Area',
-        city: 'New Delhi',
-        state: 'Delhi',
-        pincode: '110020',
-      },
-    });
-  }
-
-  return { primary, secondary };
+  return { primary };
 }
 
 type ProductSeed = {
@@ -828,7 +810,7 @@ async function seedProductModelLinks(models: {
 
 async function seedProducts(
   s3: S3Client,
-  warehouses: { primary: { id: string }; secondary: { id: string } },
+  warehouses: { primary: { id: string } },
   fileUrl: Record<string, string>,
   badgeBySlug: Record<string, { id: string }>,
   meta: MetaIndex,
@@ -927,33 +909,23 @@ async function seedProducts(
       }
     }
 
-    // Every variant in both BLR-01 and DEL-01
+    // Every variant on the default warehouse
     for (const v of product.variants) {
-      const half = Math.max(1, Math.ceil(v.onHand / 2));
-      const rest = Math.max(1, v.onHand - half);
       await prisma.stockLevel.create({
         data: {
           warehouseId: warehouses.primary.id,
           variantId: v.id,
-          onHand: half,
-          reserved: 0,
-        },
-      });
-      await prisma.stockLevel.create({
-        data: {
-          warehouseId: warehouses.secondary.id,
-          variantId: v.id,
-          onHand: rest,
+          onHand: v.onHand,
           reserved: 0,
         },
       });
       await prisma.productVariant.update({
         where: { id: v.id },
-        data: { onHand: half + rest },
+        data: { onHand: v.onHand, reserved: 0 },
       });
     }
 
-    console.log(`  ${p.slug}: stocked BLR-01 + DEL-01`);
+    console.log(`  ${p.slug}: stocked on primary warehouse`);
     byPeriod[p.period].push(product.id);
   }
 
@@ -1342,7 +1314,7 @@ async function main() {
 
   const warehouses = await ensureWarehouses();
   console.log(
-    `Warehouses: ${warehouses.primary.code} (primary), ${warehouses.secondary.code}`,
+    `Warehouses: ${warehouses.primary.code} (primary)`,
   );
   console.log('Seeding taxonomy…');
   await seedTaxonomy();
@@ -1382,7 +1354,7 @@ async function main() {
     LOOM: byPeriod.LOOM.length,
   };
   console.log(
-    `Done. 2 LIVE magazines · products NATURAL=${counts.NATURAL} LOOM=${counts.LOOM} (total ${PRODUCTS.length}) · every variant in BLR-01 + DEL-01.`,
+    `Done. 2 LIVE magazines · products NATURAL=${counts.NATURAL} LOOM=${counts.LOOM} (total ${PRODUCTS.length}) · every variant on the primary warehouse.`,
   );
 }
 

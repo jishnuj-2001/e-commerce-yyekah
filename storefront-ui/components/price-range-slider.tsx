@@ -84,7 +84,7 @@ export default function PriceRangeSlider({
       <div className="relative h-9 touch-none select-none">
         <div className="absolute left-0 right-0 top-1/2 h-1.5 -translate-y-1/2 bg-paper-deep" />
         <div
-          className="absolute top-1/2 h-1.5 -translate-y-1/2 bg-ink"
+          className="absolute top-1/2 h-1.5 -translate-y-1/2 bg-[color:var(--madder)]"
           style={{
             left: `${leftPct}%`,
             width: `${Math.max(0, rightPct - leftPct)}%`,

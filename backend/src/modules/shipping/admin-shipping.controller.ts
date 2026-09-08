@@ -77,8 +77,12 @@ export class AdminShippingController {
   }
 
   @Get('orders/:id/label')
-  async label(@Param('id') id: string, @Res() res: Response) {
-    const html = await this.shipping.labelHtml(id);
+  async label(
+    @Param('id') id: string,
+    @Query('packId') packId: string | undefined,
+    @Res() res: Response,
+  ) {
+    const html = await this.shipping.labelHtml(id, packId || null);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     return res.send(html);
@@ -122,6 +126,11 @@ export class AdminShippingController {
   @Get('simulations/completed')
   listCompletedSims() {
     return this.deliverySim.listCompleted();
+  }
+
+  @Get('simulations/awaiting-pickup')
+  listAwaitingPickup() {
+    return this.deliverySim.listAwaitingPickup();
   }
 
   @Get('simulations/:id')

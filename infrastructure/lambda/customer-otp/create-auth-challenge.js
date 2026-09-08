@@ -2,12 +2,12 @@ const { SESClient, SendTemplatedEmailCommand } = require('@aws-sdk/client-ses');
 
 const ses = new SESClient({});
 
-function fourDigitCode() {
-  return String(Math.floor(1000 + Math.random() * 9000));
+function sixDigitCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 /**
- * Cognito CreateAuthChallenge — 4-digit OTP via SES template yyekah-auth-otp.
+ * Cognito CreateAuthChallenge — 6-digit OTP via SES template yyekah-auth-otp.
  * @type {import('aws-lambda').CreateAuthChallengeTriggerHandler}
  */
 exports.handler = async (event) => {
@@ -15,11 +15,18 @@ exports.handler = async (event) => {
     return event;
   }
 
-  const email =
+  const email = String(
     event.request.userAttributes?.email ||
-    event.request.userName ||
-    '';
-  const code = fourDigitCode();
+      event.request.userName ||
+      '',
+  )
+    .trim()
+    .toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    console.error('create-auth-challenge: invalid email, skip SES');
+    return event;
+  }
+  const code = sixDigitCode();
   const from = process.env.FROM_EMAIL || 'hello@yyekah.com';
   const template = process.env.OTP_TEMPLATE || 'yyekah-auth-otp';
   const logoUrl =
@@ -29,11 +36,6 @@ exports.handler = async (event) => {
   event.response.publicChallengeParameters = { email };
   event.response.privateChallengeParameters = { answer: code };
   event.response.challengeMetadata = 'YYEKAH_EMAIL_OTP';
-
-  if (!email) {
-    console.error('create-auth-challenge: missing email');
-    return event;
-  }
 
   try {
     await ses.send(

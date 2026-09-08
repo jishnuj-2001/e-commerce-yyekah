@@ -1,4 +1,6 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { timingSafeEqual } from 'crypto';
 import {
   FulfillmentPackStatus,
   OrderStatus,
@@ -10,28 +12,133 @@ import {
   SupportTicketStatus,
   SupportTicketType,
   TicketMessageAuthor,
+  RvpStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { InwardService } from '../inventory/inward.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
+import {
+  allocatePackRefund,
+  formatRefundBreakupText,
+  loadQualifyingProductIdsForRefund,
+} from '../orders/pack-refund.util';
+import { rollupOrderStatusFromPacks } from '../orders/order-status-rollup.util';
+import { DelhiveryApiService } from './delhivery-api.service';
+
+export type DelhiveryStatusBlock = {
+  Status?: string;
+  StatusDateTime?: string;
+  StatusType?: string;
+  StatusLocation?: string;
+  Instructions?: string;
+  StatusCode?: string;
+};
+
+export type DelhiveryScanDetail = {
+  Scan?: string;
+  ScanType?: string;
+  ScanDateTime?: string;
+  StatusDateTime?: string;
+  ScannedLocation?: string;
+  Instructions?: string;
+  StatusCode?: string;
+};
+
+export type DelhiveryShipmentBlock = {
+  AWB?: string;
+  Status?: DelhiveryStatusBlock;
+  Scans?: Array<{ ScanDetail?: DelhiveryScanDetail } | DelhiveryScanDetail>;
+  PickUpDate?: string;
+  ReferenceNo?: string;
+  NSLCode?: string;
+  Sortcode?: string;
+};
 
 export type DelhiveryScanPayload = {
-  Shipment?: {
-    AWB?: string;
-    Status?: {
-      Status?: string;
-      StatusDateTime?: string;
-      StatusType?: string;
-      StatusLocation?: string;
-      Instructions?: string;
-    };
-    PickUpDate?: string;
-    ReferenceNo?: string;
-    NSLCode?: string;
-    Sortcode?: string;
-  };
+  Shipment?: DelhiveryShipmentBlock;
+  ShipmentData?: Array<{ Shipment?: DelhiveryShipmentBlock }>;
 };
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+function shipmentBlocksFromUnknown(raw: unknown): DelhiveryShipmentBlock[] {
+  const obj = asRecord(raw);
+  if (!obj) return [];
+  const out: DelhiveryShipmentBlock[] = [];
+  const direct = asRecord(obj.Shipment);
+  if (direct) out.push(direct as DelhiveryShipmentBlock);
+  const data = obj.ShipmentData;
+  if (Array.isArray(data)) {
+    for (const row of data) {
+      const ship = asRecord(asRecord(row)?.Shipment) ?? asRecord(row);
+      if (ship && (ship.AWB || ship.Status || ship.Scans)) {
+        out.push(ship as DelhiveryShipmentBlock);
+      }
+    }
+  }
+  return out;
+}
+
+function scanDetailOf(
+  sc: { ScanDetail?: DelhiveryScanDetail } | DelhiveryScanDetail,
+): DelhiveryScanDetail {
+  if (sc && typeof sc === 'object' && 'ScanDetail' in sc && sc.ScanDetail) {
+    return sc.ScanDetail;
+  }
+  return sc as DelhiveryScanDetail;
+}
+
+/** Flatten live push + Track API shapes into one Status payload per scan. */
+export function expandDelhiveryTrackingBody(raw: unknown): DelhiveryScanPayload[] {
+  const chunks = Array.isArray(raw) ? raw : [raw];
+  const out: DelhiveryScanPayload[] = [];
+  for (const chunk of chunks) {
+    let blocks = shipmentBlocksFromUnknown(chunk);
+    const rec = asRecord(chunk);
+    if (!blocks.length && rec?.AWB) {
+      blocks = [rec as DelhiveryShipmentBlock];
+    }
+    for (const ship of blocks) {
+      const awb = ship.AWB?.trim();
+      if (!awb) continue;
+      const scans = Array.isArray(ship.Scans) ? ship.Scans : [];
+      for (const sc of scans) {
+        const d = scanDetailOf(sc);
+        const status = (d.Scan || d.StatusCode || '').trim();
+        if (!status) continue;
+        out.push({
+          Shipment: {
+            AWB: awb,
+            Status: {
+              Status: status,
+              StatusType: d.ScanType,
+              StatusDateTime: d.ScanDateTime || d.StatusDateTime,
+              StatusLocation: d.ScannedLocation,
+              Instructions: d.Instructions,
+              StatusCode: d.StatusCode,
+            },
+          },
+        });
+      }
+      const st = ship.Status?.Status?.trim();
+      if (st) {
+        out.push({
+          Shipment: {
+            AWB: awb,
+            Status: ship.Status,
+          },
+        });
+      }
+    }
+  }
+  return out;
+}
 
 export type ShipmentScanView = {
   status: string;
@@ -45,12 +152,222 @@ export type ShipmentScanView = {
 @Injectable()
 export class TrackingWebhookService {
   private readonly logger = new Logger(TrackingWebhookService.name);
+  private readonly hydrateAt = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly inventory: InventoryService,
+    private readonly inward: InwardService,
+    private readonly config: ConfigService,
+    private readonly delhiveryApi: DelhiveryApiService,
   ) {}
+
+  webhookTokenConfigured(): string {
+    return this.config.get<string>('DELHIVERY_WEBHOOK_TOKEN')?.trim() || '';
+  }
+
+  assertWebhookToken(provided?: string | null) {
+    const expected = this.webhookTokenConfigured();
+    if (!expected) return;
+    const got = (provided || '').trim();
+    const a = Buffer.from(expected);
+    const b = Buffer.from(got);
+    if (a.length !== b.length || !got || !timingSafeEqual(a, b)) {
+      throw new UnauthorizedException('Invalid tracking webhook token');
+    }
+  }
+
+  private liveHydrateEnabled() {
+    const provider = (
+      this.config.get<string>('SHIPPING_PROVIDER') || 'simulator'
+    ).toLowerCase();
+    if (provider !== 'delhivery') return false;
+    const sim = (
+      this.config.get<string>('DELHIVERY_SIM_AFTER_PICKUP') || 'false'
+    ).toLowerCase();
+    return sim !== 'true' && sim !== '1' && sim !== 'yes';
+  }
+
+  async ingestRawBody(
+    raw: unknown,
+    source: 'webhook' | 'sim' | 'manual' = 'webhook',
+  ) {
+    const payloads = expandDelhiveryTrackingBody(raw);
+    if (!payloads.length) {
+      return [{ ok: false as const, reason: 'missing_awb_or_status' as const }];
+    }
+    const results = [];
+    for (const payload of payloads) {
+      results.push(await this.ingestDelhiveryPayload(payload, source));
+    }
+    return results;
+  }
+
+  async hydrateAwb(awb: string, force = false) {
+    const code = awb.trim();
+    if (!code || !this.liveHydrateEnabled()) {
+      return { ok: false as const, skipped: true as const };
+    }
+    const now = Date.now();
+    const prev = this.hydrateAt.get(code) ?? 0;
+    if (!force && now - prev < 3 * 60 * 1000) {
+      return { ok: true as const, throttled: true as const };
+    }
+    this.hydrateAt.set(code, now);
+    const json = await this.delhiveryApi.trackAwb(code);
+    if (!json) return { ok: false as const, reason: 'track_failed' as const };
+    const results = await this.ingestRawBody(json, 'manual');
+    return { ok: true as const, results };
+  }
+
+  async hydrateOrderShipments(orderId: string) {
+    if (!this.liveHydrateEnabled()) return;
+    const shipments = await this.prisma.shipment.findMany({
+      where: {
+        orderId,
+        awbCode: { not: null },
+        status: { not: ShipmentStatus.CANCELLED },
+      },
+      select: { awbCode: true, fulfillmentPack: { select: { status: true } } },
+    });
+    for (const s of shipments) {
+      const packStatus = s.fulfillmentPack?.status;
+      if (
+        packStatus === 'DELIVERED' ||
+        packStatus === 'EXCEPTION' ||
+        packStatus === 'CANCELLED'
+      ) {
+        continue;
+      }
+      if (s.awbCode) {
+        await this.hydrateAwb(s.awbCode).catch((e) => {
+          this.logger.warn(
+            `Track hydrate ${s.awbCode}: ${(e as Error).message}`,
+          );
+        });
+      }
+    }
+  }
+
+  /**
+   * Live + sim RVP: AWB lives on SupportTicket. Intermediate scans → IN_TRANSIT.
+   * Delivered (DL) → RECEIVED + Inventory Inward (warehouse QA), same as production.
+   */
+  private async ingestReverseAwbScan(params: {
+    awb: string;
+    statusBlock: DelhiveryStatusBlock;
+    source: 'webhook' | 'sim' | 'manual';
+  }) {
+    const { awb, statusBlock } = params;
+    const status = statusBlock.Status!.trim();
+    const statusType = statusBlock.StatusType?.trim() || null;
+    const lower = status.toLowerCase();
+    const isDelivered =
+      statusType === 'DL' ||
+      lower === 'delivered' ||
+      lower.includes('delivered');
+
+    const ticket = await this.prisma.supportTicket.findFirst({
+      where: { returnLabelAwb: awb, type: SupportTicketType.RETURN },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (!ticket) {
+      this.logger.warn(`Scan for unknown AWB ${awb}`);
+      return { ok: false, reason: 'shipment_not_found' as const };
+    }
+
+    const scannedAt = statusBlock.StatusDateTime
+      ? new Date(statusBlock.StatusDateTime)
+      : new Date();
+    const idempotencyKey = `delhivery-rvp:${awb}:${status}:${statusType || ''}:${Number.isNaN(scannedAt.getTime()) ? 'now' : scannedAt.toISOString()}`;
+    try {
+      await this.prisma.processedWebhookEvent.create({
+        data: { id: idempotencyKey, source: 'delhivery' },
+      });
+    } catch {
+      return { ok: true, duplicate: true, rvp: true, ticketId: ticket.id };
+    }
+
+    if (!isDelivered) {
+      if (
+        ticket.status === SupportTicketStatus.AWAITING_SHIPMENT &&
+        ticket.rvpStatus !== RvpStatus.DELIVERED_TO_WAREHOUSE &&
+        ticket.rvpStatus !== RvpStatus.CANCELLED
+      ) {
+        const firstTransit = ticket.rvpStatus === RvpStatus.CREATED;
+        await this.prisma.supportTicket.update({
+          where: { id: ticket.id },
+          data: { rvpStatus: RvpStatus.IN_TRANSIT },
+        });
+        if (firstTransit) {
+          await this.prisma.supportTicketMessage.create({
+            data: {
+              ticketId: ticket.id,
+              authorKind: TicketMessageAuthor.SYSTEM,
+              body: `Reverse pickup in transit (${status}${statusBlock.StatusLocation ? ` · ${statusBlock.StatusLocation}` : ''}).`,
+            },
+          });
+        }
+      }
+      return { ok: true, rvpInTransit: true, ticketId: ticket.id, status };
+    }
+
+    const claimed = await this.prisma.supportTicket.updateMany({
+      where: {
+        id: ticket.id,
+        type: SupportTicketType.RETURN,
+        status: SupportTicketStatus.AWAITING_SHIPMENT,
+      },
+      data: {
+        status: SupportTicketStatus.RECEIVED,
+        receivedAt: new Date(),
+        rvpStatus: RvpStatus.DELIVERED_TO_WAREHOUSE,
+      },
+    });
+    if (claimed.count === 0) {
+      return { ok: true, rvpReceived: true, already: true, ticketId: ticket.id };
+    }
+    await this.prisma.supportTicketMessage.create({
+      data: {
+        ticketId: ticket.id,
+        authorKind: TicketMessageAuthor.SYSTEM,
+        body: 'Reverse shipment delivered to warehouse (tracking). Awaiting inspection.',
+      },
+    });
+    try {
+      await this.inward.ensureReturnInward(ticket.id);
+    } catch (e) {
+      await this.prisma.supportTicketMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorKind: TicketMessageAuthor.SYSTEM,
+          body: `Could not auto-create inward: ${(e as Error).message}`,
+        },
+      });
+    }
+    const full = await this.prisma.supportTicket.findUnique({
+      where: { id: ticket.id },
+      include: { user: true, order: true },
+    });
+    const to =
+      full?.user.emailVerifiedAt && full.user.email
+        ? full.user.email.trim().toLowerCase()
+        : null;
+    if (to && full) {
+      void this.notifications
+        .sendSupportStatus({
+          to,
+          ticketNumber: full.ticketNumber,
+          orderNumber: full.order.orderNumber,
+          event: 'SUPPORT_RECEIVED',
+          summary:
+            'We received your return at the warehouse. Next is inspection, then refund if approved.',
+        })
+        .catch(() => {});
+    }
+    return { ok: true, rvpReceived: true, ticketId: ticket.id };
+  }
 
   async ingestDelhiveryPayload(
     payload: DelhiveryScanPayload,
@@ -70,42 +387,11 @@ export class TrackingWebhookService {
     });
     if (!shipment) {
       // Reverse / RVP AWBs are stored on SupportTicket, not Shipment
-      const status = statusBlock.Status.trim();
-      const statusType = statusBlock.StatusType?.trim() || null;
-      const lower = status.toLowerCase();
-      const isDelivered =
-        statusType === 'DL' ||
-        lower === 'delivered' ||
-        lower.includes('delivered');
-      if (isDelivered) {
-        const ticket = await this.prisma.supportTicket.findFirst({
-          where: {
-            returnLabelAwb: awb,
-            type: 'RETURN',
-            status: 'AWAITING_SHIPMENT',
-          },
-        });
-        if (ticket) {
-          await this.prisma.supportTicket.update({
-            where: { id: ticket.id },
-            data: {
-              status: 'RECEIVED',
-              receivedAt: new Date(),
-              rvpStatus: 'DELIVERED_TO_WAREHOUSE',
-            },
-          });
-          await this.prisma.supportTicketMessage.create({
-            data: {
-              ticketId: ticket.id,
-              authorKind: 'SYSTEM',
-              body: 'Reverse shipment delivered to warehouse (tracking). Awaiting inspection.',
-            },
-          });
-          return { ok: true, rvpReceived: true, ticketId: ticket.id };
-        }
-      }
-      this.logger.warn(`Scan for unknown AWB ${awb}`);
-      return { ok: false, reason: 'shipment_not_found' as const };
+      return this.ingestReverseAwbScan({
+        awb,
+        statusBlock,
+        source,
+      });
     }
 
     const scannedAt = statusBlock.StatusDateTime
@@ -359,9 +645,11 @@ export class TrackingWebhookService {
                 orderItem: {
                   select: {
                     variantId: true,
+                    productId: true,
                     productName: true,
                     size: true,
                     unitPaise: true,
+                    quantity: true,
                   },
                 },
               },
@@ -379,15 +667,57 @@ export class TrackingWebhookService {
           quantity: l.quantity,
         })) ?? [];
 
-    let refundPaise = 0;
-    if (pack) {
-      for (const l of pack.lines) {
-        refundPaise += l.orderItem.unitPaise * l.quantity;
-      }
-      refundPaise += pack.shippingPaise;
-    } else {
-      refundPaise = order.totalPaise;
-    }
+    const orderFull = await this.prisma.order.findUnique({
+      where: { id: order.id },
+      include: { items: true },
+    });
+    const orderItems = orderFull?.items ?? [];
+    const orderMerchandisePaise = orderItems.reduce(
+      (s, i) => s + i.unitPaise * i.quantity,
+      0,
+    );
+    const cartProductIds = orderItems
+      .map((i) => i.productId)
+      .filter((id): id is string => Boolean(id));
+    const qualifyingProductIds = await loadQualifyingProductIdsForRefund(
+      this.prisma,
+      orderFull?.couponCode,
+      cartProductIds,
+    );
+    const packLabel = pack
+      ? `Pack ${pack.sequence} (${pack.warehouse.code})`
+      : 'Shipment';
+    const breakup = pack
+      ? allocatePackRefund({
+          packLabel,
+          couponCode: orderFull?.couponCode,
+          orderDiscountPaise: orderFull?.discountPaise ?? 0,
+          orderMerchandisePaise,
+          shippingPaise: pack.shippingPaise,
+          lines: pack.lines.map((l) => ({
+            productName: l.orderItem.productName,
+            size: l.orderItem.size,
+            quantity: l.quantity,
+            unitPaise: l.orderItem.unitPaise,
+            productId: l.orderItem.productId,
+          })),
+          orderLines: orderItems.map((i) => ({
+            productId: i.productId,
+            unitPaise: i.unitPaise,
+            quantity: i.quantity,
+          })),
+          qualifyingProductIds,
+        })
+      : {
+          packLabel,
+          couponCode: orderFull?.couponCode ?? null,
+          merchandiseGrossPaise: order.totalPaise,
+          discountSharePaise: 0,
+          merchandiseNetPaise: order.totalPaise,
+          shippingPaise: 0,
+          totalPaise: order.totalPaise,
+          lines: [],
+        };
 
     const refundTickets = await this.prisma.supportTicket.findMany({
       where: { orderId: order.id },
@@ -400,16 +730,17 @@ export class TrackingWebhookService {
       },
     });
     const remaining = remainingRefundablePaise(order.totalPaise, refundTickets);
-    const capped = Math.min(refundPaise, remaining);
+    const capped = Math.min(breakup.totalPaise, remaining);
     if (capped <= 0) {
       return { ok: true, rto: true, skipped: 'nothing_refundable' as const };
     }
+    const breakupForStore =
+      capped === breakup.totalPaise
+        ? breakup
+        : { ...breakup, totalPaise: capped };
 
     const n = await this.prisma.supportTicket.count();
     const ticketNumber = `TKT-RTO-${String(n + 1).padStart(5, '0')}`;
-    const packLabel = pack
-      ? `Pack ${pack.sequence} (${pack.warehouse.code})`
-      : 'Shipment';
 
     const ticketId = await this.prisma.$transaction(async (tx) => {
       if (stockLines.length) {
@@ -442,6 +773,7 @@ export class TrackingWebhookService {
           message: `${packLabel} RTO · AWB ${awb}${instructions ? ` · ${instructions}` : ''}`,
           status: SupportTicketStatus.OPEN,
           refundAmountPaise: capped,
+          refundBreakupJson: breakupForStore as unknown as Prisma.InputJsonValue,
           refundSource: RefundTicketSource.RTO,
           marketId: order.marketId,
         },
@@ -450,16 +782,22 @@ export class TrackingWebhookService {
         data: {
           ticketId: ticket.id,
           authorKind: TicketMessageAuthor.SYSTEM,
-          body: `Forward shipment returned to origin (RTO). Inventory restocked. Refund ₹${(capped / 100).toFixed(2)} awaiting Finance · ${ticketNumber}.`,
+          body: `Forward shipment returned to origin (RTO). Inventory restocked. Refund ${formatRefundBreakupText(breakupForStore)} awaiting Finance · ${ticketNumber}.`,
         },
       });
       const nextRefundTotal =
         (order.refundStatus === RefundStatus.NONE
           ? 0
           : order.refundAmountPaise ?? 0) + capped;
+      const packs = await tx.fulfillmentPack.findMany({
+        where: { orderId: order.id },
+        select: { status: true },
+      });
+      const nextStatus = rollupOrderStatusFromPacks(packs, order.status);
       await tx.order.update({
         where: { id: order.id },
         data: {
+          status: nextStatus,
           refundStatus: RefundStatus.PENDING,
           refundAmountPaise: nextRefundTotal,
         },
@@ -467,7 +805,7 @@ export class TrackingWebhookService {
       await tx.orderStatusEvent.create({
         data: {
           orderId: order.id,
-          status: order.status,
+          status: nextStatus,
           note: `RTO · AWB ${awb} · refund ticket ${ticketNumber}`,
         },
       });
@@ -475,6 +813,28 @@ export class TrackingWebhookService {
     });
 
     this.logger.log(`RTO handled for AWB ${awb} → ticket ${ticketId}`);
+
+    const shopper = await this.prisma.user.findUnique({
+      where: { id: order.userId },
+      select: { email: true, emailVerifiedAt: true },
+    });
+    const to =
+      shopper?.emailVerifiedAt && shopper.email
+        ? shopper.email.trim().toLowerCase()
+        : null;
+    if (to) {
+      void this.notifications
+        .sendOrderCouldntShip({
+          email: to,
+          orderNumber: order.orderNumber,
+        })
+        .catch((e) =>
+          this.logger.warn(
+            `RTO couldn’t-ship email failed for ${order.orderNumber}: ${(e as Error).message}`,
+          ),
+        );
+    }
+
     return { ok: true, rto: true, ticketId };
   }
 
@@ -497,7 +857,10 @@ export class TrackingWebhookService {
     }));
   }
 
-  async getShipmentWithScans(orderIdOrNumber: string) {
+  async getShipmentWithScans(
+    orderIdOrNumber: string,
+    packId?: string | null,
+  ) {
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
@@ -505,7 +868,10 @@ export class TrackingWebhookService {
     });
     if (!order) throw new NotFoundException('Order not found');
     const shipment = await this.prisma.shipment.findFirst({
-      where: { orderId: order.id },
+      where: {
+        orderId: order.id,
+        ...(packId ? { fulfillmentPackId: packId } : {}),
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         scans: { orderBy: { scannedAt: 'asc' } },

@@ -107,6 +107,27 @@ export function clearPendingPayment() {
   scrubLegacy();
 }
 
+const PAID_HINT_PREFIX = "yyekah_paid:";
+
+/** Lets confirmation skip a second “Confirming…” flash after processing succeeds. */
+export function markOrderPaidHint(orderNumber: string) {
+  if (typeof window === "undefined" || !orderNumber) return;
+  try {
+    sessionStorage.setItem(`${PAID_HINT_PREFIX}${orderNumber}`, "1");
+  } catch {
+    /* private mode */
+  }
+}
+
+export function readOrderPaidHint(orderNumber: string) {
+  if (typeof window === "undefined" || !orderNumber) return false;
+  try {
+    return sessionStorage.getItem(`${PAID_HINT_PREFIX}${orderNumber}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** No-op — receipt is loaded via authenticated API only. */
 export function saveConfirmedOrder(_order: ConfirmedOrder) {
   scrubLegacy();

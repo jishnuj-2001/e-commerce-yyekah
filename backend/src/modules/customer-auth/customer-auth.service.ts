@@ -148,7 +148,7 @@ export class CustomerAuthService {
   }
 
   private refreshExpiresIn() {
-    return this.config.get<string>('CUSTOMER_JWT_REFRESH_TTL') || '90d';
+    return this.config.get<string>('CUSTOMER_JWT_REFRESH_TTL') || '14d';
   }
 
   private signAccessToken(user: {
@@ -257,7 +257,6 @@ export class CustomerAuthService {
           destination,
           expiresInSec,
           testMode: true,
-          devHint: `Dev OTP: ${code}`,
           delivery: 'mock',
         };
       }
@@ -277,10 +276,17 @@ export class CustomerAuthService {
       const code = this.requireTestOtpCode();
       codeHash = this.hash(code);
       delivery = 'mock';
-      devHint = `Dev OTP: ${code}`;
       this.logger.log(
         `[OTP:TEST] email=${destination} code=${code} (valid 10m, resend reuses same code)`,
       );
+      const node = (
+        this.config.get<string>('NODE_ENV') ||
+        process.env.NODE_ENV ||
+        ''
+      ).toLowerCase();
+      if (node !== 'production') {
+        devHint = `Dev OTP: ${code}`;
+      }
     } else {
       await this.emailRateLimit.assertOtpEmailAllowed(destination);
       const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -429,6 +435,11 @@ export class CustomerAuthService {
     if (email) {
       const byEmail = await this.prisma.user.findUnique({ where: { email } });
       if (byEmail) {
+        if (byEmail.role !== StaffRole.CUSTOMER) {
+          throw new ConflictException(
+            'Could not link this Cognito account — contact support.',
+          );
+        }
         const user = await this.prisma.user.update({
           where: { id: byEmail.id },
           data: {

@@ -188,9 +188,22 @@ export type ApiShipmentScan = {
   source: string;
 };
 
+export type ApiSimAwaiting = {
+  id: string;
+  orderId: string;
+  awbCode: string | null;
+  courierName: string | null;
+  status: string;
+  createdAt: string;
+  order?: { id: string; orderNumber: string };
+  warehouse?: { code: string; name: string };
+};
+
 export type ApiDeliverySim = {
   id: string;
-  shipmentId: string;
+  shipmentId: string | null;
+  ticketId?: string | null;
+  kind?: "FORWARD" | "RVP" | string;
   awbCode: string;
   stepIndex: number;
   stepLabel?: string;
@@ -199,11 +212,28 @@ export type ApiDeliverySim = {
   startedAt: string;
   completedAt: string | null;
   lastError: string | null;
+  scans?: ApiShipmentScan[];
+  ticket?: {
+    id: string;
+    ticketNumber: string;
+    rvpStatus?: string;
+    returnLabelAwb?: string | null;
+    order?: { orderNumber: string };
+  };
   shipment?: {
     id: string;
     orderId: string;
     awbCode: string | null;
-    order?: { orderNumber: string };
+    courierName?: string | null;
+    status?: string;
+    pickupScheduledAt?: string | null;
+    warehouse?: { code: string; name: string };
+    order?: {
+      orderNumber: string;
+      id?: string;
+      shippingCity?: string | null;
+      shippingPincode?: string | null;
+    };
     scans?: ApiShipmentScan[];
   };
 };
@@ -830,9 +860,10 @@ export const consoleApi = {
     await printHtmlInFrame(html);
   },
   /** Fetch label HTML and open the system print dialog in this tab (hidden iframe). */
-  printShippingLabel: async (orderId: string) => {
+  printShippingLabel: async (orderId: string, packId?: string) => {
+    const qs = packId ? `?packId=${encodeURIComponent(packId)}` : "";
     const doFetch = () =>
-      fetch(`${API_URL}/admin/shipping/orders/${orderId}/label`, {
+      fetch(`${API_URL}/admin/shipping/orders/${orderId}/label${qs}`, {
         ...API_CREDENTIALS,
         headers: authHeaders(),
       });
@@ -911,12 +942,20 @@ export const consoleApi = {
         instructions?: string;
         delayMs: number;
       }[];
+      rvpStages?: {
+        status: string;
+        location?: string;
+        instructions?: string;
+        delayMs: number;
+      }[];
       baseUrl: string;
     }>("/admin/shipping/meta"),
   listDeliverySims: () =>
     api<ApiDeliverySim[]>("/admin/shipping/simulations"),
   listCompletedDeliverySims: () =>
     api<ApiDeliverySim[]>("/admin/shipping/simulations/completed"),
+  listAwaitingPickupSims: () =>
+    api<ApiSimAwaiting[]>("/admin/shipping/simulations/awaiting-pickup"),
   getDeliverySim: (id: string) =>
     api<ApiDeliverySim>(`/admin/shipping/simulations/${id}`),
   forceSimNext: (id: string) =>
@@ -1098,6 +1137,16 @@ export const consoleApi = {
       method: "PATCH",
       json: body,
     }),
+  syncWarehouseDelhivery: (id: string) =>
+    api<{
+      warehouse: ApiWarehouse;
+      delhivery: { pickupName: string; action: "created" | "updated" | "exists" };
+    }>(`/admin/warehouses/${id}/delhivery`, { method: "POST" }),
+  activateWarehouse: (id: string) =>
+    api<{
+      warehouse: ApiWarehouse;
+      leftoverByWarehouse: { code: string; available: number }[];
+    }>(`/admin/warehouses/${id}/activate`, { method: "POST" }),
   orderCounts: (params?: {
     warehouseId?: string;
     marketId?: string;
@@ -1402,6 +1451,20 @@ export const consoleApi = {
     warehouseId?: string;
   }) =>
     api("/admin/inventory/adjust", { method: "POST", json: body }),
+  transferInventory: (body: {
+    fromWarehouseId: string;
+    toWarehouseId: string;
+    mode: "all" | "selected";
+    lines?: { variantId: string; quantity: number }[];
+    activateTo?: boolean;
+  }) =>
+    api<{
+      from: { id: string; code: string };
+      to: { id: string; code: string };
+      moved: { variantId: string; quantity: number; sku: string }[];
+      units: number;
+      activated: boolean;
+    }>("/admin/inventory/transfer", { method: "POST", json: body }),
   listInventoryAdjustments: (params?: {
     variantId?: string;
     warehouseId?: string;
@@ -1604,14 +1667,22 @@ export const consoleApi = {
         completedAt: string | null;
       }[]
     >("/admin/announcements"),
-  getAnnouncementAudience: () =>
-    api<{
+  getAnnouncementAudience: (emails?: string[]) => {
+    const qs =
+      emails && emails.length
+        ? `?emails=${encodeURIComponent(emails.join(","))}`
+        : "";
+    return api<{
       customers: number;
       optedIn: number;
       optedInWithEmail: number;
       optedInNoEmail: number;
       optedOut: number;
-    }>("/admin/announcements/audience"),
+      override: boolean;
+      eligible: { userId: string; email: string }[];
+      skipped: { email: string; reason: string }[];
+    }>(`/admin/announcements/audience${qs}`);
+  },
   getAnnouncementCampaign: (id: string) =>
     api<{
       id: string;
@@ -1644,6 +1715,8 @@ export const consoleApi = {
       bodyText: string;
       couponId: string | null;
       saleWindowId: string | null;
+      ctaLabel?: string | null;
+      ctaHref?: string | null;
     }>("/admin/announcements/preview", { method: "POST", json: body }),
   sendAnnouncement: (body: {
     type: string;
@@ -1651,6 +1724,9 @@ export const consoleApi = {
     bodyText: string;
     couponId?: string | null;
     saleWindowId?: string | null;
+    ctaLabel?: string | null;
+    ctaHref?: string | null;
+    emails?: string[] | null;
   }) =>
     api("/admin/announcements/send", { method: "POST", json: body }),
 
@@ -1967,10 +2043,27 @@ export const consoleApi = {
         minSubtotalPaise: number;
         startsAt: string | null;
         endsAt: string | null;
+        appliesTo?: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS";
       }[]
     >("/admin/promotions/coupons"),
   createCoupon: (body: Record<string, unknown>) =>
-    api("/admin/promotions/coupons", { method: "POST", json: body }),
+    api<{
+      id: string;
+      code: string;
+      label: string | null;
+      type: "PERCENT" | "FIXED";
+      value: number;
+      usedCount: number;
+      usageLimit: number | null;
+      active: boolean;
+      autoApply: boolean;
+      minSubtotalPaise: number;
+      startsAt: string | null;
+      endsAt: string | null;
+      appliesTo?: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS";
+      targetIds?: string[];
+      marketId?: string | null;
+    }>("/admin/promotions/coupons", { method: "POST", json: body }),
   updateCoupon: (id: string, body: Record<string, unknown>) =>
     api(`/admin/promotions/coupons/${id}`, { method: "PATCH", json: body }),
 
@@ -2339,6 +2432,7 @@ export const consoleApi = {
   listSupportTickets: (params?: {
     type?: string;
     status?: string;
+    statusIn?: string;
     category?: string;
     q?: string;
     page?: number;
@@ -2351,6 +2445,7 @@ export const consoleApi = {
     const qs = new URLSearchParams();
     if (params?.type) qs.set("type", params.type);
     if (params?.status) qs.set("status", params.status);
+    if (params?.statusIn) qs.set("statusIn", params.statusIn);
     if (params?.category) qs.set("category", params.category);
     if (params?.q) qs.set("q", params.q);
     if (params?.page) qs.set("page", String(params.page));
@@ -2423,14 +2518,6 @@ export const consoleApi = {
       method: "POST",
       json: {},
     }),
-  inspectReturn: (
-    id: string,
-    body: { disposition: string; note?: string },
-  ) =>
-    api<SupportTicketAdmin>(`/admin/support/tickets/${id}/inspect`, {
-      method: "POST",
-      json: body,
-    }),
   listReviews: (params?: { q?: string; hidden?: boolean; page?: number }) => {
     const qs = new URLSearchParams();
     if (params?.q) qs.set("q", params.q);
@@ -2494,84 +2581,64 @@ export const consoleApi = {
       method: "POST",
       json: {},
     }),
+  convertProductQuestionToSupport: (id: string, orderNumber: string) =>
+    api<{
+      ticketId: string;
+      ticketNumber: string;
+      question: ProductQuestionAdmin;
+    }>(`/admin/catalog/product-questions/${id}/convert-to-support`, {
+      method: "POST",
+      json: { orderNumber },
+    }),
   approveRefund: (id: string) =>
     api<SupportTicketAdmin>(`/admin/support/tickets/${id}/approve-refund`, {
       method: "POST",
       json: {},
     }),
 
-  financeOverview: (params?: { from?: string; to?: string }) => {
+  financeOverview: (params?: {
+    from?: string;
+    to?: string;
+    marketId?: string;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
-    return api<{
-      inPaise: number;
-      outPaise: number;
-      netPaise: number;
-      issues?: {
-        missingLedgerInCount: number;
-        missingLedgerInPaise: number;
-        missingLedgerIn: {
-          id: string;
-          orderNumber: string;
-          totalPaise: number;
-          paidAt: string | null;
-        }[];
-        gmvPaise: number;
-        gmvVsLedgerInGapPaise: number;
-        paidOrderCount: number;
-      };
-    }>(`/admin/finance/overview${q ? `?${q}` : ""}`);
+    return api<FinanceOverview>(`/admin/finance/overview${q ? `?${q}` : ""}`);
   },
-  financeMoneyMesh: (params?: { from?: string; to?: string }) => {
+  financeMoneyMesh: (params?: {
+    from?: string;
+    to?: string;
+    marketId?: string;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
-    return api<{
-      definitions: Record<string, string>;
-      commerce: {
-        gmvPaise: number;
-        refundPaise: number;
-        netPaise: number;
-        expensesPaise: number;
-        expenseCount: number;
-        paidOrderCount: number;
-      };
-      bank: {
-        matchedSettlementPaise: number;
-        feesPaise: number;
-        taxOnFeesPaise: number;
-        matchedCount: number;
-        unmatchedCount: number;
-      };
-    }>(`/admin/finance/money-mesh${q ? `?${q}` : ""}`);
+    return api<FinanceMoneyMesh>(`/admin/finance/money-mesh${q ? `?${q}` : ""}`);
   },
   financePayments: (params?: {
     page?: number;
     pageSize?: number;
     from?: string;
     to?: string;
+    marketId?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
     return api<{
       total: number;
-      items: {
-        id: string;
-        orderNumber: string;
-        totalPaise: number;
-        paidAt: string | null;
-        razorpayPaymentId: string | null;
-        refundStatus: string;
-        refundAmountPaise: number | null;
-        status: string;
-      }[];
+      page: number;
+      pageSize: number;
+      items: FinancePaymentRow[];
     }>(`/admin/finance/payments${q ? `?${q}` : ""}`);
   },
   financeBanks: () =>
@@ -2599,15 +2666,21 @@ export const consoleApi = {
     pageSize?: number;
     from?: string;
     to?: string;
+    marketId?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
     return api<{
+      available?: boolean;
+      reason?: string;
       total: number;
+      page?: number;
+      pageSize?: number;
       items: {
         id: string;
         razorpaySettlementId: string;
@@ -2656,10 +2729,15 @@ export const consoleApi = {
       method: "POST",
       json: body ?? {},
     }),
-  financeReport: (params?: { from?: string; to?: string }) => {
+  financeReport: (params?: {
+    from?: string;
+    to?: string;
+    marketId?: string;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
     return api<FinanceReport>(`/admin/finance/report${q ? `?${q}` : ""}`);
   },
@@ -2669,6 +2747,7 @@ export const consoleApi = {
     direction?: string;
     page?: number;
     pageSize?: number;
+    marketId?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set("from", params.from);
@@ -2676,6 +2755,7 @@ export const consoleApi = {
     if (params?.direction) qs.set("direction", params.direction);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
     return api<{
       total: number;
@@ -2690,6 +2770,7 @@ export const consoleApi = {
     pageSize?: number;
     from?: string;
     to?: string;
+    marketId?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
@@ -2697,8 +2778,11 @@ export const consoleApi = {
     if (params?.pageSize) qs.set("pageSize", String(params.pageSize));
     if (params?.from) qs.set("from", params.from);
     if (params?.to) qs.set("to", params.to);
+    if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
     return api<{
+      available?: boolean;
+      reason?: string;
       total: number;
       page: number;
       pageSize: number;
@@ -2734,32 +2818,6 @@ export const consoleApi = {
     api<FinanceExpense>(`/admin/finance/expenses/${id}/reject`, {
       method: "POST",
       json: {},
-    }),
-
-  listStaff: () =>
-    api<
-      {
-        id: string;
-        email: string | null;
-        name: string | null;
-        role: string;
-        cognitoSub: string | null;
-        createdAt: string;
-        updatedAt: string;
-      }[]
-    >("/admin/staff"),
-  updateStaffRole: (id: string, role: string) =>
-    api<{
-      id: string;
-      email: string | null;
-      name: string | null;
-      role: string;
-      cognitoSub: string | null;
-      createdAt: string;
-      updatedAt: string;
-    }>(`/admin/staff/${id}/role`, {
-      method: "PATCH",
-      json: { role },
     }),
 
   listAlerts: () =>
@@ -2829,9 +2887,14 @@ export const consoleApi = {
   inviteIamUser: (body: {
     email: string;
     name?: string;
-    role: string;
-    consoleRoleId?: string | null;
-  }) => api("/admin/iam/users", { method: "POST", json: body }),
+    consoleRoleId: string;
+  }) =>
+    api<{ cognitoInvited?: boolean }>("/admin/iam/users", {
+      method: "POST",
+      json: body,
+    }),
+  updateMe: (body: { name: string }) =>
+    api<{ name: string }>("/admin/me", { method: "PATCH", json: body }),
   listAudit: () =>
     api<
       {
@@ -2859,6 +2922,8 @@ export const consoleApi = {
       provider: string;
       delhiveryTokenConfigured: boolean;
       baseUrl: string | null;
+      pickupOverrideName?: string | null;
+      originPinOverride?: string | null;
     }>("/admin/shipping/status"),
 
   testShippingPincode: (pincode: string) =>
@@ -3313,6 +3378,7 @@ export type ProductQuestionAdmin = {
   id: string;
   productId: string;
   product: { id: string; name: string; slug: string };
+  userId?: string | null;
   email: string;
   displayName: string | null;
   body: string;
@@ -3320,6 +3386,13 @@ export type ProductQuestionAdmin = {
   attachments: { name: string; contentType: string; dataUrl: string }[] | null;
   createdAt: string;
   updatedAt: string;
+  storefrontHref?: string;
+  customerOrders?: {
+    orderNumber: string;
+    status: string;
+    createdAt: string;
+    totalPaise: number;
+  }[];
   answer: {
     id: string;
     body: string;
@@ -3352,8 +3425,10 @@ export type SupportTicketAdmin = {
     merchandiseNetPaise?: number;
     shippingPaise?: number;
     totalPaise?: number;
+    restockingFeePaise?: number;
     reverseFeePaise?: number;
     netRefundPaise?: number;
+    refundDuties?: boolean;
   } | null;
   returnLabelAwb?: string | null;
   relatedReturnId: string | null;
@@ -3362,6 +3437,7 @@ export type SupportTicketAdmin = {
     ticketNumber: string;
     status: string;
   } | null;
+  inwardReceiptId?: string | null;
   razorpayRefundId?: string | null;
   refundSource?:
     | "CANCEL"
@@ -3383,6 +3459,7 @@ export type SupportTicketAdmin = {
     email: string;
     status: string;
     totalPaise: number;
+    presentmentCurrency?: string | null;
     deliveredAt: string | null;
     refundStatus: string;
     refundAmountPaise: number | null;
@@ -3400,6 +3477,8 @@ export type SupportTicketAdmin = {
     email: string | null;
     name: string | null;
     phone: string | null;
+    serialReturner?: boolean;
+    returnRequestCount?: number;
   };
   messages: {
     id: string;
@@ -3413,17 +3492,101 @@ export type SupportTicketAdmin = {
   attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
 };
 
+export type FinanceCurrencyBucket = {
+  currency: string;
+  gmvPaise: number;
+  refundPaise: number;
+  netPaise: number;
+  paidOrderCount?: number;
+  invoiceCount?: number;
+  refundCount?: number;
+};
+
+export type FinanceOverview = {
+  marketId?: string | null;
+  currency?: string | null;
+  mixedCurrencies?: boolean;
+  indiaAvailable?: boolean;
+  ledgerSumSafe?: boolean;
+  inPaise?: number | null;
+  outPaise?: number | null;
+  netPaise?: number | null;
+  currencyBuckets?: FinanceCurrencyBucket[];
+  issues?: {
+    missingLedgerInCount: number;
+    missingLedgerInPaise: number | null;
+    missingLedgerIn: {
+      id: string;
+      orderNumber: string;
+      totalPaise: number;
+      presentmentCurrency?: string;
+      paidAt: string | null;
+    }[];
+    gmvPaise: number | null;
+    gmvVsLedgerInGapPaise: number | null;
+    paidOrderCount: number;
+  };
+};
+
+export type FinanceMoneyMesh = {
+  marketId?: string | null;
+  currency?: string | null;
+  mixedCurrencies?: boolean;
+  indiaAvailable?: boolean;
+  indiaUnavailableReason?: string | null;
+  definitions: Record<string, string>;
+  currencyBuckets?: FinanceCurrencyBucket[];
+  commerce: {
+    currency?: string;
+    gmvPaise: number;
+    refundPaise: number;
+    netPaise: number;
+    expensesPaise: number;
+    expenseCount: number;
+    paidOrderCount: number;
+  } | null;
+  bank: {
+    available?: boolean;
+    reason?: string;
+    matchedSettlementPaise: number;
+    feesPaise: number;
+    taxOnFeesPaise: number;
+    matchedCount: number;
+    unmatchedCount: number;
+  };
+};
+
+export type FinancePaymentRow = {
+  id: string;
+  orderNumber: string;
+  totalPaise: number;
+  paidAt: string | null;
+  razorpayPaymentId: string | null;
+  refundStatus: string;
+  refundAmountPaise: number | null;
+  status: string;
+  presentmentCurrency?: string | null;
+  marketId?: string | null;
+};
+
 export type FinanceReport = {
   from: string;
   to: string;
+  marketId?: string | null;
+  currency?: string | null;
+  mixedCurrencies?: boolean;
+  indiaAvailable?: boolean;
+  indiaUnavailableReason?: string | null;
   definitions?: Record<string, string>;
-  cash: { inPaise: number; outPaise: number; netPaise: number };
+  cash: FinanceOverview;
+  currencyBuckets?: FinanceCurrencyBucket[];
   sales: {
+    currency?: string | null;
     invoiceCount: number;
-    gmvPaise: number;
+    gmvPaise: number | null;
     refundPaise: number;
     refundCount: number;
-    netPaise?: number;
+    netPaise?: number | null;
     expensePaise: number;
     expenseCount: number;
   };
@@ -3489,7 +3652,7 @@ export type FinanceReport = {
       igstPaise: number;
       itcEligible: boolean;
     }[];
-  };
+  } | null;
 };
 
 export type FinanceLedgerEntry = {
@@ -3499,6 +3662,7 @@ export type FinanceLedgerEntry = {
   label: string;
   orderId: string | null;
   orderNumber: string | null;
+  presentmentCurrency?: string | null;
   razorpayPaymentId: string | null;
   razorpayRefundId: string | null;
   expenseId: string | null;

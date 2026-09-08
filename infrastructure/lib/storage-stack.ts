@@ -63,12 +63,44 @@ export class StorageStack extends cdk.Stack {
           }
         : {};
 
+    const mediaHeaders = new cloudfront.ResponseHeadersPolicy(
+      this,
+      'MediaSecurityHeaders',
+      {
+        comment: `yyekah-media-headers-${props.envName}`,
+        securityHeadersBehavior: {
+          contentTypeOptions: { override: true },
+          frameOptions: {
+            frameOption: cloudfront.HeadersFrameOption.DENY,
+            override: true,
+          },
+          referrerPolicy: {
+            referrerPolicy:
+              cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+            override: true,
+          },
+          strictTransportSecurity: {
+            accessControlMaxAge: cdk.Duration.seconds(31_536_000),
+            includeSubdomains: true,
+            override: true,
+          },
+          xssProtection: { protection: true, modeBlock: true, override: true },
+          contentSecurityPolicy: {
+            contentSecurityPolicy:
+              "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'none'",
+            override: true,
+          },
+        },
+      },
+    );
+
     this.distribution = new cloudfront.Distribution(this, 'MediaCdn', {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.mediaBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         cachedMethods: cloudfront.CachedMethods.CACHE_GET_HEAD,
         allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+        responseHeadersPolicy: mediaHeaders,
       },
       comment: `yyekah-media-${props.envName}`,
       ...custom,

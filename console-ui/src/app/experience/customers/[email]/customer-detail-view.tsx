@@ -16,6 +16,7 @@ import { useToast } from "@/components/toast";
 import { consoleApi } from "@/lib/api";
 import { canPermission } from "@/lib/auth";
 import { formatINR, formatDate } from "@/lib/mock-data";
+import { gmailComposeUrl } from "@/lib/gmail";
 
 type CustomerDetail = Awaited<ReturnType<typeof consoleApi.getCustomer>>;
 
@@ -64,7 +65,7 @@ export default function CustomerDetailView() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="customers">
       <PageHeader
         eyebrow="Experience"
         title={detail?.name || email}
@@ -145,7 +146,13 @@ export default function CustomerDetailView() {
                     <Button size="sm">Create order</Button>
                   </Link>
                 ) : null}
-                <a href={`mailto:${encodeURIComponent(detail.verifiedEmail || detail.email)}`}>
+                <a
+                  href={gmailComposeUrl({
+                    to: detail.verifiedEmail || detail.email,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
                   <Button size="sm" variant="secondary">
                     Send email
                   </Button>
@@ -165,11 +172,12 @@ export default function CustomerDetailView() {
               </div>
             </Panel>
 
-            <Panel flush>
+            <Panel flush className="min-w-0">
               <div className="px-4 pt-4">
                 <PanelHeader title="Order history" />
               </div>
-              <table className="console-table">
+              <div className="console-table-wrap overflow-x-auto">
+              <table className="console-table min-w-[480px]">
                 <thead>
                   <tr>
                     <th>Order</th>
@@ -203,6 +211,7 @@ export default function CustomerDetailView() {
                   ) : null}
                 </tbody>
               </table>
+              </div>
             </Panel>
           </div>
 

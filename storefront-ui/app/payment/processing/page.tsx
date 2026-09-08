@@ -3,25 +3,24 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { PostPaymentShell } from "@/components/checkout-stepper";
 import PaymentBridge, {
   type PaymentBridgeStage,
 } from "@/components/payment-bridge";
-import { PostPaymentShell } from "@/components/checkout-stepper";
-import { OrderConfirmationDetails } from "@/components/order-confirmation-details";
 import { confirmRazorpayPayment, settleRazorpayPayment } from "@/lib/checkout-api";
 import { fetchMyOrder } from "@/lib/customer-api";
 import {
   clearPendingPayment,
+  markOrderPaidHint,
   readPendingPayment,
   type ConfirmedOrder,
 } from "@/lib/last-order";
 import { useAuthStore } from "@/store/auth";
 import { useUiStore } from "@/store/ui";
+import AuthGate from "@/components/auth-gate";
 
 const POLL_MS = 1200;
 const TIMEOUT_MS = 60_000;
-const MIN_PENDING_MS = 350;
-const SUCCESS_HOLD_MS = 700;
 
 const PAID_STATUSES = new Set([
   "PAID",
@@ -31,10 +30,6 @@ const PAID_STATUSES = new Set([
   "PARTIALLY_SHIPPED",
   "DELIVERED",
 ]);
-
-function sleep(ms: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
 
 function fromMyOrder(remote: Awaited<ReturnType<typeof fetchMyOrder>>): ConfirmedOrder {
   return {
@@ -91,7 +86,6 @@ function Content() {
   const [attempt, setAttempt] = useState(0);
   const [stage, setStage] = useState<PaymentBridgeStage>("pending");
   const [subOverride, setSubOverride] = useState<string | undefined>();
-  const [previewOrder, setPreviewOrder] = useState<ConfirmedOrder | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -139,22 +133,10 @@ function Content() {
       }
     }
 
-    async function runSuccessSequence(status: string) {
-      const elapsed = Date.now() - startedAt;
-      const pendingWait = Math.max(0, MIN_PENDING_MS - elapsed);
-      if (pendingWait > 0) await sleep(pendingWait);
+    async function goToConfirmation() {
       if (cancelled) return;
-
       clearPendingPayment();
-      if (cancelled) return;
-
-      setStage("placed");
-      setSubOverride(
-        orderId ? `Order ${orderId}` : "Taking you to your receipt…",
-      );
-      await sleep(SUCCESS_HOLD_MS);
-      if (cancelled) return;
-
+      markOrderPaidHint(orderId);
       router.replace(
         `/order-confirmation?order_id=${encodeURIComponent(orderId)}`,
       );
@@ -166,9 +148,8 @@ function Content() {
       if (cancelled) return;
       try {
         const order = fromMyOrder(await fetchMyOrder(orderId));
-        setPreviewOrder(order);
         if (PAID_STATUSES.has(order.status || "")) {
-          await runSuccessSequence(order.status || "PAID");
+          await goToConfirmation();
           return;
         }
         if (order.status === "CANCELLED" || order.status === "FAILED_PAYMENT") {
@@ -177,9 +158,8 @@ function Content() {
             const settled = await settleRazorpayPayment({ orderNumber: orderId });
             if (settled?.ok || PAID_STATUSES.has(settled?.status || "")) {
               const again = fromMyOrder(await fetchMyOrder(orderId));
-              setPreviewOrder(again);
               if (PAID_STATUSES.has(again.status || "")) {
-                await runSuccessSequence(again.status || "PAID");
+                await goToConfirmation();
                 return;
               }
             }
@@ -203,7 +183,6 @@ function Content() {
           return;
         }
         if (/not found/i.test(msg)) {
-          setPreviewOrder(null);
           clearPendingPayment();
           setStage("failed");
           setSubOverride("This order isn’t available on this account.");
@@ -250,13 +229,10 @@ function Content() {
   if (!ready || !isLoggedIn()) {
     return (
       <main>
-        <PostPaymentShell step={2}>
-          <PaymentBridge
-            stage="pending"
-            orderId={orderId}
-            subOverride="Sign in to confirm this payment — same account you used at checkout."
-          />
-        </PostPaymentShell>
+        <AuthGate
+          title="Sign in"
+          description="Sign in to confirm this payment — same account you used at checkout."
+        />
       </main>
     );
   }
@@ -295,11 +271,6 @@ function Content() {
           orderId={orderId}
           subOverride={subOverride}
         />
-        {stage === "placed" && previewOrder ? (
-          <OrderConfirmationDetails order={previewOrder} />
-        ) : stage === "placed" ? (
-          <OrderConfirmationDetails loading animate={false} />
-        ) : null}
       </PostPaymentShell>
     </main>
   );

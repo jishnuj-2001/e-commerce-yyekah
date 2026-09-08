@@ -1,5 +1,6 @@
 import { normalizeCatalogProduct } from "@/lib/catalog";
 import { fetchJson, preloadImages } from "@/lib/fetch-json";
+import { setRuntimeStorefrontTestAuth } from "@/lib/cognito-customer";
 import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
 import type { Product } from "@/types";
 
@@ -127,7 +128,7 @@ export type CustomerOrder = {
   }[];
 };
 
-let refreshInFlight: Promise<boolean> | null = null;
+let refreshInFlight: Promise<{ ok: boolean; expired: boolean }> | null = null;
 
 function jsonHeaders(): HeadersInit {
   return { "Content-Type": "application/json" };
@@ -170,24 +171,34 @@ export function isAccountPath(pathname: string): boolean {
   return pathname === "/account" || pathname.startsWith("/account/");
 }
 
-/** Clear session and show expiry UI only on account routes. */
+let expiryUiArmed = false;
+
+function resetExpiryUiGate() {
+  expiryUiArmed = false;
+}
+
+/** Clear session and show expiry UI once — not for anonymous /me probes. */
 export function notifyAuthSessionExpired() {
   clearStoredAuth();
   if (typeof window === "undefined") return;
-  if (!isAccountPath(window.location.pathname)) return;
+  if (expiryUiArmed) return;
+  expiryUiArmed = true;
   window.dispatchEvent(new CustomEvent("yyekah-auth-unauthorized"));
 }
 
-async function parseError(res: Response) {
+async function parseError(res: Response): Promise<never> {
   const err = await res.json().catch(() => ({}));
   const msg = Array.isArray(err.message)
     ? err.message.join(", ")
     : err.message || `Request failed (${res.status})`;
-  throw new Error(msg);
+  throw Object.assign(new Error(msg), { status: res.status });
 }
 
 /** Refresh access cookie using HttpOnly refresh cookie. */
-export async function refreshAccessToken(): Promise<boolean> {
+export async function refreshAccessToken(): Promise<{
+  ok: boolean;
+  expired: boolean;
+}> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
@@ -196,14 +207,14 @@ export async function refreshAccessToken(): Promise<boolean> {
           headers: jsonHeaders(),
           ...API_CREDENTIALS,
         });
-        if (!res.ok) {
-          clearStoredAuth();
-          return false;
+        if (res.ok) return { ok: true, expired: false };
+        // 401: no/invalid refresh cookie. 403 is CSRF/origin, not a dead session.
+        if (res.status === 401) {
+          return { ok: false, expired: true };
         }
-        return true;
+        return { ok: false, expired: false };
       } catch {
-        clearStoredAuth();
-        return false;
+        return { ok: false, expired: false };
       } finally {
         refreshInFlight = null;
       }
@@ -212,28 +223,36 @@ export async function refreshAccessToken(): Promise<boolean> {
   return refreshInFlight;
 }
 
+export type AuthedFetchInit = RequestInit & {
+  /** Session-ended overlay. Off for hydrate probes — guests always 401 /me. */
+  notifyOnExpired?: boolean;
+};
+
 /** Authenticated fetch: on 401, refresh once and retry. */
 export async function authedFetch(
   path: string,
-  init?: RequestInit,
+  init?: AuthedFetchInit,
 ): Promise<Response> {
+  const { notifyOnExpired = true, ...req } = init ?? {};
   const doFetch = () =>
     fetch(`${API_URL}${path}`, {
-      ...init,
+      ...req,
       ...API_CREDENTIALS,
       headers: {
         ...jsonHeaders(),
-        ...init?.headers,
+        ...req.headers,
       },
     });
 
   let res = await doFetch();
   if (res.status === 401) {
-    const ok = await refreshAccessToken();
-    if (ok) res = await doFetch();
-  }
-  if (res.status === 401 || res.status === 403) {
-    notifyAuthSessionExpired();
+    const refresh = await refreshAccessToken();
+    if (refresh.ok) res = await doFetch();
+    else if (refresh.expired) {
+      if (notifyOnExpired) notifyAuthSessionExpired();
+      else clearStoredAuth();
+      return res;
+    }
   }
   return res;
 }
@@ -271,6 +290,7 @@ export async function verifyOtp(input: {
     body: JSON.stringify(input),
   });
   if (!res.ok) await parseError(res);
+  resetExpiryUiGate();
   const data = (await res.json()) as {
     isNewUser?: boolean;
     user: {
@@ -299,6 +319,7 @@ export async function completeCognitoLogin(input: {
     body: JSON.stringify(input),
   });
   if (!res.ok) await parseError(res);
+  resetExpiryUiGate();
   const data = (await res.json()) as {
     isNewUser?: boolean;
     user: {
@@ -312,7 +333,7 @@ export async function completeCognitoLogin(input: {
 }
 
 export async function fetchMe(): Promise<CustomerProfile> {
-  const res = await authedFetch("/me");
+  const res = await authedFetch("/me", { notifyOnExpired: false });
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -356,6 +377,25 @@ export async function submitProductQuestion(
   return res.json() as Promise<ProductQuestionItem>;
 }
 
+export type MyProductQuestion = {
+  id: string;
+  productId: string;
+  product: { id: string; name: string; slug: string };
+  displayName: string;
+  body: string;
+  status: "OPEN" | "ANSWERED" | string;
+  createdAt: string;
+  href: string;
+  answer: { body: string; createdAt: string } | null;
+};
+
+export async function fetchMyQuestions(): Promise<MyProductQuestion[]> {
+  const res = await authedFetch("/me/questions");
+  if (!res.ok) await parseError(res);
+  const data = (await res.json()) as { items?: MyProductQuestion[] };
+  return Array.isArray(data.items) ? data.items : [];
+}
+
 export type ProductReviewCreated = {
   id: string;
   authorName: string;
@@ -392,6 +432,7 @@ export async function createProductReview(
 export async function presignCustomerMedia(body: {
   contentType: string;
   filename?: string;
+  contentLength?: number;
 }): Promise<{
   publicUrl: string;
   uploadUrl: string | null;
@@ -423,6 +464,7 @@ export async function uploadReviewImages(
     const presign = await presignCustomerMedia({
       contentType: file.type || "image/jpeg",
       filename: file.name,
+      contentLength: file.size,
     });
     if (!presign?.publicUrl) continue;
     if (presign.uploadUrl) {
@@ -439,6 +481,28 @@ export async function uploadReviewImages(
     out.push({ url: presign.publicUrl, alt: file.name });
   }
   return out;
+}
+
+export async function uploadCustomerAttachments(
+  files: File[],
+): Promise<{ name: string; contentType: string; url: string }[]> {
+  const images = await uploadReviewImages(files);
+  return images.map((img, i) => ({
+    name: files[i]?.name || img.alt || "photo",
+    contentType: files[i]?.type || "image/jpeg",
+    url: img.url,
+  }));
+}
+
+export function attachmentSrc(a: {
+  url?: string;
+  dataUrl?: string;
+  contentType?: string;
+}): string | null {
+  const v = (a.url || a.dataUrl || "").trim();
+  if (/^https:\/\//i.test(v)) return v;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif)/i.test(v)) return v;
+  return null;
 }
 
 export type ProductInterestRow = {
@@ -588,19 +652,22 @@ export type SupportTicket = {
   shipByAt?: string | null;
   approvedAt?: string | null;
   receivedAt?: string | null;
+  inspectedAt?: string | null;
   returnLabelAwb?: string | null;
   refundAmountPaise?: number | null;
+  rvpStatus?: string | null;
+  canCancelReturn?: boolean;
   createdAt: string;
   order?: { orderNumber: string; status: string };
   messages?: {
     id: string;
     authorKind: string;
     body: string;
-    attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
+    attachmentsJson?: { name: string; contentType: string; dataUrl?: string; url?: string }[] | null;
     emailedAt?: string | null;
     createdAt: string;
   }[];
-  attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
+  attachmentsJson?: { name: string; contentType: string; dataUrl?: string; url?: string }[] | null;
 };
 
 export type ReverseMode = "RVP" | "SELF_SHIP" | "DISABLED";
@@ -627,6 +694,8 @@ export type OrderEligibility = {
   cancelPending?: boolean;
   returnPending?: boolean;
   refundPending?: boolean;
+  serialReturner?: boolean;
+  exchangePreferred?: boolean;
 };
 
 export async function cancelMyOrder(
@@ -662,7 +731,7 @@ export async function createOrderSupportTicket(
     returnReason?: ReturnReason;
     message: string;
     items?: { orderItemId: string; quantity: number }[];
-    attachments?: { name: string; contentType: string; dataUrl: string }[];
+    attachments?: { name: string; contentType: string; dataUrl?: string; url?: string }[];
   },
 ): Promise<SupportTicket> {
   const res = await authedFetch(
@@ -833,6 +902,10 @@ export async function fetchBootstrap() {
     supportPhone?: string | null;
     returnWindowDays?: number;
     returnShipBackDays?: number;
+    reverseMode?: ReverseMode;
+    returnsEnabled?: boolean;
+    exchangePreferred?: boolean;
+    reversePickupFeeMinor?: number;
     gstin?: string | null;
     legalEntityName?: string | null;
     registeredAddress?: string | null;
@@ -853,8 +926,14 @@ export async function fetchBootstrap() {
     showInterestEnabled?: boolean;
     reviewsEnabled?: boolean;
     cookieBannerEnabled?: boolean;
+    storefrontTestAuth?: boolean;
     navJson?: unknown;
-  }>(`${API_URL}/storefront/bootstrap`, { cache: "no-store" });
+  }>(`${API_URL}/storefront/bootstrap`, { cache: "no-store" }).then((data) => {
+    if (data && typeof data.storefrontTestAuth === "boolean") {
+      setRuntimeStorefrontTestAuth(data.storefrontTestAuth);
+    }
+    return data;
+  });
 }
 
 export type MerchPayload = {
@@ -919,22 +998,18 @@ export type PublicOffer = {
   minSubtotalPaise: number;
   autoApply: boolean;
   endsAt: string | null;
+  appliesTo?: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS";
+  marketId?: string | null;
 };
 
-export async function fetchOffers(ctx?: {
-  marketId?: string;
-  customerEmail?: string;
-  customerUserId?: string;
-}) {
+export async function fetchOffers(ctx?: { marketId?: string }) {
   try {
     const qs = new URLSearchParams();
     if (ctx?.marketId) qs.set("marketId", ctx.marketId);
-    if (ctx?.customerEmail) qs.set("customerEmail", ctx.customerEmail);
-    if (ctx?.customerUserId) qs.set("customerUserId", ctx.customerUserId);
     const suffix = qs.toString();
     const res = await fetch(
       `${API_URL}/promotions/offers${suffix ? `?${suffix}` : ""}`,
-      { cache: "no-store" },
+      { cache: "no-store", ...API_CREDENTIALS },
     );
     if (!res.ok) return [] as PublicOffer[];
     return (await res.json()) as PublicOffer[];
@@ -948,26 +1023,29 @@ export type PromoQuote = {
   code: string | null;
   label: string | null;
   autoApplied: boolean;
+  appliesTo: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS" | null;
+  value: number | null;
+  qualifyingProductIds: string[];
+  qualifyingSubtotalPaise: number;
 };
 
 export async function quotePromotion(
   subtotalPaise: number,
   ctx?: {
     productIds?: string[];
+    lines?: { productId: string; paise: number }[];
     marketId?: string;
-    customerEmail?: string;
-    customerUserId?: string;
   },
 ): Promise<PromoQuote> {
   const res = await fetch(`${API_URL}/promotions/quote`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    ...API_CREDENTIALS,
     body: JSON.stringify({
       subtotalPaise,
       productIds: ctx?.productIds,
+      lines: ctx?.lines,
       marketId: ctx?.marketId,
-      customerEmail: ctx?.customerEmail,
-      customerUserId: ctx?.customerUserId,
     }),
   });
   if (!res.ok) {
@@ -980,6 +1058,18 @@ export async function quotePromotion(
         : "Could not apply coupon",
     );
   }
-  return res.json() as Promise<PromoQuote>;
+  const data = (await res.json()) as PromoQuote;
+  return {
+    discountPaise: data.discountPaise ?? 0,
+    code: data.code ?? null,
+    label: data.label ?? null,
+    autoApplied: Boolean(data.autoApplied),
+    appliesTo: data.appliesTo ?? null,
+    value: data.value ?? null,
+    qualifyingProductIds: Array.isArray(data.qualifyingProductIds)
+      ? data.qualifyingProductIds
+      : [],
+    qualifyingSubtotalPaise: data.qualifyingSubtotalPaise ?? 0,
+  };
 }
 

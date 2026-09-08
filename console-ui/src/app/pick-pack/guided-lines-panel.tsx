@@ -147,7 +147,7 @@ export function GuidedLinesPanel({
     // Allow picking staged lines (find stock → clears intent when pack fully picked).
     setActiveId(itemId);
     setCelebrateId(itemId);
-    window.setTimeout(() => setCelebrateId(null), 900);
+    window.setTimeout(() => setCelebrateId(null), 380);
     onLine(itemId);
   }
 
@@ -199,20 +199,20 @@ export function GuidedLinesPanel({
             if (canTapPick || (phase === "PACKING" && !notPicked && !fullyPicked))
               tapItem(item.id);
           }}
-          className={`flex w-full items-center justify-between gap-2 border px-2 py-2 text-left transition duration-200 ${
-            isCelebrating
-              ? "scale-[1.01] border-sage bg-sage/15 shadow-[0_0_0_2px_rgba(90,140,110,0.35)]"
-              : onException
-                ? "border-[var(--danger)]/40 bg-[var(--danger-soft)]"
-                : staged
-                  ? "border-amber-500/40 bg-amber-500/[0.08]"
-                  : fullyPicked
-                    ? "border-sage/50 bg-sage/10"
-                    : notPicked
-                      ? "border-line bg-[var(--paper-deep)] opacity-80"
-                      : isActive
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                        : "border-line hover:bg-[var(--paper-deep)]"
+          className={`desk-line flex w-full items-center justify-between gap-2 border px-2 py-2 text-left ${
+            isCelebrating ? "desk-line--pop " : ""
+          }${
+            onException
+              ? "border-[var(--danger)]/40 bg-[var(--danger-soft)]"
+              : staged
+                ? "border-amber-500/40 bg-amber-500/[0.08]"
+                : fullyPicked
+                  ? "border-sage/50 bg-sage/10"
+                  : notPicked
+                    ? "border-line bg-[var(--paper-deep)] opacity-80"
+                    : isActive
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                      : "border-line hover:bg-[var(--paper-deep)]"
           }`}
         >
           <span className="flex min-w-0 items-center gap-2">

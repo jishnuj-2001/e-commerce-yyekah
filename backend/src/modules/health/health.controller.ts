@@ -15,6 +15,16 @@ export class HealthController {
   @Public()
   @Get()
   async check() {
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+    } catch {
+      throw new ServiceUnavailableException({ status: 'error' });
+    }
+    return { status: 'ok' };
+  }
+
+  @Get('details')
+  async details() {
     const checks: Record<string, string> = {};
 
     try {
@@ -35,7 +45,9 @@ export class HealthController {
     const jwt = this.config.get<string>('CUSTOMER_JWT_SECRET') || '';
     checks.customerJwt = jwt.length >= 16 ? 'ok' : 'weak';
 
-    const transport = (this.config.get<string>('EMAIL_TRANSPORT') || '').trim().toLowerCase();
+    const transport = (this.config.get<string>('EMAIL_TRANSPORT') || '')
+      .trim()
+      .toLowerCase();
     const region = (this.config.get<string>('AWS_REGION') || '').trim();
     checks.email =
       transport === 'ses' || (transport !== 'mock' && region) ? 'ses' : 'mock';

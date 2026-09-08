@@ -9,10 +9,9 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { StaffRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
+import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
 import {
   CurrentCustomer,
@@ -22,7 +21,7 @@ import { BadgesService, InterestService, ModelsService } from './models.service'
 
 @Controller('admin/models')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
+@RequirePermission('catalog')
 export class AdminModelsController {
   constructor(private readonly models: ModelsService) {}
 
@@ -49,7 +48,7 @@ export class AdminModelsController {
 
 @Controller('admin/badges')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
+@RequirePermission('catalog')
 export class AdminBadgesController {
   constructor(private readonly badges: BadgesService) {}
 
@@ -77,7 +76,7 @@ export class AdminBadgesController {
 
 @Controller('admin/demand')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+@RequirePermission('catalog')
 export class AdminDemandController {
   constructor(private readonly interest: InterestService) {}
 

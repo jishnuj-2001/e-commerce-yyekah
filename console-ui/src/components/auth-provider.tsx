@@ -41,13 +41,6 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const NAMES: Record<StaffRole, string> = {
-  OWNER: "Founder",
-  ADMIN: "Studio Admin",
-  OPS: "Packing Desk",
-  VIEWER: "Observer",
-};
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [ready, setReady] = useState(false);
@@ -75,10 +68,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginMock = useCallback(async (role: StaffRole) => {
     const me = await establishMockSession(role);
-    const next: SessionUser = {
-      ...profileFromMe(me),
-      name: NAMES[role],
-    };
+    const next = profileFromMe(me);
     saveSession(next);
     setUser(next);
   }, []);
@@ -105,7 +95,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       const next: SessionUser = {
         ...profileFromMe(me),
-        name: result.name || profileFromMe(me).name,
         email: me.email || result.email,
       };
       saveSession(next);

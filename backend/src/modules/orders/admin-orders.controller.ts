@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { OrderStatus, StaffRole } from '@prisma/client';
-import { IsEnum, IsOptional, IsString, IsBoolean, IsArray, ArrayMinSize, ValidateNested, IsEmail, IsInt, Min, MinLength, MaxLength, Matches } from 'class-validator';
+import { IsEnum, IsOptional, IsString, IsBoolean, IsArray, ArrayMinSize, ArrayMaxSize, ValidateNested, IsEmail, IsInt, Min, Max, MinLength, MaxLength, Matches } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
@@ -65,6 +65,7 @@ class AdminCreateLineDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(500)
   quantity!: number;
 
   @IsOptional()
@@ -114,6 +115,7 @@ class AdminCreateShippingDto {
 class AdminCreateOrderDto {
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => AdminCreateLineDto)
   items!: AdminCreateLineDto[];

@@ -13,7 +13,7 @@ type Props = {
 const DEFAULT_METHODS = ["UPI", "Cards", "Netbanking", "Wallets"];
 
 export default function CheckoutTrustStrip({
-  returnWindowDays = 7,
+  returnWindowDays = 1,
   className = "",
   paymentMethods,
 }: Props) {

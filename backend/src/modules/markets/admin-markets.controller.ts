@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  CancelRefundMode,
   MarketPricingStrategy,
   MarketReverseMode,
   MarketStatus,
@@ -84,6 +85,16 @@ class MarketCommercePolicyDto {
   @IsOptional()
   @IsEnum(OrderStatus)
   cancelUntilStatus?: OrderStatus;
+
+  @IsOptional()
+  @IsEnum(CancelRefundMode)
+  cancelRefundMode?: CancelRefundMode;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  autoRefundMaxMinor?: number | null;
 
   @IsOptional()
   @IsBoolean()

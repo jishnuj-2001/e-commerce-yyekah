@@ -16,9 +16,10 @@ import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
 import { CircleLoader, SectionLoader } from "@/components/loader";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
-import { consoleApi, type SupportTicketAdmin } from "@/lib/api";
-import { formatDate, formatINR } from "@/lib/mock-data";
+import { consoleApi, type ApiMarket, type SupportTicketAdmin } from "@/lib/api";
+import { formatDate, formatMoney } from "@/lib/mock-data";
 import { useAuth } from "@/components/auth-provider";
+import { canPermission } from "@/lib/auth";
 
 const QUEUES = [
   { id: "RETURN", label: "Returns", view: "returns" },
@@ -48,14 +49,6 @@ function listParamsForQueue(queue: QueueId) {
   return { type: "SUPPORT" };
 }
 
-const SUPPORT_STATUSES = [
-  "OPEN",
-  "IN_PROGRESS",
-  "RESOLVED",
-  "CLOSED",
-  "REJECTED",
-] as const;
-
 type TicketAttachment = {
   name: string;
   contentType: string;
@@ -80,11 +73,36 @@ function attachmentKey(a: TicketAttachment) {
 const RETURN_STEPS = [
   { key: "requested", label: "Requested" },
   { key: "approved", label: "Approved" },
-  { key: "pickup", label: "Pickup / In transit" },
   { key: "received", label: "Received" },
-  { key: "inspected", label: "Inspected" },
   { key: "refund", label: "Refund" },
 ] as const;
+
+function ticketTypeLabel(t: { type: string; category: string }) {
+  if (t.category === "CANCEL_ORDER") return "Cancel";
+  if (t.type === "RETURN") return "Return";
+  if (t.type === "REFUND_REQUEST") return "Refund";
+  return "Support";
+}
+
+function ticketStatusLabel(status: string) {
+  switch (status) {
+    case "OPEN":
+    case "IN_PROGRESS":
+      return "Open";
+    case "AWAITING_SHIPMENT":
+      return "Awaiting pickup";
+    case "RECEIVED":
+      return "Received";
+    case "RESOLVED":
+      return "Resolved";
+    case "CLOSED":
+      return "Closed";
+    case "REJECTED":
+      return "Rejected";
+    default:
+      return status.replace(/_/g, " ");
+  }
+}
 
 function returnStepProgress(detail: SupportTicketAdmin): {
   currentIndex: number;
@@ -92,68 +110,26 @@ function returnStepProgress(detail: SupportTicketAdmin): {
   currentLabel: string;
 } {
   const status = detail.status;
-  const rvp = (detail.rvpStatus || "").toUpperCase();
-  const hasLabel = !!detail.returnLabelAwb;
-  const rvpMoving = rvp === "CREATED" || rvp === "IN_TRANSIT";
   const relatedRefund = !!detail.relatedRefundTicket;
 
+  const requestedDone = status !== "OPEN" && status !== "IN_PROGRESS";
   const approved =
-    !!detail.approvedAt ||
     status === "AWAITING_SHIPMENT" ||
     status === "RECEIVED" ||
     status === "RESOLVED" ||
     (status === "CLOSED" && !!detail.approvedAt);
-
-  // Requested completes once we leave the open queue (or approved).
-  const requestedDone =
-    approved ||
-    status === "REJECTED" ||
-    status === "CLOSED" ||
-    (status !== "OPEN" && status !== "IN_PROGRESS");
-
-  const pickup =
-    (status === "AWAITING_SHIPMENT" && (hasLabel || rvpMoving)) ||
-    status === "RECEIVED" ||
-    !!detail.receivedAt ||
-    status === "RESOLVED" ||
-    (status === "CLOSED" && (!!detail.receivedAt || !!detail.inspectedAt));
-
   const received =
     status === "RECEIVED" ||
-    !!detail.receivedAt ||
     status === "RESOLVED" ||
-    (status === "CLOSED" && (!!detail.receivedAt || !!detail.inspectedAt));
-
-  const inspected =
-    !!detail.disposition ||
-    !!detail.inspectedAt ||
-    status === "RESOLVED" ||
-    (status === "CLOSED" && !!detail.inspectedAt);
-
+    (status === "CLOSED" && !!detail.receivedAt);
   const refundPath =
     relatedRefund ||
-    (status === "RESOLVED" &&
-      !!detail.disposition &&
-      detail.disposition !== "REJECTED") ||
-    (status === "CLOSED" &&
-      !!detail.disposition &&
-      detail.disposition !== "REJECTED");
+    (status === "RESOLVED" && detail.disposition !== "REJECTED");
 
-  const done = [
-    requestedDone,
-    approved,
-    pickup,
-    received,
-    inspected,
-    refundPath,
-  ];
-
+  const done = [requestedDone, approved, received, refundPath];
   let currentIndex = done.findIndex((d) => !d);
   if (currentIndex < 0) currentIndex = RETURN_STEPS.length - 1;
-  // Rejected before approval: stay on Requested
-  if (status === "REJECTED" && !detail.approvedAt) {
-    currentIndex = 0;
-  }
+  if (status === "REJECTED") currentIndex = 0;
 
   return {
     currentIndex,
@@ -332,8 +308,8 @@ function SupportPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  const canAct = user?.role === "OWNER" || user?.role === "ADMIN" || user?.role === "OPS";
-  const canPayRefunds = user?.role === "OWNER";
+  const canAct = canPermission(user, "support");
+  const canPayRefunds = canPermission(user, "finance");
 
   const [queue, setQueue] = useState<QueueId>(() =>
     queueFromParam(searchParams.get("view") || searchParams.get("queue")),
@@ -345,6 +321,10 @@ function SupportPageInner() {
   const pageSize = 20;
   const [q, setQ] = useState(() => searchParams.get("q") || "");
   const [qDebounced, setQDebounced] = useState(() => searchParams.get("q") || "");
+  const [marketId, setMarketId] = useState(
+    () => searchParams.get("market") || "ALL",
+  );
+  const [markets, setMarkets] = useState<ApiMarket[]>([]);
   const [list, setList] = useState<SupportTicketAdmin[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -374,7 +354,14 @@ function SupportPageInner() {
     }
     setSelectedId(null);
     setDetail(null);
-  }, [queue, statusFilter, qDebounced]);
+  }, [queue, statusFilter, qDebounced, marketId]);
+
+  useEffect(() => {
+    void consoleApi
+      .listMarketsAdmin()
+      .then(setMarkets)
+      .catch(() => setMarkets([]));
+  }, []);
 
   useEffect(() => {
     const view = searchParams.get("view") || searchParams.get("queue");
@@ -449,8 +436,13 @@ function SupportPageInner() {
     consoleApi
       .listSupportTickets({
         ...qp,
-        status: statusFilter === "ALL" ? undefined : statusFilter,
+        ...(statusFilter === "ALL"
+          ? {}
+          : statusFilter === "OPEN"
+            ? { statusIn: "OPEN,IN_PROGRESS" }
+            : { status: statusFilter }),
         q: qDebounced || undefined,
+        marketId: marketId !== "ALL" ? marketId : undefined,
         page,
         pageSize,
       })
@@ -461,7 +453,7 @@ function SupportPageInner() {
       })
       .catch((e) => toast.error((e as Error).message))
       .finally(() => setLoading(false));
-  }, [queue, statusFilter, qDebounced, page, toast]);
+  }, [queue, statusFilter, qDebounced, marketId, page, toast]);
 
   useEffect(() => {
     loadList();
@@ -473,9 +465,9 @@ function SupportPageInner() {
   const STATUS_CHIPS = [
     { id: "ALL", label: "All" },
     { id: "OPEN", label: "Open" },
-    { id: "IN_PROGRESS", label: "Processing" },
+    { id: "AWAITING_SHIPMENT", label: "Awaiting pickup" },
+    { id: "RECEIVED", label: "Received" },
     { id: "RESOLVED", label: "Resolved" },
-    { id: "CLOSED", label: "Closed" },
     { id: "REJECTED", label: "Rejected" },
   ] as const;
 
@@ -547,7 +539,7 @@ function SupportPageInner() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="support">
       <div className="animate-fade-up">
         <PageHeader
           eyebrow="Operations"
@@ -575,6 +567,18 @@ function SupportPageInner() {
                 placeholder="Ticket, order, email…"
               />
               <ListSelect
+                label="Market"
+                value={marketId}
+                onChange={setMarketId}
+                options={[
+                  { value: "ALL", label: "All markets" },
+                  ...markets.map((m) => ({
+                    value: m.id,
+                    label: `${m.name} (${m.currencyCode})`,
+                  })),
+                ]}
+              />
+              <ListSelect
                 label="Status"
                 value={statusFilter}
                 onChange={setStatusFilter}
@@ -582,7 +586,10 @@ function SupportPageInner() {
                   const count =
                     chip.id === "ALL"
                       ? typeTotal
-                      : statusCounts[chip.id] ?? 0;
+                      : chip.id === "OPEN"
+                        ? (statusCounts.OPEN ?? 0) +
+                          (statusCounts.IN_PROGRESS ?? 0)
+                        : statusCounts[chip.id] ?? 0;
                   return {
                     value: chip.id,
                     label: `${chip.label} (${count})`,
@@ -639,7 +646,7 @@ function SupportPageInner() {
                                 </p>
                               ) : null}
                             </div>
-                            <SoftBadge>{t.status.replace(/_/g, " ")}</SoftBadge>
+                            <SoftBadge>{ticketStatusLabel(t.status)}</SoftBadge>
                           </div>
                         </button>
                       </li>
@@ -690,10 +697,7 @@ function SupportPageInner() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted">
-                        {detail.ticketNumber} ·{" "}
-                        {detail.category === "CANCEL_ORDER"
-                          ? "Cancel"
-                          : detail.type.replace(/_/g, " ")}
+                        {detail.ticketNumber} · {ticketTypeLabel(detail)}
                       </p>
                       <h2 className="mt-1 text-lg font-semibold tracking-tight text-ink">
                         {detail.order.orderNumber}
@@ -713,23 +717,43 @@ function SupportPageInner() {
               {(detail.market?.name ||
                 detail.reverseFeePaise != null ||
                 detail.returnLabelAwb ||
-                (detail.rvpStatus && detail.rvpStatus !== "NONE")) && (
+                (detail.rvpStatus && detail.rvpStatus !== "NONE") ||
+                detail.user.serialReturner ||
+                (detail.refundBreakup?.restockingFeePaise ?? 0) > 0) && (
                 <div className="flex flex-wrap gap-1.5">
                   {detail.market?.name ? (
                     <SoftBadge>{detail.market.name}</SoftBadge>
                   ) : null}
+                  {detail.user.serialReturner ? (
+                    <SoftBadge>Serial returner</SoftBadge>
+                  ) : null}
                   {detail.reverseFeePaise != null &&
                   detail.reverseFeePaise > 0 ? (
                     <SoftBadge>
-                      Reverse fee {formatINR(detail.reverseFeePaise / 100)}
+                      Reverse fee{" "}
+                      {formatMoney(
+                        detail.reverseFeePaise / 100,
+                        detail.order.presentmentCurrency || "INR",
+                      )}
                     </SoftBadge>
                   ) : null}
-                  {detail.returnLabelAwb ? (
-                    <SoftBadge>RVP {detail.returnLabelAwb}</SoftBadge>
-                  ) : null}
-                  {detail.rvpStatus && detail.rvpStatus !== "NONE" ? (
+                  {(detail.refundBreakup?.restockingFeePaise ?? 0) > 0 ? (
                     <SoftBadge>
-                      RVP {detail.rvpStatus.replace(/_/g, " ")}
+                      Restocking{" "}
+                      {formatMoney(
+                        (detail.refundBreakup?.restockingFeePaise ?? 0) / 100,
+                        detail.order.presentmentCurrency || "INR",
+                      )}
+                    </SoftBadge>
+                  ) : null}
+                  {detail.refundBreakup?.refundDuties ? (
+                    <SoftBadge>Duties flag (not in refund math)</SoftBadge>
+                  ) : null}
+                  {detail.returnLabelAwb ? (
+                    <SoftBadge>
+                      {detail.returnLabelAwb.startsWith("SELF-")
+                        ? `Self-ship ${detail.returnLabelAwb}`
+                        : `AWB ${detail.returnLabelAwb}`}
                     </SoftBadge>
                   ) : null}
                 </div>
@@ -743,6 +767,14 @@ function SupportPageInner() {
                   </span>
                 </p>
               ) : null}
+              {detail.returnReason === "WANT_EXCHANGE" ||
+              detail.returnReason === "SIZE_FIT" ? (
+                <p className="text-sm text-muted">
+                  We do not exchange. Process as a return and refund. The
+                  customer can buy a different size as a new order. Editions
+                  are not remade.
+                </p>
+              ) : null}
               {detail.shipByAt ? (
                 <p className="text-sm text-terracotta">
                   Ship by {formatDate(detail.shipByAt)}
@@ -751,15 +783,20 @@ function SupportPageInner() {
               {detail.refundAmountPaise != null ? (
                 <div className="rounded-lg border border-line/70 bg-cream/40 px-3 py-2 text-sm">
                   <p className="font-medium text-ink">
-                    Refund: {formatINR(detail.refundAmountPaise / 100)}
+                    Refund:{" "}
+                    {formatMoney(
+                      detail.refundAmountPaise / 100,
+                      detail.order.presentmentCurrency || "INR",
+                    )}
                   </p>
                   {detail.refundBreakup ? (
                     <ul className="mt-1.5 space-y-0.5 text-xs text-muted tabular-nums">
                       <li>
                         Items{" "}
-                        {formatINR(
+                        {formatMoney(
                           (detail.refundBreakup.merchandiseGrossPaise ?? 0) /
                             100,
+                          detail.order.presentmentCurrency || "INR",
                         )}
                       </li>
                       {(detail.refundBreakup.discountSharePaise ?? 0) > 0 ? (
@@ -769,17 +806,19 @@ function SupportPageInner() {
                             ? ` (${detail.refundBreakup.couponCode})`
                             : ""}{" "}
                           −
-                          {formatINR(
+                          {formatMoney(
                             (detail.refundBreakup.discountSharePaise ?? 0) /
                               100,
+                            detail.order.presentmentCurrency || "INR",
                           )}
                         </li>
                       ) : null}
                       {(detail.refundBreakup.shippingPaise ?? 0) > 0 ? (
                         <li>
                           Delivery{" "}
-                          {formatINR(
+                          {formatMoney(
                             (detail.refundBreakup.shippingPaise ?? 0) / 100,
+                            detail.order.presentmentCurrency || "INR",
                           )}
                         </li>
                       ) : null}
@@ -788,10 +827,11 @@ function SupportPageInner() {
                         0) > 0 ? (
                         <li>
                           Reverse fee −
-                          {formatINR(
+                          {formatMoney(
                             (detail.refundBreakup.reverseFeePaise ??
                               detail.reverseFeePaise ??
                               0) / 100,
+                            detail.order.presentmentCurrency || "INR",
                           )}
                         </li>
                       ) : null}
@@ -847,63 +887,69 @@ function SupportPageInner() {
 
               {canAct ? (
                 <div className="space-y-3 border-t border-line pt-3">
-                  <p className="text-xs text-muted">
-                    Update status to email the customer. Optional note is included
-                    in that email. Use return/refund actions below for RMA steps.
-                  </p>
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-medium text-muted">
-                      Status
-                    </span>
-                    <ListSelect
-                      className="w-full"
-                      value={statusDraft}
-                      onChange={setStatusDraft}
-                      options={(detail.type === "SUPPORT" ||
-                      detail.type === "REFUND_REQUEST"
-                        ? SUPPORT_STATUSES
-                        : [
-                            ...SUPPORT_STATUSES,
-                            "AWAITING_SHIPMENT",
-                            "RECEIVED",
-                          ]
-                      ).map((s) => ({
-                        value: s,
-                        label: s.replace(/_/g, " "),
-                      }))}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-medium text-muted">
-                      Note to customer (optional)
-                    </span>
-                    <textarea
-                      className="field min-h-[4.5rem]"
-                      value={statusNote}
-                      onChange={(e) => setStatusNote(e.target.value)}
-                      placeholder="Included in the status emailΓÇª"
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    loading={busyKey === "status"}
-                    disabled={
-                      !!busyKey ||
-                      (statusDraft === detail.status && !statusNote.trim())
-                    }
-                    onClick={() =>
-                      void run("status", async () => {
-                        await consoleApi.updateSupportTicketStatus(detail.id, {
-                          status: statusDraft,
-                          note: statusNote.trim() || undefined,
-                        });
-                        setStatusNote("");
-                        toast.success("Status updated · customer emailed");
-                      })
-                    }
-                  >
-                    Update status
-                  </Button>
+                  {detail.type === "SUPPORT" &&
+                  detail.category !== "CANCEL_ORDER" ? (
+                    <>
+                      <p className="text-xs text-muted">
+                        Status emails the customer. Optional note is included.
+                      </p>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-muted">
+                          Status
+                        </span>
+                        <ListSelect
+                          className="w-full"
+                          value={statusDraft}
+                          onChange={setStatusDraft}
+                          options={["OPEN", "RESOLVED", "REJECTED"].map(
+                            (s) => ({
+                              value: s,
+                              label: ticketStatusLabel(s),
+                            }),
+                          )}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-muted">
+                          Note to customer (optional)
+                        </span>
+                        <textarea
+                          className="field min-h-[4.5rem]"
+                          value={statusNote}
+                          onChange={(e) => setStatusNote(e.target.value)}
+                          placeholder="Included in the status email"
+                        />
+                      </label>
+                      <Button
+                        size="sm"
+                        loading={busyKey === "status"}
+                        disabled={
+                          !!busyKey ||
+                          (statusDraft === detail.status && !statusNote.trim())
+                        }
+                        onClick={() =>
+                          void run("status", async () => {
+                            await consoleApi.updateSupportTicketStatus(
+                              detail.id,
+                              {
+                                status: statusDraft,
+                                note: statusNote.trim() || undefined,
+                              },
+                            );
+                            setStatusNote("");
+                            toast.success("Status updated · customer emailed");
+                          })
+                        }
+                      >
+                        Update status
+                      </Button>
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted">
+                      Status moves with the actions below. Courier pickup is
+                      tracked on the AWB, not as a second ticket status.
+                    </p>
+                  )}
 
                   {detail.category === "CANCEL_ORDER" &&
                   (detail.status === "OPEN" ||
@@ -1029,13 +1075,30 @@ function SupportPageInner() {
                       </p>
                       <Link
                         href={
-                          linkedInwardId
-                            ? `/inventory?view=inward&inward=${encodeURIComponent(linkedInwardId)}`
+                          detail.inwardReceiptId || linkedInwardId
+                            ? `/inventory?view=inward&inward=${encodeURIComponent(
+                                detail.inwardReceiptId || linkedInwardId || "",
+                              )}`
                             : "/inventory?view=inward"
                         }
                         className="mt-1 inline-block font-medium text-terracotta underline-offset-2 hover:underline"
                       >
-                        Open Inventory → Inward
+                        Open inward
+                      </Link>
+                    </div>
+                  ) : null}
+
+                  {detail.type === "RETURN" && detail.relatedRefundTicket ? (
+                    <div className="rounded-lg border border-line bg-[rgba(148,163,184,0.08)] px-3 py-2 text-xs text-muted">
+                      <p>
+                        Finance refund {detail.relatedRefundTicket.ticketNumber}{" "}
+                        · {ticketStatusLabel(detail.relatedRefundTicket.status)}
+                      </p>
+                      <Link
+                        href={`/finance/refunds?ticket=${encodeURIComponent(detail.relatedRefundTicket.id)}`}
+                        className="mt-1 inline-block font-medium text-terracotta underline-offset-2 hover:underline"
+                      >
+                        Open refund
                       </Link>
                     </div>
                   ) : null}

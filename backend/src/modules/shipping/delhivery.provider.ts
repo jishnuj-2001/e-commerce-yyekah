@@ -11,6 +11,7 @@ import type {
   ProviderShipmentResult,
   ShippingProvider,
 } from './shipping.provider';
+import { DelhiveryApiService } from './delhivery-api.service';
 import { resolveReturnAddress } from './delhivery.util';
 
 type DelhiveryCreateResponse = {
@@ -36,7 +37,10 @@ export class DelhiveryProvider implements ShippingProvider {
   readonly name = 'delhivery';
   private readonly logger = new Logger(DelhiveryProvider.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly delhiveryApi: DelhiveryApiService,
+  ) {}
 
   private baseUrl() {
     return (
@@ -61,48 +65,9 @@ export class DelhiveryProvider implements ShippingProvider {
     return this.config.get<string>('DELHIVERY_CLIENT')?.trim() || '';
   }
 
-  private registeredBusinessName(): string {
-    return (
-      this.config.get<string>('DELHIVERY_REGISTERED_NAME')?.trim() ||
-      this.clientName() ||
-      'YYEKAH'
-    );
-  }
-
   /** Optional staging override — when set, always used as pickup_location.name */
   private envPickupName(): string {
     return this.config.get<string>('DELHIVERY_PICKUP_NAME')?.trim() || '';
-  }
-
-  private extractWarehouseNameFromResponse(text: string): string | null {
-    const xmlMatch = text.match(/<name>([^<]+)<\/name>/i);
-    if (xmlMatch?.[1]) return xmlMatch[1].trim();
-    try {
-      const json = JSON.parse(text) as {
-        name?: string;
-        data?: { name?: string };
-      };
-      return json.name?.trim() || json.data?.name?.trim() || null;
-    } catch {
-      return null;
-    }
-  }
-
-  private extractWarehouseError(text: string): string {
-    try {
-      const json = JSON.parse(text) as {
-        error?: string | string[];
-        data?: { message?: string };
-      };
-      if (Array.isArray(json.error)) return json.error.join('; ');
-      if (typeof json.error === 'string' && json.error) return json.error;
-      if (json.data?.message) return json.data.message;
-    } catch {
-      /* fall through */
-    }
-    const msgMatch = text.match(/<message>([^<]+)<\/message>/i);
-    if (msgMatch?.[1]) return msgMatch[1].trim();
-    return text.replace(/\s+/g, ' ').slice(0, 300);
   }
 
   private authHeaders(json = false): HeadersInit {
@@ -136,86 +101,26 @@ export class DelhiveryProvider implements ShippingProvider {
     pickupName: string,
     wh: CreateShipmentInput['warehouseAddress'],
   ): Promise<string> {
-    const requested = pickupName.trim();
-    if (!requested) {
-      throw new BadRequestException(
-        'Delhivery pickup warehouse name is empty.',
-      );
-    }
-    if (requested.includes('_')) {
-      throw new BadRequestException(
-        `Delhivery pickup name "${requested}" cannot contain underscores.`,
-      );
-    }
-
-    const address = this.sanitize(
-      [wh.line1, wh.line2].filter(Boolean).join(', ') || 'Address',
+    const result = await this.delhiveryApi.registerOrUpdateClientWarehouse(
+      {
+        name: pickupName,
+        phone: wh.phone,
+        email: wh.email,
+        line1: wh.line1,
+        line2: wh.line2,
+        city: wh.city,
+        state: wh.state,
+        pincode: wh.pincode,
+        registeredName: wh.registeredName,
+        returnSameAsPickup: wh.returnSameAsPickup,
+        returnLine1: wh.returnLine1,
+        returnPincode: wh.returnPincode,
+        returnCity: wh.returnCity,
+        returnState: wh.returnState,
+      },
+      { requirePhone: false },
     );
-    const pin = String(wh.pincode || '').replace(/\D/g, '').slice(0, 6);
-    const body = {
-      phone: this.digitsPhone(wh.phone),
-      city: this.sanitize(wh.city || 'Bengaluru'),
-      name: requested,
-      pin,
-      address,
-      country: 'India',
-      email: (wh.email || 'ops@yyekah.com').trim(),
-      registered_name: this.registeredBusinessName(),
-      return_address: address,
-      return_pin: pin,
-      return_city: this.sanitize(wh.city || 'Bengaluru'),
-      return_state: this.sanitize(wh.state || 'Karnataka'),
-      return_country: 'India',
-    };
-
-    const url = `${this.baseUrl()}/api/backend/clientwarehouse/create/`;
-    this.logger.log(`Delhivery ensure warehouse "${requested}" pin=${pin}`);
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: this.authHeaders(true),
-      body: JSON.stringify(body),
-    });
-    const text = await res.text();
-    let parsed: {
-      success?: boolean;
-      error?: string | string[];
-      error_code?: number[];
-      data?: { name?: string; message?: string };
-    } = {};
-    try {
-      parsed = JSON.parse(text) as typeof parsed;
-    } catch {
-      /* non-JSON */
-    }
-    const errText = Array.isArray(parsed.error)
-      ? parsed.error.join('; ')
-      : typeof parsed.error === 'string'
-        ? parsed.error
-        : text;
-    const alreadyExists =
-      /already exists|duplicate/i.test(errText) ||
-      /already exists|duplicate/i.test(text) ||
-      (Array.isArray(parsed.error_code) && parsed.error_code.includes(2000));
-
-    if (res.ok || res.status === 201 || parsed.success === true) {
-      const canonical =
-        parsed.data?.name?.trim() ||
-        this.extractWarehouseNameFromResponse(text) ||
-        requested;
-      this.logger.log(`Delhivery warehouse registered: ${canonical}`);
-      return canonical;
-    }
-
-    if (alreadyExists) {
-      this.logger.log(`Delhivery warehouse already exists: ${requested}`);
-      return requested;
-    }
-
-    throw new BadRequestException(
-      `Delhivery warehouse registration failed (${res.status}): ${errText || this.extractWarehouseError(text)}. ` +
-        `Register pickup "${requested}" in Delhivery (or fix address/pin) and retry.`,
-    );
+    return result.pickupName;
   }
 
   async createShipment(
@@ -384,6 +289,57 @@ export class DelhiveryProvider implements ShippingProvider {
     return this.fetchOrBuildLabel(awb, input, pickupName);
   }
 
+  /** Local Delhivery 4×6 HTML — never a Shiprocket / simulator slip. */
+  localLabelHtml(
+    awb: string,
+    input: CreateShipmentInput,
+    pickupName: string,
+  ): string {
+    return this.buildCode128LabelHtml(input, awb, pickupName, null);
+  }
+
+  /** Pull an official packing-slip PDF (4R then A4). Server-fetches the S3 URL to avoid CORS. */
+  private async fetchOfficialPdf(
+    awb: string,
+  ): Promise<{ base64: string } | { url: string } | null> {
+    for (const size of ['4R', 'A4'] as const) {
+      const json = await this.fetchPackingSlipJson(awb, 'true', size);
+      const pkg = json?.packages?.[0];
+      if (!pkg) continue;
+      const link = this.strField(pkg, 'pdf_download_link');
+      const encoding = this.strField(pkg, 'pdf_encoding');
+      if (link) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 20_000);
+          try {
+            const res = await fetch(link, { signal: controller.signal });
+            if (res.ok) {
+              const buf = Buffer.from(await res.arrayBuffer());
+              if (buf.length > 80 && buf.subarray(0, 4).toString() === '%PDF') {
+                this.logger.log(
+                  `Packing slip PDF ${size} ${awb} (${buf.length} bytes)`,
+                );
+                return { base64: buf.toString('base64') };
+              }
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch (e) {
+          this.logger.warn(
+            `Packing slip S3 fetch failed (${size}): ${(e as Error).message}`,
+          );
+        }
+        return { url: link };
+      }
+      if (encoding.length > 80 && /^[A-Za-z0-9+/=\s]+$/.test(encoding)) {
+        return { base64: encoding.replace(/\s/g, '') };
+      }
+    }
+    return null;
+  }
+
   private async fetchPackingSlipJson(
     awb: string,
     pdf: 'true' | 'false',
@@ -436,8 +392,13 @@ export class DelhiveryProvider implements ShippingProvider {
     input: CreateShipmentInput,
     pickupName: string,
   ): Promise<string> {
-    // Browser print needs HTML + CODE128 (Delhivery packing-slip guidance).
-    // Embedded PDFs often make window.print() a silent no-op.
+    const official = await this.fetchOfficialPdf(awb);
+    if (official && 'base64' in official) {
+      return this.buildOfficialPdfPrintHtml(awb, official.base64);
+    }
+    if (official && 'url' in official) {
+      return this.buildOfficialPdfLinkHtml(awb, official.url);
+    }
     const jsonPayload = await this.fetchPackingSlipJson(awb, 'false');
     const meta = jsonPayload?.packages?.[0] ?? null;
     return this.buildCode128LabelHtml(input, awb, pickupName, meta);

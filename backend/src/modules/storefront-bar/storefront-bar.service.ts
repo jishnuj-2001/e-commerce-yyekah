@@ -17,6 +17,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { MarketDeliveryService } from '../markets/market-delivery.service';
 import { isIndiaMarket } from '../orders/checkout-market.util';
 import { PromotionsService } from '../promotions/promotions.service';
+import { safeStorefrontHref } from '../../common/http/safe-href';
 
 
 
@@ -201,7 +202,7 @@ export class StorefrontBarService {
 
         text: row.text,
 
-        href: row.link?.trim() || '/shop',
+        href: safeStorefrontHref(row.link),
 
         kind: row.kind,
 
@@ -340,7 +341,7 @@ export class StorefrontBarService {
 
         text: body.text.trim(),
 
-        link: body.link?.trim() || null,
+        link: body.link ? safeStorefrontHref(body.link) : null,
 
         priority: body.priority ?? 0,
 
@@ -394,7 +395,9 @@ export class StorefrontBarService {
 
         ...(body.text != null ? { text: body.text.trim() } : {}),
 
-        ...(body.link !== undefined ? { link: body.link?.trim() || null } : {}),
+        ...(body.link !== undefined
+          ? { link: body.link ? safeStorefrontHref(body.link) : null }
+          : {}),
 
         ...(body.priority != null ? { priority: body.priority } : {}),
 

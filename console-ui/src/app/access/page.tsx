@@ -9,11 +9,12 @@ import {
   Button,
   PageHeader,
   Panel,
+  SoftBadge,
   Tabs,
   TableSkeleton,
 } from "@/components/ui-kit";
-import { SettingsHubShell } from "@/components/ui/settings-hub-shell";
 import { useToast } from "@/components/toast";
+import { useAuth } from "@/components/auth-provider";
 import { consoleApi } from "@/lib/api";
 
 type RoleRow = {
@@ -41,7 +42,9 @@ function asPerms(raw: unknown): string[] {
 
 function AccessPageInner() {
   const toast = useToast();
+  const { user: me, authMode } = useAuth();
   const params = useSearchParams();
+  const actorIsOwner = me?.role === "OWNER";
   const [tab, setTab] = useState(() => {
     const v = params.get("view") || params.get("tab");
     if (v === "audit" || v === "roles") return v;
@@ -56,9 +59,11 @@ function AccessPageInner() {
   const [draftPerms, setDraftPerms] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("OPS");
+  const [inviteRoleId, setInviteRoleId] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
@@ -71,6 +76,11 @@ function AccessPageInner() {
       setCatalog(p);
       setRoles(r);
       setUsers(u);
+      setInviteRoleId((prev) => {
+        if (prev && r.some((row) => row.id === prev)) return prev;
+        const ops = r.find((row) => row.name === "Ops");
+        return ops?.id || r[0]?.id || "";
+      });
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -92,6 +102,11 @@ function AccessPageInner() {
     }
     return [...map.entries()];
   }, [catalog]);
+
+  const roleOptions = roles.map((r) => ({ value: r.id, label: r.name }));
+  const activeOwners = users.filter(
+    (u) => u.role === "OWNER" && u.staffStatus === "ACTIVE",
+  ).length;
 
   async function saveRole() {
     if (!draftName.trim()) {
@@ -126,15 +141,33 @@ function AccessPageInner() {
     }
   }
 
+  async function deleteRole(id: string) {
+    setDeletingId(id);
+    try {
+      await consoleApi.deleteIamRole(id);
+      toast.success("Role deleted");
+      if (editingId === id) {
+        setEditingId(null);
+        setDraftName("");
+        setDraftDesc("");
+        setDraftPerms([]);
+      }
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]} permission="iam">
+    <RequireRole permission="iam">
       <div className="animate-fade-up">
       <PageHeader
         eyebrow="Settings"
         title="Users and permissions"
         description="Staff accounts, roles, and audit log."
       />
-      <SettingsHubShell active="users">
       <Tabs
         className="mb-4 px-0"
         value={tab}
@@ -154,7 +187,9 @@ function AccessPageInner() {
           <Panel className="mb-4">
             <h2 className="text-sm font-semibold">Invite staff</h2>
             <p className="mt-1 text-xs text-muted">
-              Add email here first — then they sign in with Cognito using the same address.
+              {authMode === "cognito"
+                ? "Invite sends a Cognito email with a temporary password. They set a permanent password on first sign-in. Owner is not invited here."
+                : "Adds a console staff row for this email. Mock login does not send mail. Owner is not invited here."}
             </p>
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <label className="block text-xs">
@@ -168,24 +203,28 @@ function AccessPageInner() {
               </label>
               <ListSelect
                 label="Role"
-                value={inviteRole}
-                onChange={setInviteRole}
-                options={[
-                  { value: "OPS", label: "Ops" },
-                  { value: "VIEWER", label: "Viewer" },
-                ]}
+                value={inviteRoleId}
+                onChange={setInviteRoleId}
+                options={roleOptions}
               />
               <Button
                 loading={inviteBusy}
+                disabled={!inviteEmail.trim() || !inviteRoleId}
                 onClick={() => {
                   setInviteBusy(true);
                   void consoleApi
                     .inviteIamUser({
                       email: inviteEmail.trim(),
-                      role: inviteRole,
+                      consoleRoleId: inviteRoleId,
                     })
-                    .then(() => {
-                      toast.success("Staff invited");
+                    .then((created) => {
+                      toast.success(
+                        created.cognitoInvited
+                          ? "Invite sent — they set a password from the email."
+                          : authMode === "cognito"
+                            ? "Staff added. They can sign in with their existing Cognito password."
+                            : "Staff added",
+                      );
                       setInviteEmail("");
                       return load();
                     })
@@ -202,53 +241,71 @@ function AccessPageInner() {
             <thead>
               <tr>
                 <th>Staff</th>
-                <th>JWT role</th>
-                <th>Console role</th>
+                <th>Role</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
+              {users.map((u) => {
+                const isOwner = u.role === "OWNER";
+                const lastOwner =
+                  isOwner && u.staffStatus === "ACTIVE" && activeOwners <= 1;
+                return (
                 <tr key={u.id}>
                   <td>
                     <p className="font-medium">{u.name || "—"}</p>
                     <p className="text-[11px] text-muted">{u.email}</p>
                   </td>
-                  <td className="text-xs">{u.role}</td>
                   <td>
-                    <ListSelect
-                      value={u.consoleRoleId || ""}
-                      onChange={(v) => {
-                        void consoleApi
-                          .updateIamUser(u.id, { consoleRoleId: v || null })
-                          .then(() => load())
-                          .catch((e) => toast.error((e as Error).message));
-                      }}
-                      options={[
-                        { value: "", label: "Default for JWT role" },
-                        ...roles.map((r) => ({ value: r.id, label: r.name })),
-                      ]}
-                    />
+                    {isOwner ? (
+                      <SoftBadge tone="terracotta">Owner</SoftBadge>
+                    ) : (
+                      <ListSelect
+                        value={u.consoleRoleId || ""}
+                        onChange={(v) => {
+                          if (!v) return;
+                          void consoleApi
+                            .updateIamUser(u.id, { consoleRoleId: v })
+                            .then(() => load())
+                            .catch((e) => toast.error((e as Error).message));
+                        }}
+                        options={roleOptions}
+                      />
+                    )}
                   </td>
                   <td>
-                    <Button
-                      size="sm"
-                      variant={u.staffStatus === "SUSPENDED" ? "secondary" : "danger"}
-                      onClick={() => {
-                        void consoleApi
-                          .updateIamUser(u.id, {
-                            staffStatus:
-                              u.staffStatus === "SUSPENDED" ? "ACTIVE" : "SUSPENDED",
-                          })
-                          .then(() => load())
-                          .catch((e) => toast.error((e as Error).message));
-                      }}
-                    >
-                      {u.staffStatus === "SUSPENDED" ? "Restore" : "Suspend"}
-                    </Button>
+                    {isOwner && !actorIsOwner ? (
+                      <span className="text-xs text-muted">{u.staffStatus}</span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant={u.staffStatus === "SUSPENDED" ? "secondary" : "danger"}
+                        disabled={lastOwner}
+                        loading={statusBusyId === u.id}
+                        title={
+                          lastOwner
+                            ? "Cannot suspend the last owner"
+                            : undefined
+                        }
+                        onClick={() => {
+                          setStatusBusyId(u.id);
+                          void consoleApi
+                            .updateIamUser(u.id, {
+                              staffStatus:
+                                u.staffStatus === "SUSPENDED" ? "ACTIVE" : "SUSPENDED",
+                            })
+                            .then(() => load())
+                            .catch((e) => toast.error((e as Error).message))
+                            .finally(() => setStatusBusyId(null));
+                        }}
+                      >
+                        {u.staffStatus === "SUSPENDED" ? "Restore" : "Suspend"}
+                      </Button>
+                    )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </Panel>
@@ -344,19 +401,37 @@ function AccessPageInner() {
                       {asPerms(r.permissions).length} permissions
                     </td>
                     <td className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingId(r.id);
-                          setDraftName(r.name);
-                          setDraftDesc(r.description || "");
-                          setDraftPerms(asPerms(r.permissions));
-                          setTab("roles");
-                        }}
-                      >
-                        Edit
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setEditingId(r.id);
+                            setDraftName(r.name);
+                            setDraftDesc(r.description || "");
+                            setDraftPerms(asPerms(r.permissions));
+                            setTab("roles");
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        {!r.isSystem ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={deletingId === r.id}
+                            disabled={(r._count?.users ?? 0) > 0}
+                            title={
+                              (r._count?.users ?? 0) > 0
+                                ? "Reassign users before deleting"
+                                : undefined
+                            }
+                            onClick={() => void deleteRole(r.id)}
+                          >
+                            Delete
+                          </Button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -365,7 +440,6 @@ function AccessPageInner() {
           </Panel>
         </div>
       )}
-      </SettingsHubShell>
       </div>
     </RequireRole>
   );

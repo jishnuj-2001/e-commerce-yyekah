@@ -23,12 +23,14 @@ import { pickPackDeskHref } from "@/lib/orders-desk";
 import {
   OrderStatus,
   STATUS_LABEL,
+  packStatusLabel,
   formatMoney,
   formatDate,
 } from "@/lib/mock-data";
 import { OrderFulfillmentPacksPanel } from "@/components/order-fulfillment-packs";
 import { delhiveryPublicTrackUrl } from "@/lib/delhivery-track";
 import { ROUTES } from "@/lib/routes";
+import { gmailComposeUrl } from "@/lib/gmail";
 
 function money(paise: number, currency?: string | null) {
   return formatMoney(paise / 100, currency || "INR");
@@ -39,6 +41,33 @@ function supportQueueForTicket(t: SupportTicketAdmin): string {
   if (t.type === "RETURN") return "returns";
   if (t.type === "REFUND_REQUEST") return "refunds";
   return "other";
+}
+
+function ticketKindLabel(t: SupportTicketAdmin) {
+  if (t.category === "CANCEL_ORDER") return "Cancel";
+  if (t.type === "RETURN") return "Return";
+  if (t.type === "REFUND_REQUEST") return "Refund";
+  return "Support";
+}
+
+function ticketStatusLabel(status: string) {
+  switch (status) {
+    case "OPEN":
+    case "IN_PROGRESS":
+      return "Open";
+    case "AWAITING_SHIPMENT":
+      return "Awaiting pickup";
+    case "RECEIVED":
+      return "Received";
+    case "RESOLVED":
+      return "Resolved";
+    case "CLOSED":
+      return "Closed";
+    case "REJECTED":
+      return "Rejected";
+    default:
+      return status.replace(/_/g, " ");
+  }
 }
 
 const ACTIONABLE = new Set<OrderStatus>([
@@ -138,7 +167,7 @@ export default function OrderView() {
 
   if (loading) {
     return (
-      <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+      <RequireRole permission="orders.read">
         <SectionLoader label="Loading order…" minHeightClass="min-h-[50vh]" />
       </RequireRole>
     );
@@ -146,7 +175,7 @@ export default function OrderView() {
 
   if (!order) {
     return (
-      <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+      <RequireRole permission="orders.read">
         <EmptyState
           title="Order not found"
           description="It may have been removed, or the link is out of date."
@@ -190,7 +219,7 @@ export default function OrderView() {
     const ok = await confirm({
       title: "Confirm this order?",
       description:
-        "Marks the order ops-ready so Pick & pack can generate waybills.",
+        "One confirm for the whole order (every pack). Then start pick for each pack separately.",
       confirmLabel: "Confirm order",
     });
     if (!ok || ok === "alt") return;
@@ -198,7 +227,7 @@ export default function OrderView() {
     try {
       await consoleApi.updateOrder(order!.id, { status: "CONFIRMED" });
       await reload();
-      toast.success("Order confirmed");
+      toast.success("Order confirmed — pick each pack separately");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -292,7 +321,7 @@ export default function OrderView() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="orders.read">
       <div className="orders-detail-enter animate-fade-up">
         {/* Sticky action strip */}
         <div className="sticky top-0 z-20 -mx-1 mb-4 border-b border-line bg-[var(--paper)]/95 px-1 py-3 backdrop-blur-sm sm:-mx-0">
@@ -363,6 +392,12 @@ export default function OrderView() {
                   <SoftBadge tone="danger">Pack failed</SoftBadge>
                 ) : null}
               </div>
+              {status === "CONFIRMED" && multiPack ? (
+                <p className="mt-1.5 text-[11px] text-muted">
+                  Confirmed is the order (ops accepted payment), not each pack.
+                  Packs still pick independently.
+                </p>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -476,11 +511,11 @@ export default function OrderView() {
         {canConfirm ? (
           <div className="mb-4 rounded-[10px] border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3.5 py-3">
             <p className="text-sm font-medium text-ink">
-              Paid — confirm to mark ops-ready
+              Paid — confirm the order, then pick
             </p>
             <p className="mt-0.5 text-xs text-muted">
-              Waybills require a confirmed order. Pick can start from Paid, but
-              label generation waits on Confirm.
+              Confirm once for the whole order. After that, start pick for each
+              pack on its own — confirming Pack B does not pick Pack A.
             </p>
           </div>
         ) : null}
@@ -513,7 +548,8 @@ export default function OrderView() {
                         className="flex items-center justify-between gap-2"
                       >
                         <span className="text-muted">
-                          Pack · {p.warehouse?.code || "Unassigned"} · {p.status}
+                          Pack · {p.warehouse?.code || "Unassigned"} ·{" "}
+                          {packStatusLabel(p.status)}
                         </span>
                         {canOpenDesk ? (
                           <Link
@@ -562,6 +598,8 @@ export default function OrderView() {
                     const isRefund = t.type === "REFUND_REQUEST";
                     const isReturn = t.type === "RETURN";
                     const isCancel = t.category === "CANCEL_ORDER";
+                    const awaitingPickup =
+                      isReturn && t.status === "AWAITING_SHIPMENT";
                     const supportHref = `/experience/support?ticket=${t.id}&view=${supportQueueForTicket(t)}`;
                     return (
                       <li
@@ -572,9 +610,7 @@ export default function OrderView() {
                           <p className="text-sm font-medium text-ink">
                             {t.ticketNumber}
                             <span className="ml-2 text-xs font-normal text-muted">
-                              {isCancel
-                                ? "Cancel"
-                                : t.type.replace(/_/g, " ")}
+                              {ticketKindLabel(t)}
                             </span>
                           </p>
                           <p className="mt-0.5 line-clamp-1 text-xs text-muted">
@@ -582,14 +618,14 @@ export default function OrderView() {
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <SoftBadge>{t.status.replace(/_/g, " ")}</SoftBadge>
+                          <SoftBadge>{ticketStatusLabel(t.status)}</SoftBadge>
                           {isRefund ? (
                             <>
                               <Link
                                 href={`/finance/refunds?ticket=${t.id}`}
                                 className="text-xs font-medium text-[var(--accent)] hover:underline"
                               >
-                                Open
+                                Open refund
                               </Link>
                               <Link
                                 href={supportHref}
@@ -626,6 +662,87 @@ export default function OrderView() {
                                 }
                               >
                                 Approve return
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={careBusyKey === `reject-${t.id}`}
+                                disabled={
+                                  !!careBusyKey &&
+                                  careBusyKey !== `reject-${t.id}`
+                                }
+                                onClick={() =>
+                                  void (async () => {
+                                    const ok = await confirm({
+                                      title: "Reject return?",
+                                      description:
+                                        "The customer is emailed. You will enter a reason next.",
+                                      confirmLabel: "Reject",
+                                      tone: "danger",
+                                    });
+                                    if (!ok || ok === "alt") return;
+                                    const reason = window.prompt(
+                                      "Reject reason (required)",
+                                    );
+                                    if (!reason || reason.trim().length < 3) {
+                                      toast.error("Enter a reject reason");
+                                      return;
+                                    }
+                                    setCareBusyKey(`reject-${t.id}`);
+                                    try {
+                                      await consoleApi.rejectSupportTicket(
+                                        t.id,
+                                        reason.trim(),
+                                      );
+                                      toast.success("Return rejected");
+                                      if (order?.orderNumber) {
+                                        await loadCare(order.orderNumber);
+                                      }
+                                    } catch (e) {
+                                      toast.error((e as Error).message);
+                                    } finally {
+                                      setCareBusyKey(null);
+                                    }
+                                  })()
+                                }
+                              >
+                                Reject
+                              </Button>
+                              <Link
+                                href={supportHref}
+                                className="text-xs font-medium text-[var(--accent)] hover:underline"
+                              >
+                                Open in Support
+                              </Link>
+                            </>
+                          ) : awaitingPickup ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={careBusyKey === `received-${t.id}`}
+                                disabled={
+                                  !!careBusyKey &&
+                                  careBusyKey !== `received-${t.id}`
+                                }
+                                onClick={() =>
+                                  void (async () => {
+                                    setCareBusyKey(`received-${t.id}`);
+                                    try {
+                                      await consoleApi.markReturnReceived(t.id);
+                                      toast.success("Marked received");
+                                      if (order?.orderNumber) {
+                                        await loadCare(order.orderNumber);
+                                      }
+                                    } catch (e) {
+                                      toast.error((e as Error).message);
+                                    } finally {
+                                      setCareBusyKey(null);
+                                    }
+                                  })()
+                                }
+                              >
+                                Mark received
                               </Button>
                               <Link
                                 href={supportHref}
@@ -837,7 +954,9 @@ export default function OrderView() {
               </p>
               <p className="mt-1 text-xs text-muted">
                 <a
-                  href={`mailto:${order.email}`}
+                  href={gmailComposeUrl({ to: order.email })}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-[var(--accent)]"
                 >
                   {order.email}
