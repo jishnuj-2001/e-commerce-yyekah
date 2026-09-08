@@ -229,7 +229,7 @@ function PhotoPicker({
   onRemove,
 }: {
   fileInputId: string;
-  fileRef: RefObject<HTMLInputElement | null>;
+  fileRef: RefObject<HTMLInputElement>;
   pickedFiles: File[];
   previewUrls: string[];
   pending: boolean;
