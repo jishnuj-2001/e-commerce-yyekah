@@ -51,8 +51,8 @@ export default function ProductSlideCarousel({
               key={s.id}
               className={
                 on
-                  ? "relative z-[1] transition-opacity duration-[900ms] ease-in-out"
-                  : "pointer-events-none absolute inset-0 z-0 transition-opacity duration-[900ms] ease-in-out"
+                  ? "relative z-[1] transition-opacity duration-[1100ms] ease-in-out"
+                  : "pointer-events-none absolute inset-0 z-0 transition-opacity duration-[1100ms] ease-in-out"
               }
               style={{ opacity: on ? 1 : 0 }}
               aria-hidden={!on}

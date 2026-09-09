@@ -66,7 +66,7 @@ function Cell({
       videoUrl={preferVideo ? frame.videoUrl : undefined}
       className="h-full w-full"
       sizes={sizes}
-      kenBurns={!preferVideo}
+      kenBurns={false}
     />
   );
   const inner = frame.href ? (

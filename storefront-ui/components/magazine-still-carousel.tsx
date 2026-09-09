@@ -96,7 +96,7 @@ export function MagazineStillCarousel({
                 }
                 className="h-full w-full"
                 sizes={sizes}
-                kenBurns={!preferVideo && i === index}
+                kenBurns={false}
               />
               {s.caption && i === index ? (
                 <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/60 to-transparent px-3 pb-3 pt-10 text-[11px] text-white">
@@ -105,7 +105,7 @@ export function MagazineStillCarousel({
               ) : null}
             </>
           );
-          const cls = `absolute inset-0 transition-opacity duration-500 ${
+          const cls = `absolute inset-0 transition-opacity duration-[1100ms] ease-in-out ${
             i === index
               ? "z-10 opacity-100"
               : "pointer-events-none z-0 opacity-0"

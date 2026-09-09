@@ -31,6 +31,7 @@ import {
   listCollectionsClient,
   type PublicCollection,
 } from "@/lib/collections-api";
+import SectionReveal from "@/components/section-reveal";
 
 const PAGE_SIZE = 24;
 const DEFAULT_MIN_PRICE = 0;
@@ -959,7 +960,9 @@ function ShopInner() {
         </header>
       )}
 
-      <div className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 ${edition && collection !== "All" && !q ? "mt-8 md:mt-10" : "mt-12 md:mt-16"}`}>
+      <SectionReveal
+        className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 ${edition && collection !== "All" && !q ? "mt-8 md:mt-10" : "mt-12 md:mt-16"}`}
+      >
         <div className="flex w-full min-w-0 flex-col gap-3 border-t border-ink/10 pt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div className="flex w-full justify-center sm:w-auto sm:justify-start">
           <button
@@ -997,7 +1000,7 @@ function ShopInner() {
             </div>
           </div>
         </div>
-      </div>
+      </SectionReveal>
 
       <div className="mx-auto mt-8 max-w-[1400px] px-4 sm:px-6 md:px-10">
         <FilterChipRow

@@ -17,6 +17,7 @@ import {
 } from './email.constants';
 import {
   CouldntShipKind,
+  ORDER_EMAIL_COPY,
   SUPPORT_STATUS_COPY,
   couldntShipCopy,
   emailCta,
@@ -460,13 +461,13 @@ export class NotificationsService {
         shipToHtml,
       },
       html: `
-        ${emailH1('Thank you — we have your order')}
-        ${emailLead('We’ll pack from the warehouse and email when it leaves. Courier SMS also goes to the delivery mobile.')}
+        ${emailH1(ORDER_EMAIL_COPY.confirmedH1)}
+        ${emailLead(ORDER_EMAIL_COPY.confirmedLead)}
         ${metaHtml}
         ${itemsHtml}
         ${shipToHtml}
         ${emailCta(ctaHref, 'View order')}
-        ${emailNote('Invoice is on the order page')}
+        ${emailNote(ORDER_EMAIL_COPY.confirmedNote)}
       `,
       text: `Order confirmed ${params.orderNumber} · ${formatInrPaise(params.totalPaise)}. View: ${ctaHref}`,
     });
@@ -496,8 +497,8 @@ export class NotificationsService {
         metaHtml,
       },
       html: `
-        ${emailH1('This order is cancelled')}
-        ${emailLead('If you paid, a refund is opened; Finance emails when it is paid to the original method.')}
+        ${emailH1(ORDER_EMAIL_COPY.cancelledH1)}
+        ${emailLead(ORDER_EMAIL_COPY.cancelledLead)}
         ${metaHtml}
         ${emailCta(ctaHref, 'View order')}
       `,
@@ -515,8 +516,8 @@ export class NotificationsService {
     const awb = params.trackingNumber?.trim() || '';
     const ctaHref = orderAccountUrl(params.orderNumber);
     const preheader = awb
-      ? `AWB ${awb} · follow scans in your order.`
-      : `Follow scans in your order.`;
+      ? `AWB ${awb} · track delivery on your order page.`
+      : ORDER_EMAIL_COPY.shippedPreheaderFallback;
     const metaHtml = emailMetaTable([
       { label: 'Order', value: params.orderNumber },
       { label: 'AWB', value: awb, mono: true },
@@ -541,10 +542,10 @@ export class NotificationsService {
         metaHtml,
       },
       html: `
-        ${emailH1('Your order is on the way')}
-        ${emailLead('Packed and handed to Delhivery. Latest status lives on your order — we don’t send you to the courier site.')}
+        ${emailH1(ORDER_EMAIL_COPY.shippedH1)}
+        ${emailLead(ORDER_EMAIL_COPY.shippedLead)}
         ${metaHtml}
-        ${emailCta(ctaHref, 'View shipping status')}
+        ${emailCta(ctaHref, ORDER_EMAIL_COPY.shippedCta)}
       `,
       text: `On the way ${params.orderNumber}.${awb ? ` AWB ${awb}.` : ''} View: ${ctaHref}`,
     });
@@ -646,7 +647,7 @@ export class NotificationsService {
         ${metaHtml}
         ${quoteHtml}
         ${attNoteHtml}
-        ${emailCta(ctaHref, 'Open order')}
+        ${emailCta(ctaHref, 'View order')}
       `,
       text: `${params.body}\n\nView: ${ctaHref}`,
     });
@@ -679,7 +680,7 @@ export class NotificationsService {
     const copy = SUPPORT_STATUS_COPY[params.event] ?? {
       headline: 'Update on your ticket',
       lead: 'See the note below.',
-      ctaLabel: 'Open order',
+      ctaLabel: 'View order',
     };
     const headline = params.headline?.trim() || copy.headline;
     const lead = params.lead?.trim() || copy.lead;
@@ -744,7 +745,7 @@ export class NotificationsService {
       templateName: SES_TEMPLATES.EMAIL_OTP,
       templateData: { code: params.code, codeDisplay },
       html: emailOtpBody(escapeEmailText(codeDisplay)),
-      text: `Your YYEKAH code is ${params.code}. Expires in 10 minutes. If you didn’t ask for this, ignore this email.`,
+      text: `Your YYEKAH code is ${params.code}. Expires in 10 minutes. If you did not request this code, ignore this email.`,
     });
   }
 
@@ -850,8 +851,8 @@ export class NotificationsService {
         quoteHtml,
       },
       html: `
-        ${emailH1('We couldn’t publish this')}
-        ${emailLead('Q&amp;A is for fit, fabric, and care. If this is about an order you already placed, open Account → Orders.')}
+        ${emailH1(ORDER_EMAIL_COPY.questionRejectedH1)}
+        ${emailLead(ORDER_EMAIL_COPY.questionRejectedLead)}
         ${quoteHtml}
         ${emailCta(ctaHref, 'View orders')}
       `,

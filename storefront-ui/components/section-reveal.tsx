@@ -63,15 +63,13 @@ export default function SectionReveal({
       return;
     }
 
-    // Bands already on screen stay visible. Item tiles still enter so first
-    // stills can blur/slide in instead of appearing fully formed.
-    if (!item) {
-      const rect = el.getBoundingClientRect();
-      const vh = window.innerHeight || 800;
-      if (rect.top < vh * 0.92 && rect.bottom > vh * 0.08) {
-        setInView(true);
-        if (once) return;
-      }
+    // Anything already on screen stays put. Sliding a full-bleed hero
+    // (or first-fold tile) after load fights the user's first scroll.
+    const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    if (rect.top < vh * 0.98 && rect.bottom > 0) {
+      setInView(true);
+      if (once) return;
     }
 
     // Tiles inside the phone marquee live in overflow + a translating
@@ -90,7 +88,7 @@ export default function SectionReveal({
       },
       marquee
         ? { rootMargin: "0px", threshold: 0.02 }
-        : { rootMargin: "0px 0px -12% 0px", threshold: 0.08 },
+        : { rootMargin: "18% 0px 22% 0px", threshold: 0.01 },
     );
     io.observe(ioTarget);
     return () => io.disconnect();

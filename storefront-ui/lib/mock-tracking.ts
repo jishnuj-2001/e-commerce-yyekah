@@ -37,20 +37,20 @@ const STATUS_COPY: Record<
   },
   PAID: {
     label: "Paid",
-    headline: "Payment received. We're preparing your order for dispatch.",
+    headline: "Payment received. We are preparing your order for dispatch.",
   },
   CONFIRMED: {
     label: "Confirmed",
-    headline: "Order confirmed. We're preparing it for courier pickup.",
+    headline: "Order confirmed. We are preparing it for dispatch.",
   },
   CANCEL_REQUESTED: {
     label: "Cancel requested",
     headline:
-      "Cancellation requested — Support will confirm, then Finance processes the refund.",
+      "Cancellation requested. Support will confirm, then we will process the refund.",
   },
   PACKED: {
     label: "Packed",
-    headline: "Packed and waiting for courier pickup.",
+    headline: "Packed and waiting for collection.",
   },
   SHIPPED: {
     label: "Shipped",
@@ -58,7 +58,7 @@ const STATUS_COPY: Record<
   },
   PARTIALLY_SHIPPED: {
     label: "Partially shipped",
-    headline: "Some packs are in transit; others are still preparing.",
+    headline: "Some packs are in transit; others are still being prepared.",
   },
   DELIVERED: {
     label: "Delivered",

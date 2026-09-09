@@ -49,3 +49,26 @@ export function unlockStickyChromeScroll() {
   if (lockCount !== 0) return;
   finishUnlock();
 }
+
+/** Keep the window at its current Y while Razorpay mutates / focuses the DOM. */
+export function pinWindowScroll() {
+  if (typeof window === "undefined") return () => {};
+  const y = window.scrollY;
+  const html = document.documentElement;
+  const prev = html.style.scrollBehavior;
+  html.style.scrollBehavior = "auto";
+  let active = true;
+  const pin = () => {
+    if (!active) return;
+    if (window.scrollY !== y) window.scrollTo(0, y);
+  };
+  window.addEventListener("scroll", pin, true);
+  const iv = window.setInterval(pin, 48);
+  return () => {
+    active = false;
+    window.removeEventListener("scroll", pin, true);
+    window.clearInterval(iv);
+    html.style.scrollBehavior = prev;
+    window.scrollTo(0, y);
+  };
+}

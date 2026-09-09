@@ -113,14 +113,14 @@ export default function Header() {
   useEffect(() => {
     const el = document.querySelector<HTMLElement>("[data-sticky-chrome]");
     if (!el) return;
+    let last = "";
     const apply = () => {
       const h = Math.round(el.getBoundingClientRect().height);
-      if (h > 0) {
-        document.documentElement.style.setProperty(
-          "--storefront-chrome-h",
-          `${h}px`,
-        );
-      }
+      if (h <= 0) return;
+      const next = `${h}px`;
+      if (next === last) return;
+      last = next;
+      document.documentElement.style.setProperty("--storefront-chrome-h", next);
     };
     apply();
     const ro = new ResizeObserver(apply);

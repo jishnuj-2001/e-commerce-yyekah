@@ -912,7 +912,7 @@ export function CollectionMagazineSkeleton() {
     <main className="bg-paper pb-24" aria-busy="true" aria-label="Loading collection">
       <Skeleton
         tone="dark"
-        className="magazine-hero--below-nav h-[100svh] min-h-[100dvh] w-full rounded-none"
+        className="magazine-hero--below-nav h-[100svh] min-h-[100svh] w-full rounded-none"
       />
       <div className="overflow-hidden px-4 py-10 sm:hidden">
         <div className="flex gap-3">

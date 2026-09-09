@@ -8,6 +8,7 @@ import {
 } from "react";
 import Breadcrumbs from "@/components/breadcrumbs";
 import Modal from "@/components/modal";
+import SectionReveal from "@/components/section-reveal";
 import { PlpChromeSkeleton } from "@/components/skeletons";
 
 type PlpLayoutProps = {
@@ -67,7 +68,7 @@ export default function PlpLayout({
       {chromeLoading ? (
         <PlpChromeSkeleton />
       ) : title ? (
-        <header className="mb-6 max-w-xl md:mb-8">
+        <header className="animate-panel-in mb-6 max-w-xl md:mb-8">
           {eyebrow ? (
             <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/45">
               {eyebrow}
@@ -86,7 +87,7 @@ export default function PlpLayout({
 
       <div className="min-w-0">
         {(filters || count != null || sort) && (
-          <div className="mb-5 flex flex-col gap-3 border-b border-ink/10 pb-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+          <SectionReveal className="mb-5 flex flex-col gap-3 border-b border-ink/10 pb-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             {filters ? (
               <div className="flex w-full justify-center sm:w-auto sm:justify-start">
                 <button
@@ -109,7 +110,7 @@ export default function PlpLayout({
               <div className="min-w-0 flex-1 text-xs text-ink/45">{count}</div>
               {sort ? <div className="shrink-0">{sort}</div> : null}
             </div>
-          </div>
+          </SectionReveal>
         )}
 
         {children}

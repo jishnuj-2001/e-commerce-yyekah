@@ -1,7 +1,7 @@
 import type { SupportTicket } from "@/lib/customer-api";
 
 export const CANCEL_RETURN_CONFIRM =
-  "You can cancel until pickup. After the courier collects we inspect then refund.";
+  "You can cancel until pickup. After the courier collects the parcel, we inspect it and then process the refund.";
 
 export function ticketKindLabel(t: {
   type?: string | null;

@@ -133,7 +133,7 @@ function OrderCard({
             </div>
             {order.status === "CANCEL_REQUESTED" ? (
               <p className="mt-1.5 text-[11px] text-ink/40">
-                Support confirms · Finance refunds
+                Support will confirm, then we process the refund
               </p>
             ) : order.status.startsWith("RETURN_") ||
               order.status.startsWith("RVP_") ? (
@@ -268,27 +268,27 @@ function AccountContent() {
 
   useEffect(() => {
     if (tab !== "orders") return;
-    if (!requireAccount()) return;
+    if (!user?.id) return;
     setLoadingOrders(true);
     fetchMyOrders()
       .then(setOrders)
       .catch(() => toast("Could not load orders", "error"))
       .finally(() => setLoadingOrders(false));
-  }, [ready, tab, requireAccount]);
+  }, [ready, tab, user?.id]);
 
   useEffect(() => {
     if (tab !== "questions") return;
-    if (!requireAccount()) return;
+    if (!user?.id) return;
     setLoadingQuestions(true);
     fetchMyQuestions()
       .then(setQuestions)
       .catch(() => toast("Could not load questions", "error"))
       .finally(() => setLoadingQuestions(false));
-  }, [ready, tab, requireAccount]);
+  }, [ready, tab, user?.id]);
 
   useEffect(() => {
     if (tab !== "support") return;
-    if (!requireAccount()) return;
+    if (!user?.id) return;
     setLoadingTickets(true);
     fetchMySupportTickets()
       .then((rows) => {
@@ -303,7 +303,7 @@ function AccountContent() {
       })
       .catch(() => toast("Could not load support tickets", "error"))
       .finally(() => setLoadingTickets(false));
-  }, [ready, tab, requireAccount, ticketParam]);
+  }, [ready, tab, user?.id, ticketParam]);
 
   useEffect(() => {
     setSelfShipTracking("");
@@ -327,7 +327,7 @@ function AccountContent() {
     return (
       <AuthGate
         title="Sign in"
-        description="Orders, profile, questions, and tickets after you sign in."
+        description="Sign in to view your orders, profile, and support tickets."
         notice="account"
       />
     );
@@ -441,7 +441,7 @@ function AccountContent() {
   return (
     <>
     <div className="skeleton-swap-in">
-      <header className="account-panel-heading">
+      <header className="account-panel-heading animate-panel-in">
         <h1 className="font-serif text-[1.85rem] tracking-tight text-ink sm:text-3xl lg:text-4xl">
           {titles[tab] || titles.orders}
         </h1>
@@ -1161,7 +1161,8 @@ function AccountContent() {
                           <>
                             <p className="mt-4 text-[11px] leading-relaxed text-ink/45">
                               You can cancel until pickup. After the courier
-                              collects we inspect then refund.
+                              collects the parcel, we inspect it and then
+                              process the refund.
                             </p>
                             <button
                               type="button"

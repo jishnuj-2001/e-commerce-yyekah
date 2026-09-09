@@ -10,10 +10,18 @@ function scrollTrainToTop() {
   window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
 }
 
-export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
+export default function CheckoutStepper({
+  current,
+  scrollOnMount = true,
+}: {
+  current: 1 | 2 | 3;
+  /** Bag checkout is already at the right place; Razorpay must not yank it. */
+  scrollOnMount?: boolean;
+}) {
   useEffect(() => {
+    if (!scrollOnMount) return;
     scrollTrainToTop();
-  }, [current]);
+  }, [current, scrollOnMount]);
 
   return (
     <nav

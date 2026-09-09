@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { NAV_LOGO_EVENT, ROUTE_COMMITTED_EVENT, type NavLogoPhase } from "@/components/loader";
+import { NAV_LOGO_EVENT, type NavLogoPhase } from "@/components/loader";
 import { msUntilLogoInkSharp } from "@/lib/logo-ink-motion";
 
 export type LogoTone = "white" | "ink" | "cream" | "madder" | "brass" | "taupe";
@@ -107,21 +107,15 @@ function NavInkMark({
       if (phase === "finish") finishToSharp();
     }
 
-    function onCommitted() {
-      finishToSharp();
-    }
-
     function onBack() {
       stop();
     }
 
     window.addEventListener(NAV_LOGO_EVENT, onNavLogo);
-    window.addEventListener(ROUTE_COMMITTED_EVENT, onCommitted);
     window.addEventListener("popstate", onBack);
     window.addEventListener("pageshow", onBack);
     return () => {
       window.removeEventListener(NAV_LOGO_EVENT, onNavLogo);
-      window.removeEventListener(ROUTE_COMMITTED_EVENT, onCommitted);
       window.removeEventListener("popstate", onBack);
       window.removeEventListener("pageshow", onBack);
       window.clearTimeout(finishTimer.current);

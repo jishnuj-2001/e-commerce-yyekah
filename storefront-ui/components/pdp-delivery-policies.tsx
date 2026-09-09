@@ -55,7 +55,7 @@ function buildPolicies(
       ? "After approval you ship to the warehouse and submit tracking (at least 5 characters)."
       : reverseMode === "DISABLED"
         ? "Returns are not offered in this market."
-        : "After approval we book reverse pickup; keep the parcel ready at the delivery address by the ship-by date. The courier may check unused and tagged.";
+        : "After approval, we arrange reverse pickup. Please keep the parcel ready at the delivery address by the ship-by date. The courier may check that it is unused and tagged.";
   const windowDetail =
     returnWindowDays != null && returnWindowDays > 0
       ? `Returns are for unused pieces with tags on (not washed, worn, or altered), defect, or wrong item. Pack as delivered. We refund — we do not exchange. Raise a request from your order page within ${returnWindowDays} day${returnWindowDays === 1 ? "" : "s"} of delivery. ${reverseCopy}`
@@ -83,7 +83,7 @@ function buildPolicies(
       summary: "5–7 banking days after QC",
       href: "/policies/refunds",
       detail:
-        "Approved refunds go to the original payment method after we receive and inspect the return. Pre-ship cancel requests go through Support, then Finance refunds. Failed automatic refunds are handled by support. We do not exchange — return for a refund and buy a different piece if you want another size or style.",
+        "Approved refunds go to the original payment method after we receive and inspect the return. Pre-ship cancel requests go through Support, then we refund. Failed automatic refunds are handled by support. We do not exchange — return for a refund and buy a different piece if you want another size or style.",
     },
   ];
 }

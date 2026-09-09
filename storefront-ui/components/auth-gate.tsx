@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
 import { peekLoginNotice, useUiStore, type LoginNotice } from "@/store/ui";
 
@@ -14,15 +15,33 @@ export default function AuthGate({
   notice?: LoginNotice;
 }) {
   const ready = useAuthStore((s) => s.ready);
-  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const userId = useAuthStore((s) => s.user?.id);
   const openLogin = useUiStore((s) => s.openLogin);
+  const setPendingAfterLogin = useUiStore((s) => s.setPendingAfterLogin);
+  const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!ready) return;
-    if (isLoggedIn()) return;
+    if (userId) return;
     if (peekLoginNotice()) return;
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    const next = `${pathname}${search}`;
+    if (!useUiStore.getState().pendingAfterLogin) {
+      setPendingAfterLogin(() => {
+        router.replace(next);
+      });
+    }
     openLogin(notice);
-  }, [ready, isLoggedIn, openLogin, notice]);
+  }, [
+    ready,
+    userId,
+    openLogin,
+    notice,
+    pathname,
+    router,
+    setPendingAfterLogin,
+  ]);
 
   return (
     <div className="flex min-h-[70vh] w-full items-center justify-center px-4 py-16 text-center">

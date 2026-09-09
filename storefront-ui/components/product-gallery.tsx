@@ -128,7 +128,6 @@ export function ProductGallery({
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const programmaticScroll = useRef(false);
   const imgs = images.length ? images : [];
-  const active = imgs[activeIndex] || imgs[0];
 
   const syncScrollIndex = useCallback(() => {
     if (programmaticScroll.current) return;
@@ -206,15 +205,24 @@ export function ProductGallery({
 
       <div className="hidden lg:block">
         <div className="relative aspect-[3/4] w-full overflow-hidden bg-paper-muted/20">
-          <FadeImage
-            key={active}
-            src={active}
-            alt={name}
-            fill
-            priority
-            className="object-cover"
-            sizes="(max-width: 1280px) 55vw, 680px"
-          />
+          {imgs.map((src, i) => (
+            <div
+              key={`${src}-${i}`}
+              className={`media-crossfade-slide ${i === activeIndex ? "is-on" : ""}`}
+              aria-hidden={i !== activeIndex}
+            >
+              <FadeImage
+                src={src}
+                alt={i === activeIndex ? name : ""}
+                fill
+                priority={i === 0}
+                className="object-cover"
+                sizes="(max-width: 1280px) 55vw, 680px"
+                showSkeleton={i === 0}
+                settle={false}
+              />
+            </div>
+          ))}
         </div>
         {imgs.length > 1 ? (
           <div className="mt-4">

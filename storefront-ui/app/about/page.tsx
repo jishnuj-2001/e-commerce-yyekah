@@ -69,12 +69,14 @@ export default function AboutPage() {
         />
         <div className="absolute inset-0 bg-ink/25" />
         <div className="absolute inset-0 flex flex-col items-center justify-end px-6 pb-14 text-center">
-          <h1 className="font-serif text-5xl font-normal tracking-tight text-white md:text-7xl">
-            Our Values
-          </h1>
-          <p className="mt-4 max-w-md text-sm text-white/75">
-            Traceable fashion — soil to stitch
-          </p>
+          <div className="hero-copy-in">
+            <h1 className="font-serif text-5xl font-normal tracking-tight text-white md:text-7xl">
+              Our Values
+            </h1>
+            <p className="mt-4 max-w-md text-sm text-white/75">
+              Traceable fashion — soil to stitch
+            </p>
+          </div>
         </div>
       </section>
 

@@ -10,6 +10,7 @@ import {
   isRouteProgressBarOnly,
   setRouteBusyTarget,
 } from "@/components/loader";
+import { msUntilCompleteLogoLoops } from "@/lib/logo-ink-motion";
 
 type RouteKey = {
   path: string;
@@ -108,7 +109,8 @@ function RouteProgressInner() {
     finishingRef.current = true;
     window.cancelAnimationFrame(rafRef.current);
     window.clearTimeout(paintTimer.current);
-    const hold = Math.max(160, 560 - (performance.now() - startedAt.current));
+    const elapsed = performance.now() - startedAt.current;
+    const hold = msUntilCompleteLogoLoops(elapsed);
     rafRef.current = window.requestAnimationFrame(() => {
       rafRef.current = window.requestAnimationFrame(() => {
         paintTimer.current = window.setTimeout(() => {

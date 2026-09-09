@@ -30,7 +30,7 @@ export default function ProductCard({
     <article className="relative">
       <Link
         href={`/product/${product.id}`}
-        className="group block outline-none"
+        className="tile-route-hit group relative block outline-none"
       >
         <div className="relative aspect-[3/4] overflow-hidden rounded-sm sm:rounded-none">
           <div className="absolute inset-0 origin-center transition-transform duration-700 ease-[cubic-bezier(0.2,0,0,1)] will-change-transform group-hover:scale-[1.035] group-active:scale-[0.98] group-[&[data-route-busy]]:scale-[1.02] md:group-hover:scale-[1.045]">

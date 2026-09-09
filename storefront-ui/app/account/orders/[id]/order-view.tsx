@@ -317,7 +317,8 @@ export default function OrderView() {
   const pathname = usePathname();
   const id = pathname.split("/").filter(Boolean).pop() || "";
   const router = useRouter();
-  const { ready, isLoggedIn } = useAuthStore();
+  const { ready, user } = useAuthStore();
+  const userId = user?.id;
   const [order, setOrder] = useState<CustomerOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
@@ -325,26 +326,26 @@ export default function OrderView() {
 
   useEffect(() => {
     if (!ready) return;
-    if (!isLoggedIn()) return;
+    if (!userId) return;
     fetchMyOrder(id)
       .then(setOrder)
       .catch(() => setError("Order not found"));
     fetchOrderSupportTickets(id)
       .then(setTickets)
       .catch(() => setTickets([]));
-  }, [id, ready, isLoggedIn]);
+  }, [id, ready, userId]);
 
-  if (ready && !isLoggedIn()) {
+  if (ready && !userId) {
     return (
       <AuthGate
         title="Sign in"
-        description="Sign in to view this order, tracking, and invoices."
+        description="Sign in to view this order, tracking, and your invoice."
         notice="account"
       />
     );
   }
 
-  if (!ready || !isLoggedIn() || (!order && !error)) {
+  if (!ready || !userId || (!order && !error)) {
     return <OrderDetailSkeleton />;
   }
 
@@ -612,7 +613,7 @@ export default function OrderView() {
                 },
                 {
                   done: false,
-                  title: "Finance refunds",
+                  title: "Refund issued",
                   detail: "Refund to your original payment method after approval.",
                 },
               ].map((step) => (
@@ -644,7 +645,7 @@ export default function OrderView() {
             <p className="mt-1.5 text-[13px] text-ink/50">
               {refundCopy?.tone === "done"
                 ? "Paid to your original payment method."
-                : "Awaiting Finance — we’ll email when it’s paid."}
+                : "Refund in progress — we will email you when it is paid."}
             </p>
             {refundRows.length > 0 ? (
               <ul className="mt-4 space-y-3">

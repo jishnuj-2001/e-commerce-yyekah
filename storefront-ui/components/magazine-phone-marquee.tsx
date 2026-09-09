@@ -73,8 +73,7 @@ export function MagazinePhoneMarquee({
 
     offset.current = 0;
     const measure = () => {
-      const gapPx = Number.parseFloat(getComputedStyle(track).columnGap);
-      loopW.current = copy.offsetWidth + (Number.isFinite(gapPx) ? gapPx : 0);
+      loopW.current = copy.getBoundingClientRect().width;
     };
     measure();
     const ro = new ResizeObserver(measure);

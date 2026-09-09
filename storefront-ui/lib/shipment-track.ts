@@ -10,11 +10,11 @@ export const TRACK_COPY = {
   copyTrackingNumber: "Copy tracking number",
   trackingCopied: "Tracking number copied",
   trackingPending:
-    "Your tracking number appears here once your order ships.",
+    "Your tracking number will appear here once the order has shipped.",
   trackEachPack:
     "Each shipped parcel has its own tracking number below.",
-  latestCourierUpdate: "Latest courier update",
-  openCarrierTracking: "Open carrier tracking",
+  latestCourierUpdate: "Latest update",
+  openCarrierTracking: "Track with courier",
 } as const;
 
 /** Map raw courier scan labels to plain customer language. */
@@ -34,13 +34,13 @@ export function customerPackExceptionMessage(
   opts?: { shortPick?: boolean },
 ): string {
   if (opts?.shortPick) {
-    return "We couldn't include every item. A refund was started for the missing pieces; the rest is still shipping.";
+    return "We could not include every item. A refund has been started for the missing pieces; the rest of the order is still shipping.";
   }
   if (!note?.trim()) {
-    return "We couldn't ship this parcel. A refund has been started.";
+    return "We could not ship this parcel. A refund has been started.";
   }
   if (/refund/i.test(note)) {
-    return "We couldn't ship this parcel. A refund has been started.";
+    return "We could not ship this parcel. A refund has been started.";
   }
-  return "We couldn't ship this parcel. See the Refund section for details.";
+  return "We could not ship this parcel. See the refund section for details.";
 }

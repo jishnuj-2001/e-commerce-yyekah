@@ -10,7 +10,7 @@ export function MagazineMedia({
   className = "",
   imageClassName = "object-cover",
   sizes = "100vw",
-  kenBurns = true,
+  kenBurns = false,
   priority = false,
   preload = "auto",
 }: {

@@ -36,7 +36,7 @@ export default function EditorialProductLink({
   return (
     <Link
       href={`/product/${id}`}
-      className={`magazine-product-link group block outline-none ${className}`}
+      className={`magazine-product-link tile-route-hit group relative block outline-none ${className}`}
     >
       <div
         className={`relative overflow-hidden bg-[#f0f0f0] ${frameClassName}`}

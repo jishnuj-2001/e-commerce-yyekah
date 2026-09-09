@@ -163,32 +163,37 @@ export function CollectionCraftNotes({
             variant="fade-up"
             className="relative aspect-[4/5] w-full overflow-hidden bg-ink/5 lg:col-span-6"
           >
+            {cards.map((c, i) => {
+              const src = String(c.imageUrl || "").trim();
+              if (!src) return null;
+              return (
+                <div
+                  key={`${src}-${i}`}
+                  className={`media-crossfade-slide ${i === cardI ? "is-on" : ""}`}
+                  aria-hidden={i !== cardI}
+                >
+                  <FadeImage
+                    src={src}
+                    alt=""
+                    fill
+                    className="object-cover"
+                    sizes="(max-width: 1024px) 92vw, 50vw"
+                    showSkeleton={i === 0}
+                    settle={false}
+                  />
+                </div>
+              );
+            })}
             {activeHref ? (
               <Link
                 href={activeHref}
-                className="absolute inset-0 block"
+                className="absolute inset-0 z-[2] block"
                 aria-label={activeCaption || "View piece"}
                 onClick={(e) => {
                   if (dragged.current) e.preventDefault();
                 }}
-              >
-                <FadeImage
-                  src={activeSrc}
-                  alt=""
-                  fill
-                  className="object-cover"
-                  sizes="(max-width: 1024px) 92vw, 50vw"
-                />
-              </Link>
-            ) : (
-              <FadeImage
-                src={activeSrc}
-                alt=""
-                fill
-                className="object-cover"
-                sizes="(max-width: 1024px) 92vw, 50vw"
               />
-            )}
+            ) : null}
           </SectionReveal>
         ) : null}
         {slides.length ? (

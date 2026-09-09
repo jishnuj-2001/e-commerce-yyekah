@@ -893,7 +893,7 @@ export default function CollectionMagazine({
               {rail.map((p) => (
                 <div
                   key={p.id}
-                  className="w-[70vw] max-w-sm shrink-0 sm:w-[360px] sm:max-w-none"
+                  className="magazine-phone-marquee__item w-[70vw] max-w-sm shrink-0 sm:w-[360px] sm:max-w-none"
                 >
                   <EditorialProductLink
                     id={p.id}

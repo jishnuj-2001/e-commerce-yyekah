@@ -68,7 +68,7 @@ function FrameTile({
     return (
       <Link
         href={frame.href}
-        className="group relative block aspect-[9/16] min-w-0 overflow-hidden bg-ink/5"
+        className="group relative block aspect-[9/16] min-w-0 overflow-hidden bg-ink/5 tile-route-hit"
         aria-label={label}
       >
         {inner}

@@ -196,10 +196,30 @@ export function emailQuote(bodyHtml: string, label = 'Reply'): string {
 export function emailOtpBody(codeDisplayHandlebars: string): string {
   return `<p class="yy-ink" style="margin:8px 0 0;font-family:${FONT};font-size:40px;line-height:1.2;font-weight:500;letter-spacing:0.16em;font-variant-numeric:tabular-nums;color:${BRAND.ink}">${codeDisplayHandlebars}</p>
 <p class="yy-muted" style="margin:8px 0 0;font-family:${FONT};font-size:16px;line-height:1.5;color:${BRAND.muted}">Expires in 10 minutes.</p>
-<p class="yy-muted" style="margin:8px 0 0;font-family:${FONT};font-size:16px;line-height:1.5;color:${BRAND.muted}">If you didn’t ask for this, you can ignore the email.</p>`;
+<p class="yy-muted" style="margin:8px 0 0;font-family:${FONT};font-size:16px;line-height:1.5;color:${BRAND.muted}">If you did not request this code, you can ignore this email.</p>`;
 }
 
 export type CouldntShipKind = 'pack_fail' | 'short_pick';
+
+export const ORDER_EMAIL_COPY = {
+  confirmedH1: 'Thank you — we have your order',
+  confirmedLead:
+    'We will pack it at the warehouse and email you when it ships. The courier may also send an SMS to the delivery number.',
+  confirmedNote: 'The invoice is available on your order page.',
+  cancelledH1: 'This order is cancelled',
+  cancelledLead:
+    'If you paid, a refund has been started. We will email you when it is paid to your original payment method.',
+  shippedH1: 'Your order is on the way',
+  shippedLead:
+    'Your parcel has been collected by the courier. You can follow delivery on your order page.',
+  shippedCta: 'Track your order',
+  shippedPreheaderFallback: 'Track delivery on your order page.',
+  questionRejectedH1: 'We could not publish this',
+  questionRejectedLead:
+    'Product questions are for fit, fabric, and care. For an order you have already placed, use Account → Orders.',
+  rtoLead:
+    'This parcel was returned to us. A refund to your original payment method is underway. We will email you when it is paid.',
+} as const;
 
 export function couldntShipCopy(kind: CouldntShipKind): {
   headline: string;
@@ -209,17 +229,17 @@ export function couldntShipCopy(kind: CouldntShipKind): {
 } {
   if (kind === 'short_pick') {
     return {
-      headline: 'Some items couldn’t be included',
-      lead: 'Missing pieces are refunded. Everything else stays on the same shipment. Finance emails when a refund is paid to your original method.',
-      subjectPrefix: 'Some items couldn’t be included',
-      preheader: 'A refund is open for the missing pieces.',
+      headline: 'Some items could not be included',
+      lead: 'The missing pieces will be refunded. The rest of your order is still shipping. We will email you when the refund is paid to your original payment method.',
+      subjectPrefix: 'Some items could not be included',
+      preheader: 'A refund has been started for the missing pieces.',
     };
   }
   return {
-    headline: 'We couldn’t ship this parcel',
-    lead: 'This pack will not leave the warehouse. A refund to your original payment method is open; Finance emails when it is paid.',
-    subjectPrefix: 'We couldn’t ship',
-    preheader: 'A refund is open. Finance emails when it is paid.',
+    headline: 'This parcel could not be shipped',
+    lead: 'This pack will not leave the warehouse. A refund to your original payment method is underway. We will email you when it is paid.',
+    subjectPrefix: 'We could not ship',
+    preheader: 'A refund has been started. We will email you when it is paid.',
   };
 }
 
@@ -229,48 +249,48 @@ export const SUPPORT_STATUS_COPY: Record<
 > = {
   SUPPORT_TICKET_OPENED: {
     headline: 'We opened a ticket',
-    lead: 'We’ll update this email thread and your order.',
-    ctaLabel: 'Open order',
+    lead: 'We will update you by email and on your order page.',
+    ctaLabel: 'View order',
   },
   SUPPORT_APPROVED: {
     headline: 'Your return is approved',
-    lead: 'Pack the items. Ship using the details below.',
-    ctaLabel: 'Open order',
+    lead: 'Please pack the items and ship them using the details below.',
+    ctaLabel: 'View order',
   },
   SUPPORT_RETURN_LABEL: {
     headline: 'How to send it back',
-    lead: 'Use these details when you ship. Latest status lives on your order.',
-    ctaLabel: 'Open order',
+    lead: 'Use the details below when you ship the return. You can follow progress on your order page.',
+    ctaLabel: 'View order',
   },
   SUPPORT_RECEIVED: {
     headline: 'We received your return',
-    lead: 'Warehouse has the parcel. Next step is inspection / refund.',
-    ctaLabel: 'Open order',
+    lead: 'We have the parcel. Next we will inspect it and process any refund.',
+    ctaLabel: 'View order',
   },
   SUPPORT_REFUND_PENDING: {
-    headline: 'Refund is in progress',
-    lead: 'Finance will pay it to your original method. We’ll email when it is paid.',
-    ctaLabel: 'Open order',
+    headline: 'Your refund is in progress',
+    lead: 'It will be paid to your original payment method. We will email you when it is complete.',
+    ctaLabel: 'View order',
   },
   SUPPORT_REFUND_PAID: {
     headline: 'Refund sent',
     lead: 'The amount has been paid to your original payment method.',
-    ctaLabel: 'Open order',
+    ctaLabel: 'View order',
   },
   SUPPORT_REJECTED: {
-    headline: 'We couldn’t proceed',
-    lead: 'See the note below. You can still read the ticket on your order.',
-    ctaLabel: 'Open order',
+    headline: 'We could not proceed',
+    lead: 'Please see the note below. Full details remain on your order.',
+    ctaLabel: 'View order',
   },
   SUPPORT_RESOLVED: {
     headline: 'This ticket is closed',
-    lead: 'You can still read it on the order.',
-    ctaLabel: 'Open order',
+    lead: 'You can still view it on your order page.',
+    ctaLabel: 'View order',
   },
   SUPPORT_CLOSED: {
     headline: 'This ticket is closed',
-    lead: 'You can still read it on the order.',
-    ctaLabel: 'Open order',
+    lead: 'You can still view it on your order page.',
+    ctaLabel: 'View order',
   },
 };
 
@@ -375,13 +395,13 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
     name: 'yyekah-order-confirmed',
     subject: 'Order confirmed · {{orderNumber}}',
     html: sesBrandShell(
-      `${emailH1('Thank you — we have your order')}
-       ${emailLead('We’ll pack from the warehouse and email when it leaves. Courier SMS also goes to the delivery mobile.')}
+      `${emailH1(ORDER_EMAIL_COPY.confirmedH1)}
+       ${emailLead(ORDER_EMAIL_COPY.confirmedLead)}
        {{{metaHtml}}}
        {{{itemsHtml}}}
        {{{shipToHtml}}}
        ${emailCta('{{ctaHref}}', 'View order')}
-       ${emailNote('Invoice is on the order page')}`,
+       ${emailNote(ORDER_EMAIL_COPY.confirmedNote)}`,
       { preheader: '{{preheader}}' },
     ),
     text: 'Order confirmed {{orderNumber}} · ₹{{totalInr}}. View: {{ctaHref}}',
@@ -391,8 +411,8 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
     name: 'yyekah-order-cancelled',
     subject: 'Cancelled · {{orderNumber}}',
     html: sesBrandShell(
-      `${emailH1('This order is cancelled')}
-       ${emailLead('If you paid, a refund is opened; Finance emails when it is paid to the original method.')}
+      `${emailH1(ORDER_EMAIL_COPY.cancelledH1)}
+       ${emailLead(ORDER_EMAIL_COPY.cancelledLead)}
        {{{metaHtml}}}
        ${emailCta('{{ctaHref}}', 'View order')}`,
       { preheader: '{{preheader}}' },
@@ -404,10 +424,10 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
     name: 'yyekah-order-shipped',
     subject: 'On the way · {{orderNumber}}',
     html: sesBrandShell(
-      `${emailH1('Your order is on the way')}
-       ${emailLead('Packed and handed to Delhivery. Latest status lives on your order — we don’t send you to the courier site.')}
+      `${emailH1(ORDER_EMAIL_COPY.shippedH1)}
+       ${emailLead(ORDER_EMAIL_COPY.shippedLead)}
        {{{metaHtml}}}
-       ${emailCta('{{ctaHref}}', 'View shipping status')}`,
+       ${emailCta('{{ctaHref}}', ORDER_EMAIL_COPY.shippedCta)}`,
       { preheader: '{{preheader}}' },
     ),
     text: 'On the way {{orderNumber}}. AWB {{awb}}. View: {{ctaHref}}',
@@ -434,7 +454,7 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
       preheader: 'Expires in 10 minutes.',
       forceLight: true,
     }),
-    text: 'Your YYEKAH code is {{code}}. Expires in 10 minutes. If you didn’t ask for this, ignore this email.',
+    text: 'Your YYEKAH code is {{code}}. Expires in 10 minutes. If you did not request this code, ignore this email.',
   },
   {
     id: 'EmailOtp',
@@ -444,7 +464,7 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
       preheader: 'Expires in 10 minutes.',
       forceLight: true,
     }),
-    text: 'Your YYEKAH code is {{code}}. Expires in 10 minutes. If you didn’t ask for this, ignore this email.',
+    text: 'Your YYEKAH code is {{code}}. Expires in 10 minutes. If you did not request this code, ignore this email.',
   },
   {
     id: 'SupportReply',
@@ -455,7 +475,7 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
        {{{metaHtml}}}
        {{{quoteHtml}}}
        {{{attNoteHtml}}}
-       ${emailCta('{{ctaHref}}', 'Open order')}`,
+       ${emailCta('{{ctaHref}}', 'View order')}`,
       { preheader: '{{preheader}}' },
     ),
     text: 'Support reply on {{ticketNumber}}: {{body}} View: {{ctaHref}}',
@@ -492,8 +512,8 @@ export const SES_TEMPLATE_SPECS: SesTemplateSpec[] = [
     name: 'yyekah-question-rejected',
     subject: 'We could not publish your question · {{productName}}',
     html: sesBrandShell(
-      `${emailH1('We couldn’t publish this')}
-       ${emailLead('Q&amp;A is for fit, fabric, and care. If this is about an order you already placed, open Account → Orders.')}
+      `${emailH1(ORDER_EMAIL_COPY.questionRejectedH1)}
+       ${emailLead(ORDER_EMAIL_COPY.questionRejectedLead)}
        {{{quoteHtml}}}
        ${emailCta('{{ctaHref}}', 'View orders')}`,
       { preheader: '{{preheader}}' },

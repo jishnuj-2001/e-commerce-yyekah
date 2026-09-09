@@ -13,6 +13,7 @@ import {
 } from "@/lib/customer-api";
 import { formatINR } from "@/lib/format";
 import { OffersPageSkeleton } from "@/components/skeletons";
+import SectionReveal from "@/components/section-reveal";
 import { useAuthStore } from "@/store/auth";
 import { useMarketStore } from "@/store/market";
 
@@ -101,7 +102,7 @@ export default function OffersPage() {
 
   return (
     <main className="bg-paper">
-      <section className="border-b border-line">
+      <header className="animate-panel-in border-b border-line">
         <div className="container-site py-14 md:py-20">
           <p className="eyebrow">Promotions</p>
           <h1 className="section-title mt-3">Current offers</h1>
@@ -110,7 +111,7 @@ export default function OffersPage() {
             applied when your bag qualifies.
           </p>
         </div>
-      </section>
+      </header>
 
       <section className="container-site py-12 md:py-16">
         {empty ? (
@@ -126,18 +127,22 @@ export default function OffersPage() {
         ) : (
           <div className="space-y-14">
             {sales.length > 0 ? (
-              <div>
+              <SectionReveal>
                 <h2 className="font-serif text-2xl text-ink">Live sales</h2>
                 <p className="mt-2 text-sm text-muted">
                   Prices already reduced on qualifying pieces — no code needed.
                 </p>
-                <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                  {sales.map((s) => {
+                <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {sales.map((s, i) => {
                     const ends = formatEndsAt(s.endsAt);
                     const href = saleHref(s);
                     return (
-                      <li
+                      <SectionReveal
+                        as="li"
                         key={s.id}
+                        item
+                        variant="fade-up"
+                        delay={i * 50}
                         className="border border-line bg-white/80 p-6"
                       >
                         <p className="text-[10px] uppercase tracking-[0.18em] text-ink">
@@ -158,26 +163,30 @@ export default function OffersPage() {
                         >
                           Shop sale
                         </Link>
-                      </li>
+                      </SectionReveal>
                     );
                   })}
                 </ul>
-              </div>
+              </SectionReveal>
             ) : null}
 
             {offers.length > 0 ? (
-              <div>
+              <SectionReveal>
                 <h2 className="font-serif text-2xl text-ink">Offers</h2>
                 <p className="mt-2 text-sm text-muted">
                   Qualifying auto offers apply at checkout. Collection and
                   product offers discount matching items only.
                 </p>
-                <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {offers.map((o, i) => {
                     const ends = formatEndsAt(o.endsAt);
                     return (
-                      <li
+                      <SectionReveal
+                        as="li"
                         key={`${o.code || "auto"}-${o.label}-${i}`}
+                        item
+                        variant="fade-up"
+                        delay={i * 50}
                         className="group relative overflow-hidden border border-[color:var(--madder)]/25 bg-white/80 p-6 transition duration-300 hover:border-[color:var(--madder)]/50 hover:bg-white"
                       >
                         <p className="text-[10px] uppercase tracking-[0.18em] text-muted">
@@ -215,25 +224,29 @@ export default function OffersPage() {
                         >
                           Shop now
                         </Link>
-                      </li>
+                      </SectionReveal>
                     );
                   })}
                 </ul>
-              </div>
+              </SectionReveal>
             ) : null}
 
             {banners.length > 0 ? (
-              <div>
+              <SectionReveal>
                 <h2 className="font-serif text-2xl text-ink">Featured edits</h2>
                 <p className="mt-2 text-sm text-muted">
                   Current homepage carousel — same campaigns, collected here.
                 </p>
-                <ul className="stagger-children mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                  {banners.map((b) => {
+                <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {banners.map((b, i) => {
                     const href = b.ctaHref?.trim() || "/shop";
                     return (
-                      <li
+                      <SectionReveal
+                        as="li"
                         key={b.id}
+                        item
+                        variant="fade-up"
+                        delay={i * 50}
                         className="overflow-hidden border border-line bg-white/80"
                       >
                         <div className="relative aspect-[16/10] bg-paper-muted">
@@ -261,11 +274,11 @@ export default function OffersPage() {
                             {b.ctaLabel?.trim() || "Explore"}
                           </Link>
                         </div>
-                      </li>
+                      </SectionReveal>
                     );
                   })}
                 </ul>
-              </div>
+              </SectionReveal>
             ) : null}
           </div>
         )}

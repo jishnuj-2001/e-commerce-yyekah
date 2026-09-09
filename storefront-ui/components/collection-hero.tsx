@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FadeImage } from "@/components/fade-image";
-import SectionReveal from "@/components/section-reveal";
 import type { CollectionSection } from "@/lib/collections-api";
 import {
   collectionDisplayName,
@@ -181,11 +180,7 @@ export function CollectionHero({
 
   return (
     <header className={`magazine-hero overflow-hidden bg-ink ${fullScreenHeroCls}`}>
-      <SectionReveal
-        item
-        variant="fade-up"
-        className="absolute inset-0 overflow-hidden"
-      >
+      <div className="absolute inset-0 overflow-hidden">
         {desktopStill ? (
           <div
             className={
@@ -234,7 +229,7 @@ export function CollectionHero({
             className="sm:hidden"
           />
         ) : null}
-      </SectionReveal>
+      </div>
       <div
         className="magazine-hero-wash pointer-events-none absolute inset-0"
         style={{ backgroundImage: gradients.join(", ") }}

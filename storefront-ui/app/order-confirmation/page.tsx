@@ -72,7 +72,7 @@ function Content() {
   const router = useRouter();
   const orderId = useSearchParams().get("order_id") || "";
   const ready = useAuthStore((s) => s.ready);
-  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const userId = useAuthStore((s) => s.user?.id);
   const openLogin = useUiStore((s) => s.openLogin);
   const setPendingAfterLogin = useUiStore((s) => s.setPendingAfterLogin);
 
@@ -91,7 +91,7 @@ function Content() {
       return;
     }
 
-    if (!isLoggedIn()) {
+    if (!userId) {
       setPendingAfterLogin(() => {
         router.replace(
           `/order-confirmation?order_id=${encodeURIComponent(orderId)}`,
@@ -163,7 +163,7 @@ function Content() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- poll once per orderId/auth
-  }, [orderId, ready, isLoggedIn, router, openLogin, setPendingAfterLogin]);
+  }, [orderId, ready, userId, router, openLogin, setPendingAfterLogin]);
 
   const statusPaid = Boolean(order?.status && PAID_STATUSES.has(order.status));
   const failedStatus =
@@ -171,7 +171,7 @@ function Content() {
   const waiting = confirming && !statusPaid && !failedStatus;
   const showDetails = statusPaid && hydratedFromApi && Boolean(order);
 
-  if (!ready || !isLoggedIn()) {
+  if (!ready || !userId) {
     return (
       <main>
         <AuthGate

@@ -1,6 +1,9 @@
+"use client";
+
 import ProductCard from "@/components/product-card";
 import EmptyState from "@/components/empty-state";
 import { ProductGridSkeleton } from "@/components/skeletons";
+import SectionReveal from "@/components/section-reveal";
 import type { Product } from "@/types";
 
 const DEFAULT_COLUMNS =
@@ -46,9 +49,16 @@ export default function ProductGrid({
   }
 
   return (
-    <div className={`stagger-rise section-appear grid ${columns}`}>
+    <div className={`grid ${columns}`}>
       {products.map((p, i) => (
-        <ProductCard key={p.id} product={p} priority={i < 4} />
+        <SectionReveal
+          key={p.id}
+          item
+          variant="fade-up"
+          delay={Math.min(i, 7) * 50}
+        >
+          <ProductCard product={p} priority={i < 4} />
+        </SectionReveal>
       ))}
     </div>
   );

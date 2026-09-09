@@ -29,6 +29,7 @@ import CheckoutOfferCard, {
 } from "@/components/checkout-offer-card";
 import { CheckoutPageSkeleton } from "@/components/skeletons";
 import AuthGate from "@/components/auth-gate";
+import { pinWindowScroll } from "@/lib/sticky-chrome-lock";
 import {
   addressFormError,
   isValidEmail,
@@ -845,6 +846,7 @@ export default function CheckoutPage() {
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
+        const unpin = pinWindowScroll();
         const releaseHold = async (reason: string) => {
           try {
             await cancelRazorpayPayment({
@@ -878,6 +880,7 @@ export default function CheckoutPage() {
             confirm_close: true,
             animation: true,
             ondismiss: () => {
+              unpin();
               if (settled) return;
               void releaseHold("Payment cancelled — your bag is unchanged").then(
                 () => {
@@ -893,6 +896,7 @@ export default function CheckoutPage() {
             razorpay_signature: string;
           }) => {
             try {
+              unpin();
               savePendingPayment({
                 orderNumber,
                 razorpay: {
@@ -916,6 +920,7 @@ export default function CheckoutPage() {
           },
         });
         rzp.on("payment.failed", (response: unknown) => {
+          unpin();
           if (settled) return;
           const failed = response as {
             error?: { description?: string; reason?: string };
@@ -931,7 +936,12 @@ export default function CheckoutPage() {
             reject(new Error(detail));
           });
         });
-        rzp.open();
+        try {
+          rzp.open();
+        } catch (openErr) {
+          unpin();
+          throw openErr;
+        }
       });
     } catch (e) {
       paymentInFlightRef.current = false;
@@ -990,7 +1000,7 @@ export default function CheckoutPage() {
     <>
       <main className="mx-auto max-w-[1280px] overflow-x-clip page-enter skeleton-swap-in px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
       <div className="stagger-children">
-      <CheckoutStepper current={1} />
+      <CheckoutStepper current={1} scrollOnMount={false} />
       <h1 className="font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem] md:text-[2.75rem]">
         Checkout
       </h1>

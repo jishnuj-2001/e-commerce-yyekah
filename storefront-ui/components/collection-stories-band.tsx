@@ -122,7 +122,7 @@ function LookStill({
     return (
       <Link
         href={frame.href}
-        className="group relative block overflow-hidden bg-ink/5"
+        className="group relative block overflow-hidden bg-ink/5 tile-route-hit"
         aria-label={frame.caption || "View piece"}
       >
         {inner}

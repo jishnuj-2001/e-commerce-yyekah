@@ -18,6 +18,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { InwardService } from '../inventory/inward.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ORDER_EMAIL_COPY } from '../notifications/email-layout';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
 import { packLineShippableQty } from '../orders/pack-line.util';
 import {
@@ -842,7 +843,7 @@ export class TrackingWebhookService {
           email: to,
           orderNumber: order.orderNumber,
           kind: 'pack_fail',
-          lead: 'The courier returned this parcel to us. A refund to your original payment method is open; Finance emails when it is paid.',
+          lead: ORDER_EMAIL_COPY.rtoLead,
         })
         .catch((e) =>
           this.logger.warn(

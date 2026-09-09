@@ -734,7 +734,7 @@ export default function OrderActionsPanel({
           <p className="mt-1 text-xs text-muted">
             Cancel before packing
             {cancelRequiresSupport
-              ? " — Support confirms, Finance refunds"
+              ? " — Support confirms, then we refund"
               : ""}
             . Raise a return within{" "}
             {eligibility?.returnWindowDays != null
@@ -746,7 +746,7 @@ export default function OrderActionsPanel({
             {reverseMode === "SELF_SHIP"
               ? " After approval, ship to the warehouse and submit tracking (at least 5 characters)."
               : reverseMode === "RVP"
-                ? " After approval we book reverse pickup. Keep the parcel ready by the ship-by date — the courier may check unused and tagged."
+                ? " After approval, we arrange reverse pickup. Please keep the parcel ready by the ship-by date. The courier may check that it is unused and tagged."
                 : ""}{" "}
             We refund — we do not exchange.
           </p>
@@ -969,7 +969,7 @@ export default function OrderActionsPanel({
                 {modal === "cancel"
                   ? order.status === "PENDING_PAYMENT"
                     ? "Cancels immediately"
-                    : "Support confirms · Finance refunds"
+                    : "Support confirms · then we refund"
                     : modal === "return"
                     ? returnByLabel
                       ? `By ${returnByLabel}`
@@ -996,7 +996,7 @@ export default function OrderActionsPanel({
                 <p className="text-sm leading-relaxed text-ink/60">
                   {order.status === "PENDING_PAYMENT"
                     ? "This will cancel the unpaid order immediately."
-                    : "Support will confirm the cancellation, then Finance processes your refund to the original payment method."}
+                    : "Support will confirm the cancellation, then we refund to your original payment method."}
                 </p>
                 <label className="block">
                   <span className="field-label">
@@ -1021,7 +1021,7 @@ export default function OrderActionsPanel({
                       reverseMode === "SELF_SHIP"
                         ? `After approval, ship to the warehouse within ${eligibility?.returnShipBackDays ?? 7} days, then submit tracking (at least 5 characters) from your account.`
                         : reverseMode === "RVP"
-                          ? `After approval we book reverse pickup. Keep the parcel ready by the ship-by date. The courier may check unused and tagged.`
+                          ? `After approval, we arrange reverse pickup. Please keep the parcel ready by the ship-by date. The courier may check that it is unused and tagged.`
                           : "",
                       "We refund — we do not exchange. You can buy a different piece as a new order.",
                       returnFeeLabel

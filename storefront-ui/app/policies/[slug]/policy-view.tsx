@@ -65,7 +65,7 @@ export default function PolicyView() {
               ? "After approval you ship to the warehouse, then submit tracking (at least 5 characters) from your account."
               : bootstrap?.reverseMode === "DISABLED"
                 ? "Returns are not offered in this market."
-                : "After approval we book reverse pickup. Keep the parcel packed as delivered and ready at the delivery address by the ship-by date. The courier may check unused and tagged.";
+                : "After approval, we arrange reverse pickup. Please keep the parcel packed as delivered and ready at the delivery address by the ship-by date. The courier may check that it is unused and tagged.";
           const exchange =
             "We do not offer exchanges. Return the piece for a refund, then buy a different size or style as a new order.";
           setLivePolicy(

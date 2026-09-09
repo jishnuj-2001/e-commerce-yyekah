@@ -80,7 +80,7 @@ function Content() {
   const params = useSearchParams();
   const orderId = params.get("order_id") || "";
   const ready = useAuthStore((s) => s.ready);
-  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const userId = useAuthStore((s) => s.user?.id);
   const openLogin = useUiStore((s) => s.openLogin);
   const setPendingAfterLogin = useUiStore((s) => s.setPendingAfterLogin);
   const [attempt, setAttempt] = useState(0);
@@ -91,7 +91,7 @@ function Content() {
     if (!ready) return;
     if (!orderId) return;
 
-    if (!isLoggedIn()) {
+    if (!userId) {
       setPendingAfterLogin(() => {
         router.replace(
           `/payment/processing?order_id=${encodeURIComponent(orderId)}`,
@@ -207,7 +207,7 @@ function Content() {
     router,
     attempt,
     ready,
-    isLoggedIn,
+    userId,
     openLogin,
     setPendingAfterLogin,
   ]);
@@ -218,7 +218,7 @@ function Content() {
         <PostPaymentShell step={2}>
           <PaymentBridge
             stage="failed"
-            subOverride="We couldn’t find an order to confirm. Return to your bag and try again."
+            subOverride="We could not find an order to confirm. Return to your bag and try again."
             onRetry={() => router.push("/cart")}
           />
         </PostPaymentShell>
@@ -226,7 +226,7 @@ function Content() {
     );
   }
 
-  if (!ready || !isLoggedIn()) {
+  if (!ready || !userId) {
     return (
       <main>
         <AuthGate

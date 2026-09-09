@@ -1,6 +1,6 @@
 "use client";
 
-import { Spinner } from "@/components/loader";
+import Image from "next/image";
 
 export type PaymentBridgeStage =
   | "pending"
@@ -62,7 +62,7 @@ export default function PaymentBridge({
     <div className="mx-auto w-full min-w-0 max-w-lg overflow-x-clip px-1 py-6 text-center sm:py-8">
       {/* Fixed-height icon slot — avoids layout jump when stage changes */}
       <div
-        className="relative mx-auto flex h-16 w-16 items-center justify-center"
+        className="relative mx-auto flex h-16 w-[5.5rem] items-center justify-center"
         aria-hidden
       >
         <div
@@ -70,7 +70,14 @@ export default function PaymentBridge({
             pending ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
         >
-          <Spinner className="h-8 w-8" tone="dark" />
+          <Image
+            src="/brand/logo-ink.png"
+            alt=""
+            width={1400}
+            height={678}
+            unoptimized
+            className="nav-logo-ink-loop h-10 w-auto object-contain"
+          />
         </div>
         <div
           className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
