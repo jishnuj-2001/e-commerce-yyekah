@@ -1085,12 +1085,14 @@ async function seedCollections(
     const hero = await media(`${folder}/hero.png`);
     const heroMobile = await media(`${folder}/hero-mobile.png`);
     const craftStill = await media(`${folder}/${spec.craftFile}`);
+    const productIds = byPeriod[spec.periodCode] || [];
     const storyCards = [];
     for (const s of spec.stories) {
       storyCards.push({
         imageUrl: await media(`${folder}/${s.file}`),
         title: s.title,
         videoUrl: '',
+        productId: productIds[storyCards.length] || '',
       });
     }
     const overviewGallery = [];
@@ -1106,7 +1108,6 @@ async function seedCollections(
       lookbookGallery.push(await media(`${folder}/${f}`));
     }
 
-    const productIds = byPeriod[spec.periodCode] || [];
     const shopHref = `/shop?collection=${encodeURIComponent(spec.periodCode)}`;
 
     const collection = await prisma.collection.create({
@@ -1177,9 +1178,10 @@ async function seedCollections(
             key: 'overview',
             type: 'overview',
             visible: true,
-            title: spec.title,
+            title: 'The season',
             body: spec.body,
             galleryUrls: overviewGallery,
+            productIds,
             reveal: 'fade-up',
           },
           {
@@ -1190,8 +1192,12 @@ async function seedCollections(
             videoUrl: '',
             cards: [...reelStills, ...lookbookGallery]
               .filter((url, i, arr) => arr.indexOf(url) === i)
-              .slice(0, 3)
-              .map((imageUrl) => ({ imageUrl, videoUrl: '' })),
+              .slice(0, 4)
+              .map((imageUrl, idx) => ({
+                imageUrl,
+                videoUrl: '',
+                productId: productIds[idx] || '',
+              })),
             aspect: '9/16',
             reveal: 'fade-up',
           },
@@ -1229,6 +1235,7 @@ async function seedCollections(
                 i === 0
                   ? craftStill
                   : lookbookGallery[2] || lookbookGallery[0] || craftStill,
+              productId: productIds[i] || '',
             })),
             reveal: 'fade-up',
           },

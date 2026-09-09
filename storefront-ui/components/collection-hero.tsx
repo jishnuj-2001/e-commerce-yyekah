@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FadeImage } from "@/components/fade-image";
+import SectionReveal from "@/components/section-reveal";
 import type { CollectionSection } from "@/lib/collections-api";
 import {
   collectionDisplayName,
   collectionSeasonTag,
 } from "@/lib/collection-identity";
 
-/** Remaining viewport height below sticky chrome (y-axis under nav). */
+/** Full viewport; pulled under sticky chrome via CSS. */
 const fullScreenHeroCls = "magazine-hero--below-nav relative w-full";
 
 type PanelPos =
@@ -145,11 +146,11 @@ export function CollectionHero({
   const sides = section.gradientSides || {
     top: true,
     bottom: true,
-    left: true,
-    right: true,
-    intensity: 55,
+    left: false,
+    right: false,
+    intensity: 35,
   };
-  const intensity = Math.min(80, Math.max(20, Number(sides.intensity) || 55));
+  const intensity = Math.min(80, Math.max(20, Number(sides.intensity) || 35));
   const a = (intensity / 100).toFixed(2);
 
   if (!desktopStill && !mobileStill && !desktopVideo && !mobileVideo) {
@@ -180,7 +181,11 @@ export function CollectionHero({
 
   return (
     <header className={`magazine-hero overflow-hidden bg-ink ${fullScreenHeroCls}`}>
-      <div className="absolute inset-0">
+      <SectionReveal
+        item
+        variant="fade-up"
+        className="absolute inset-0 overflow-hidden"
+      >
         {desktopStill ? (
           <div
             className={
@@ -229,13 +234,13 @@ export function CollectionHero({
             className="sm:hidden"
           />
         ) : null}
-      </div>
+      </SectionReveal>
       <div
         className="magazine-hero-wash pointer-events-none absolute inset-0"
         style={{ backgroundImage: gradients.join(", ") }}
       />
       <div
-        className={`magazine-hero-copy absolute inset-0 flex px-5 py-10 sm:px-10 sm:py-14 lg:px-16 ${panelJustify(align)}`}
+        className={`magazine-hero-copy absolute inset-0 flex px-5 pb-10 pt-[calc(var(--storefront-chrome-h,5.25rem)+1.25rem)] sm:px-10 sm:pb-14 lg:px-16 ${panelJustify(align)}`}
       >
         <div
           className={`magazine-hero-copy-text pointer-events-auto max-w-md ${

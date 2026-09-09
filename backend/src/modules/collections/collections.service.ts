@@ -273,15 +273,19 @@ export class CollectionsService {
               ? CollectionStatus.LIVE
               : nextStatus;
 
-    if (draft?.featuredOnHome || existing.featuredOnHome) {
-      await this.prisma.collection.updateMany({
-        where: { featuredOnHome: true, NOT: { id } },
-        data: { featuredOnHome: false },
-      });
+    const willFeature =
+      draft?.featuredOnHome !== undefined
+        ? Boolean(draft.featuredOnHome)
+        : existing.featuredOnHome;
+
+    if (willFeature && resolvedStatus === CollectionStatus.LIVE) {
+      await this.claimHomeFeature(id);
     }
 
     const productIds =
-      draft?.productIds || existing.products.map((p) => p.productId);
+      draft && Array.isArray(draft.productIds)
+        ? draft.productIds
+        : existing.products.map((p) => p.productId);
 
     await this.prisma.collection.update({
       where: { id },
@@ -331,7 +335,7 @@ export class CollectionsService {
       },
     });
 
-    if (draft?.productIds) {
+    if (draft && Array.isArray(draft.productIds)) {
       await this.setProducts(id, draft.productIds);
     }
 
@@ -359,28 +363,25 @@ export class CollectionsService {
   }
 
   /**
-   * Publish all linked (non-archived) products when collection goes LIVE/SCHEDULED.
-   * DRAFT → PUBLISHED; already PUBLISHED left alone; ARCHIVED skipped.
+   * Publish all linked DRAFT products when collection goes LIVE/SCHEDULED.
+   * Already PUBLISHED left alone; ARCHIVED skipped (never un-archived).
    */
   private async publishCollectionProducts(
     collectionId: string,
-    productIds?: string[],
+    extraIds?: string[],
   ) {
-    const ids =
-      productIds ||
-      (
-        await this.prisma.collectionProduct.findMany({
-          where: { collectionId },
-          select: { productId: true },
-        })
-      ).map((r) => r.productId);
+    const linked = await this.prisma.collectionProduct.findMany({
+      where: { collectionId },
+      select: { productId: true },
+    });
+    const ids = [
+      ...new Set([...(extraIds || []), ...linked.map((r) => r.productId)]),
+    ];
     if (!ids.length) return;
     await this.prisma.product.updateMany({
       where: {
         id: { in: ids },
-        status: {
-          in: [ProductStatus.DRAFT, ProductStatus.PUBLISHED],
-        },
+        status: ProductStatus.DRAFT,
       },
       data: { status: ProductStatus.PUBLISHED },
     });
@@ -418,6 +419,7 @@ export class CollectionsService {
     const idx = (name: string) => header.indexOf(name);
 
     const createdIds: string[] = [];
+    const missingImages: { id: string; name: string; slug: string }[] = [];
     const errors: { row: number; message: string }[] = [];
 
     for (let i = 1; i < lines.length; i++) {
@@ -500,6 +502,13 @@ export class CollectionsService {
           },
         });
         createdIds.push(product.id);
+        if (!imageUrl) {
+          missingImages.push({
+            id: product.id,
+            name,
+            slug,
+          });
+        }
       } catch (e) {
         errors.push({
           row: i + 1,
@@ -552,7 +561,12 @@ export class CollectionsService {
       }
     }
 
-    return { created: createdIds.length, productIds: createdIds, errors };
+    return {
+      created: createdIds.length,
+      productIds: createdIds,
+      missingImages,
+      errors,
+    };
   }
 
   private parseCsvLine(line: string): string[] {
@@ -804,13 +818,21 @@ export class CollectionsService {
   }
 
   private async maybePromoteScheduled<
-    T extends { id: string; status: string; publishAt: Date | null },
+    T extends {
+      id: string;
+      status: string;
+      publishAt: Date | null;
+      featuredOnHome?: boolean;
+    },
   >(row: T): Promise<T> {
     if (
       row.status === CollectionStatus.SCHEDULED &&
       row.publishAt &&
       row.publishAt.getTime() <= Date.now()
     ) {
+      if (row.featuredOnHome) {
+        await this.claimHomeFeature(row.id);
+      }
       await this.prisma.collection.update({
         where: { id: row.id },
         data: { status: CollectionStatus.LIVE },
@@ -874,16 +896,27 @@ export class CollectionsService {
         status: CollectionStatus.SCHEDULED,
         publishAt: { lte: new Date() },
       },
-      select: { id: true },
+      select: { id: true, featuredOnHome: true },
     });
     for (const row of due) {
       await this.prisma.collection.update({
         where: { id: row.id },
         data: { status: CollectionStatus.LIVE },
       });
+      if (row.featuredOnHome) {
+        await this.claimHomeFeature(row.id);
+      }
       await this.publishCollectionProducts(row.id);
     }
     return due.length;
+  }
+
+  /** Only one LIVE collection is featured on home. */
+  private async claimHomeFeature(id: string) {
+    await this.prisma.collection.updateMany({
+      where: { featuredOnHome: true, NOT: { id } },
+      data: { featuredOnHome: false },
+    });
   }
 
   private publicInclude() {

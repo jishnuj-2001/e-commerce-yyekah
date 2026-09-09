@@ -24,7 +24,7 @@ export function CollectionCraftEssay({
     <SectionReveal
       as="section"
       variant="fade-up"
-      className="magazine-section px-4 py-16 sm:px-6 md:px-10 lg:px-12 lg:py-24"
+      className="magazine-section magazine-inset py-16 lg:py-24"
     >
       <div className="mx-auto grid max-w-[1200px] items-start gap-10 lg:grid-cols-12 lg:gap-16">
         <div className="lg:col-span-6">

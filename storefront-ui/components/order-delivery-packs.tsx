@@ -3,8 +3,8 @@
 import Image from "next/image";
 import { formatINR } from "@/lib/format";
 import {
-  courierTrackUrl,
   customerPackExceptionMessage,
+  friendlyCourierStatus,
   TRACK_COPY,
 } from "@/lib/shipment-track";
 import {
@@ -47,6 +47,8 @@ export type OrderDeliveryPack = {
     imageUrl?: string | null;
     size: string;
     quantity: number;
+    failedQty?: number;
+    failReason?: string | null;
     unitPaise?: number;
   }[];
 };
@@ -64,6 +66,14 @@ export function workingDayEddLabel(days: number) {
     day: "numeric",
     month: "short",
   }).format(d);
+}
+
+export function lineQtyLabel(line: { quantity: number; failedQty?: number }) {
+  const failed = line.failedQty ?? 0;
+  const shippable = Math.max(0, line.quantity - failed);
+  if (failed < 1) return `×${line.quantity}`;
+  if (shippable < 1) return `×${line.quantity} unavailable`;
+  return `×${shippable} shipping · ×${failed} unavailable`;
 }
 
 function packStatusLabel(status?: string) {
@@ -92,7 +102,7 @@ export function OrderDeliveryPacks({
   packs,
   estimatedDeliveryDays,
   compact = false,
-  showTrackLinks = false,
+  showTrackLinks: _showTrackLinks = false,
   showPackTimelines = false,
 }: {
   packs: OrderDeliveryPack[];
@@ -197,7 +207,8 @@ export function OrderDeliveryPacks({
                       ) : null}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-ink/70">
-                      {line.productName} · {line.size} ×{line.quantity}
+                      {line.productName} · {line.size}{" "}
+                      {lineQtyLabel(line)}
                     </span>
                   </li>
                 ))}
@@ -211,33 +222,40 @@ export function OrderDeliveryPacks({
                 </p>
               ) : null}
               {trackingNo ? (
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="mt-2 space-y-1">
                   <p className="text-[10px] uppercase tracking-[0.1em] text-ink/40">
                     {TRACK_COPY.trackingNumber}{" "}
                     <span className="font-mono normal-case tracking-normal text-ink/55">
                       {trackingNo}
                     </span>
                   </p>
-                  {showTrackLinks ? (
-                    <a
-                      href={courierTrackUrl(trackingNo)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] text-ink underline-offset-2 hover:underline"
-                      title={TRACK_COPY.trackOpensNewTab}
-                    >
-                      {TRACK_COPY.trackShipment}
-                    </a>
+                  {pack.shipment?.scans?.[pack.shipment.scans.length - 1] ? (
+                    <p className="text-[11px] text-ink/55">
+                      {TRACK_COPY.latestCourierUpdate}:{" "}
+                      {friendlyCourierStatus(
+                        pack.shipment.scans[pack.shipment.scans.length - 1]
+                          .status,
+                      )}
+                      {pack.shipment.scans[pack.shipment.scans.length - 1]
+                        .location
+                        ? ` · ${pack.shipment.scans[pack.shipment.scans.length - 1].location}`
+                        : ""}
+                    </p>
                   ) : null}
                 </div>
-              ) : showTrackLinks && multi ? (
+              ) : multi && pack.status !== "EXCEPTION" ? (
                 <p className="mt-2 text-[11px] text-ink/45">
                   {TRACK_COPY.trackingPending}
                 </p>
               ) : null}
-              {pack.exceptionNote ? (
+              {pack.exceptionNote ||
+              pack.items.some((l) => (l.failedQty ?? 0) > 0) ? (
                 <p className="mt-2 text-[12px] text-ink/70">
-                  {customerPackExceptionMessage(pack.exceptionNote)}
+                  {customerPackExceptionMessage(pack.exceptionNote, {
+                    shortPick:
+                      pack.status !== "EXCEPTION" &&
+                      pack.items.some((l) => (l.failedQty ?? 0) > 0),
+                  })}
                 </p>
               ) : null}
               {showPackTimelines && multi ? (

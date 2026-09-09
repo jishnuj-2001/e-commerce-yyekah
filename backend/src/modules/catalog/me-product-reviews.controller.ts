@@ -23,6 +23,7 @@ import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
 import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
 import type { CustomerUser } from '../../common/auth/current-customer.decorator';
 import { CatalogService } from './catalog.service';
+import { CUSTOMER_IMAGE_MAX_COUNT } from '../../common/http/customer-upload';
 
 class ReviewImageDto {
   @IsString()
@@ -59,7 +60,7 @@ class CreateProductReviewDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(3)
+  @ArrayMaxSize(CUSTOMER_IMAGE_MAX_COUNT)
   @ValidateNested({ each: true })
   @Type(() => ReviewImageDto)
   images?: ReviewImageDto[];

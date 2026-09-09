@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import type {
   CustomerOrder,
   OrderEligibility,
@@ -45,7 +46,14 @@ import {
   hasVerifiedEmail,
   profileAddEmailHref,
 } from "@/lib/contact";
-import Link from "next/link";
+import {
+  CUSTOMER_IMAGE_ACCEPT,
+  CUSTOMER_IMAGE_MAX_BYTES,
+  CUSTOMER_IMAGE_MAX_COUNT,
+  CUSTOMER_IMAGE_MAX_MB,
+  customerImageMaxLabel,
+  isAllowedCustomerImage,
+} from "@/lib/customer-upload";
 
 /** Stages where a customer might still look for cancel. */
 const CANCEL_EXPECT_STATUSES = new Set([
@@ -61,6 +69,7 @@ type OrderActionsPanelProps = {
   onAction?: () => void;
   /** When false, hide Leave review (from storefront bootstrap). */
   reviewsEnabled?: boolean;
+  extraActions?: React.ReactNode;
 };
 
 const RETURN_REASONS: { value: ReturnReason; label: string }[] = [
@@ -78,9 +87,8 @@ const RETURN_REASON_POLICY: Partial<Record<ReturnReason, string>> = {
     "Photos required. After inspection we refund. Buy the piece you wanted as a new order — we do not exchange.",
 };
 
-const MAX_TICKET_PHOTOS = 3;
-/** Keep under Nest attachment MaxLength (~1.8MB data URL). */
-const MAX_PHOTO_BYTES = 1_200_000;
+const MAX_TICKET_PHOTOS = CUSTOMER_IMAGE_MAX_COUNT;
+const MAX_PHOTO_BYTES = CUSTOMER_IMAGE_MAX_BYTES;
 
 function ActionChip({
   children,
@@ -118,9 +126,9 @@ function capImageFiles(
   already: File[],
 ): File[] {
   if (!files?.length) return already;
-  const incoming = Array.from(files).filter((f) => f.type.startsWith("image/"));
+  const incoming = Array.from(files).filter((f) => isAllowedCustomerImage(f));
   if (!incoming.length) {
-    toast("Choose an image (JPG or PNG)", "error");
+    toast("Choose an image (JPG, PNG, or WebP)", "error");
     return already;
   }
   if (files.length > incoming.length) {
@@ -142,7 +150,7 @@ function capImageFiles(
       break;
     }
     if (f.size > MAX_PHOTO_BYTES) {
-      toast(`${f.name} is too large (max ~1.2MB)`, "error");
+      toast(`${f.name} is too large (max ${CUSTOMER_IMAGE_MAX_MB}MB)`, "error");
       continue;
     }
     const key = `${f.name}:${f.size}:${f.lastModified}`;
@@ -271,7 +279,7 @@ function PhotoPicker({
               id={fileInputId}
               ref={fileRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/*"
+              accept={CUSTOMER_IMAGE_ACCEPT}
               disabled={pending}
               className="absolute inset-0 z-[1] h-full w-full cursor-pointer opacity-0"
               onChange={(e) => {
@@ -302,7 +310,7 @@ function PhotoPicker({
           </label>
         ) : null}
       </div>
-      <p className="text-[11px] text-muted">JPG or PNG · max ~1.2MB each</p>
+      <p className="text-[11px] text-muted">{customerImageMaxLabel()}</p>
     </div>
   );
 }
@@ -312,6 +320,7 @@ export default function OrderActionsPanel({
   compact = false,
   onAction,
   reviewsEnabled: reviewsEnabledProp,
+  extraActions,
 }: OrderActionsPanelProps) {
   const authUser = useAuthStore((s) => s.user);
   const [localActions, setLocalActions] = useState<OrderActionRecord[]>(() =>
@@ -476,6 +485,7 @@ export default function OrderActionsPanel({
 
   if (
     compact &&
+    !extraActions &&
     !showCancel &&
     !showReturn &&
     !showReview &&
@@ -802,6 +812,7 @@ export default function OrderActionsPanel({
       )}
 
       <div className="flex flex-wrap gap-2">
+        {extraActions}
         {showCancelEnabled ? (
           <button
             type="button"
@@ -964,8 +975,8 @@ export default function OrderActionsPanel({
                       ? `By ${returnByLabel}`
                       : "Delivered pieces only"
                     : pendingReviewProducts.length > 1
-                      ? `${pendingReviewProducts.length} pieces left · one review each`
-                      : "One review per product"}
+                      ? `Piece ${Math.max(1, pendingReviewProducts.findIndex((p) => p.productId === productId) + 1)} of ${pendingReviewProducts.length}`
+                      : "This piece"}
               </p>
             </div>
             <button
@@ -1156,49 +1167,66 @@ export default function OrderActionsPanel({
             ) : null}
 
             {modal === "review" ? (
+              (() => {
+                const stepIndex = Math.max(
+                  0,
+                  pendingReviewProducts.findIndex((p) => p.productId === productId),
+                );
+                const current =
+                  pendingReviewProducts[stepIndex] || pendingReviewProducts[0];
+                const total = pendingReviewProducts.length;
+                if (!current) return null;
+                return (
               <>
-                <ul className="divide-y divide-line border-b border-line">
-                  {pendingReviewProducts.map((item) => {
-                    const pid = item.productId as string;
-                    const active = productId === pid;
-                    return (
-                      <li key={pid}>
-                        <button
-                          type="button"
-                          onClick={() => setProductId(pid)}
-                          className="flex w-full gap-3 px-5 py-4 text-left transition hover:bg-paper-muted/50"
-                        >
-                          <span className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted">
-                            {item.imageUrl ? (
-                              <Image
-                                src={item.imageUrl}
-                                alt=""
-                                fill
-                                className="object-cover"
-                                sizes="72px"
-                              />
-                            ) : null}
-                          </span>
-                          <div className="flex min-w-0 flex-1 flex-col justify-center">
-                            <p className="truncate font-serif text-base text-ink">
-                              {item.productName}
-                            </p>
-                            <p className="mt-0.5 text-[11px] text-muted">
-                              Size {item.size}
-                            </p>
-                            <p
-                              className={`mt-2 text-[10px] uppercase tracking-[0.14em] ${
-                                active ? "text-ink" : "text-ink/35"
-                              }`}
-                            >
-                              {active ? "Selected" : "Tap to review"}
-                            </p>
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div className="border-b border-line px-5 py-4">
+                  {total > 1 ? (
+                    <div className="mb-4">
+                      <p className="text-[11px] text-ink/45">
+                        One review per piece · {stepIndex + 1} of {total}
+                      </p>
+                      <ol className="mt-2 flex gap-1.5" aria-label="Review progress">
+                        {pendingReviewProducts.map((item, i) => (
+                          <li
+                            key={item.productId || i}
+                            aria-current={i === stepIndex ? "step" : undefined}
+                            className={`h-1 flex-1 ${
+                              i < stepIndex
+                                ? "bg-[color:var(--sage)]"
+                                : i === stepIndex
+                                  ? "bg-ink"
+                                  : "bg-ink/15"
+                            }`}
+                          />
+                        ))}
+                      </ol>
+                    </div>
+                  ) : (
+                    <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-ink/40">
+                      This piece
+                    </p>
+                  )}
+                  <div className="flex gap-3">
+                    <span className="relative h-24 w-[4.5rem] shrink-0 overflow-hidden bg-paper-muted">
+                      {current.imageUrl ? (
+                        <Image
+                          src={current.imageUrl}
+                          alt=""
+                          fill
+                          className="object-cover"
+                          sizes="72px"
+                        />
+                      ) : null}
+                    </span>
+                    <div className="min-w-0 flex-1 self-center">
+                      <p className="font-serif text-lg leading-snug text-ink">
+                        {current.productName}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        Size {current.size}
+                      </p>
+                    </div>
+                  </div>
+                </div>
                 <div className="space-y-5 px-5 py-5">
                   <div>
                     <p className="field-label">Rating</p>
@@ -1259,6 +1287,8 @@ export default function OrderActionsPanel({
                   </div>
                 </div>
               </>
+                );
+              })()
             ) : null}
           </div>
 

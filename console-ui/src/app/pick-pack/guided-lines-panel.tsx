@@ -11,7 +11,12 @@ type LineItem = {
   imageUrl?: string | null;
   size: string;
   quantity: number;
+  failedQty?: number;
 };
+
+function shippableQty(item: LineItem) {
+  return Math.max(0, item.quantity - (item.failedQty ?? 0));
+}
 
 type PackGroup = {
   key: string;
@@ -37,6 +42,7 @@ type Props = {
   onUnpackLine?: (itemId: string) => void;
   onCantFulfillLine?: (itemId: string) => void;
   onClearFailIntent?: (packId: string) => void;
+  onFailPack?: (packId: string) => void;
 };
 
 function groupByPack(order: ApiOrder, items: LineItem[]): PackGroup[] {
@@ -50,10 +56,18 @@ function groupByPack(order: ApiOrder, items: LineItem[]): PackGroup[] {
     .slice()
     .sort((a, b) => a.sequence - b.sequence)
     .map((p) => {
-      const packItems = p.items
-        .map((pi) => byId.get(pi.id))
-        .filter((x): x is LineItem => Boolean(x));
-      for (const it of packItems) assigned.add(it.id);
+      const packItems: LineItem[] = [];
+      for (const pi of p.items) {
+        const base = byId.get(pi.id);
+        if (!base) continue;
+        const item: LineItem = {
+          ...base,
+          quantity: pi.quantity,
+          failedQty: pi.failedQty ?? 0,
+        };
+        packItems.push(item);
+        assigned.add(item.id);
+      }
       return {
         key: p.id,
         label: p.label || `Pack ${p.sequence}`,
@@ -92,11 +106,24 @@ export function GuidedLinesPanel({
   onUnpackLine,
   onCantFulfillLine,
   onClearFailIntent,
+  onFailPack,
 }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [celebrateId, setCelebrateId] = useState<string | null>(null);
   const lines = session?.lines ?? [];
-  const items: LineItem[] = order.items;
+  const packLineById = new Map(
+    (order.packs ?? []).flatMap((p) =>
+      p.items.map((i) => [i.id, i] as const),
+    ),
+  );
+  const items: LineItem[] = order.items.map((i) => {
+    const packLine = packLineById.get(i.id);
+    return {
+      ...i,
+      quantity: packLine?.quantity ?? i.quantity,
+      failedQty: packLine?.failedQty ?? 0,
+    };
+  });
   const packGroups = groupByPack(order, items);
   const lineBusyPrefix = phase === "PICKING" ? "pick-" : "pack-";
   const exceptionItemIds = new Set(
@@ -123,9 +150,11 @@ export function GuidedLinesPanel({
 
   const lineComplete = (item: LineItem) => {
     if (exceptionItemIds.has(item.id)) return true;
+    const need = shippableQty(item);
+    if (need < 1) return true;
     // Staged can’t-pick counts as resolved for Complete pick, but lines stay tappable.
     if (phase === "PICKING" && stagedItemIds.has(item.id)) return true;
-    if (phase === "PICKING") return progress(item) >= item.quantity;
+    if (phase === "PICKING") return progress(item) >= need;
     const picked = pickedQty(item);
     if (picked < 1) return false;
     return progress(item) >= picked;
@@ -143,6 +172,7 @@ export function GuidedLinesPanel({
     const item = items.find((i) => i.id === itemId);
     if (!item) return;
     if (exceptionItemIds.has(itemId)) return;
+    if (shippableQty(item) < 1) return;
     if (phase === "PACKING" && pickedQty(item) < 1) return;
     // Allow picking staged lines (find stock → clears intent when pack fully picked).
     setActiveId(itemId);
@@ -156,29 +186,32 @@ export function GuidedLinesPanel({
 
   const showPackHeaders = (order.packs?.length ?? 0) > 0;
 
-  function renderLine(item: LineItem, packLabel?: string, packId?: string) {
+  function renderLine(item: LineItem, _packLabel?: string, packId?: string) {
     const qty = progress(item);
     const picked = pickedQty(item);
+    const need = shippableQty(item);
+    const shorted = need < 1;
     const isCelebrating = celebrateId === item.id;
     const isLineBusy = busy === `${lineBusyPrefix}${item.id}`;
     const onException = exceptionItemIds.has(item.id);
     const staged = phase === "PICKING" && stagedItemIds.has(item.id);
     const fullyPicked =
       phase === "PICKING"
-        ? qty >= item.quantity
+        ? qty >= need && need > 0
         : picked > 0 && progress(item) >= picked;
-    const done = onException || (staged ? true : fullyPicked);
+    const done = onException || shorted || (staged ? true : fullyPicked);
     const isActive = !done && !staged && active?.id === item.id;
-    const notPicked = phase === "PACKING" && picked < 1 && !onException;
+    const notPicked = phase === "PACKING" && picked < 1 && !onException && !shorted;
     const denom =
       phase === "PACKING"
         ? picked > 0
           ? picked
-          : item.quantity
-        : item.quantity;
+          : need
+        : need;
     const canTapPick =
       phase === "PICKING" &&
       !onException &&
+      !shorted &&
       !blocked &&
       busy == null &&
       (staged || !fullyPicked);
@@ -189,6 +222,7 @@ export function GuidedLinesPanel({
           type="button"
           disabled={
             onException ||
+            shorted ||
             blocked ||
             busy != null ||
             notPicked ||
@@ -220,11 +254,16 @@ export function GuidedLinesPanel({
             <span>
               {item.productName}{" "}
               <span className="text-muted">
-                · {item.size} ×{item.quantity}
+                · {item.size} ×{need}
+                {(item.failedQty ?? 0) > 0 ? ` · short ${item.failedQty}` : ""}
               </span>
               {onException ? (
                 <span className="ml-1.5 text-[11px] font-medium text-[var(--danger)]">
                   Pack failed
+                </span>
+              ) : shorted ? (
+                <span className="ml-1.5 text-[11px] font-medium text-[var(--danger)]">
+                  Won’t ship
                 </span>
               ) : staged ? (
                 <span className="ml-1.5 text-[11px] font-medium text-amber-700">
@@ -245,6 +284,8 @@ export function GuidedLinesPanel({
             {isLineBusy ? <Spinner size="sm" /> : null}
             {onException ? (
               <span className="font-medium text-[var(--danger)]">Failed</span>
+            ) : shorted ? (
+              <span className="font-medium text-[var(--danger)]">Short</span>
             ) : staged ? (
               <span className="font-medium text-amber-700">Staged</span>
             ) : fullyPicked ? (
@@ -308,6 +349,7 @@ export function GuidedLinesPanel({
             ) : null}
             {(phase === "PICKING" &&
               !fullyPicked &&
+              !shorted &&
               !onException &&
               !staged &&
               onCantFulfillLine) ||
@@ -318,13 +360,7 @@ export function GuidedLinesPanel({
                 disabled={busy != null || blocked}
                 onClick={() => onCantFulfillLine(item.id)}
               >
-                {phase === "PICKING"
-                  ? packLabel
-                    ? `Can’t pick — stage ${packLabel}`
-                    : "Can’t pick — stage pack"
-                  : packLabel
-                    ? `Can’t fulfill — fail ${packLabel}`
-                    : "Can’t fulfill — fail pack"}
+                {phase === "PICKING" ? "Can’t pick this line" : "Short this line"}
               </button>
             ) : null}
           </div>
@@ -339,10 +375,10 @@ export function GuidedLinesPanel({
       <p className="mt-1 text-xs text-muted">
         {phase === "PICKING"
           ? showPackHeaders
-            ? "Lines are grouped by pack. Can’t pick stages a pack (amber) — refund only runs when you Complete pick. You can still pick staged lines if you find them."
-            : "Tap a line to pick it. Can’t pick stages the pack until Complete pick."
+            ? "Lines are grouped by pack. Can’t pick a line refunds those units only — the rest stays on this pack / AWB. Fail this pack if nothing should ship."
+            : "Tap a line to pick it. Can’t pick refunds that line only. Use Fail this pack when the whole box must not leave."
           : showPackHeaders
-            ? "Pack each group into its box. Unpicked lines must fail their pack before you finish."
+            ? "Pack each group into its box. Short unpicked lines, or Fail this pack if the box cannot go."
             : "Tap a line when it is in the box. Only picked lines can be packed."}
       </p>
       {blocked ? (
@@ -421,12 +457,27 @@ export function GuidedLinesPanel({
                             {group.sublabel}
                             {staged
                               ? " · commits on Complete pick"
-                              : !failed && group.items.length > 1
-                                ? " · missing any line fails this whole pack"
+                              : !failed
+                                ? " · short a line to ship the rest"
                                 : ""}
                           </p>
                         ) : null}
                       </div>
+                      {!failed &&
+                      group.key !== "all" &&
+                      group.key !== "unassigned" &&
+                      onFailPack ? (
+                        <button
+                          type="button"
+                          className="text-[11px] font-medium text-[var(--danger)] underline-offset-2 hover:underline disabled:opacity-50"
+                          disabled={busy != null || blocked}
+                          onClick={() => onFailPack(group.key)}
+                        >
+                          {phase === "PICKING"
+                            ? "Fail this pack"
+                            : "Can’t deliver"}
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                   <ul className="space-y-2 text-sm">
@@ -452,12 +503,12 @@ export function GuidedLinesPanel({
           ) : phase === "PICKING" && remaining.length > 0 ? (
             <p className="mt-4 text-xs text-muted">
               {remaining.length} line{remaining.length === 1 ? "" : "s"} still
-              open — pick them, or stage Can’t pick on that pack first.
+              open — pick them, or short-pick missing SKUs.
             </p>
           ) : phase === "PACKING" ? (
             <p className="mt-4 text-xs text-muted">
-              Pack picked lines, then fail packs with unpicked stock before
-              completing.
+              Pack picked lines. Short unpicked SKUs, or Fail this pack if the
+              box cannot go.
             </p>
           ) : null}
 

@@ -66,14 +66,5 @@ export default function HomePage() {
     );
   }
 
-  const collection: PublicCollection = {
-    ...featured,
-    sections: (featured.sections || []).map((s) =>
-      s.type === "hero" || s.key === "hero"
-        ? { ...s, viewportHeightPct: 88 }
-        : s,
-    ),
-  };
-
-  return <CollectionMagazine collection={collection} />;
+  return <CollectionMagazine collection={featured} />;
 }

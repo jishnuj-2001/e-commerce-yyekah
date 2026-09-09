@@ -97,7 +97,7 @@ export default function PlpLayout({
                   <FilterGlyph />
                   Filters
                   {filterCount > 0 ? (
-                    <span className="flex h-5 min-w-5 items-center justify-center border border-[color:var(--madder)]/40 bg-[color:var(--madder)]/10 px-1.5 text-[10px] font-medium text-[color:var(--madder)]">
+                    <span className="flex h-5 min-w-5 items-center justify-center border border-ink/20 bg-ink px-1.5 text-[10px] font-medium text-white">
                       {filterCount}
                     </span>
                   ) : null}

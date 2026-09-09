@@ -3,22 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, usePathname } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
-import { Button, FieldLabel } from "@/components/ui-kit";
+import { Button, FieldLabel, Panel, PanelHeader } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { S3ImageField } from "@/components/s3-image-field";
 import { CollectionProductPicker } from "@/components/collection-product-picker";
+import { CsvImportImageGaps } from "@/components/csv-import-image-gaps";
 import { CollectionSectionInspector } from "@/components/collection-section-inspector";
 import { CollectionEditorTopbar } from "@/components/collection-editor-topbar";
 import {
-  CollectionBlueprint,
   CollectionPageRail,
+  CollectionTemplateRail,
 } from "@/components/collection-blueprint";
-import {
-  IconCatalog,
-  IconEditorPages,
-  IconSettings,
-} from "@/components/icons";
 import {
   consoleApi,
   type ApiCollection,
@@ -34,6 +30,7 @@ import {
   parseSections,
   sectionLabel,
   toIstDatetimeLocal,
+  applyTemplateSwitch,
   type EditorForm,
 } from "@/lib/collection-editor-utils";
 import { type CollectionTemplateId } from "@/lib/collection-templates";
@@ -42,8 +39,6 @@ import { formatINR } from "@/lib/mock-data";
 const STOREFRONT_URL = (
   process.env.NEXT_PUBLIC_STOREFRONT_URL || "http://localhost:3000"
 ).replace(/\/$/, "");
-
-type SideTab = "sections" | "products" | "settings";
 
 type MemberRow = {
   id: string;
@@ -140,14 +135,14 @@ function CollectionEditorInner({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [sideTab, setSideTab] = useState<SideTab>("sections");
   const [csvBusy, setCsvBusy] = useState(false);
+  const [csvGaps, setCsvGaps] = useState<{
+    missingImages: { id: string; name: string; slug: string }[];
+    errors: { row: number; message: string }[];
+  } | null>(null);
   const [autosaving, setAutosaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState("");
-  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [zoom, setZoom] = useState(100);
-  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const fileRef = useRef<HTMLInputElement>(null);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipAutosave = useRef(true);
@@ -239,16 +234,6 @@ function CollectionEditorInner({ id }: { id: string }) {
     if (loading || lastSavedSnapshot.length > 0) return;
     setLastSavedSnapshot(collectionEditorSnapshot(form));
   }, [loading, lastSavedSnapshot, form]);
-
-  function toggleVisible(idx: number) {
-    setForm((f) => {
-      const sections = [...f.sections];
-      const cur = sections[idx];
-      if (!cur) return f;
-      sections[idx] = { ...cur, visible: cur.visible === false };
-      return { ...f, sections };
-    });
-  }
 
   function buildDraftBody() {
     return collectionDraftPayload(form);
@@ -349,7 +334,12 @@ function CollectionEditorInner({ id }: { id: string }) {
   async function publish(opts: {
     status: "LIVE" | "SCHEDULED" | "ARCHIVED";
     publishAt?: string | null;
+    featuredOnHome?: boolean;
   }) {
+    const nextForm =
+      opts.featuredOnHome !== undefined
+        ? { ...form, featuredOnHome: opts.featuredOnHome }
+        : form;
     const draftCount = memberRows.filter((m) => m.status === "DRAFT").length;
     const hero = form.sections.find(
       (s) => s.key === "hero" || s.type === "hero",
@@ -357,6 +347,10 @@ function CollectionEditorInner({ id }: { id: string }) {
     const noHeroImage = !String(
       hero?.imageUrl || form.heroImageUrl || "",
     ).trim();
+    const featureNote =
+      opts.status === "SCHEDULED" && nextForm.featuredOnHome
+        ? " It will be featured on the home screen when it goes live."
+        : "";
     const ok = await confirm({
       title:
         opts.status === "SCHEDULED"
@@ -366,7 +360,7 @@ function CollectionEditorInner({ id }: { id: string }) {
             : "Publish now?",
       description:
         opts.status === "LIVE" || opts.status === "SCHEDULED"
-          ? `${draftCount} draft product(s) will go live with this collection.${
+          ? `${draftCount} draft product(s) will go live with this collection.${featureNote}${
               noHeroImage
                 ? " Warning: hero has no image — live magazine may look empty."
                 : ""
@@ -377,10 +371,21 @@ function CollectionEditorInner({ id }: { id: string }) {
     if (!ok) return;
     setBusy(true);
     try {
-      await saveDraftQuiet();
+      if (opts.featuredOnHome !== undefined) {
+        setForm(nextForm);
+      }
+      const snapshot = collectionEditorSnapshot(nextForm);
+      const saved = await consoleApi.saveCollectionDraft(
+        id,
+        collectionDraftPayload(nextForm),
+      );
+      setHasPendingDraft(Boolean(saved.draftJson));
+      setLiveStatus(saved.status);
+      setLastSavedSnapshot(snapshot);
+      setSaveFailed(false);
       await consoleApi.republishCollection(id, {
         status: opts.status,
-        publishAt: opts.publishAt ?? fromIstDatetimeLocal(form.publishAt),
+        publishAt: opts.publishAt ?? fromIstDatetimeLocal(nextForm.publishAt),
       });
       setHasPendingDraft(false);
       toast.success(opts.status === "SCHEDULED" ? "Scheduled" : "Published");
@@ -397,13 +402,17 @@ function CollectionEditorInner({ id }: { id: string }) {
     try {
       const text = await file.text();
       const result = await consoleApi.importCollectionProductsCsv(id, text);
+      const missingImages = result.missingImages ?? [];
       toast.success(
         `Imported ${result.created} product(s)${
           result.errors.length ? ` · ${result.errors.length} row error(s)` : ""
         }`,
       );
-      if (result.errors.length) {
-        console.warn("CSV import errors", result.errors);
+      setSelectedIdx(0);
+      if (missingImages.length || result.errors.length) {
+        setCsvGaps({ missingImages, errors: result.errors });
+      } else {
+        setCsvGaps(null);
       }
       await load();
     } catch (e) {
@@ -449,8 +458,12 @@ function CollectionEditorInner({ id }: { id: string }) {
     );
   }
 
+  const mediaFolder = form.slug.trim()
+    ? `collections/${form.slug.trim()}`
+    : "collections";
+
   return (
-    <div className="canva-editor flex h-[100dvh] flex-col bg-[#1a1a1a]">
+    <div className="flex h-[100dvh] flex-col bg-[var(--paper)] text-ink">
       <CollectionEditorTopbar
         title={form.title}
         slug={form.slug}
@@ -470,370 +483,326 @@ function CollectionEditorInner({ id }: { id: string }) {
         onPublish={() =>
           void publish({ status: "LIVE", publishAt: null })
         }
-        onSchedule={() =>
+        onSchedule={(featuredOnHome) =>
           void publish({
             status: "SCHEDULED",
             publishAt: fromIstDatetimeLocal(form.publishAt),
+            featuredOnHome,
           })
         }
         onReset={() => void discard()}
       />
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[220px_minmax(0,1fr)_340px]">
-        <aside className="flex min-h-0 flex-col border-r border-white/10 bg-[#141414]">
-          <div className="flex border-b border-white/10">
-            {(
-              [
-                ["sections", "Pages", IconEditorPages],
-                ["products", "Products", IconCatalog],
-                ["settings", "Settings", IconSettings],
-              ] as const
-            ).map(([idTab, label, Icon]) => (
-              <button
-                key={idTab}
-                type="button"
-                onClick={() => setSideTab(idTab)}
-                className={`canva-side-tab ${
-                  sideTab === idTab ? "is-active" : ""
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden bg-[#1c1c1c] text-ink">
-            {sideTab === "sections" ? (
-              <div className="flex h-full min-h-0 flex-col bg-white">
-                <CollectionPageRail
-                  templateId={form.templateId}
-                  sections={form.sections}
-                  selectedIdx={selectedIdx}
-                  onSelect={(i) => {
-                    setSelectedIdx(i);
-                    setMobileInspectorOpen(true);
-                  }}
-                />
-              </div>
-            ) : null}
-
-            {sideTab === "products" ? (
-              <div className="h-full overflow-y-auto bg-white p-3">
-                <div className="space-y-5">
-                  <CollectionProductPicker
-                    productIds={form.productIds}
-                    onChange={(productIds) =>
-                      setForm((f) => ({
-                        ...f,
-                        productIds,
-                        featuredProductIds: f.featuredProductIds.filter((x) =>
-                          productIds.includes(x),
-                        ),
-                      }))
-                    }
-                    label="Collection members"
-                  />
-                  <CollectionProductPicker
-                    mode="members"
-                    members={memberRows}
-                    productIds={form.featuredProductIds}
-                    onChange={(featuredProductIds) =>
-                      setForm((f) => ({ ...f, featuredProductIds }))
-                    }
-                    label="Featured carousel"
-                    hint="Default product order when a section has no explicit picks."
-                  />
-                  <div className="space-y-2 border-t border-line pt-4">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-                      CSV import
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={downloadCsvTemplate}
-                      >
-                        Download template
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={csvBusy}
-                        onClick={() => fileRef.current?.click()}
-                      >
-                        Upload CSV
-                      </Button>
-                      <input
-                        ref={fileRef}
-                        type="file"
-                        accept=".csv,text/csv"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void onCsvImport(f);
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-
-            {sideTab === "settings" ? (
-              <div className="h-full overflow-y-auto bg-white p-3">
-                <SettingsBlock title="Identity">
-                  <label className="block">
-                    <FieldLabel>Name</FieldLabel>
-                    <input
-                      className="field mt-1"
-                      value={form.title}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, title: e.target.value }))
-                      }
-                    />
-                    <FieldHint>Collection name (not the season code).</FieldHint>
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Season identifier</FieldLabel>
-                    <input
-                      className="field mt-1 font-mono uppercase"
-                      value={form.periodCode}
-                      onChange={(e) =>
-                        setForm((f) => ({
-                          ...f,
-                          periodCode: e.target.value.toUpperCase(),
-                        }))
-                      }
-                      placeholder="AW26"
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>
-                      Handle / slug {slugLocked ? "(locked)" : ""}
-                    </FieldLabel>
-                    <input
-                      className="field mt-1 font-mono text-sm"
-                      value={form.slug}
-                      disabled={slugLocked}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, slug: e.target.value }))
-                      }
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Subtitle</FieldLabel>
-                    <input
-                      className="field mt-1"
-                      value={form.subtitle}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, subtitle: e.target.value }))
-                      }
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>Nav label</FieldLabel>
-                    <input
-                      className="field mt-1"
-                      value={form.navLabel}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, navLabel: e.target.value }))
-                      }
-                    />
-                  </label>
-                </SettingsBlock>
-                <SettingsBlock title="Placement">
-                  <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={form.featuredOnHome}
-                      onChange={(e) =>
-                        setForm((f) => ({
-                          ...f,
-                          featuredOnHome: e.target.checked,
-                        }))
-                      }
-                    />
-                    <span>
-                      Feature on home
-                      <FieldHint>
-                        Publish to take effect when LIVE.
-                      </FieldHint>
-                    </span>
-                  </label>
-                  {form.featuredOnHome ? (
-                    <div className="space-y-3 rounded-[8px] border border-line bg-[var(--paper-deep)]/40 p-3">
-                      <label className="flex items-start gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          checked={form.look.announcementEnabled !== false}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              look: {
-                                ...f.look,
-                                announcementEnabled: e.target.checked,
-                              },
-                            }))
-                          }
-                        />
-                        <span>Show in announcement bar</span>
-                      </label>
-                      <label className="block">
-                        <FieldLabel>Announcement text</FieldLabel>
-                        <input
-                          className="field mt-1"
-                          value={String(form.look.announcementText || "")}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              look: {
-                                ...f.look,
-                                announcementText: e.target.value,
-                              },
-                            }))
-                          }
-                          placeholder="Now showing · The Look · SS26"
-                        />
-                      </label>
-                    </div>
-                  ) : null}
-                </SettingsBlock>
-                <SettingsBlock title="Cover">
-                  <S3ImageField
-                    label="Cover thumbnail"
-                    value={form.coverImageUrl}
-                    folder="collections"
-                    onChange={(url) =>
-                      setForm((f) => ({ ...f, coverImageUrl: url }))
-                    }
-                  />
-                </SettingsBlock>
-                <SettingsBlock title="Publishing">
-                  <p className="text-[12px] text-ink">
-                    Storefront: <span className="font-medium">{liveStatus}</span>
-                    {hasPendingDraft ? " · unpublished draft" : ""}
-                  </p>
-                  <label className="block">
-                    <FieldLabel>Schedule (IST)</FieldLabel>
-                    <input
-                      type="datetime-local"
-                      className="field mt-1"
-                      value={form.publishAt}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, publishAt: e.target.value }))
-                      }
-                    />
-                  </label>
-                </SettingsBlock>
-              </div>
-            ) : null}
-          </div>
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[9.75rem_14.5rem_minmax(0,1fr)]">
+        <aside className="hidden min-h-0 flex-col border-r border-line bg-[var(--surface)] lg:flex">
+          <CollectionTemplateRail
+            templateId={form.templateId}
+            onChange={(id) => {
+              setForm((f) => applyTemplateSwitch(f, id));
+              setSelectedIdx(0);
+            }}
+          />
         </aside>
 
-        <main className="flex min-h-0 flex-col bg-[#2a2a2a]">
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#222] px-2 py-1.5 lg:hidden">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setMobileInspectorOpen(true)}
-              disabled={!selected}
-            >
-              Edit page
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void preview()}
-              className="!text-white/70"
-            >
-              Preview
-            </Button>
-          </div>
-          <CollectionBlueprint
+        <aside className="flex max-h-[42vh] min-h-0 flex-col border-b border-line bg-[var(--surface)] lg:max-h-none lg:border-b-0 lg:border-r">
+          <CollectionPageRail
             templateId={form.templateId}
             sections={form.sections}
             selectedIdx={selectedIdx}
-            onSelect={(i) => {
-              setSelectedIdx(i);
-              setSideTab("sections");
-            }}
-            onToggleVisible={toggleVisible}
-            title={form.title}
-            subtitle={form.subtitle}
-            periodCode={form.periodCode}
-            products={memberRows}
-            zoom={zoom}
-            onZoomChange={setZoom}
-            device={device}
-            onDeviceChange={setDevice}
+            onSelect={setSelectedIdx}
           />
-        </main>
+        </aside>
 
-        <aside className="hidden min-h-0 flex-col border-l border-white/10 bg-white lg:flex">
-          <div className="border-b border-line px-3 py-2.5">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-              Properties
+        <main className="flex min-h-0 flex-col bg-[var(--paper)]">
+          <div className="shrink-0 border-b border-line bg-[var(--surface)] px-4 py-3 sm:px-6">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
+              3 · Configure
             </p>
-            <p className="mt-0.5 truncate text-[12px] text-ink">
+            <p className="mt-0.5 truncate text-[15px] font-semibold text-ink">
               {selected
                 ? sectionLabel(selected, selectedIdx, form.templateId)
-                : "Nothing selected"}
+                : "Collection"}
+            </p>
+            <p className="mt-0.5 text-[12px] text-muted">
+              Section content, products, and collection settings in one place.
             </p>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {selected ? (
-              <CollectionSectionInspector
-                section={selected}
-                templateId={form.templateId}
-                onChange={(next) => updateSection(selectedIdx, next)}
-                members={memberRows}
-                mediaFolder={
-                  form.slug.trim()
-                    ? `collections/${form.slug.trim()}`
-                    : "collections"
-                }
-              />
-            ) : (
-              <p className="text-[12px] text-muted">
-                Select a page on the left or artboard.
-              </p>
-            )}
-          </div>
-        </aside>
-      </div>
 
-      {mobileInspectorOpen && selected ? (
-        <div className="fixed inset-0 z-[80] flex flex-col bg-white lg:hidden">
-          <div className="flex items-center justify-between border-b border-line px-3 py-2">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-              Properties
-            </p>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setMobileInspectorOpen(false)}
-            >
-              Done
-            </Button>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto grid max-w-[88rem] gap-4 p-4 lg:p-6 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] xl:items-start">
+              <div className="min-w-0">
+                <Panel>
+                  <PanelHeader
+                    title="Content"
+                    description="Copy, media, and links for this band."
+                  />
+                  {selected ? (
+                    <CollectionSectionInspector
+                      section={selected}
+                      templateId={form.templateId}
+                      onChange={(next) => updateSection(selectedIdx, next)}
+                      members={memberRows}
+                      mediaFolder={mediaFolder}
+                    />
+                  ) : (
+                    <p className="text-[12px] text-muted">
+                      Select a section on the left.
+                    </p>
+                  )}
+                </Panel>
+              </div>
+
+              <div className="min-w-0 space-y-4 xl:sticky xl:top-4">
+                <Panel>
+                  <PanelHeader
+                    title="Products"
+                    description="Members of this collection. CSV imports start as drafts and go live on publish."
+                  />
+                  <div className="space-y-5">
+                    <CollectionProductPicker
+                      productIds={form.productIds}
+                      onChange={(productIds) =>
+                        setForm((f) => ({
+                          ...f,
+                          productIds,
+                          featuredProductIds: f.featuredProductIds.filter((x) =>
+                            productIds.includes(x),
+                          ),
+                        }))
+                      }
+                      label="Collection members"
+                    />
+                    <CollectionProductPicker
+                      mode="members"
+                      members={memberRows}
+                      productIds={form.featuredProductIds}
+                      onChange={(featuredProductIds) =>
+                        setForm((f) => ({ ...f, featuredProductIds }))
+                      }
+                      label="Looks"
+                      hint="Shown as the Looks band. Leave empty to hide it."
+                    />
+                    <div className="space-y-2 border-t border-line pt-4">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                        CSV import
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={downloadCsvTemplate}
+                        >
+                          Download template
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={csvBusy}
+                          onClick={() => fileRef.current?.click()}
+                        >
+                          Upload CSV
+                        </Button>
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept=".csv,text/csv"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void onCsvImport(f);
+                          }}
+                        />
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted">
+                        Imported products stay draft until you publish or
+                        schedule. Archived products are not published.
+                      </p>
+                      {csvGaps ? (
+                        <CsvImportImageGaps
+                          products={csvGaps.missingImages}
+                          errors={csvGaps.errors}
+                          onDismiss={() => setCsvGaps(null)}
+                          onProductFilled={(productId, imageUrl) => {
+                            setMemberRows((rows) =>
+                              rows.map((r) =>
+                                r.id === productId ? { ...r, imageUrl } : r,
+                              ),
+                            );
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                </Panel>
+              </div>
+
+              <div className="min-w-0 xl:col-span-2">
+                <Panel>
+                  <PanelHeader
+                    title="Collection"
+                    description="Identity, cover, home placement, and schedule."
+                  />
+                  <SettingsBlock title="Identity">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <FieldLabel>Name</FieldLabel>
+                      <input
+                        className="field mt-1"
+                        value={form.title}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, title: e.target.value }))
+                        }
+                      />
+                      <FieldHint>
+                        Collection name (not the season code).
+                      </FieldHint>
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Season identifier</FieldLabel>
+                      <input
+                        className="field mt-1 font-mono uppercase"
+                        value={form.periodCode}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            periodCode: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        placeholder="AW26"
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>
+                        Handle / slug {slugLocked ? "(locked)" : ""}
+                      </FieldLabel>
+                      <input
+                        className="field mt-1 font-mono text-sm"
+                        value={form.slug}
+                        disabled={slugLocked}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, slug: e.target.value }))
+                        }
+                      />
+                    </label>
+                    <label className="block sm:col-span-2">
+                      <FieldLabel>Subtitle</FieldLabel>
+                      <input
+                        className="field mt-1"
+                        value={form.subtitle}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, subtitle: e.target.value }))
+                        }
+                      />
+                    </label>
+                    <label className="block">
+                      <FieldLabel>Nav label</FieldLabel>
+                      <input
+                        className="field mt-1"
+                        value={form.navLabel}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, navLabel: e.target.value }))
+                        }
+                      />
+                    </label>
+                    </div>
+                  </SettingsBlock>
+                  <SettingsBlock title="Placement">
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={form.featuredOnHome}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            featuredOnHome: e.target.checked,
+                          }))
+                        }
+                      />
+                      <span>
+                        Feature on home
+                        <FieldHint>
+                          Publish or schedule to take effect on the live store.
+                          Scheduling can also set this automatically.
+                        </FieldHint>
+                      </span>
+                    </label>
+                    {form.featuredOnHome ? (
+                      <div className="space-y-3 rounded-[8px] border border-line bg-[var(--paper-deep)]/40 p-3">
+                        <label className="flex items-start gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={form.look.announcementEnabled !== false}
+                            onChange={(e) =>
+                              setForm((f) => ({
+                                ...f,
+                                look: {
+                                  ...f.look,
+                                  announcementEnabled: e.target.checked,
+                                },
+                              }))
+                            }
+                          />
+                          <span>Show in announcement bar</span>
+                        </label>
+                        <label className="block">
+                          <FieldLabel>Announcement text</FieldLabel>
+                          <input
+                            className="field mt-1"
+                            value={String(form.look.announcementText || "")}
+                            onChange={(e) =>
+                              setForm((f) => ({
+                                ...f,
+                                look: {
+                                  ...f.look,
+                                  announcementText: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Now showing · The Look · SS26"
+                          />
+                        </label>
+                      </div>
+                    ) : null}
+                  </SettingsBlock>
+                  <SettingsBlock title="Cover">
+                    <S3ImageField
+                      label="Cover thumbnail"
+                      value={form.coverImageUrl}
+                      folder="collections"
+                      onChange={(url) =>
+                        setForm((f) => ({ ...f, coverImageUrl: url }))
+                      }
+                    />
+                  </SettingsBlock>
+                  <SettingsBlock title="Publishing">
+                    <p className="text-[12px] text-ink">
+                      Storefront:{" "}
+                      <span className="font-medium">{liveStatus}</span>
+                      {hasPendingDraft ? " · unpublished draft" : ""}
+                    </p>
+                    <label className="block">
+                      <FieldLabel>Schedule (IST)</FieldLabel>
+                      <input
+                        type="datetime-local"
+                        className="field mt-1"
+                        value={form.publishAt}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            publishAt: e.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                  </SettingsBlock>
+                </Panel>
+              </div>
+            </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            <CollectionSectionInspector
-              section={selected}
-              templateId={form.templateId}
-              onChange={(next) => updateSection(selectedIdx, next)}
-              members={memberRows}
-              mediaFolder={
-                form.slug.trim()
-                  ? `collections/${form.slug.trim()}`
-                  : "collections"
-              }
-            />
-          </div>
-        </div>
-      ) : null}
+        </main>
+      </div>
     </div>
   );
 }

@@ -5,6 +5,10 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../alerts/alerts.service';
+import {
+  CUSTOMER_IMAGE_MAX_BYTES,
+  CUSTOMER_IMAGE_MIME,
+} from '../../common/http/customer-upload';
 
 const STAFF_FOLDERS = new Set([
   'products',
@@ -37,19 +41,8 @@ const BLOCKED_EXT = new Set([
   'svg',
 ]);
 
-const IMAGE_MIME = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'image/heic',
-  'image/heif',
-]);
-
 const VIDEO_MIME = new Set(['video/mp4', 'video/webm']);
 
-const CUSTOMER_MAX_BYTES = 8 * 1024 * 1024;
 const STAFF_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const STAFF_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 const CUSTOMER_PRESIGN_PER_DAY = 20;
@@ -140,18 +133,21 @@ export class MediaService {
       throw new BadRequestException('That file type is not allowed');
     }
 
-    const isImage = IMAGE_MIME.has(contentType) || contentType.startsWith('image/');
+    const isImage =
+      CUSTOMER_IMAGE_MIME.has(contentType) || contentType.startsWith('image/');
     const isVideo = VIDEO_MIME.has(contentType);
     if (role === 'customer') {
-      if (!isImage || !IMAGE_MIME.has(contentType)) {
-        throw new BadRequestException('Only JPEG, PNG, WebP, or GIF images are allowed');
+      if (!CUSTOMER_IMAGE_MIME.has(contentType)) {
+        throw new BadRequestException(
+          'Only JPEG, PNG, WebP, HEIC, or GIF images are allowed',
+        );
       }
     } else if (!isImage && !isVideo) {
       throw new BadRequestException('Only images or mp4/webm video are allowed');
     }
 
     const maxBytes = role === 'customer'
-      ? CUSTOMER_MAX_BYTES
+      ? CUSTOMER_IMAGE_MAX_BYTES
       : isVideo
         ? STAFF_VIDEO_MAX_BYTES
         : STAFF_IMAGE_MAX_BYTES;

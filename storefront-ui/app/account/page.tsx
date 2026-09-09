@@ -29,7 +29,7 @@ import {
   profileAddEmailHref,
 } from "@/lib/contact";
 import { isValidEmail } from "@/lib/validation";
-import { AccountPageSkeleton, OrdersListSkeleton } from "@/components/skeletons";
+import { AccountPageSkeleton, AccountCardListSkeleton, OrdersListSkeleton } from "@/components/skeletons";
 import { BusyContent } from "@/components/loader";
 import { toast } from "@/components/toast-host";
 import AuthGate from "@/components/auth-gate";
@@ -37,6 +37,7 @@ import OrderActionsPanel from "@/components/order-actions-panel";
 import AddressFormModal from "@/components/address-form-modal";
 import Modal from "@/components/modal";
 import { OrderStatusPill } from "@/components/order-ui";
+import ShipmentTrackDrawer from "@/components/shipment-track-drawer";
 import { useRequireAccount } from "@/lib/use-require-account";
 import {
   CANCEL_RETURN_CONFIRM,
@@ -52,9 +53,11 @@ const OTP_LEN = 6;
 function OrderCard({
   order,
   onAction,
+  onTrack,
 }: {
   order: CustomerOrder;
   onAction?: () => void;
+  onTrack?: (order: CustomerOrder) => void;
 }) {
   const copy = getOrderFulfillmentCopy(order);
   const placed = order.createdAt
@@ -64,7 +67,7 @@ function OrderCard({
         year: "numeric",
       })
     : null;
-  const showTrack = canTrackOrder(order.status);
+  const showTrack = canTrackOrder(order);
   const failedPacks =
     order.packs?.filter(
       (p) => p.status === "EXCEPTION" || p.status === "CANCELLED",
@@ -162,15 +165,27 @@ function OrderCard({
               <p className="font-serif text-lg tabular-nums text-ink sm:text-xl">
                 {formatINR(order.totalPaise / 100)}
               </p>
-              <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/35 transition group-hover:text-ink">
-                {showTrack ? "Track →" : "View →"}
-              </span>
             </div>
           </div>
         </div>
       </Link>
       <div className="border-t border-ink/10 px-4 py-3 sm:px-5">
-        <OrderActionsPanel order={order} compact onAction={onAction} />
+        <OrderActionsPanel
+          order={order}
+          compact
+          onAction={onAction}
+          extraActions={
+            showTrack ? (
+              <button
+                type="button"
+                className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+                onClick={() => onTrack?.(order)}
+              >
+                Track
+              </button>
+            ) : null
+          }
+        />
       </div>
     </article>
   );
@@ -194,6 +209,7 @@ function AccountContent() {
   const [loadingTickets, setLoadingTickets] = useState(false);
   const [questions, setQuestions] = useState<MyProductQuestion[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
+  const [trackOrder, setTrackOrder] = useState<CustomerOrder | null>(null);
   const [name, setName] = useState("");
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -281,18 +297,13 @@ function AccountContent() {
           if (ticketParam && rows.some((t) => t.id === ticketParam)) {
             return ticketParam;
           }
-          return prev && rows.some((t) => t.id === prev) ? prev : null;
+          if (prev && rows.some((t) => t.id === prev)) return prev;
+          return rows[0]?.id ?? null;
         });
       })
       .catch(() => toast("Could not load support tickets", "error"))
       .finally(() => setLoadingTickets(false));
   }, [ready, tab, requireAccount, ticketParam]);
-
-  useEffect(() => {
-    if (tab !== "support") {
-      setSelectedTicketId(null);
-    }
-  }, [tab]);
 
   useEffect(() => {
     setSelfShipTracking("");
@@ -317,6 +328,7 @@ function AccountContent() {
       <AuthGate
         title="Sign in"
         description="Orders, profile, questions, and tickets after you sign in."
+        notice="account"
       />
     );
   }
@@ -427,7 +439,8 @@ function AccountContent() {
   };
 
   return (
-    <div>
+    <>
+    <div className="skeleton-swap-in">
       <header className="account-panel-heading">
         <h1 className="font-serif text-[1.85rem] tracking-tight text-ink sm:text-3xl lg:text-4xl">
           {titles[tab] || titles.orders}
@@ -439,7 +452,7 @@ function AccountContent() {
           {loadingOrders ? (
             <OrdersListSkeleton />
           ) : orders.length === 0 ? (
-            <div className="py-16 text-center sm:py-20">
+            <div className="skeleton-swap-in py-16 text-center sm:py-20">
               <p className="font-serif text-2xl text-ink">Nothing here yet</p>
               <p className="mx-auto mt-2 max-w-sm text-sm text-ink/50">
                 Orders and tracking show up here after you check out.
@@ -449,9 +462,14 @@ function AccountContent() {
               </Link>
             </div>
           ) : (
-            <div className="grid gap-4 sm:gap-5">
+            <div className="skeleton-swap-in grid gap-4 sm:gap-5">
               {orders.map((o) => (
-                <OrderCard key={o.id} order={o} onAction={reloadOrders} />
+                <OrderCard
+                  key={o.id}
+                  order={o}
+                  onAction={reloadOrders}
+                  onTrack={setTrackOrder}
+                />
               ))}
                   </div>
           )}
@@ -846,16 +864,16 @@ function AccountContent() {
             </p>
           </div>
           {loadingQuestions ? (
-            <OrdersListSkeleton />
+            <AccountCardListSkeleton />
           ) : questions.length === 0 ? (
-            <div className="py-16 text-center sm:py-20">
+            <div className="skeleton-swap-in py-16 text-center sm:py-20">
               <p className="font-serif text-2xl text-ink">No questions</p>
               <p className="mt-2 text-sm text-ink/50">
                 Ask about fit or fabric from a product page.
               </p>
             </div>
           ) : (
-            <ul className="space-y-3">
+            <ul className="skeleton-swap-in space-y-3">
               {questions.map((q) => (
                 <li key={q.id} className="account-glass-card p-5 sm:p-6">
                   <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
@@ -863,10 +881,16 @@ function AccountContent() {
                       className={
                         q.status === "ANSWERED"
                           ? "text-[color:var(--sage)]"
-                          : "text-[color:var(--brass)]"
+                          : q.status === "REJECTED"
+                            ? "text-ink/40"
+                            : "text-[color:var(--brass)]"
                       }
                     >
-                      {q.status === "ANSWERED" ? "Answered" : "Open"}
+                      {q.status === "ANSWERED"
+                        ? "Answered"
+                        : q.status === "REJECTED"
+                          ? "Not published"
+                          : "Open"}
                     </span>
                     <span className="ml-2 normal-case tracking-normal text-ink/30">
                       {new Date(q.createdAt).toLocaleDateString("en-IN", {
@@ -885,11 +909,15 @@ function AccountContent() {
                     <p className="mt-3 border-l border-ink/15 pl-3 text-sm leading-relaxed text-ink/60">
                       {q.answer.body}
                     </p>
+                  ) : q.status === "REJECTED" ? (
+                    <p className="mt-3 text-xs text-ink/40">
+                      This question wasn’t published.
+                    </p>
                   ) : (
                     <p className="mt-3 text-xs text-ink/40">Awaiting reply</p>
                   )}
                   <Link
-                    href={q.href || `/product/${q.product.slug || q.product.id}#questions`}
+                    href={`/product/${q.product.slug || q.product.id}`}
                     className="cta-link mt-4 inline-flex"
                   >
                     View on product
@@ -923,12 +951,13 @@ function AccountContent() {
           )}
                     </div>
           {loadingTickets ? (
-            <OrdersListSkeleton />
+            <AccountCardListSkeleton />
           ) : tickets.length === 0 ? (
-            <div className="py-16 text-center sm:py-20">
+            <div className="skeleton-swap-in py-16 text-center sm:py-20">
               <p className="font-serif text-2xl text-ink">No tickets</p>
               <p className="mt-2 text-sm text-ink/50">
-                Request a return or cancellation from an order.
+                Request a return or cancellation from an order. When you do,
+                the conversation with YYEKAH shows here.
               </p>
                     <Link
                 href="/account?tab=orders"
@@ -954,9 +983,12 @@ function AccountContent() {
                     ];
 
               return (
-                <div className="grid gap-8 lg:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] lg:gap-12">
-                  <div className={selected ? "hidden lg:block" : ""}>
-                    <ul className="divide-y divide-ink/10">
+                <div className="skeleton-swap-in grid gap-6 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:gap-10 lg:border-t lg:border-ink/10 lg:pt-8">
+                  <aside className={selected ? "hidden lg:block" : ""}>
+                    <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-ink/40">
+                      Your tickets
+                    </p>
+                    <ul className="mt-3 divide-y divide-ink/10">
                       {tickets.map((t) => {
                         const active = t.id === selectedTicketId;
                         return (
@@ -993,19 +1025,22 @@ function AccountContent() {
                         );
                       })}
                     </ul>
-                  </div>
+                  </aside>
 
-                  <div
+                  <section
                     className={
                       selected
-                        ? ""
-                        : "hidden lg:flex lg:min-h-[14rem] lg:items-center lg:justify-center"
+                        ? "min-w-0"
+                        : "hidden lg:block"
                     }
+                    aria-label="Ticket conversation"
                   >
                     {!selected ? (
-                      <p className="text-sm text-ink/40">
-                        Select a ticket
-                      </p>
+                      <div className="flex min-h-[14rem] items-center justify-center border border-dashed border-ink/15 px-6 py-10 text-center">
+                        <p className="text-sm text-ink/45">
+                          Select a ticket to read the conversation.
+                        </p>
+                      </div>
                     ) : (
                       <div>
                         <button
@@ -1015,7 +1050,10 @@ function AccountContent() {
                         >
                           ← All tickets
                         </button>
-                        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-ink/10 pb-4">
+                        <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-ink/40">
+                          Conversation
+                        </p>
+                        <div className="mt-3 flex flex-wrap items-start justify-between gap-2 border-b border-ink/10 pb-4">
                           <div>
                             <p className="text-[10px] uppercase tracking-[0.14em] text-ink/40">
                               {selected.ticketNumber}
@@ -1138,7 +1176,7 @@ function AccountContent() {
                                     toast("Return cancelled", "success");
                                     const list = await fetchMySupportTickets();
                                     setTickets(list);
-                                    setSelectedTicketId(null);
+                                    setSelectedTicketId(list[0]?.id ?? null);
                                   } catch (e) {
                                     toast(
                                       e instanceof Error
@@ -1208,7 +1246,7 @@ function AccountContent() {
                         </p>
                     </div>
                     )}
-                  </div>
+                  </section>
                 </div>
               );
             })()
@@ -1216,6 +1254,13 @@ function AccountContent() {
         </section>
       )}
     </div>
+    <ShipmentTrackDrawer
+      open={Boolean(trackOrder)}
+      orderNumber={trackOrder?.orderNumber ?? null}
+      seed={trackOrder}
+      onClose={() => setTrackOrder(null)}
+    />
+  </>
   );
 }
 

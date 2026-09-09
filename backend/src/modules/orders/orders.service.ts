@@ -4,7 +4,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { OrderStatus, Prisma, ProductStatus, RefundStatus } from '@prisma/client';
+import { FulfillmentPackStatus, OrderStatus, Prisma, ProductStatus, RefundStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -39,6 +39,7 @@ import {
 import { MarketDeliveryService } from '../markets/market-delivery.service';
 import { MarketShippingService } from '../markets/market-shipping.service';
 import type { FulfillmentPlanResult, PlanLineInput } from '../shipping/allocation.service';
+import { packLineShippableQty } from './pack-line.util';
 import {
   assertMarketCountryMatch,
   isIndiaCountry,
@@ -402,9 +403,7 @@ export class OrdersService {
           at: sc.scannedAt.toISOString(),
           source: sc.source,
         })) ?? [],
-      trackingUrl: order.trackingNumber
-        ? `https://www.delhivery.com/track/package/${encodeURIComponent(order.trackingNumber)}`
-        : null,
+      trackingUrl: null,
       warehouseReassignments:
         (
           order as typeof order & {
@@ -450,6 +449,8 @@ export class OrdersService {
               };
               lines: {
                 quantity: number;
+                failedQty?: number;
+                failReason?: string | null;
                 orderItem: {
                   id: string;
                   productName: string;
@@ -519,6 +520,8 @@ export class OrdersService {
               imageUrl: l.orderItem.imageUrl,
               size: l.orderItem.size,
               quantity: l.quantity,
+              failedQty: l.failedQty ?? 0,
+              failReason: l.failReason ?? null,
               unitPaise: l.orderItem.unitPaise,
               variantId: l.orderItem.variantId,
             })),
@@ -1801,14 +1804,29 @@ export class OrdersService {
     });
     if (packs.length) {
       for (const pack of packs) {
-        const lines = pack.lines
-          .filter((l) => l.orderItem.variantId)
+        if (
+          pack.status === FulfillmentPackStatus.EXCEPTION ||
+          pack.status === FulfillmentPackStatus.CANCELLED
+        ) {
+          continue;
+        }
+        const toCommit = pack.lines
+          .filter((l) => l.orderItem.variantId && packLineShippableQty(l) > 0)
           .map((l) => ({
             variantId: l.orderItem.variantId as string,
-            quantity: l.quantity,
+            quantity: packLineShippableQty(l),
           }));
-        if (lines.length) {
-          await this.inventory.commit(tx, lines, pack.warehouseId);
+        if (toCommit.length) {
+          await this.inventory.commit(tx, toCommit, pack.warehouseId);
+        }
+        const toRelease = pack.lines
+          .filter((l) => l.orderItem.variantId && (l.failedQty ?? 0) > 0)
+          .map((l) => ({
+            variantId: l.orderItem.variantId as string,
+            quantity: l.failedQty,
+          }));
+        if (toRelease.length) {
+          await this.inventory.release(tx, toRelease, pack.warehouseId);
         }
       }
       return;
@@ -1917,6 +1935,18 @@ export class OrdersService {
           email: result.order.email,
           orderNumber: result.order.orderNumber,
           totalPaise: result.order.totalPaise,
+          paidAt: result.order.paidAt,
+          shippingName: result.order.shippingName,
+          shippingCity: result.order.shippingCity,
+          shippingPincode: result.order.shippingPincode,
+          items: result.order.items.map((i) => ({
+            productName: i.productName,
+            size: i.size,
+            quantity: i.quantity,
+            unitPaise: i.unitPaise,
+            imageUrl:
+              i.imageUrl || i.variant?.product?.images?.[0]?.url || null,
+          })),
         })
         .catch(() => {});
       void this.ensureInvoice(result.order.id).catch(() => {});

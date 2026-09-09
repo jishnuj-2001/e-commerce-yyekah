@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import StarRating from "@/components/star-rating";
 import Modal from "@/components/modal";
 import { SelectField } from "@/components/select-field";
+import { ReviewsSectionSkeleton, Skeleton } from "@/components/skeletons";
 import {
   getProductReviews,
   type ProductReview,
@@ -149,15 +150,17 @@ export default function ProductReviews({
               <h2 className="mt-1 font-serif text-2xl text-ink sm:text-3xl">
                 Reviews
               </h2>
-              <p className="mt-1 text-sm text-muted">
-                {loading
-                  ? "Loading…"
-                  : `${rating > 0 ? `${rating.toFixed(1)} · ` : ""}${reviewCount.toLocaleString()} ${
-                      reviewCount === 1 ? "review" : "reviews"
-                    }`}
-                {modalFilter ? ` · ${modalFilter}★` : ""}
-                {modalSort === "photos" ? " · with photos" : ""}
-              </p>
+              {loading ? (
+                <Skeleton className="mt-2 h-4 w-32" />
+              ) : (
+                <p className="mt-1 text-sm text-muted">
+                  {`${rating > 0 ? `${rating.toFixed(1)} · ` : ""}${reviewCount.toLocaleString()} ${
+                    reviewCount === 1 ? "review" : "reviews"
+                  }`}
+                  {modalFilter ? ` · ${modalFilter}★` : ""}
+                  {modalSort === "photos" ? " · with photos" : ""}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -210,9 +213,9 @@ export default function ProductReviews({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6"
         >
           {loading ? (
-            <p className="py-10 text-center text-sm text-muted">Loading reviews…</p>
+            <ReviewsSectionSkeleton />
           ) : modalFiltered.length === 0 ? (
-            <div className="py-10 text-center">
+            <div className="skeleton-swap-in py-10 text-center">
               <p className="text-sm text-muted">
                 {modalSort === "photos"
                   ? "No reviews with photos for this filter."
@@ -234,7 +237,7 @@ export default function ProductReviews({
               ) : null}
             </div>
           ) : (
-            <div className="space-y-3 pb-2">
+            <div className="skeleton-swap-in space-y-3 pb-2">
               {modalItems.map((review) => (
                 <ReviewCard
                   key={review.id}

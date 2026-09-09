@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "@/components/modal";
 import { BusyContent } from "@/components/loader";
+import { QaListSkeleton } from "@/components/skeletons";
 import InlineEmailVerify from "@/components/inline-email-verify";
 import { IconSearch } from "@/components/icons";
 import {
@@ -206,9 +207,9 @@ export default function PdpQuestions({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
           {loading ? (
-            <p className="qa-copy py-8 text-sm text-ink/45">Loading answers…</p>
+            <QaListSkeleton />
           ) : (
-            <>
+            <div className="skeleton-swap-in">
               {mineOpen.length > 0 ? (
                 <ul className="mb-6 space-y-4">
                   {mineOpen.map((q) => (
@@ -336,7 +337,7 @@ export default function PdpQuestions({
                   </div>
                 </div>
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>

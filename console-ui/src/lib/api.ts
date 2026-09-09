@@ -45,17 +45,40 @@ export function formatApiError(err: unknown): string {
   return parts.join(" — ");
 }
 
-/** Print HTML via a real-sized hidden iframe — zero-size frames silently ignore print(). */
-function printHtmlInFrame(html: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const isPdfData = /data:application\/pdf;base64,/i.test(html);
-    const pdfLinkMatch = html.match(
-      /https:\/\/[^"'<\s]+(?:amazonaws\.com|delhivery)[^"'<\s]*\.pdf[^"'<\s]*/i,
-    );
+function filenameFromDisposition(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) return fallback;
+  const star = header.match(/filename\*=(?:UTF-8'')?([^;]+)/i);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].replace(/['"]/g, "").trim());
+    } catch {
+      /* ignore */
+    }
+  }
+  const plain = header.match(/filename="?([^";]+)"?/i);
+  return plain?.[1]?.trim() || fallback;
+}
 
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2_000);
+}
+
+/** Print HTML once via a hidden iframe. Title is used for Save as PDF. */
+function printHtmlInFrame(html: string, title?: string): Promise<void> {
+  return new Promise((resolve, reject) => {
     const iframe = document.createElement("iframe");
-    iframe.setAttribute("title", "Print waybill");
-    // Must have real dimensions — width/height 0 makes window.print() a no-op in Chromium
+    iframe.setAttribute("title", title || "Print waybill");
     iframe.style.cssText =
       "position:fixed;top:0;left:0;width:100vw;height:100vh;border:0;z-index:2147483646;opacity:0;pointer-events:none";
     document.body.appendChild(iframe);
@@ -75,52 +98,7 @@ function printHtmlInFrame(html: string): Promise<void> {
       else resolve();
     };
 
-    const triggerPrint = (win: Window) => {
-      try {
-        win.focus();
-        win.print();
-        finish();
-      } catch (e) {
-        finish(e instanceof Error ? e : new Error("Print failed"));
-      }
-    };
-
     try {
-      // Official Delhivery PDF as blob → print the PDF document itself
-      if (isPdfData) {
-        const b64 = html.match(
-          /data:application\/pdf;base64,([A-Za-z0-9+/=\s]+)/i,
-        )?.[1];
-        if (b64) {
-          const binary = atob(b64.replace(/\s/g, ""));
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          const url = URL.createObjectURL(
-            new Blob([bytes], { type: "application/pdf" }),
-          );
-          iframe.onload = () => {
-            setTimeout(() => {
-              if (iframe.contentWindow) triggerPrint(iframe.contentWindow);
-              else finish(new Error("Print frame unavailable"));
-              URL.revokeObjectURL(url);
-            }, 400);
-          };
-          iframe.src = url;
-          return;
-        }
-      }
-
-      if (pdfLinkMatch?.[0]) {
-        iframe.onload = () => {
-          setTimeout(() => {
-            if (iframe.contentWindow) triggerPrint(iframe.contentWindow);
-            else finish(new Error("Print frame unavailable"));
-          }, 500);
-        };
-        iframe.src = pdfLinkMatch[0];
-        return;
-      }
-
       const doc = iframe.contentDocument;
       const win = iframe.contentWindow;
       if (!doc || !win) {
@@ -131,10 +109,24 @@ function printHtmlInFrame(html: string): Promise<void> {
       doc.open();
       doc.write(html);
       doc.close();
+      if (title) {
+        try {
+          doc.title = title;
+        } catch {
+          /* ignore */
+        }
+      }
 
-      // Wait for JsBarcode CDN when present
       const delayMs = /JsBarcode/i.test(html) ? 900 : 350;
-      setTimeout(() => triggerPrint(win), delayMs);
+      setTimeout(() => {
+        try {
+          win.focus();
+          win.print();
+          finish();
+        } catch (e) {
+          finish(e instanceof Error ? e : new Error("Print failed"));
+        }
+      }, delayMs);
     } catch (e) {
       finish(e instanceof Error ? e : new Error("Print failed"));
     }
@@ -197,6 +189,22 @@ export type ApiSimAwaiting = {
   createdAt: string;
   order?: { id: string; orderNumber: string };
   warehouse?: { code: string; name: string };
+};
+
+export type ApiShippingBoardItem = {
+  packId: string;
+  packLabel: string;
+  packStatus: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string | null;
+  city: string | null;
+  warehouseCode: string;
+  awbCode: string | null;
+  courierName: string | null;
+  shipmentStatus: string | null;
+  latestScan: ApiShipmentScan | null;
+  scans: ApiShipmentScan[];
 };
 
 export type ApiDeliverySim = {
@@ -301,6 +309,8 @@ export type ApiDeskPack = {
     imageUrl: string | null;
     size: string;
     quantity: number;
+    failedQty?: number;
+    failReason?: string | null;
   }[];
   order: {
     id: string;
@@ -420,6 +430,7 @@ export type ApiOrder = {
       awbCode: string | null;
       courierName: string | null;
       pickupScheduledAt: string | null;
+      scans?: ApiShipmentScan[];
     } | null;
     items: {
       id: string;
@@ -428,6 +439,8 @@ export type ApiOrder = {
       imageUrl?: string | null;
       size: string;
       quantity: number;
+      failedQty?: number;
+      failReason?: string | null;
       unitPaise: number;
       variantId: string | null;
     }[];
@@ -840,7 +853,7 @@ export const consoleApi = {
       `/admin/orders/${id}/payment-link`,
       { method: "POST" },
     ),
-  openPackingSlip: async (orderId: string) => {
+  openPackingSlip: async (orderId: string, opts?: { orderNumber?: string }) => {
     const doFetch = () =>
       fetch(`${API_URL}/admin/orders/${orderId}/packing-slip`, {
         ...API_CREDENTIALS,
@@ -857,10 +870,17 @@ export const consoleApi = {
 
     if (!res.ok) await parseApiError(res);
     const html = await res.text();
-    await printHtmlInFrame(html);
+    await printHtmlInFrame(
+      html,
+      opts?.orderNumber ? `YYEKAH-${opts.orderNumber}-packing-slip` : "Packing slip",
+    );
   },
-  /** Fetch label HTML and open the system print dialog in this tab (hidden iframe). */
-  printShippingLabel: async (orderId: string, packId?: string) => {
+  /** Fetch label and download (PDF) or print once (HTML). */
+  printShippingLabel: async (
+    orderId: string,
+    packId?: string,
+    opts?: { orderNumber?: string; awb?: string },
+  ) => {
     const qs = packId ? `?packId=${encodeURIComponent(packId)}` : "";
     const doFetch = () =>
       fetch(`${API_URL}/admin/shipping/orders/${orderId}/label${qs}`, {
@@ -873,29 +893,30 @@ export const consoleApi = {
       if (refreshed) res = await doFetch();
     }
     if (!res.ok) await parseApiError(res);
+    const fallback =
+      opts?.orderNumber && opts?.awb
+        ? `YYEKAH-${opts.orderNumber.replace(/[^A-Za-z0-9._-]+/g, "-")}-${opts.awb.replace(/[^A-Za-z0-9._-]+/g, "-")}.pdf`
+        : "YYEKAH-waybill.pdf";
+    const filename = filenameFromDisposition(
+      res.headers.get("content-disposition"),
+      fallback,
+    );
+    const type = res.headers.get("content-type") || "";
+    if (type.includes("pdf")) {
+      downloadBlob(await res.blob(), filename);
+      return;
+    }
     const html = await res.text();
     if (!html.trim()) {
       throw new Error("Label was empty — try Generate waybill again");
     }
-    await printHtmlInFrame(html);
+    await printHtmlInFrame(html, filename.replace(/\.pdf$/i, ""));
   },
-  openShippingLabel: async (orderId: string) => {
-    const doFetch = () =>
-      fetch(`${API_URL}/admin/shipping/orders/${orderId}/label`, {
-        ...API_CREDENTIALS,
-        headers: authHeaders(),
-      });
-    let res = await doFetch();
-    if (res.status === 401) {
-      const refreshed = await refreshConsoleSession();
-      if (refreshed) res = await doFetch();
-    }
-    if (!res.ok) await parseApiError(res);
-    const html = await res.text();
-    if (!html.trim()) {
-      throw new Error("Label was empty — try Generate waybill again");
-    }
-    await printHtmlInFrame(html);
+  openShippingLabel: async (
+    orderId: string,
+    opts?: { orderNumber?: string; awb?: string },
+  ) => {
+    await consoleApi.printShippingLabel(orderId, undefined, opts);
   },
   generateWaybill: (
     orderId: string,
@@ -950,6 +971,13 @@ export const consoleApi = {
       }[];
       baseUrl: string;
     }>("/admin/shipping/meta"),
+  shippingBoard: () =>
+    api<{
+      live: boolean;
+      provider: string;
+      simAfterPickup: boolean;
+      items: ApiShippingBoardItem[];
+    }>("/admin/shipping/board"),
   listDeliverySims: () =>
     api<ApiDeliverySim[]>("/admin/shipping/simulations"),
   listCompletedDeliverySims: () =>
@@ -1122,6 +1150,32 @@ export const consoleApi = {
     }>(`/admin/orders/${orderId}/packs/${packId}/fail`, {
       method: "POST",
       json: body ?? {},
+    }),
+
+  shortPick: (
+    orderId: string,
+    packId: string,
+    body: {
+      orderItemId: string;
+      quantity?: number;
+      reason?: string;
+      restockQty?: number;
+    },
+  ) =>
+    api<{
+      packId: string;
+      packLabel: string;
+      orderItemId: string;
+      shortQty: number;
+      remainingShippable: number;
+      restocked: boolean;
+      refundTicketNumber: string | null;
+      refundAmountPaise: number;
+      orderStatus: string;
+      packStatus: string;
+    }>(`/admin/orders/${orderId}/packs/${packId}/short-pick`, {
+      method: "POST",
+      json: body,
     }),
 
   listWarehouses: (params?: { activeOnly?: boolean }) => {
@@ -2229,6 +2283,7 @@ export const consoleApi = {
     api<{
       created: number;
       productIds: string[];
+      missingImages: { id: string; name: string; slug: string }[];
       errors: { row: number; message: string }[];
     }>(`/admin/collections/${id}/products/import-csv`, {
       method: "POST",
@@ -3119,6 +3174,8 @@ export type CollectionCraftCard = {
   videoUrl?: string;
   title?: string;
   body?: string;
+  /** Optional PDP this frame should open. */
+  productId?: string;
 };
 
 export type CollectionTextSlide = {
@@ -3443,6 +3500,7 @@ export type SupportTicketAdmin = {
     | "CANCEL"
     | "RETURN"
     | "PACK_FAIL"
+    | "SHORT_PICK"
     | "RTO"
     | "OTHER"
     | string

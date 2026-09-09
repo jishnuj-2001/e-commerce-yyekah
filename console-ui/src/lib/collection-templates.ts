@@ -41,15 +41,15 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
   id: "default",
   name: "Atelier magazine",
   tagline: "Hero, looks, overview, frames, lookbook, shop, craft, close",
-  aesthetic:
-    "Video-first fashion magazine: 9:16 / 16:9 frames, instant stills, no glass chrome.",
+    aesthetic:
+    "One magazine layout. Edit copy, stills, video, and product links — layout stays the same.",
   sections: [
     {
       key: "hero",
       type: "hero",
       label: "Hero",
       description:
-        "Full-bleed 16:9 / mobile 9:16 video with still fallback. Season, title, CTA.",
+        "Full-bleed film with still fallback. Season, title, and shop link.",
       defaultVisible: true,
       layout: {
         contentPosition: "bottom-left",
@@ -74,7 +74,7 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       key: "stories",
       type: "stories",
       label: "Looks",
-      description: "Essay on the left, 4:5 Instagram portrait carousel on the right.",
+      description: "Portrait looks on a slow marquee. Each still can open a product.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -99,7 +99,7 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       type: "reels",
       label: "Frames",
       description:
-        "Up to three video loops: 9:16 in a row, or 16:9 stacked. Poster still as fallback.",
+        "Up to four 9:16 clips on a reverse marquee. Each frame can open a product.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -280,7 +280,7 @@ export function buildDefaultSections(
       return {
         ...base,
         title: "The season",
-        body: opts.subtitle || "Cloth from vat and loom — paced for the people who make each piece.",
+        body: "Cloth from vat and loom — paced for the people who make each piece.",
         galleryUrls: [],
       };
     }
@@ -291,6 +291,7 @@ export function buildDefaultSections(
         body: "",
         aspect: "9/16",
         cards: [
+          { imageUrl: "", videoUrl: "" },
           { imageUrl: "", videoUrl: "" },
           { imageUrl: "", videoUrl: "" },
           { imageUrl: "", videoUrl: "" },

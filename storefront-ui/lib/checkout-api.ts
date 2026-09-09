@@ -25,10 +25,13 @@ export async function downloadOrderInvoice(
   if (res.status === 401) {
     const refresh = await refreshAccessToken();
     if (refresh.ok) res = await doFetch();
+    else if (refresh.expired) {
+      notifyAuthSessionExpired();
+      throw new Error("Sign in again to download your invoice");
+    }
   }
   if (res.status === 401) {
-    notifyAuthSessionExpired();
-    throw new Error("Sign in again to download your invoice");
+    throw new Error("Could not download invoice");
   }
   if (!res.ok) {
     let message = "Could not download invoice";

@@ -852,6 +852,8 @@ export class CustomerAuthService {
             imageUrl: l.orderItem.imageUrl,
             size: l.orderItem.size,
             quantity: l.quantity,
+            failedQty: l.failedQty ?? 0,
+            failReason: l.failReason ?? null,
             unitPaise: l.orderItem.unitPaise,
           })),
         })),

@@ -5,7 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, ShipmentStatus, Warehouse } from '@prisma/client';
+import {
+  FulfillmentPackStatus,
+  OrderStatus,
+  ShipmentStatus,
+  Warehouse,
+} from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { rollupOrderStatusFromPacks } from '../orders/order-status-rollup.util';
@@ -15,6 +20,7 @@ import { DeliverySimService } from './delivery-sim.service';
 import { ShiprocketSimulator } from './shiprocket.simulator';
 import type { CreateShipmentInput, ShippingProvider } from './shipping.provider';
 import { TrackingWebhookService } from './tracking-webhook.service';
+import { waybillFilename, waybillTitle } from './waybill-label';
 
 @Injectable()
 export class ShippingService {
@@ -594,7 +600,7 @@ export class ShippingService {
     return this.tracking.getShipmentWithScans(orderIdOrNumber, packId);
   }
 
-  async labelHtml(orderIdOrNumber: string, packId?: string | null) {
+  async printableLabel(orderIdOrNumber: string, packId?: string | null) {
     const shipment = await this.getLatestShipment(orderIdOrNumber, packId);
     if (!shipment.awbCode && !shipment.labelHtml) {
       throw new BadRequestException('Label not available');
@@ -618,53 +624,70 @@ export class ShippingService {
         })
       : null;
     const wh = pack?.warehouse ?? order?.fulfillmentWarehouse ?? null;
+    const awb = shipment.awbCode || 'waybill';
+    const orderNumber = order?.orderNumber || 'order';
+    const filename = waybillFilename(orderNumber, awb);
+    const title = waybillTitle(orderNumber, awb);
 
-    const labelInput = order && wh
-      ? {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          warehouseId: wh.id,
-          pickupName: '',
-          warehouseAddress: this.warehouseToAddress(wh),
-          shipping: {
-            name: order.shippingName || 'Customer',
-            line1: order.shippingLine1 || '',
-            line2: order.shippingLine2,
-            city: order.shippingCity || '',
-            state: order.shippingState || '',
-            pincode: order.shippingPincode || '',
-            phone: order.phone,
-          },
-        }
-      : null;
+    const labelInput =
+      order && wh
+        ? {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            warehouseId: wh.id,
+            pickupName: '',
+            warehouseAddress: this.warehouseToAddress(wh),
+            shipping: {
+              name: order.shippingName || 'Customer',
+              line1: order.shippingLine1 || '',
+              line2: order.shippingLine2,
+              city: order.shippingCity || '',
+              state: order.shippingState || '',
+              pincode: order.shippingPincode || '',
+              phone: order.phone,
+            },
+          }
+        : null;
 
-    // Prefer a fresh Delhivery packing-slip PDF / Code-128 label on each print
-    if (this.provider.name === 'delhivery' && shipment.awbCode && labelInput && wh) {
+    if (
+      this.provider.name === 'delhivery' &&
+      shipment.awbCode &&
+      labelInput &&
+      wh
+    ) {
       try {
         const pickupName = this.resolveDelhiveryPickupName(wh);
-        const html = await this.delhivery.buildPrintableLabel(
+        const printed = await this.delhivery.printableLabel(
           shipment.awbCode,
           { ...labelInput, pickupName },
           pickupName,
         );
-        if (html.length < 120_000) {
+        if (printed.kind === 'pdf') {
+          return { kind: 'pdf' as const, bytes: printed.bytes, filename, title };
+        }
+        if (printed.html.length < 120_000) {
           await this.prisma.shipment.update({
             where: { id: shipment.id },
-            data: { labelHtml: html },
+            data: { labelHtml: printed.html },
           });
         }
-        return html;
+        return { kind: 'html' as const, html: printed.html, filename, title };
       } catch (err) {
         this.logger.warn(
           `Delhivery packing slip refresh failed: ${(err as Error).message}`,
         );
         try {
           const pickupName = this.resolveDelhiveryPickupName(wh);
-          return this.delhivery.localLabelHtml(
-            shipment.awbCode,
-            { ...labelInput, pickupName },
-            pickupName,
-          );
+          return {
+            kind: 'html' as const,
+            html: this.delhivery.localLabelHtml(
+              shipment.awbCode,
+              { ...labelInput, pickupName },
+              pickupName,
+            ),
+            filename,
+            title,
+          };
         } catch (localErr) {
           this.logger.warn(
             `Delhivery local label failed: ${(localErr as Error).message}`,
@@ -678,11 +701,16 @@ export class ShippingService {
       if (shipment.awbCode && labelInput && wh) {
         try {
           const pickupName = this.resolveDelhiveryPickupName(wh);
-          return this.delhivery.localLabelHtml(
-            shipment.awbCode,
-            { ...labelInput, pickupName },
-            pickupName,
-          );
+          return {
+            kind: 'html' as const,
+            html: this.delhivery.localLabelHtml(
+              shipment.awbCode,
+              { ...labelInput, pickupName },
+              pickupName,
+            ),
+            filename,
+            title,
+          };
         } catch {
           /* fall through */
         }
@@ -695,7 +723,92 @@ export class ShippingService {
     if (!stored) {
       throw new BadRequestException('Label not available');
     }
-    return stored;
+    return { kind: 'html' as const, html: stored, filename, title };
+  }
+
+  async listBoard() {
+    const live =
+      this.provider.name === 'delhivery' && !this.deliverySim.simEnabled();
+    if (live) {
+      const labelled = await this.prisma.fulfillmentPack.findMany({
+        where: {
+          status: {
+            in: [FulfillmentPackStatus.LABELLED, FulfillmentPackStatus.SHIPPED],
+          },
+          awbCode: { not: null },
+        },
+        select: { awbCode: true },
+        take: 10,
+        orderBy: { updatedAt: 'desc' },
+      });
+      for (const p of labelled) {
+        if (p.awbCode) {
+          await this.tracking.hydrateAwb(p.awbCode).catch((e) => {
+            this.logger.warn(
+              `Board hydrate ${p.awbCode}: ${(e as Error).message}`,
+            );
+          });
+        }
+      }
+    }
+
+    const packs = await this.prisma.fulfillmentPack.findMany({
+      where: {
+        status: {
+          in: [FulfillmentPackStatus.LABELLED, FulfillmentPackStatus.SHIPPED],
+        },
+        awbCode: { not: null },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 80,
+      include: {
+        warehouse: { select: { code: true, city: true } },
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            shippingName: true,
+            shippingCity: true,
+          },
+        },
+        shipment: {
+          include: {
+            scans: { orderBy: { scannedAt: 'desc' } },
+          },
+        },
+      },
+    });
+
+    return {
+      live,
+      provider: this.provider.name,
+      simAfterPickup: this.deliverySim.simEnabled(),
+      items: packs.map((p) => {
+        const scans = (p.shipment?.scans ?? []).map((sc) => ({
+          status: sc.status,
+          statusType: sc.statusType,
+          location: sc.location,
+          instructions: sc.instructions,
+          at: sc.scannedAt.toISOString(),
+          source: sc.source,
+        }));
+        return {
+          packId: p.id,
+          packLabel: `Pack ${String.fromCharCode(64 + p.sequence)}`,
+          packStatus: p.status,
+          orderId: p.order.id,
+          orderNumber: p.order.orderNumber,
+          customerName: p.order.shippingName,
+          city: p.order.shippingCity,
+          warehouseCode: p.warehouse.code,
+          awbCode: p.awbCode || p.shipment?.awbCode,
+          courierName: p.shipment?.courierName || 'Delhivery',
+          shipmentStatus: p.shipment?.status || null,
+          latestScan: scans[0] ?? null,
+          scans,
+        };
+      }),
+    };
   }
 
   async trackOrder(orderIdOrNumber: string) {

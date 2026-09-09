@@ -1005,7 +1005,7 @@ export default function CheckoutPage() {
 
   return (
     <>
-      <main className="mx-auto max-w-[1280px] overflow-x-clip page-enter px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
+      <main className="mx-auto max-w-[1280px] overflow-x-clip page-enter skeleton-swap-in px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
       <div className="stagger-children">
       <CheckoutStepper current={1} />
       <h1 className="font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem] md:text-[2.75rem]">

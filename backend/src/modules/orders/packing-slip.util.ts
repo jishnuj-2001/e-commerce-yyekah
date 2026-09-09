@@ -55,7 +55,7 @@ export function renderPackingSlipHtml(
     )
     .join('');
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Packing slip ${escapeHtml(order.orderNumber)}</title>
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>YYEKAH-${escapeHtml(order.orderNumber)}-packing-slip</title>
 <style>
   body{font-family:Georgia,serif;color:#1a1512;margin:32px;max-width:720px}
   h1{font-size:22px;margin:0 0 4px}
@@ -83,7 +83,6 @@ export function renderPackingSlipHtml(
   ${order.trackingNumber ? `<p style="margin-top:20px;font-size:13px">Tracking: ${escapeHtml(order.trackingNumber)}${order.courier ? ` · ${escapeHtml(order.courier)}` : ''}</p>` : ''}
   ${store.gstin ? `<p style="font-size:12px;color:#888;margin-top:24px">GSTIN ${escapeHtml(store.gstin)}</p>` : ''}
   ${store.supportEmail ? `<p style="font-size:12px;color:#888">${escapeHtml(store.supportEmail)}</p>` : ''}
-  <script>window.onload=function(){window.print()}</script>
 </body></html>`;
 }
 

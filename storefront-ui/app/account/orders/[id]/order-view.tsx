@@ -27,6 +27,7 @@ import { OrderDetailSkeleton } from "@/components/skeletons";
 import AuthGate from "@/components/auth-gate";
 import OrderActionsPanel from "@/components/order-actions-panel";
 import {
+  lineQtyLabel,
   workingDayEddLabel,
   type OrderDeliveryPack,
 } from "@/components/order-delivery-packs";
@@ -38,15 +39,13 @@ import {
   orderSurface,
 } from "@/components/order-ui";
 import {
-  courierTrackUrl,
   customerPackExceptionMessage,
   friendlyCourierStatus,
   TRACK_COPY,
 } from "@/lib/shipment-track";
 import {
-  FULFILLMENT_PIPELINE,
+  FulfillmentPipeline,
   PackTimelineList,
-  packPipelineIndex,
   type PackTimelineEvent,
 } from "@/components/pack-tracking-ui";
 import { toast } from "@/components/toast-host";
@@ -133,49 +132,6 @@ function toneDot(tone: ReturnType<typeof packVisual>["tone"]) {
   }
 }
 
-function OrderPipeline({
-  status,
-  failed,
-}: {
-  status: string;
-  failed?: boolean;
-}) {
-  const idx = packPipelineIndex(status);
-  if (failed || idx < 0) return null;
-  return (
-    <ol className="mt-5 grid grid-cols-4 gap-2">
-      {FULFILLMENT_PIPELINE.map((step, i) => {
-        const done = i <= idx;
-        const active = i === idx;
-        return (
-          <li key={step} className="min-w-0 text-center">
-            <div className="flex items-center gap-1">
-              <span
-                className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-medium ${
-                  done
-                    ? active
-                      ? "bg-[color:var(--madder)] text-white sf-pipeline-current"
-                      : "bg-[color:var(--sage)] text-white"
-                    : "border border-ink/20 bg-white text-ink/30"
-                }`}
-              >
-                {done ? "✓" : i + 1}
-              </span>
-            </div>
-            <p
-              className={`mt-1.5 truncate text-[9px] uppercase tracking-[0.12em] sm:text-[10px] ${
-                active ? "text-[color:var(--madder)]" : done ? "text-ink" : "text-ink/35"
-              }`}
-            >
-              {step}
-            </p>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 function PackCard({
   pack,
   estimatedDeliveryDays,
@@ -238,7 +194,11 @@ function PackCard({
               </p>
             ) : failed ? (
               <p className="mt-1.5 text-[13px] leading-relaxed text-ink/65">
-                {customerPackExceptionMessage(pack.exceptionNote)}
+                {customerPackExceptionMessage(pack.exceptionNote, {
+                  shortPick:
+                    pack.status !== "EXCEPTION" &&
+                    pack.items.some((l) => (l.failedQty ?? 0) > 0),
+                })}
               </p>
             ) : days != null && days > 0 ? (
               <p className="mt-1.5 text-[13px] text-ink/50">
@@ -259,7 +219,7 @@ function PackCard({
             aria-hidden
           />
         </div>
-        {!failed ? <OrderPipeline status={pack.status || ""} /> : (
+        {!failed ? <FulfillmentPipeline status={pack.status || ""} /> : (
           <p className="mt-4 text-[11px] uppercase tracking-[0.14em] text-ink/45">
             {single
               ? "A refund for your order is in progress"
@@ -290,7 +250,7 @@ function PackCard({
                 {line.productName}
               </p>
               <p className="mt-0.5 text-[12px] text-ink/45">
-                {line.size} · ×{line.quantity}
+                {line.size} · {lineQtyLabel(line)}
                 {typeof line.unitPaise === "number"
                   ? ` · ${formatINR(line.unitPaise / 100)}`
                   : ""}
@@ -312,7 +272,7 @@ function PackCard({
               </span>
             </p>
           ) : null}
-          {trackingNo ? (
+              {trackingNo ? (
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
               <div>
                 <p className="text-[10px] uppercase tracking-[0.14em] text-ink/40">
@@ -322,15 +282,6 @@ function PackCard({
                   {trackingNo}
                 </p>
               </div>
-              <a
-                href={courierTrackUrl(trackingNo)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[11px] font-medium uppercase tracking-[0.14em] text-ink underline-offset-4 hover:underline"
-                title={TRACK_COPY.trackOpensNewTab}
-              >
-                {TRACK_COPY.trackShipment}
-              </a>
               <button
                 type="button"
                 className="text-[11px] uppercase tracking-[0.12em] text-ink/45 hover:text-ink"
@@ -350,7 +301,7 @@ function PackCard({
         </div>
       ) : null}
 
-      {!single && timeline.length > 0 ? (
+      {!failed && timeline.length > 0 ? (
         <div className="px-4 pb-5 sm:px-5">
           <PackTimelineList
             events={timeline}
@@ -388,6 +339,7 @@ export default function OrderView() {
       <AuthGate
         title="Sign in"
         description="Sign in to view this order, tracking, and invoices."
+        notice="account"
       />
     );
   }
@@ -416,7 +368,7 @@ export default function OrderView() {
   const cancelled = isTerminalStatus(order.status);
   const awaitingPay = order.status === "PENDING_PAYMENT";
   const failedPay = order.status === "FAILED_PAYMENT";
-  const paid = Boolean(order.status && PAID.has(order.status));
+  const paid = Boolean(order.paidAt) || Boolean(order.status && PAID.has(order.status));
   const packs = order.packs ?? [];
   const multiPack = packs.length > 1;
   const refundRows = order.refunds ?? [];
@@ -465,7 +417,7 @@ export default function OrderView() {
           : "ok";
 
   return (
-    <div className="tab-panel min-w-0 overflow-x-clip">
+    <div className="skeleton-swap-in tab-panel min-w-0 overflow-x-clip">
       <Link
         href="/account?tab=orders"
         className="text-[11px] font-medium uppercase tracking-[0.14em] text-ink/45 transition hover:text-ink"
@@ -600,7 +552,7 @@ export default function OrderView() {
             })}
           </ul>
         ) : packs.length === 0 && !cancelled && !awaitingPay && !failedPay ? (
-          <OrderPipeline status={order.status} />
+          <FulfillmentPipeline status={order.status} />
         ) : null}
 
         {paid ? (

@@ -41,7 +41,13 @@ export type CollectionSection = {
     right?: boolean;
     intensity?: number;
   };
-  cards?: { imageUrl?: string; videoUrl?: string; title?: string; body?: string }[];
+  cards?: {
+    imageUrl?: string;
+    videoUrl?: string;
+    title?: string;
+    body?: string;
+    productId?: string;
+  }[];
   textSlides?: { heading?: string; body?: string }[];
   craftMode?: string;
   [key: string]: unknown;

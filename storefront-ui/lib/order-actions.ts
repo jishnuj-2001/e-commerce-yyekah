@@ -70,14 +70,37 @@ export function canCancelOrder(status: string) {
   );
 }
 
-/** Tracking / fulfilment CTA — only after payment, not for cancelled / failed. */
-export function canTrackOrder(status: string) {
-  return (
-    status === "PAID" ||
-    status === "CONFIRMED" ||
-    status === "PACKED" ||
-    status === "SHIPPED" ||
-    status === "DELIVERED"
+const TRACKABLE_ORDER = new Set([
+  "SHIPPED",
+  "PARTIALLY_SHIPPED",
+  "DELIVERED",
+]);
+const TRACKABLE_PACK = new Set(["SHIPPED", "DELIVERED"]);
+
+function packAwb(pack: {
+  awbCode?: string | null;
+  shipment?: { awbCode?: string | null } | null;
+}) {
+  return (pack.awbCode || pack.shipment?.awbCode || "").trim();
+}
+
+/** Track only once a parcel is moving and an AWB exists — not while packing. */
+export function canTrackOrder(order: {
+  status: string;
+  trackingNumber?: string | null;
+  packs?: {
+    status?: string;
+    awbCode?: string | null;
+    shipment?: { awbCode?: string | null } | null;
+  }[];
+}) {
+  const packs = order.packs ?? [];
+  const hasAwb =
+    Boolean(order.trackingNumber?.trim()) || packs.some((p) => packAwb(p));
+  if (!hasAwb) return false;
+  if (TRACKABLE_ORDER.has(order.status)) return true;
+  return packs.some(
+    (p) => TRACKABLE_PACK.has(p.status ?? "") && packAwb(p),
   );
 }
 

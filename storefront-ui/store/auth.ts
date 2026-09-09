@@ -5,6 +5,7 @@ import {
   clearStoredAuth,
   completeCognitoLogin,
   fetchMe,
+  notifyAuthSessionExpired,
   type CustomerProfile,
   verifyOtp,
 } from "@/lib/customer-api";
@@ -89,10 +90,16 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       set({ ready: true, user });
       await loadSavedItemsForUser().catch(() => {});
     } catch (e) {
-      const status = (e as { status?: number }).status;
-      if (status === 401 || status === 403) {
+      const status = (e as { status?: number; sessionExpired?: boolean }).status;
+      const sessionExpired = Boolean(
+        (e as { sessionExpired?: boolean }).sessionExpired,
+      );
+      // Only drop the session when refresh confirmed expiry. 403 is CSRF, not logout.
+      if (status === 401 && sessionExpired) {
+        const hadSession = Boolean(get().user || readCachedProfile());
         writeCachedProfile(null);
         set({ ready: true, user: null });
+        if (hadSession) notifyAuthSessionExpired();
         return;
       }
       const cached = readCachedProfile();
@@ -125,13 +132,17 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       writeCachedProfile(user);
       set({ user });
     } catch (e) {
-      const status = (e as { status?: number }).status;
-      if (status === 401 || status === 403) {
+      const status = (e as { status?: number; sessionExpired?: boolean }).status;
+      const sessionExpired = Boolean(
+        (e as { sessionExpired?: boolean }).sessionExpired,
+      );
+      if (status === 401 && sessionExpired) {
         writeCachedProfile(null);
         set({ user: null });
+        notifyAuthSessionExpired();
         return;
       }
-      /* keep last known user on network/5xx */
+      /* keep last known user on CSRF / network / 5xx */
     }
   },
 

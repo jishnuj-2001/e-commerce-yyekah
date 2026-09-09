@@ -13,6 +13,7 @@ import type {
 } from './shipping.provider';
 import { DelhiveryApiService } from './delhivery-api.service';
 import { resolveReturnAddress } from './delhivery.util';
+import { buildDelhiveryStyleLabelHtml } from './waybill-label';
 
 type DelhiveryCreateResponse = {
   success?: boolean | number | string;
@@ -261,32 +262,39 @@ export class DelhiveryProvider implements ShippingProvider {
       throw new BadRequestException(`Delhivery create failed: ${remark}`);
     }
 
-    const labelHtml = await this.fetchOrBuildLabel(awb, input, pickupName);
-    // Avoid persisting multi-MB PDF data-URIs; print endpoint rebuilds fresh
-    const storedLabel =
-      labelHtml.length < 120_000
-        ? labelHtml
-        : this.buildCode128LabelHtml(input, awb, pickupName, null);
+    const labelHtml = this.buildCode128LabelHtml(input, awb, pickupName, null);
 
     return {
       externalShipmentId: pkg?.refnum || json.upload_wbn || awb,
       awbCode: awb,
       courierName: 'Delhivery',
-      labelHtml: storedLabel,
+      labelHtml,
       status: ShipmentStatus.LABEL_READY,
     };
   }
 
   /**
-   * Official Delhivery packing slip (PDF preferred) or Code-128 HTML label.
-   * Called on create and again on each print so S3 PDF links stay fresh.
+   * Official Delhivery packing slip (4R PDF preferred) or Code-128 HTML label.
+   * Fresh on each print — S3 PDF links expire after 24h.
    */
-  async buildPrintableLabel(
+  async printableLabel(
     awb: string,
     input: CreateShipmentInput,
     pickupName: string,
-  ): Promise<string> {
-    return this.fetchOrBuildLabel(awb, input, pickupName);
+  ): Promise<{ kind: 'pdf'; bytes: Buffer } | { kind: 'html'; html: string }> {
+    const official = await this.fetchOfficialPdf(awb);
+    if (official && 'base64' in official) {
+      return {
+        kind: 'pdf',
+        bytes: Buffer.from(official.base64, 'base64'),
+      };
+    }
+    const jsonPayload = await this.fetchPackingSlipJson(awb, 'false');
+    const meta = jsonPayload?.packages?.[0] ?? null;
+    return {
+      kind: 'html',
+      html: this.buildCode128LabelHtml(input, awb, pickupName, meta),
+    };
   }
 
   /** Local Delhivery 4×6 HTML — never a Shiprocket / simulator slip. */
@@ -387,64 +395,9 @@ export class DelhiveryProvider implements ShippingProvider {
     }
   }
 
-  private async fetchOrBuildLabel(
-    awb: string,
-    input: CreateShipmentInput,
-    pickupName: string,
-  ): Promise<string> {
-    const official = await this.fetchOfficialPdf(awb);
-    if (official && 'base64' in official) {
-      return this.buildOfficialPdfPrintHtml(awb, official.base64);
-    }
-    if (official && 'url' in official) {
-      return this.buildOfficialPdfLinkHtml(awb, official.url);
-    }
-    const jsonPayload = await this.fetchPackingSlipJson(awb, 'false');
-    const meta = jsonPayload?.packages?.[0] ?? null;
-    return this.buildCode128LabelHtml(input, awb, pickupName, meta);
-  }
-
-  private esc(value: string): string {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
   private strField(pkg: Record<string, unknown> | null | undefined, key: string) {
     const v = pkg?.[key];
     return typeof v === 'string' && v.trim() ? v.trim() : '';
-  }
-
-  /** Embed official Delhivery PDF for same-tab / iframe print */
-  private buildOfficialPdfPrintHtml(awb: string, base64: string): string {
-    const safeAwb = this.esc(awb);
-    return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>Delhivery ${safeAwb}</title>
-<style>
-  html,body{margin:0;height:100%;background:#fff}
-  .toolbar{font:12px/1.4 system-ui,sans-serif;padding:8px 12px;border-bottom:1px solid #ddd;color:#333}
-  embed,iframe{display:block;width:100%;height:calc(100vh - 36px);border:0}
-  @media print{.toolbar{display:none} embed,iframe{height:100vh}}
-</style></head><body>
-<div class="toolbar">Delhivery packing slip · ${safeAwb}</div>
-<embed src="data:application/pdf;base64,${base64}" type="application/pdf" width="100%" height="100%"/>
-</body></html>`;
-  }
-
-  private buildOfficialPdfLinkHtml(awb: string, pdfUrl: string): string {
-    const safeAwb = this.esc(awb);
-    const safeUrl = this.esc(pdfUrl);
-    return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>Delhivery ${safeAwb}</title>
-<meta http-equiv="refresh" content="0;url=${safeUrl}"/>
-<style>body{font:14px system-ui,sans-serif;padding:24px}</style>
-</head><body>
-<p>Opening official Delhivery packing slip…</p>
-<p><a href="${safeUrl}">Open PDF for ${safeAwb}</a></p>
-<script>location.href=${JSON.stringify(pdfUrl)};</script>
-</body></html>`;
   }
 
   /**
@@ -503,84 +456,20 @@ export class DelhiveryProvider implements ShippingProvider {
       input.productDescription ||
       'Merchandise';
 
-    const e = (s: string) => this.esc(s);
-
-    return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>Delhivery ${e(awb)}</title>
-<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
-<style>
-  @page{size:4in 6in;margin:0}
-  *{box-sizing:border-box}
-  body{margin:0;padding:8px;font-family:Calibri,Arial,sans-serif;color:#111;background:#fff}
-  .label{width:4in;min-height:5.6in;border:2px solid #111;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
-  .row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
-  .brand{font-size:14px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
-  .pt{font-size:12px;font-weight:700;border:1.5px solid #111;padding:2px 8px}
-  .sort{font-size:28px;font-weight:800;letter-spacing:.04em;line-height:1.1;text-align:center;padding:4px 0;border-top:1px solid #111;border-bottom:1px solid #111}
-  .awb-num{font-size:16px;font-weight:700;letter-spacing:.05em;text-align:center}
-  .bc{text-align:center} .bc svg{max-width:100%;height:auto}
-  .sec{font-size:11px;line-height:1.35}
-  .sec strong{display:block;font-size:9px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:2px}
-  .muted{color:#444;font-size:10px}
-  .hr{border:0;border-top:1px dashed #111;margin:2px 0}
-  @media print{body{padding:0} .label{border-width:1.5px}}
-</style></head><body>
-<div class="label">
-  <div class="row">
-    <div class="brand">Delhivery</div>
-    <div class="pt">${e(payType)}</div>
-  </div>
-  ${sort ? `<div class="sort">${e(sort)}</div>` : ''}
-  <div class="bc"><svg id="bc-awb"></svg></div>
-  <div class="awb-num">${e(awb)}</div>
-  <hr class="hr"/>
-  <div class="sec">
-    <strong>Ship to</strong>
-    ${e(consignee)}<br/>
-    ${e(addrLine)}<br/>
-    ${e(cityLine)}<br/>
-    Ph ${e(phone)}
-  </div>
-  <hr class="hr"/>
-  <div class="sec muted">
-    <strong>Return / pickup</strong>
-    ${e(pickupName)}<br/>
-    ${e(returnAddr)}
-  </div>
-  <hr class="hr"/>
-  <div class="row sec">
-    <div>
-      <strong>Order</strong>
-      ${e(oid)}
-    </div>
-    <div class="muted" style="text-align:right">
-      ${weight ? `Wt ${e(weight)} kg<br/>` : ''}
-      ${e(products).slice(0, 48)}
-    </div>
-  </div>
-  <div class="bc"><svg id="bc-oid"></svg></div>
-</div>
-<script>
-(function(){
-  var awb=${JSON.stringify(awb)};
-  var oid=${JSON.stringify(oid)};
-  function draw(){
-    if(!window.JsBarcode) return;
-    try{
-      JsBarcode("#bc-awb", awb, {format:"CODE128", width:1.6, height:52, displayValue:false, margin:0});
-      JsBarcode("#bc-oid", oid, {format:"CODE128", width:1.2, height:36, displayValue:true, fontSize:11, margin:0, textMargin:2});
-    }catch(e){}
-  }
-  if(window.JsBarcode){ draw(); }
-  else {
-    var t=setInterval(function(){
-      if(window.JsBarcode){ clearInterval(t); draw(); }
-    }, 50);
-    setTimeout(function(){ clearInterval(t); }, 2500);
-  }
-})();
-</script>
-</body></html>`;
+    return buildDelhiveryStyleLabelHtml({
+      awb,
+      orderNumber: oid,
+      payType,
+      sortCode: sort || undefined,
+      consignee,
+      addrLine,
+      cityLine,
+      phone,
+      pickupName,
+      returnAddr,
+      weight: weight || undefined,
+      products,
+    });
   }
 
   async schedulePickup(params: {

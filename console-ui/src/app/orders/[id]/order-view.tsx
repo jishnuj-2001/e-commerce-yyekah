@@ -28,7 +28,6 @@ import {
   formatDate,
 } from "@/lib/mock-data";
 import { OrderFulfillmentPacksPanel } from "@/components/order-fulfillment-packs";
-import { delhiveryPublicTrackUrl } from "@/lib/delhivery-track";
 import { ROUTES } from "@/lib/routes";
 import { gmailComposeUrl } from "@/lib/gmail";
 
@@ -470,7 +469,9 @@ export default function OrderView() {
                       onClick={() => {
                         setSlipBusy(true);
                         void consoleApi
-                          .openPackingSlip(order.id)
+                          .openPackingSlip(order.id, {
+                            orderNumber: order.orderNumber,
+                          })
                           .catch((e) => toast.error((e as Error).message))
                           .finally(() => {
                             setSlipBusy(false);
@@ -1112,14 +1113,12 @@ export default function OrderView() {
                         <span>
                           {order.courier || "Courier"} · {order.trackingNumber}
                         </span>
-                        <a
-                          href={delhiveryPublicTrackUrl(order.trackingNumber)}
-                          target="_blank"
-                          rel="noreferrer"
+                        <Link
+                          href={`${ROUTES.shipping}?orderId=${order.id}`}
                           className="text-[11px] text-[var(--accent)] underline-offset-2 hover:underline"
                         >
-                          Track
-                        </a>
+                          Shipping status
+                        </Link>
                       </span>
                     </dd>
                   </div>
@@ -1131,20 +1130,24 @@ export default function OrderView() {
                   </div>
                 ) : null}
               </dl>
-              {(order.scans?.length || order.shipment?.scans?.length) ? (
+              {(order.scans?.length ||
+                order.shipment?.scans?.length ||
+                packs.some((p) => (p.shipment?.scans?.length ?? 0) > 0)) ? (
                 <div className="mt-4 border-t border-line pt-3">
                   <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
                     Courier scans
                   </p>
                   <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs">
-                    {(order.scans || order.shipment?.scans || []).map(
-                      (s, i) => (
-                        <li key={`${s.at}-${i}`}>
-                          <span className="font-medium">{s.status}</span>
-                          {s.location ? ` · ${s.location}` : ""}
-                        </li>
-                      ),
-                    )}
+                    {(
+                      packs.flatMap((p) => p.shipment?.scans ?? []).length
+                        ? packs.flatMap((p) => p.shipment?.scans ?? [])
+                        : order.scans || order.shipment?.scans || []
+                    ).map((s, i) => (
+                      <li key={`${s.at}-${i}`}>
+                        <span className="font-medium">{s.status}</span>
+                        {s.location ? ` · ${s.location}` : ""}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               ) : null}

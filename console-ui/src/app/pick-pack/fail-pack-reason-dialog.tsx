@@ -236,8 +236,8 @@ export function FailPackReasonDialog({
                   ? `${itemName} can’t be fulfilled. The whole ${packLabel} will be marked exception.${multiPack ? " Other packs continue." : ""}`
                   : `The whole ${packLabel} will be marked exception.${multiPack ? " Other packs continue." : ""}`
               : mode === "stage"
-                ? "Draft restock qty for when this pack commits on Complete pick (default = ordered)."
-                : "Adjust units returning to on-hand (default = ordered). Lower qty if shelf count is wrong or units are write-off / shrink."}
+                ? "Draft restock qty for when this pack commits on Complete pick (default = remaining shippable)."
+                : "Adjust units returning to on-hand (default = remaining shippable). Lower qty if shelf count is wrong or units are write-off / shrink."}
           </p>
         </div>
 
@@ -356,7 +356,7 @@ export function FailPackReasonDialog({
             <p className="text-[11px] text-muted">
               {mode === "stage"
                 ? "Saved on the pack now; refund ticket opens only when you Complete pick."
-                : "Customer refund is still for the full pack. Restock only changes warehouse on-hand."}
+                : "Customer refund is for remaining shippable units on this pack (already short-picked lines stay refunded separately). Restock only changes warehouse on-hand."}
             </p>
           </div>
         )}

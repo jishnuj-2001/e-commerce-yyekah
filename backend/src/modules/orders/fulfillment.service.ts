@@ -24,6 +24,7 @@ import {
   formatRefundBreakupText,
   loadQualifyingProductIdsForRefund,
 } from './pack-refund.util';
+import { packLineShippableQty } from './pack-line.util';
 import { remainingRefundablePaise } from './refund-remaining.util';
 
 type DeskStage = 'to_pick' | 'packing' | 'waybill' | 'ready' | 'out' | 'failed';
@@ -271,7 +272,10 @@ export class FulfillmentService {
     if (!packLine) {
       throw new NotFoundException('Item is not on this pack');
     }
-    const expectedQty = packLine.quantity;
+    const expectedQty = packLineShippableQty(packLine);
+    if (expectedQty < 1) {
+      throw new BadRequestException('This line was short-picked and will not ship');
+    }
     const session = await this.ensureSession(order.id, pack.id, 'PICKING');
     if (session.phase !== 'PICKING') {
       throw new BadRequestException('Session is not in picking phase');
@@ -311,7 +315,7 @@ export class FulfillmentService {
       });
       const allPicked = pack.lines.every((pl) => {
         const prog = refreshed.find((r) => r.orderItemId === pl.orderItemId);
-        return (prog?.pickedQty ?? 0) >= pl.quantity;
+        return (prog?.pickedQty ?? 0) >= packLineShippableQty(pl);
       });
       if (allPicked) {
         await this.prisma.fulfillmentPack.update({
@@ -341,15 +345,30 @@ export class FulfillmentService {
       throw new BadRequestException('Pack already failed');
     }
 
+    const remainingShippable = pack.lines.reduce(
+      (s, pl) => s + packLineShippableQty(pl),
+      0,
+    );
+    if (remainingShippable < 1) {
+      await this.failPack({
+        orderIdOrNumber: order.id,
+        packId: pack.id,
+        reason: pack.failIntentReason ?? 'No remaining units to ship on this pack',
+      });
+      return this.getSession(order.id, pack.id);
+    }
+
     const staged = pack.failIntentAt != null;
     if (!staged) {
       const incomplete = pack.lines.filter((pl) => {
+        const need = packLineShippableQty(pl);
+        if (need < 1) return false;
         const line = session.lines.find((l) => l.orderItemId === pl.orderItemId);
-        return !line || line.pickedQty < pl.quantity;
+        return !line || line.pickedQty < need;
       });
       if (incomplete.length > 0) {
         throw new BadRequestException(
-          `Pick all open lines on this pack before completing (${incomplete.length} remaining). Stage Can’t pick if stock is missing.`,
+          `Pick all open lines on this pack before completing (${incomplete.length} remaining). Short-pick missing SKUs, or Fail this pack if nothing should ship.`,
         );
       }
     }
@@ -424,13 +443,13 @@ export class FulfillmentService {
     );
     const restockPayload: { orderItemId: string; quantity: number }[] = [];
     for (const l of pack.lines) {
-      const ordered = l.quantity;
+      const remaining = packLineShippableQty(l);
       const requested = restockByItem.has(l.orderItemId)
         ? restockByItem.get(l.orderItemId)!
-        : ordered;
-      if (!Number.isInteger(requested) || requested < 0 || requested > ordered) {
+        : remaining;
+      if (!Number.isInteger(requested) || requested < 0 || requested > remaining) {
         throw new BadRequestException(
-          `Restock qty for ${l.orderItem.productName} must be an integer 0–${ordered}`,
+          `Restock qty for ${l.orderItem.productName} must be an integer 0–${remaining}`,
         );
       }
       restockPayload.push({
@@ -528,9 +547,14 @@ export class FulfillmentService {
     }
     const line = session.lines.find((l) => l.orderItemId === itemId);
     if (!line) throw new NotFoundException('Fulfillment line not found');
+    if (packLineShippableQty(packLine) < 1) {
+      throw new BadRequestException(
+        'This line was short-picked and will not ship',
+      );
+    }
     if (line.pickedQty < 1) {
       throw new BadRequestException(
-        'This line was not picked. Pick it, or fail its pack if stock is missing.',
+        'This line was not picked. Pick it, or short-pick the line if stock is missing.',
       );
     }
     const nextQty = qty ?? line.pickedQty;
@@ -563,6 +587,7 @@ export class FulfillmentService {
     const unfinishedPicked: string[] = [];
     const blockedUnpicked: string[] = [];
     for (const pl of pack.lines) {
+      if (packLineShippableQty(pl) < 1) continue;
       const line = session.lines.find((l) => l.orderItemId === pl.orderItemId);
       const picked = line?.pickedQty ?? 0;
       if (picked < 1) {
@@ -580,7 +605,7 @@ export class FulfillmentService {
     }
     if (blockedUnpicked.length && !opts?.allowIncomplete) {
       throw new BadRequestException(
-        `Unpicked lines still open: ${blockedUnpicked.slice(0, 3).join(', ')}${blockedUnpicked.length > 3 ? '…' : ''}. Fail this pack if out of stock, then continue.`,
+        `Unpicked lines still open: ${blockedUnpicked.slice(0, 3).join(', ')}${blockedUnpicked.length > 3 ? '…' : ''}. Short-pick missing SKUs, or Fail this pack if nothing should ship.`,
       );
     }
 
@@ -605,6 +630,379 @@ export class FulfillmentService {
   }
 
   /**
+   * Drop units on one pack line. Remaining qty stays on the same pack / AWB.
+   * If nothing shippable is left, the pack is marked EXCEPTION (same as fail pack).
+   */
+  async shortPick(params: {
+    orderIdOrNumber: string;
+    packId: string;
+    orderItemId: string;
+    quantity?: number;
+    reason?: string;
+    /** Units to put back on hand (0…short qty). Default = short qty. */
+    restockQty?: number;
+    staffUserId?: string;
+  }) {
+    const reason =
+      params.reason?.trim() ||
+      'Item unavailable at pick — remaining units still ship';
+    if (reason.length < 3) {
+      throw new BadRequestException('Reason must be at least 3 characters');
+    }
+
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [
+          { id: params.orderIdOrNumber },
+          { orderNumber: params.orderIdOrNumber },
+        ],
+      },
+      include: {
+        items: true,
+        fulfillmentPacks: {
+          include: {
+            warehouse: true,
+            lines: { include: { orderItem: true } },
+            shipment: true,
+            session: { include: { lines: true } },
+          },
+          orderBy: { sequence: 'asc' },
+        },
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.PENDING_PAYMENT ||
+      order.status === OrderStatus.FAILED_PAYMENT
+    ) {
+      throw new BadRequestException(
+        `Cannot short-pick on order status ${order.status}`,
+      );
+    }
+
+    let userId = order.userId;
+    if (!userId) {
+      const byEmail = await this.prisma.user.findFirst({
+        where: { email: { equals: order.email, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      userId = byEmail?.id ?? null;
+    }
+    if (!userId) {
+      throw new BadRequestException(
+        'Order has no customer account — cannot open refund ticket. Link the order to a user first.',
+      );
+    }
+
+    const pack = order.fulfillmentPacks.find((p) => p.id === params.packId);
+    if (!pack) throw new NotFoundException('Pack not found on this order');
+    if (
+      pack.status === FulfillmentPackStatus.EXCEPTION ||
+      pack.status === FulfillmentPackStatus.CANCELLED
+    ) {
+      throw new BadRequestException('Pack already marked failed');
+    }
+    if (
+      pack.status === FulfillmentPackStatus.SHIPPED ||
+      pack.status === FulfillmentPackStatus.DELIVERED ||
+      pack.status === FulfillmentPackStatus.PACKED ||
+      pack.status === FulfillmentPackStatus.LABELLED
+    ) {
+      throw new BadRequestException(
+        'Cannot short-pick after the pack is packed or labelled — fail the pack, or use return / RTO',
+      );
+    }
+
+    const packLine = pack.lines.find(
+      (l) => l.orderItemId === params.orderItemId,
+    );
+    if (!packLine) throw new NotFoundException('Item is not on this pack');
+
+    const remainingOnLine = packLineShippableQty(packLine);
+    if (remainingOnLine < 1) {
+      throw new BadRequestException('This line has no remaining units to short');
+    }
+    const shortQty =
+      params.quantity == null ? remainingOnLine : params.quantity;
+    if (!Number.isInteger(shortQty) || shortQty < 1 || shortQty > remainingOnLine) {
+      throw new BadRequestException(
+        `Short qty must be an integer 1–${remainingOnLine}`,
+      );
+    }
+    const restockQty =
+      params.restockQty == null ? shortQty : params.restockQty;
+    if (
+      !Number.isInteger(restockQty) ||
+      restockQty < 0 ||
+      restockQty > shortQty
+    ) {
+      throw new BadRequestException(
+        `Restock qty must be an integer 0–${shortQty}`,
+      );
+    }
+
+    const remainingAfter =
+      pack.lines.reduce((s, l) => s + packLineShippableQty(l), 0) - shortQty;
+    const packDead = remainingAfter < 1;
+    const packLabel = this.packLabel(pack.sequence);
+
+    const orderMerchandisePaise = order.items.reduce(
+      (s, i) => s + i.unitPaise * i.quantity,
+      0,
+    );
+    const cartProductIds = order.items
+      .map((i) => i.productId)
+      .filter((id): id is string => Boolean(id));
+    const qualifyingProductIds = await loadQualifyingProductIdsForRefund(
+      this.prisma,
+      order.couponCode,
+      cartProductIds,
+    );
+    const breakup = allocatePackRefund({
+      packLabel: packDead ? packLabel : `${packLabel} · short pick`,
+      couponCode: order.couponCode,
+      orderDiscountPaise: order.discountPaise,
+      orderMerchandisePaise,
+      shippingPaise: packDead ? pack.shippingPaise : 0,
+      lines: [
+        {
+          productName: packLine.orderItem.productName,
+          size: packLine.orderItem.size,
+          quantity: shortQty,
+          unitPaise: packLine.orderItem.unitPaise,
+          productId: packLine.orderItem.productId,
+        },
+      ],
+      orderLines: order.items.map((i) => ({
+        productId: i.productId,
+        unitPaise: i.unitPaise,
+        quantity: i.quantity,
+      })),
+      qualifyingProductIds,
+    });
+    const refundTickets = await this.prisma.supportTicket.findMany({
+      where: { orderId: order.id },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        refundAmountPaise: true,
+        razorpayRefundId: true,
+      },
+    });
+    const remaining = remainingRefundablePaise(order.totalPaise, refundTickets);
+    const cappedRefund = Math.min(breakup.totalPaise, remaining);
+    const breakupForStore =
+      cappedRefund === breakup.totalPaise
+        ? breakup
+        : { ...breakup, totalPaise: cappedRefund };
+    const openRefund = cappedRefund > 0;
+
+    const nextFailedQty = packLine.failedQty + shortQty;
+    const failReason = reason.slice(0, 500);
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (restockQty > 0 && packLine.orderItem.variantId) {
+        await this.inventory.restock(
+          tx,
+          [
+            {
+              variantId: packLine.orderItem.variantId as string,
+              quantity: restockQty,
+            },
+          ],
+          pack.warehouseId,
+        );
+      }
+
+      await tx.packLine.update({
+        where: { id: packLine.id },
+        data: {
+          failedQty: nextFailedQty,
+          failReason,
+        },
+      });
+
+      const session = pack.session;
+      if (session) {
+        const progress = session.lines.find(
+          (l) => l.orderItemId === packLine.orderItemId,
+        );
+        if (progress) {
+          const cap = packLine.quantity - nextFailedQty;
+          const pickedQty = Math.min(progress.pickedQty, cap);
+          const packedQty = Math.min(progress.packedQty, pickedQty);
+          await tx.fulfillmentLineProgress.update({
+            where: { id: progress.id },
+            data: {
+              pickedQty,
+              pickedAt: pickedQty > 0 ? progress.pickedAt : null,
+              packedQty,
+              packedAt: packedQty > 0 ? progress.packedAt : null,
+            },
+          });
+        }
+      }
+
+      let ticketNumber: string | null = null;
+      if (openRefund) {
+        ticketNumber = await this.nextTicketNumber(tx, order.orderNumber);
+        const refundTicket = await tx.supportTicket.create({
+          data: {
+            ticketNumber,
+            userId,
+            orderId: order.id,
+            type: SupportTicketType.REFUND_REQUEST,
+            category: SupportTicketCategory.DELIVERY_ISSUE,
+            message: packDead
+              ? `${packLabel} undeliverable after short pick (${pack.warehouse.code}): ${reason}`
+              : `${packLabel} short pick ${packLine.orderItem.productName} · ${packLine.orderItem.size} ×${shortQty} (${pack.warehouse.code}): ${reason}`,
+            status: SupportTicketStatus.OPEN,
+            refundAmountPaise: cappedRefund,
+            refundBreakupJson:
+              breakupForStore as unknown as Prisma.InputJsonValue,
+            refundSource: RefundTicketSource.SHORT_PICK,
+            marketId: order.marketId,
+          },
+        });
+        await tx.supportTicketMessage.create({
+          data: {
+            ticketId: refundTicket.id,
+            authorKind: TicketMessageAuthor.SYSTEM,
+            authorUserId: null,
+            body: packDead
+              ? `Ops short-picked the last units on ${packLabel} at ${pack.warehouse.code}. Restock ${restockQty}/${shortQty}. Pack EXCEPTION. Refund ${formatRefundBreakupText(breakupForStore)} awaiting Finance approval.`
+              : `Ops short-picked ${packLine.orderItem.productName} · ${packLine.orderItem.size} ×${shortQty} on ${packLabel}. Restock ${restockQty}/${shortQty}. Remaining units stay on this pack / AWB. Refund ${formatRefundBreakupText(breakupForStore)} awaiting Finance approval.`,
+          },
+        });
+      }
+
+      const nextRefundTotal =
+        (order.refundStatus === RefundStatus.NONE
+          ? 0
+          : order.refundAmountPaise ?? 0) + (openRefund ? cappedRefund : 0);
+
+      if (packDead) {
+        await tx.fulfillmentPack.update({
+          where: { id: pack.id },
+          data: {
+            status: FulfillmentPackStatus.EXCEPTION,
+            exceptionNote: failReason,
+            failIntentReason: null,
+            failIntentRestock: Prisma.DbNull,
+            failIntentAt: null,
+          },
+        });
+        const packs = await tx.fulfillmentPack.findMany({
+          where: { orderId: order.id },
+          select: { status: true },
+        });
+        const nextStatus = rollupOrderStatusFromPacks(packs, order.status);
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: nextStatus,
+            ...(openRefund
+              ? {
+                  refundStatus: RefundStatus.PENDING,
+                  refundAmountPaise: nextRefundTotal,
+                }
+              : {}),
+          },
+        });
+        await tx.orderStatusEvent.create({
+          data: {
+            orderId: order.id,
+            status: nextStatus,
+            note: openRefund
+              ? `${packLabel} EXCEPTION after short pick · refund ${formatRefundBreakupText(breakupForStore)} · ticket ${ticketNumber}`
+              : `${packLabel} EXCEPTION after short pick · no refund due`,
+          },
+        });
+        return {
+          refundTicketNumber: ticketNumber,
+          refundAmountPaise: openRefund ? cappedRefund : 0,
+          refundBreakup: breakupForStore,
+          orderStatus: nextStatus,
+          packStatus: FulfillmentPackStatus.EXCEPTION,
+        };
+      }
+
+      await tx.fulfillmentPack.update({
+        where: { id: pack.id },
+        data: {
+          failIntentReason: null,
+          failIntentRestock: Prisma.DbNull,
+          failIntentAt: null,
+        },
+      });
+      await tx.order.update({
+        where: { id: order.id },
+        data: openRefund
+          ? {
+              refundStatus: RefundStatus.PENDING,
+              refundAmountPaise: nextRefundTotal,
+            }
+          : {},
+      });
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: order.id,
+          status: order.status,
+          note: `${packLabel} short pick ${packLine.orderItem.productName} · ${packLine.orderItem.size} ×${shortQty}${
+            openRefund
+              ? ` · refund ${formatRefundBreakupText(breakupForStore)} · ticket ${ticketNumber}`
+              : ' · no refund due'
+          }`,
+        },
+      });
+      return {
+        refundTicketNumber: ticketNumber,
+        refundAmountPaise: openRefund ? cappedRefund : 0,
+        refundBreakup: breakupForStore,
+        orderStatus: order.status,
+        packStatus: pack.status,
+      };
+    });
+
+    if (order.email) {
+      void this.notifications
+        .sendOrderCouldntShip({
+          email: order.email,
+          orderNumber: order.orderNumber,
+          kind: packDead ? 'pack_fail' : 'short_pick',
+          packLabel,
+          items: [
+            {
+              productName: packLine.orderItem.productName,
+              size: packLine.orderItem.size,
+              quantity: shortQty,
+              unitPaise: packLine.orderItem.unitPaise,
+              imageUrl: packLine.orderItem.imageUrl,
+            },
+          ],
+        })
+        .catch((e) =>
+          this.logger.warn(
+            `Couldn’t-ship email failed for ${order.orderNumber}: ${(e as Error).message}`,
+          ),
+        );
+    }
+
+    const session = await this.getSession(order.id, pack.id);
+    return {
+      packId: pack.id,
+      packLabel,
+      orderItemId: packLine.orderItemId,
+      shortQty,
+      remainingShippable: remainingAfter,
+      restocked: restockQty > 0,
+      ...result,
+      session,
+    };
+  }
+
+  /**
    * Mark a pack undeliverable: restock warehouse inventory, open refund ticket,
    * notify customer. Remaining packs continue.
    */
@@ -612,7 +1010,7 @@ export class FulfillmentService {
     orderIdOrNumber: string;
     packId: string;
     reason?: string;
-    /** Units to put back on hand per order line (0…ordered). Default = ordered qty. */
+    /** Units to put back on hand per remaining shippable line (0…remaining). Default = remaining. */
     restock?: { orderItemId: string; quantity: number }[];
     staffUserId?: string;
   }) {
@@ -690,20 +1088,21 @@ export class FulfillmentService {
     const stockLines: { variantId: string; quantity: number }[] = [];
     const restockSummary: string[] = [];
     for (const l of pack.lines) {
-      const ordered = l.quantity;
+      const remaining = packLineShippableQty(l);
       const requested = restockByItem.has(l.orderItemId)
         ? restockByItem.get(l.orderItemId)!
-        : ordered;
-      if (!Number.isInteger(requested) || requested < 0 || requested > ordered) {
+        : remaining;
+      if (!Number.isInteger(requested) || requested < 0 || requested > remaining) {
         throw new BadRequestException(
-          `Restock qty for ${l.orderItem.productName} must be an integer 0–${ordered}`,
+          `Restock qty for ${l.orderItem.productName} must be an integer 0–${remaining}`,
         );
       }
-      const shrink = ordered - requested;
+      const shrink = remaining - requested;
+      const alreadyShort = l.failedQty ?? 0;
       restockSummary.push(
-        `${l.orderItem.productName} · ${l.orderItem.size}: restock ${requested}/${ordered}${
-          shrink > 0 ? ` · shrink ${shrink}` : ''
-        }`,
+        `${l.orderItem.productName} · ${l.orderItem.size}: restock ${requested}/${remaining}${
+          alreadyShort > 0 ? ` · already short ${alreadyShort}` : ''
+        }${shrink > 0 ? ` · shrink ${shrink}` : ''}`,
       );
       if (requested > 0 && l.orderItem.variantId) {
         stockLines.push({
@@ -732,13 +1131,15 @@ export class FulfillmentService {
       orderDiscountPaise: order.discountPaise,
       orderMerchandisePaise,
       shippingPaise: pack.shippingPaise,
-      lines: pack.lines.map((l) => ({
-        productName: l.orderItem.productName,
-        size: l.orderItem.size,
-        quantity: l.quantity,
-        unitPaise: l.orderItem.unitPaise,
-        productId: l.orderItem.productId,
-      })),
+      lines: pack.lines
+        .map((l) => ({
+          productName: l.orderItem.productName,
+          size: l.orderItem.size,
+          quantity: packLineShippableQty(l),
+          unitPaise: l.orderItem.unitPaise,
+          productId: l.orderItem.productId,
+        }))
+        .filter((l) => l.quantity > 0),
       orderLines: order.items.map((i) => ({
         productId: i.productId,
         unitPaise: i.unitPaise,
@@ -766,8 +1167,7 @@ export class FulfillmentService {
         ? breakup
         : { ...breakup, totalPaise: cappedRefund };
 
-    const productQty = pack.lines.reduce((s, l) => s + l.quantity, 0);
-    const openRefund = cappedRefund > 0 && productQty >= 1;
+    const openRefund = cappedRefund > 0;
 
     const result = await this.prisma.$transaction(async (tx) => {
       if (stockLines.length) {
@@ -860,6 +1260,8 @@ export class FulfillmentService {
         .sendOrderCouldntShip({
           email: order.email,
           orderNumber: order.orderNumber,
+          kind: 'pack_fail',
+          packLabel,
         })
         .catch((e) =>
           this.logger.warn(
@@ -1017,6 +1419,8 @@ export class FulfillmentService {
           imageUrl: l.orderItem.imageUrl,
           size: l.orderItem.size,
           quantity: l.quantity,
+          failedQty: l.failedQty,
+          failReason: l.failReason,
         })),
         order: {
           id: p.order.id,

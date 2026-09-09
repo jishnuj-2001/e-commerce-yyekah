@@ -12,6 +12,7 @@ export function MagazineMedia({
   sizes = "100vw",
   kenBurns = true,
   priority = false,
+  preload = "auto",
 }: {
   videoUrl?: string | null;
   imageUrl?: string | null;
@@ -21,6 +22,7 @@ export function MagazineMedia({
   sizes?: string;
   kenBurns?: boolean;
   priority?: boolean;
+  preload?: "none" | "metadata" | "auto";
 }) {
   const video = String(videoUrl || "").trim();
   const still = String(imageUrl || "").trim();
@@ -88,7 +90,7 @@ export function MagazineMedia({
           loop
           playsInline
           autoPlay
-          preload="auto"
+          preload={preload}
           onError={() => setFailed(true)}
         />
       ) : null}

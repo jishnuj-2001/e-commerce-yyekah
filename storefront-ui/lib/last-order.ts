@@ -28,6 +28,8 @@ export type ConfirmedOrder = {
   orderNumber: string;
   email: string;
   status?: string;
+  createdAt?: string;
+  paymentLabel?: string | null;
   totalPaise: number;
   subtotalPaise?: number;
   shippingPaise?: number;

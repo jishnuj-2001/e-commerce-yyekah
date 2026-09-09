@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { CUSTOMER_IMAGE_MAX_COUNT } from './customer-upload';
 
 function extraHosts(config?: ConfigService): string[] {
   const hosts: string[] = [];
@@ -58,7 +59,7 @@ export function normalizeCustomerImageAttachments(
     | undefined,
   config?: ConfigService,
 ): { name: string; contentType: string; url: string }[] {
-  return (raw ?? []).slice(0, 3).map((a) => {
+  return (raw ?? []).slice(0, CUSTOMER_IMAGE_MAX_COUNT).map((a) => {
     const candidate = (a.url || a.dataUrl || '').trim();
     if (!candidate) {
       throw new BadRequestException('Photo URL is required');

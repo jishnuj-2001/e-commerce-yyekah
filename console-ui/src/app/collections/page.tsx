@@ -23,6 +23,7 @@ import {
   TEMPLATE_LIST,
   type CollectionTemplateId,
 } from "@/lib/collection-templates";
+import { ListSelect } from "@/components/list-controls";
 
 function slugify(title: string) {
   return title
@@ -222,19 +223,17 @@ function CollectionsHub() {
               </div>
               <div className="min-w-[10rem]">
                 <FieldLabel>Template</FieldLabel>
-                <select
-                  className="field mt-1.5"
+                <ListSelect
+                  className="mt-1.5 w-full"
                   value={templateId}
-                  onChange={(e) =>
-                    setTemplateId(e.target.value as CollectionTemplateId)
+                  onChange={(id) =>
+                    setTemplateId(id as CollectionTemplateId)
                   }
-                >
-                  {TEMPLATE_LIST.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} — {t.tagline}
-                    </option>
-                  ))}
-                </select>
+                  options={TEMPLATE_LIST.map((t) => ({
+                    value: t.id,
+                    label: t.name,
+                  }))}
+                />
               </div>
               <Button loading={pending === "create"} onClick={() => void createDraft()}>
                 Create draft

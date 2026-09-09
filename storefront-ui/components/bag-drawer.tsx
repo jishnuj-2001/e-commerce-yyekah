@@ -14,6 +14,7 @@ import { revalidateBagStock } from "@/lib/revalidate-bag-stock";
 import { notifyBagStockSync } from "@/lib/bag-stock-notify";
 import { useCartStore } from "@/store/cart";
 import { useUiStore } from "@/store/ui";
+import { BagLinesSkeleton } from "@/components/skeletons";
 
 function isCheckoutRoute(path: string) {
   return (
@@ -160,11 +161,9 @@ export default function BagDrawer() {
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {!_hasHydrated ? (
-            <p className="px-5 py-10 text-center text-sm text-muted">
-              Loading…
-            </p>
+            <BagLinesSkeleton compact rows={3} />
           ) : items.length === 0 ? (
-            <div className="px-5 py-14 text-center">
+            <div className="skeleton-swap-in px-5 py-14 text-center">
               <p className="font-serif text-xl text-ink">Your bag is empty</p>
               <p className="mx-auto mt-2 max-w-xs text-sm text-muted">
                 The loom is waiting. Browse the latest collection.
@@ -181,7 +180,7 @@ export default function BagDrawer() {
               </button>
             </div>
           ) : (
-            <ul className="divide-y divide-line">
+            <ul className="skeleton-swap-in divide-y divide-line">
               {items.map((item) => {
                 const available = productAvailableFor(item.product, item.size);
                 const atMax =

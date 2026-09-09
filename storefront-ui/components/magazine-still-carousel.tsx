@@ -1,7 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import Link from "next/link";
 import { MagazineMedia } from "@/components/magazine-media";
+
+export type StillSlide = {
+  imageUrl: string;
+  videoUrl?: string;
+  href?: string;
+  caption?: string;
+};
 
 export function MagazineStillCarousel({
   images,
@@ -12,7 +20,7 @@ export function MagazineStillCarousel({
   intervalMs = 4200,
   preferVideo = false,
 }: {
-  images: { imageUrl: string; videoUrl?: string }[];
+  images: StillSlide[];
   videoUrl?: string;
   className?: string;
   frameClassName?: string;
@@ -24,6 +32,7 @@ export function MagazineStillCarousel({
   const [index, setIndex] = useState(0);
   const [reduce, setReduce] = useState(false);
   const dragX = useRef<number | null>(null);
+  const dragged = useRef(false);
 
   useEffect(() => {
     setReduce(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -46,61 +55,102 @@ export function MagazineStillCarousel({
   }, [intervalMs, reduce, slides.length]);
 
   if (!slides.length) return null;
-  const current = slides[index];
+
+  function onPointerDown(e: PointerEvent) {
+    dragX.current = e.clientX;
+    dragged.current = false;
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    const start = dragX.current;
+    dragX.current = null;
+    if (start == null) return;
+    const dx = e.clientX - start;
+    if (Math.abs(dx) < 40) return;
+    dragged.current = true;
+    go(dx > 0 ? index - 1 : index + 1);
+  }
 
   return (
     <div className={className}>
       <div
         className={`relative overflow-hidden ${frameClassName}`}
-        onPointerDown={(e) => {
-          dragX.current = e.clientX;
-        }}
-        onPointerUp={(e) => {
-          const start = dragX.current;
-          dragX.current = null;
-          if (start == null) return;
-          const dx = e.clientX - start;
-          if (Math.abs(dx) < 40) return;
-          go(dx > 0 ? index - 1 : index + 1);
-        }}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
         onPointerCancel={() => {
           dragX.current = null;
         }}
       >
-        {slides.map((s, i) => (
-          <div
-            key={`${s.imageUrl}-${i}`}
-            className={`absolute inset-0 transition-opacity duration-500 ${
-              i === index ? "opacity-100" : "opacity-0"
-            }`}
-            aria-hidden={i !== index}
-          >
-            <MagazineMedia
-              imageUrl={s.imageUrl}
-              videoUrl={
-                preferVideo
-                  ? s.videoUrl || (i === 0 ? videoUrl : undefined)
-                  : undefined
-              }
-              className="h-full w-full"
-              sizes={sizes}
-              kenBurns={!preferVideo && i === index}
-            />
-          </div>
-        ))}
+        {slides.map((s, i) => {
+          const media = (
+            <>
+              <MagazineMedia
+                imageUrl={s.imageUrl}
+                videoUrl={
+                  preferVideo
+                    ? s.videoUrl || (i === 0 ? videoUrl : undefined)
+                    : undefined
+                }
+                className="h-full w-full"
+                sizes={sizes}
+                kenBurns={!preferVideo && i === index}
+              />
+              {s.caption && i === index ? (
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/60 to-transparent px-3 pb-3 pt-10 text-[11px] text-white">
+                  {s.caption}
+                </span>
+              ) : null}
+            </>
+          );
+          const cls = `absolute inset-0 transition-opacity duration-500 ${
+            i === index
+              ? "z-10 opacity-100"
+              : "pointer-events-none z-0 opacity-0"
+          }`;
+          if (s.href) {
+            return (
+              <Link
+                key={`${s.imageUrl}-${i}`}
+                href={s.href}
+                className={`${cls} block`}
+                aria-hidden={i !== index}
+                tabIndex={i === index ? 0 : -1}
+                aria-label={s.caption || "View piece"}
+                onClick={(e) => {
+                  if (dragged.current) e.preventDefault();
+                }}
+              >
+                {media}
+              </Link>
+            );
+          }
+          return (
+            <div
+              key={`${s.imageUrl}-${i}`}
+              className={cls}
+              aria-hidden={i !== index}
+            >
+              {media}
+            </div>
+          );
+        })}
       </div>
       {slides.length > 1 ? (
-        <div className="mt-4 flex justify-center gap-2">
+        <div className="mt-4 flex justify-center gap-1">
           {slides.map((_, i) => (
             <button
               key={i}
               type="button"
               aria-label={`Slide ${i + 1}`}
-              className={`h-1.5 rounded-full transition-all ${
-                i === index ? "w-5 bg-ink" : "w-1.5 bg-ink/25"
-              }`}
+              className="grid h-11 w-11 place-items-center"
               onClick={() => go(i)}
-            />
+            >
+              <span
+                className={`block h-1.5 rounded-full transition-all ${
+                  i === index ? "w-5 bg-ink" : "w-1.5 bg-ink/25"
+                }`}
+              />
+            </button>
           ))}
         </div>
       ) : null}

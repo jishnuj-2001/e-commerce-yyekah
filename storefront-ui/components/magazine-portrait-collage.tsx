@@ -10,6 +10,7 @@ export type CollageFrame = {
   videoUrl?: string;
   href?: string;
   caption?: string;
+  productId?: string;
 };
 
 const MAX = 3;
@@ -25,6 +26,7 @@ export function framesFromSection(
       imageUrl: String(c.imageUrl || "").trim(),
       videoUrl: String((c as { videoUrl?: string }).videoUrl || "").trim(),
       caption: String(c.title || "").trim(),
+      productId: String((c as { productId?: string }).productId || "").trim(),
     }))
     .filter((f) => f.imageUrl || f.videoUrl);
   const gallery = (Array.isArray(section.galleryUrls) ? section.galleryUrls : [])

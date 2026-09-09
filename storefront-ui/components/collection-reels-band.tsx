@@ -1,123 +1,139 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import Link from "next/link";
 import { MagazineMedia } from "@/components/magazine-media";
-import { MagazineSectionHeader } from "@/components/magazine-section-header";
 import SectionReveal from "@/components/section-reveal";
-import { framesFromSection } from "@/components/magazine-portrait-collage";
+import {
+  framesFromSection,
+  type CollageFrame,
+} from "@/components/magazine-portrait-collage";
+import { MagazinePhoneMarquee } from "@/components/magazine-phone-marquee";
 import type { CollectionSection } from "@/lib/collections-api";
+import { itemReveal, mediaHref } from "@/lib/magazine-shop-links";
 
-function framesTitle(raw: string) {
-  const t = raw.trim();
-  if (!t || /^(frames?|reels?|in motion|natural|loom)$/i.test(t)) {
-    return "Frames";
-  }
-  return t;
+export const FRAMES_MAX = 4;
+
+type FrameProduct = { id: string; name: string };
+
+function resolveFrame(
+  frame: CollageFrame,
+  index: number,
+  products: FrameProduct[],
+  shopHref?: string,
+): CollageFrame {
+  const explicit = String(frame.productId || "").trim();
+  const fallback = products[index];
+  const product =
+    (explicit && products.find((p) => p.id === explicit)) || fallback || null;
+  const href =
+    (product ? `/product/${product.id}` : "") ||
+    mediaHref(products, index, explicit, shopHref);
+  const caption =
+    String(frame.caption || "").trim() || String(product?.name || "").trim();
+  return { ...frame, href, caption, productId: product?.id || explicit };
 }
 
-/** 9:16 row of portraits, or 16:9 column of landscapes. */
-export function framesVideoLayout(
-  section: CollectionSection,
-): "row-9-16" | "stack-16-9" {
-  const aspect = String(section.aspect || "");
-  const orientation = String(section.orientation || "");
-  if (aspect === "16/9" || orientation === "stack") return "stack-16-9";
-  return "row-9-16";
+function FrameTile({
+  frame,
+  sizes,
+  preload,
+}: {
+  frame: CollageFrame;
+  sizes: string;
+  preload?: "none" | "metadata" | "auto";
+}) {
+  const media = (
+    <MagazineMedia
+      imageUrl={frame.imageUrl}
+      videoUrl={frame.videoUrl}
+      className="h-full w-full"
+      sizes={sizes}
+      kenBurns={false}
+      preload={preload}
+    />
+  );
+  const label = frame.caption || "View piece";
+  const inner = (
+    <>
+      {media}
+      {frame.caption ? (
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/65 to-transparent px-2.5 pb-2.5 pt-8 text-[11px] leading-snug text-white sm:px-3 sm:pb-3">
+          {frame.caption}
+        </span>
+      ) : null}
+    </>
+  );
+
+  if (frame.href) {
+    return (
+      <Link
+        href={frame.href}
+        className="group relative block aspect-[9/16] min-w-0 overflow-hidden bg-ink/5"
+        aria-label={label}
+      >
+        {inner}
+      </Link>
+    );
+  }
+
+  return (
+    <div className="relative aspect-[9/16] min-w-0 overflow-hidden bg-ink/5">
+      {inner}
+    </div>
+  );
 }
 
 export function CollectionReelsBand({
   section,
+  products = [],
+  shopHref,
 }: {
   section: CollectionSection;
-  productHref?: string | null;
+  products?: FrameProduct[];
+  shopHref?: string;
 }) {
-  const frames = framesFromSection(section);
-  const railRef = useRef<HTMLDivElement>(null);
-  const title = framesTitle(String(section.title || ""));
-  const layout = framesVideoLayout(section);
-  const portrait = layout === "row-9-16";
-
-  useLayoutEffect(() => {
-    if (!portrait) return;
-    const rail = railRef.current;
-    if (!rail || frames.length < 2) return;
-    const center = () => {
-      const kids = Array.from(rail.children) as HTMLElement[];
-      if (kids.length < 2) return;
-      const mid = kids[Math.floor(kids.length / 2)];
-      const left = mid.offsetLeft - (rail.clientWidth - mid.clientWidth) / 2;
-      rail.scrollLeft = Math.max(0, left);
-    };
-    center();
-    const id = requestAnimationFrame(center);
-    return () => cancelAnimationFrame(id);
-  }, [frames.length, portrait]);
+  const frames = framesFromSection(section, [], FRAMES_MAX)
+    .filter((f) => f.imageUrl || f.videoUrl)
+    .map((f, i) => resolveFrame(f, i, products, shopHref));
 
   if (!frames.length) return null;
 
+  const desktopCols =
+    frames.length >= 4
+      ? "sm:grid-cols-4"
+      : frames.length === 3
+        ? "sm:grid-cols-3"
+        : frames.length === 2
+          ? "sm:grid-cols-2"
+          : "sm:grid-cols-1";
+
   return (
-    <SectionReveal
-      as="section"
-      variant="fade-up"
-      className="magazine-section px-4 py-8 sm:px-6 sm:py-10 md:px-10 lg:px-12 lg:py-16"
-    >
-      <MagazineSectionHeader eyebrow={title} className="mb-5 sm:mb-8" />
-      {portrait ? (
-        <>
-          <div
-            ref={railRef}
-            className="magazine-frames-rail -mx-4 flex snap-x snap-mandatory gap-1 overflow-x-auto overscroll-x-contain px-0 sm:hidden"
-          >
-            {frames.map((f, i) => (
-              <div
-                key={`${f.videoUrl || f.imageUrl}-${i}`}
-                className="aspect-[9/16] w-[54vw] min-w-[54vw] max-w-[16rem] shrink-0 snap-center overflow-hidden bg-ink/5"
-              >
-                <MagazineMedia
-                  imageUrl={f.imageUrl}
-                  videoUrl={f.videoUrl}
-                  className="h-full w-full"
-                  sizes="54vw"
-                  kenBurns={false}
-                />
-              </div>
-            ))}
-          </div>
-          <div className="mx-auto hidden w-full max-w-[980px] grid-cols-3 gap-2 sm:grid">
-            {frames.map((f, i) => (
-              <div
-                key={`${f.videoUrl || f.imageUrl}-${i}`}
-                className="aspect-[9/16] min-w-0 overflow-hidden bg-ink/5"
-              >
-                <MagazineMedia
-                  imageUrl={f.imageUrl}
-                  videoUrl={f.videoUrl}
-                  className="h-full w-full"
-                  sizes="(max-width: 768px) 33vw, 28vw"
-                  kenBurns={false}
-                />
-              </div>
-            ))}
-          </div>
-        </>
-      ) : (
-        <div className="mx-auto flex w-full max-w-[920px] flex-col gap-1 sm:gap-2">
+    <section className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8">
+      <div
+        className={`-mx-4 sm:mx-auto sm:grid sm:w-full sm:max-w-[1400px] sm:overflow-visible ${desktopCols}`}
+      >
+        <MagazinePhoneMarquee reverse>
           {frames.map((f, i) => (
             <div
               key={`${f.videoUrl || f.imageUrl}-${i}`}
-              className="aspect-video overflow-hidden bg-ink/5"
+              className="magazine-phone-marquee__frame w-[42vw] min-w-[42vw] max-w-[12.5rem] shrink-0 sm:w-auto sm:min-w-0 sm:max-w-none"
             >
-              <MagazineMedia
-                imageUrl={f.imageUrl}
-                videoUrl={f.videoUrl}
-                className="h-full w-full"
-                sizes="(max-width: 768px) 100vw, 920px"
-                kenBurns={false}
-              />
+              <SectionReveal
+                item
+                variant={itemReveal(i)}
+                delay={i * 80}
+                className="block w-full"
+              >
+                <FrameTile
+                  frame={f}
+                  sizes="(max-width: 639px) 42vw, 24vw"
+                  preload={i < 2 ? "auto" : "metadata"}
+                />
+              </SectionReveal>
             </div>
           ))}
-        </div>
-      )}
-    </SectionReveal>
+        </MagazinePhoneMarquee>
+      </div>
+    </section>
   );
 }

@@ -23,7 +23,8 @@ import { getRelatedProducts, getCompleteTheLookProducts } from "@/lib/catalog";
 import { useMarketStore } from "@/store/market";
 import { isMarketsEnabled } from "@/lib/markets";
 import type { Product } from "@/types";
-import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
+import { fetchBootstrap, fetchContentMap, fetchMyQuestions, type MyProductQuestion } from "@/lib/customer-api";
+import { useAuthStore } from "@/store/auth";
 import {
   genderNote,
   isFreeOrOneSize,
@@ -184,6 +185,7 @@ export default function ProductView() {
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const addItem = useCartStore((s) => s.addItem);
   const openBag = useUiStore((s) => s.openBag);
+  const user = useAuthStore((s) => s.user);
   const track = useRecentlyViewedStore((s) => s.track);
   const [image, setImage] = useState(0);
   const [size, setSize] = useState("");
@@ -198,6 +200,7 @@ export default function ProductView() {
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [reviewsOpen, setReviewsOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
+  const [myQuestion, setMyQuestion] = useState<MyProductQuestion | null>(null);
   const addAction = useAction(600);
   const lookAction = useAction(800);
   const requireAuth = useRequireAuth();
@@ -243,13 +246,43 @@ export default function ProductView() {
     setSize("");
     setSizeGuideOpen(false);
     setReviewsOpen(false);
-    setQuestionsOpen(false);
   }, [id]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (window.location.hash === "#questions") setQuestionsOpen(true);
+    const syncQuestionsHash = () => {
+      const hash = window.location.hash;
+      if (hash === "#questions" || hash.startsWith("#questions?")) {
+        setQuestionsOpen(true);
+      }
+    };
+    syncQuestionsHash();
+    window.addEventListener("hashchange", syncQuestionsHash);
+    return () => window.removeEventListener("hashchange", syncQuestionsHash);
   }, [id]);
+
+  useEffect(() => {
+    if (!product?.id || !user) {
+      setMyQuestion(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchMyQuestions()
+      .then((rows) => {
+        if (cancelled) return;
+        const mine =
+          rows.find(
+            (q) => q.productId === product.id || q.product.id === product.id,
+          ) ?? null;
+        setMyQuestion(mine);
+      })
+      .catch(() => {
+        if (!cancelled) setMyQuestion(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [product?.id, user?.id]);
 
   useEffect(() => {
     if (!product?.sizes?.length) return;
@@ -411,7 +444,7 @@ export default function ProductView() {
     showCraftBadges;
 
   return (
-    <main className="bg-paper pb-28 md:pb-16">
+    <main className="skeleton-swap-in bg-paper pb-28 md:pb-16">
       <DocumentTitle title={`${product.name} · YYEKAH`} />
 
       <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-start">
@@ -473,8 +506,17 @@ export default function ProductView() {
               onClick={() => setQuestionsOpen(true)}
               className="text-[13px] font-medium text-ink underline decoration-ink/35 underline-offset-[5px] transition hover:decoration-ink"
             >
-              Ask a question
+              {myQuestion ? "Your question" : "Ask a question"}
             </button>
+            {myQuestion ? (
+              <p className="basis-full text-[12px] leading-relaxed text-ink/45">
+                {myQuestion.status === "ANSWERED"
+                  ? "YYEKAH replied — open to read it."
+                  : myQuestion.status === "REJECTED"
+                    ? "We couldn’t publish your last question."
+                    : "You asked — we’ll email when YYEKAH replies."}
+              </p>
+            ) : null}
           </div>
           {product.description?.trim() ? (
             <p className="mt-5 max-w-[36ch] text-sm leading-relaxed text-ink/65">
@@ -695,7 +737,7 @@ export default function ProductView() {
             {lookLoading ? (
               <RelatedSectionSkeleton count={4} layout="scroll" />
             ) : lookProducts.length > 0 ? (
-              <>
+              <div className="skeleton-swap-in">
                 <div className="mb-12 flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-end">
                   <div>
                     <h2 className="font-serif text-3xl tracking-tight text-ink md:text-4xl">
@@ -717,7 +759,7 @@ export default function ProductView() {
                   </button>
                 </div>
                 <ProductScrollRow products={lookProducts} priorityCount={2} />
-              </>
+              </div>
             ) : null}
           </SectionReveal>
         )}
@@ -734,7 +776,7 @@ export default function ProductView() {
                 withSubtitle={false}
               />
             ) : related.length > 0 ? (
-              <>
+              <div className="skeleton-swap-in">
                 <h2 className="mb-12 font-serif text-3xl tracking-tight text-ink md:text-4xl">
                   You may also like
                 </h2>
@@ -744,7 +786,7 @@ export default function ProductView() {
                   columns="grid-cols-2 gap-x-4 gap-y-12 sm:gap-x-8 md:grid-cols-4"
                   count={4}
                 />
-              </>
+              </div>
             ) : null}
           </SectionReveal>
         )}
@@ -764,7 +806,18 @@ export default function ProductView() {
       <PdpQuestions
         productId={product.id}
         open={questionsOpen}
-        onClose={() => setQuestionsOpen(false)}
+        onClose={() => {
+          setQuestionsOpen(false);
+          if (typeof window === "undefined") return;
+          const hash = window.location.hash;
+          if (hash === "#questions" || hash.startsWith("#questions?")) {
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${window.location.search}`,
+            );
+          }
+        }}
       />
 
       {hasSizeGuide && product.measurements ? (

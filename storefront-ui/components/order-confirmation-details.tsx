@@ -3,187 +3,15 @@
 import type { ConfirmedOrder } from "@/lib/last-order";
 import { OrderConfirmationSkeleton } from "@/components/skeletons";
 import { OrderPriceDetails } from "@/components/order-price-details";
-import {
-  OrderDeliveryPacks,
-  workingDayEddLabel,
-  type OrderDeliveryPack,
-} from "@/components/order-delivery-packs";
+import { workingDayEddLabel } from "@/components/order-delivery-packs";
 import {
   OrderEyebrow,
   OrderItemRow,
-  OrderSection,
-  OrderTimeline,
+  OrderStatusPill,
   orderSurface,
-  type OrderTimelineStep,
 } from "@/components/order-ui";
-
-const PAID = new Set([
-  "PAID",
-  "CONFIRMED",
-  "PACKED",
-  "SHIPPED",
-  "PARTIALLY_SHIPPED",
-  "DELIVERED",
-]);
-
-export function buildWhatHappensNext(
-  order: {
-    status?: string;
-    estimatedDeliveryDays?: number | null;
-  },
-  packs: OrderDeliveryPack[],
-): OrderTimelineStep[] {
-  const status = order.status || "PENDING_PAYMENT";
-  const paid = PAID.has(status);
-  const multi = packs.length > 1;
-  const packStatuses = packs.map((p) => p.status || "PLANNED");
-  const closed = (s: string) => s === "EXCEPTION" || s === "CANCELLED";
-  const shippedOrBeyond = (s: string) =>
-    s === "SHIPPED" || s === "DELIVERED" || closed(s);
-  const deliveredOrClosed = (s: string) =>
-    s === "DELIVERED" || closed(s);
-  const anyException = packStatuses.some((s) => s === "EXCEPTION");
-  const anyShipped =
-    packStatuses.some((s) => s === "SHIPPED" || s === "DELIVERED") ||
-    status === "PARTIALLY_SHIPPED" ||
-    status === "SHIPPED";
-  const allShipped =
-    packs.length > 0
-      ? packStatuses.every(shippedOrBeyond)
-      : status === "SHIPPED" || status === "DELIVERED";
-  const allDelivered =
-    packs.length > 0
-      ? packStatuses.every(deliveredOrClosed)
-      : status === "DELIVERED";
-  const anyPacked = packStatuses.some(
-    (s) =>
-      s === "PACKED" ||
-      s === "LABELLED" ||
-      s === "SHIPPED" ||
-      s === "DELIVERED" ||
-      closed(s),
-  );
-  const preparing =
-    paid &&
-    !allShipped &&
-    !allDelivered &&
-    (packStatuses.some((s) => s === "PLANNED" || s === "PICKING" || !s) ||
-      status === "PAID" ||
-      status === "CONFIRMED" ||
-      (!anyPacked && status === "PACKED"));
-
-  const cities = [
-    ...new Set(
-      packs
-        .map((p) => p.warehouse?.city?.trim())
-        .filter((c): c is string => Boolean(c)),
-    ),
-  ];
-  const cityHint =
-    cities.length > 1
-      ? ` from ${cities.join(" & ")}`
-      : cities.length === 1
-        ? ` in ${cities[0]}`
-        : "";
-
-  const eta =
-    order.estimatedDeliveryDays ??
-    (packs.length
-      ? Math.max(...packs.map((p) => p.estimatedDays ?? 0), 0)
-      : 0);
-
-  return [
-    {
-      id: "paid",
-      title: "Payment received",
-      detail: multi
-        ? "One charge for the whole order. Your items are reserved and being prepared."
-        : "Your payment is confirmed. We're preparing your order.",
-      done: paid,
-      current: !paid,
-    },
-    {
-      id: "prepare",
-      title: multi ? `Preparing ${packs.length} shipments` : "We prepare your order",
-      detail: multi
-        ? `Each shipment is prepared separately${cityHint}. They don't wait for each other.`
-        : "Our team picks and packs your items.",
-      done: anyPacked || anyShipped || allDelivered,
-      current: preparing && !anyPacked && !anyShipped,
-    },
-    {
-      id: "courier",
-      title: multi ? "Each shipment ships separately" : "Shipped",
-      detail: multi
-        ? "When a shipment leaves the warehouse it gets its own tracking number. Your order may show as partially shipped until every shipment is on the way."
-        : eta > 0
-          ? `Expected by ${workingDayEddLabel(eta)}. Tracking appears once this order ships.`
-          : "Tracking appears once this order ships.",
-      done: allShipped || allDelivered,
-      current:
-        paid &&
-        (anyPacked ||
-          status === "PACKED" ||
-          status === "PARTIALLY_SHIPPED") &&
-        !allShipped &&
-        !allDelivered,
-    },
-    {
-      id: "deliver",
-      title: allDelivered
-        ? anyException
-          ? "Complete"
-          : "Delivered"
-        : anyShipped
-          ? multi
-            ? "Packs arriving"
-            : "On the way"
-          : "Delivery",
-      detail: allDelivered
-        ? anyException
-          ? "Your shippable packs are delivered. A refund was opened for any pack we couldn't ship."
-          : "All packs have been delivered."
-        : anyException
-          ? anyShipped
-            ? "Track shipped packs above. A refund was opened for the pack we couldn't ship."
-            : "A refund was opened for the pack we couldn't ship. Remaining packs continue as normal."
-          : multi
-            ? anyShipped
-              ? "Use Track shipment on each shipped pack above. Packs can arrive on different days."
-              : "Each pack gets its own tracking link once it ships. Packs can arrive on different days."
-            : "Track your shipment from View order once it ships.",
-      done: allDelivered,
-      current: anyShipped && !allDelivered,
-    },
-  ];
-}
-
-export function WhatHappensNextSection({
-  order,
-  packs,
-}: {
-  order: {
-    status?: string;
-    estimatedDeliveryDays?: number | null;
-  };
-  packs: OrderDeliveryPack[];
-}) {
-  const multi = packs.length > 1;
-  return (
-    <OrderSection
-      eyebrow="Next"
-      title="What happens next"
-      description={
-        multi
-          ? "Same order, separate shipments — each location ships on its own schedule."
-          : "We'll prepare your order and ship it to you."
-      }
-      bodyClassName="px-4 py-5 sm:px-5"
-    >
-      <OrderTimeline steps={buildWhatHappensNext(order, packs)} />
-    </OrderSection>
-  );
-}
+import { FulfillmentPipeline } from "@/components/pack-tracking-ui";
+import { getOrderFulfillmentCopy } from "@/lib/mock-tracking";
 
 export function OrderConfirmationDetails({
   order,
@@ -200,22 +28,93 @@ export function OrderConfirmationDetails({
   }
 
   const packs = order.packs ?? [];
+  const copy = getOrderFulfillmentCopy({
+    status: order.status || "PAID",
+    packs,
+  });
+  const packDays = packs
+    .map((p) => p.estimatedDays)
+    .filter((d): d is number => d != null && d > 0);
   const etaDays =
     order.estimatedDeliveryDays ??
-    (packs.length
-      ? Math.max(...packs.map((p) => p.estimatedDays ?? 0), 0)
-      : null);
+    (packDays.length ? Math.max(...packDays) : null);
+  const etaLabel =
+    etaDays && etaDays > 0 ? `Arrives by ${workingDayEddLabel(etaDays)}` : null;
+  const placedOn = order.createdAt
+    ? new Date(order.createdAt).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "Thank you";
 
   return (
     <div
-      className={`mt-10 min-w-0 space-y-6 overflow-x-clip sm:mt-12 ${animate ? "order-details-enter" : ""}`}
+      className={`mt-4 min-w-0 space-y-6 overflow-x-clip sm:mt-6 ${animate ? "order-details-enter" : ""}`}
     >
+      <header className="border border-ink/10 bg-white px-4 py-6 sm:px-6 sm:py-8">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
+              {placedOn}
+              {packs.length > 1 ? ` · ${packs.length} deliveries` : ""}
+            </p>
+            <h1 className="mt-2 font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.5rem]">
+              {copy.label}
+            </h1>
+            <p className="mt-3 max-w-xl text-[14px] leading-relaxed text-ink/55">
+              {copy.headline}
+            </p>
+            <p className="mt-2 font-mono text-[12px] text-ink/40">
+              {order.orderNumber}
+            </p>
+          </div>
+          <OrderStatusPill label={copy.label} tone="active" />
+        </div>
+
+        {etaLabel || order.paymentLabel ? (
+          <p className="mt-5 text-[13px] text-ink/50">
+            {[etaLabel, order.paymentLabel].filter(Boolean).join(" · ")}
+            {order.shipping?.pincode ? ` · PIN ${order.shipping.pincode}` : ""}
+          </p>
+        ) : null}
+
+        {packs.length > 1 ? (
+          <ul className="mt-6 grid gap-2 sm:grid-cols-2">
+            {packs.map((pack) => (
+              <li
+                key={pack.id}
+                className="flex items-center gap-3 border border-ink/10 bg-white px-3 py-2.5"
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full bg-[color:var(--brass)]/55"
+                  aria-hidden
+                />
+                <span className="min-w-0 text-[13px] text-ink">
+                  <span className="font-medium">
+                    {pack.label || `Shipment ${pack.sequence}`}
+                  </span>
+                  <span className="text-ink/45">
+                    {" "}
+                    · {packStatusLabel(pack.status)}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <FulfillmentPipeline
+            status={packs[0]?.status || order.status || "PAID"}
+          />
+        )}
+      </header>
+
       <section className={orderSurface}>
         <div className="border-b border-ink/10 px-4 py-4 sm:px-5">
-          <OrderEyebrow>Your bag</OrderEyebrow>
+          <OrderEyebrow>Items</OrderEyebrow>
           <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
             {order.items.length}{" "}
-            {order.items.length === 1 ? "item" : "items"}
+            {order.items.length === 1 ? "piece" : "pieces"}
           </h2>
         </div>
         <ul className="divide-y divide-ink/10 px-4 sm:px-5">
@@ -244,35 +143,11 @@ export function OrderConfirmationDetails({
         }}
       />
 
-      {packs.length > 0 ? (
-        <OrderDeliveryPacks
-          packs={packs}
-          estimatedDeliveryDays={order.estimatedDeliveryDays}
-          showTrackLinks
-        />
-      ) : etaDays && etaDays > 0 ? (
-        <OrderSection
-          eyebrow="Delivery"
-          title="Estimated arrival"
-          bodyClassName="px-4 py-4 sm:px-5"
-        >
-          <p className="text-[13px] text-ink/55">
-            Expected by{" "}
-            <span className="font-medium text-ink">
-              {workingDayEddLabel(etaDays)}
-            </span>
-            {order.shipping?.pincode ? ` · PIN ${order.shipping.pincode}` : ""}
-          </p>
-        </OrderSection>
-      ) : null}
-
       {order.shipping?.line1 ? (
-        <OrderSection
-          eyebrow="Ship to"
-          title="Delivery address"
-          bodyClassName="px-4 py-4 sm:px-5"
-        >
-          <p className="text-[13px] leading-relaxed text-ink/75">
+        <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+          <OrderEyebrow>Ship to</OrderEyebrow>
+          <h2 className="mt-1 font-serif text-xl text-ink">Delivery address</h2>
+          <p className="mt-3 text-[13px] leading-relaxed text-ink/75">
             {order.shipping.name}
             <br />
             {order.shipping.line1}
@@ -291,10 +166,30 @@ export function OrderConfirmationDetails({
               Updates · <span className="text-ink/70">{order.email}</span>
             </p>
           ) : null}
-        </OrderSection>
+        </section>
       ) : null}
-
-      <WhatHappensNextSection order={order} packs={packs} />
     </div>
   );
+}
+
+function packStatusLabel(status?: string) {
+  switch (status) {
+    case "SHIPPED":
+      return "On the way";
+    case "DELIVERED":
+      return "Delivered";
+    case "PACKED":
+    case "LABELLED":
+      return "Ready to ship";
+    case "EXCEPTION":
+      return "Couldn't ship";
+    case "CANCELLED":
+      return "Cancelled";
+    case "PLANNED":
+    case "PICKING":
+    case "PACKING":
+      return "Being prepared";
+    default:
+      return "Being prepared";
+  }
 }

@@ -284,10 +284,10 @@ export function CollectionMagazinePreview({
           className={
             stack
               ? "flex flex-col gap-1.5"
-              : "grid grid-cols-3 gap-1.5"
+              : "grid grid-cols-4 gap-1.5"
           }
         >
-          {(srcs.length ? srcs : ["", "", ""]).slice(0, 3).map((src, i) =>
+          {(srcs.length ? srcs : ["", "", "", ""]).slice(0, 4).map((src, i) =>
             src ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img

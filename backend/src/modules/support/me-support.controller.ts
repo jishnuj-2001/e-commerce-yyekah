@@ -32,6 +32,7 @@ import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
 import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
 import type { CustomerUser } from '../../common/auth/current-customer.decorator';
 import { SupportService } from './support.service';
+import { CUSTOMER_IMAGE_MAX_COUNT } from '../../common/http/customer-upload';
 
 class AttachmentDto {
   @IsString()
@@ -89,7 +90,7 @@ class CreateTicketDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(3)
+  @ArrayMaxSize(CUSTOMER_IMAGE_MAX_COUNT)
   @ValidateNested({ each: true })
   @Type(() => AttachmentDto)
   attachments?: AttachmentDto[];

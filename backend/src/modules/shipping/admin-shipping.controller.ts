@@ -82,10 +82,23 @@ export class AdminShippingController {
     @Query('packId') packId: string | undefined,
     @Res() res: Response,
   ) {
-    const html = await this.shipping.labelHtml(id, packId || null);
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    const label = await this.shipping.printableLabel(id, packId || null);
     res.setHeader('Cache-Control', 'no-store');
-    return res.send(html);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${label.filename}"; filename*=UTF-8''${encodeURIComponent(label.filename)}`,
+    );
+    if (label.kind === 'pdf') {
+      res.setHeader('Content-Type', 'application/pdf');
+      return res.send(label.bytes);
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(label.html);
+  }
+
+  @Get('board')
+  board() {
+    return this.shipping.listBoard();
   }
 
   @Get('simulations')

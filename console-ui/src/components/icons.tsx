@@ -397,3 +397,40 @@ export function IconSignOut({ className = "" }: IconProps) {
     </svg>
   );
 }
+
+export function IconLayoutTemplate({ className = "" }: IconProps) {
+  return (
+    <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M9 9v12" />
+    </svg>
+  );
+}
+
+export function IconHero({ className = "" }: IconProps) {
+  return (
+    <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      <rect x="3" y="5" width="18" height="14" rx="1.5" />
+      <path d="M3 14h18" />
+    </svg>
+  );
+}
+
+export function IconLooks({ className = "" }: IconProps) {
+  return (
+    <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      <rect x="4" y="4" width="10" height="14" rx="1" />
+      <rect x="10" y="6" width="10" height="14" rx="1" />
+    </svg>
+  );
+}
+
+export function IconFrames({ className = "" }: IconProps) {
+  return (
+    <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      <rect x="7" y="3" width="10" height="18" rx="1.5" />
+      <path d="M10 16h4" />
+    </svg>
+  );
+}

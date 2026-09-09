@@ -194,6 +194,12 @@ let routeBusyTarget: HTMLElement | null = null;
 /** Top bar only — no inline spinner / underline on the clicked control (logo, etc.). */
 export const ROUTE_PROGRESS_BAR_ONLY_ATTR = "data-route-progress-bar-only";
 
+/** Fired when a control starts waiting on a client navigation. */
+export const ROUTE_BUSY_START_EVENT = "yyekah:route-busy-start";
+
+/** Fired when the destination page shell has mounted. */
+export const ROUTE_COMMITTED_EVENT = "yyekah:route-committed";
+
 export function isRouteProgressBarOnly(el: HTMLElement) {
   return (
     el.hasAttribute(ROUTE_PROGRESS_BAR_ONLY_ATTR) ||
@@ -217,6 +223,10 @@ export function setRouteBusyTarget(el: HTMLElement) {
   el.setAttribute("data-route-busy", "true");
   el.setAttribute("aria-busy", "true");
   el.classList.add("route-busy-active");
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(ROUTE_BUSY_START_EVENT));
+  }
 
   if (isLinkCta(el)) return;
 

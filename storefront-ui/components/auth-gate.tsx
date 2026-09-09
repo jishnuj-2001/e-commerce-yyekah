@@ -2,14 +2,16 @@
 
 import { useEffect } from "react";
 import { useAuthStore } from "@/store/auth";
-import { useUiStore } from "@/store/ui";
+import { peekLoginNotice, useUiStore, type LoginNotice } from "@/store/ui";
 
 export default function AuthGate({
   title = "Sign in",
   description,
+  notice = null,
 }: {
   title?: string;
   description: string;
+  notice?: LoginNotice;
 }) {
   const ready = useAuthStore((s) => s.ready);
   const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
@@ -18,8 +20,9 @@ export default function AuthGate({
   useEffect(() => {
     if (!ready) return;
     if (isLoggedIn()) return;
-    openLogin();
-  }, [ready, isLoggedIn, openLogin]);
+    if (peekLoginNotice()) return;
+    openLogin(notice);
+  }, [ready, isLoggedIn, openLogin, notice]);
 
   return (
     <div className="flex min-h-[70vh] w-full items-center justify-center px-4 py-16 text-center">
@@ -28,7 +31,11 @@ export default function AuthGate({
         <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-ink/50">
           {description}
         </p>
-        <button type="button" className="cta-link mt-8" onClick={openLogin}>
+        <button
+          type="button"
+          className="cta-link mt-8"
+          onClick={() => openLogin(notice)}
+        >
           Continue
         </button>
       </div>

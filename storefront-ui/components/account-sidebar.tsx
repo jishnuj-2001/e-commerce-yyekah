@@ -42,13 +42,13 @@ export default function AccountSidebar() {
         className="account-glass-tabs sticky top-16 z-30 -mx-4 mb-6 lg:static lg:mx-0 lg:mb-0 lg:overflow-hidden"
         aria-label="Account"
       >
-        <ul className="flex gap-0 overflow-x-auto lg:flex-col lg:gap-0.5 lg:p-1.5">
+        <ul className="grid grid-cols-4 lg:flex lg:flex-col lg:gap-0.5 lg:p-1.5">
           {ACCOUNT_NAV.map((item) => {
             const href = item.href;
             const active =
               !onOrderDetail && pathname === "/account" && tab === item.id;
             return (
-              <li key={item.id} className="shrink-0 lg:w-full">
+              <li key={item.id} className="min-w-0 lg:w-full">
                 <Link
                   href={href}
                   className={`account-tab-link ${active ? "is-active" : ""}`}

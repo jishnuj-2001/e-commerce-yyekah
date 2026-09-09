@@ -16,6 +16,7 @@ import { MarketResolutionService } from '../markets/market-resolution.service';
 import { PromotionsService } from '../promotions/promotions.service';
 import { ConfigService } from '@nestjs/config';
 import { assertAllowedMediaUrl } from '../../common/http/allowed-media-url';
+import { CUSTOMER_IMAGE_MAX_COUNT } from '../../common/http/customer-upload';
 
 export type CreateProductReviewInput = {
   rating: number;
@@ -1302,7 +1303,7 @@ export class CatalogService {
       verified = true;
     }
 
-    const rawImages = (input.images ?? []).slice(0, 3);
+    const rawImages = (input.images ?? []).slice(0, CUSTOMER_IMAGE_MAX_COUNT);
     const images: { url: string; alt: string | null; sortOrder: number }[] = [];
     for (let i = 0; i < rawImages.length; i++) {
       const url = rawImages[i]?.url?.trim() ?? '';

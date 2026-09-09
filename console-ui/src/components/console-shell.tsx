@@ -75,6 +75,11 @@ const NAV: NavEntry[] = [
           label: "Pick & pack",
           permission: "pick_pack",
         },
+        {
+          href: ROUTES.shipping,
+          label: "Shipping",
+          permission: "pick_pack",
+        },
       ],
     },
   },

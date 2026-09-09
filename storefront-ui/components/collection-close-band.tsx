@@ -20,20 +20,20 @@ export function CollectionCloseBand({
   return (
     <SectionReveal
       as="section"
-      variant="fade-up"
-      className="magazine-section border-t border-ink/10 px-4 py-20 text-center sm:px-6 md:py-28"
+      variant="fade-left"
+      className="magazine-section magazine-inset border-t border-ink/10 py-14 text-center sm:py-16 md:py-20"
     >
       {title ? (
-        <blockquote className="mx-auto max-w-2xl font-serif text-[clamp(1.75rem,4.5vw,3rem)] font-normal leading-[1.15] tracking-tight text-ink">
+        <blockquote className="magazine-reveal-text mx-auto max-w-2xl font-serif text-[clamp(1.75rem,4.5vw,3rem)] font-normal leading-[1.15] tracking-tight text-ink">
           {title}
         </blockquote>
       ) : null}
       {body ? (
-        <p className="mx-auto mt-6 max-w-md text-sm leading-relaxed text-ink/50">
+        <p className="magazine-reveal-text mx-auto mt-6 max-w-md text-sm leading-relaxed text-ink/50">
           {body}
         </p>
       ) : null}
-      <Link href={dest} className="cta-link mt-10 inline-block">
+      <Link href={dest} className="magazine-reveal-media cta-link mt-10 inline-block">
         {cta}
       </Link>
     </SectionReveal>

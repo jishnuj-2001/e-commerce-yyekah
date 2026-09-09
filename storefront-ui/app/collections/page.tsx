@@ -92,11 +92,6 @@ export default function CollectionsIndexPage() {
                       />
                     </>
                   ) : null}
-                  {c.sections?.some((s) => String(s.videoUrl || "").trim()) ? (
-                    <span className="absolute right-3 top-3 border border-white/40 px-2 py-1 text-[9px] uppercase tracking-[0.18em] text-white/90">
-                      Film
-                    </span>
-                  ) : null}
                   <div className="absolute inset-x-3 bottom-3 px-4 py-4 sm:inset-x-4 sm:bottom-4 sm:px-5 sm:py-5">
                     {c.periodCode ? (
                       <p className="text-[10px] uppercase tracking-[0.28em] text-white/70">

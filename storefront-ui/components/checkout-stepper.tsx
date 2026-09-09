@@ -85,9 +85,12 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 }) {
 export function PostPaymentShell({
   step,
   children,
+  wide = false,
 }: {
   step: 2 | 3;
   children: ReactNode;
+  /** Paid confirmation matches order-details column width. */
+  wide?: boolean;
 }) {
   useEffect(() => {
     scrollTrainToTop();
@@ -95,7 +98,9 @@ export function PostPaymentShell({
 
   return (
     <div className="container-site page-enter overflow-x-clip py-8 md:py-12">
-      <div className="mx-auto min-w-0 max-w-lg overflow-x-clip">
+      <div
+        className={`mx-auto min-w-0 overflow-x-clip ${wide ? "max-w-2xl" : "max-w-lg"}`}
+      >
         <CheckoutStepper current={step} />
         {children}
       </div>

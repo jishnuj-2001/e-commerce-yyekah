@@ -24,6 +24,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { ConfigService } from '@nestjs/config';
 import { RefundOperationException } from '../../common/errors/commerce.exceptions';
 import { normalizeCustomerImageAttachments } from '../../common/http/allowed-media-url';
+import { CUSTOMER_IMAGE_MAX_COUNT } from '../../common/http/customer-upload';
 import { InventoryService } from '../inventory/inventory.service';
 import { InwardService } from '../inventory/inward.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -44,6 +45,7 @@ import {
   loadQualifyingProductIdsForRefund,
   type PackRefundBreakup,
 } from '../orders/pack-refund.util';
+import { packLineShippableQty } from '../orders/pack-line.util';
 import {
   remainingRefundablePaise,
   sumCompletedRefundPaise,
@@ -103,7 +105,7 @@ export class SupportService {
   }
 
   private normalizeAttachments(raw?: AttachmentIn[]) {
-    return (raw ?? []).slice(0, 3).map((a) => ({
+    return (raw ?? []).slice(0, CUSTOMER_IMAGE_MAX_COUNT).map((a) => ({
       name: a.name.slice(0, 120),
       contentType: a.contentType.slice(0, 80),
       dataUrl: (a.dataUrl || a.url || '').slice(0, 1_800_000),
@@ -382,8 +384,10 @@ export class SupportService {
       );
     }
 
-    if ((params.attachments?.length ?? 0) > 3) {
-      throw new BadRequestException('Maximum 3 photos per ticket');
+    if ((params.attachments?.length ?? 0) > CUSTOMER_IMAGE_MAX_COUNT) {
+      throw new BadRequestException(
+        `Maximum ${CUSTOMER_IMAGE_MAX_COUNT} photos per ticket`,
+      );
     }
 
     const attachments = this.normalizeCustomerAttachments(params.attachments);
@@ -589,7 +593,7 @@ export class SupportService {
       where: { orderId },
       select: {
         status: true,
-        lines: { select: { orderItemId: true, quantity: true } },
+        lines: { select: { orderItemId: true, quantity: true, failedQty: true } },
       },
     });
     if (!packs.length) return;
@@ -597,9 +601,11 @@ export class SupportService {
     for (const pack of packs) {
       if (pack.status !== FulfillmentPackStatus.DELIVERED) continue;
       for (const line of pack.lines) {
+        const qty = packLineShippableQty(line);
+        if (qty < 1) continue;
         deliveredQty.set(
           line.orderItemId,
-          (deliveredQty.get(line.orderItemId) ?? 0) + line.quantity,
+          (deliveredQty.get(line.orderItemId) ?? 0) + qty,
         );
       }
     }
@@ -680,18 +686,20 @@ export class SupportService {
       include: { lines: true },
     });
     if (!packs.length) return undefined;
-    const qty = new Map<string, number>();
+    const byItem = new Map<string, number>();
     for (const pack of packs) {
       for (const line of pack.lines) {
-        qty.set(
+        const shippable = packLineShippableQty(line);
+        if (shippable < 1) continue;
+        byItem.set(
           line.orderItemId,
-          (qty.get(line.orderItemId) ?? 0) + line.quantity,
+          (byItem.get(line.orderItemId) ?? 0) + shippable,
         );
       }
     }
     return items
-      .filter((i) => (qty.get(i.id) ?? 0) > 0)
-      .map((i) => ({ id: i.id, quantity: qty.get(i.id)! }));
+      .filter((i) => (byItem.get(i.id) ?? 0) > 0)
+      .map((i) => ({ id: i.id, quantity: byItem.get(i.id)! }));
   }
 
   private async returnBreakup(
@@ -1221,7 +1229,18 @@ export class SupportService {
       orderNumber: ticket.order.orderNumber,
       event: 'SUPPORT_RETURN_LABEL',
       subject: `Self-ship return instructions · ${ticket.ticketNumber}`,
-      summary: `Please ship the return to our warehouse.\nReference: ${labelAwb}\nOrder ${ticket.order.orderNumber}.\nShip by: ${ticket.shipByAt?.toISOString().slice(0, 10) ?? 'see ticket'}.\nWarehouse address: ${store.registeredAddress || 'see support reply'}.\nSubmit your courier tracking number from your account or reply on this ticket.`,
+      summary: `Please ship the return to our warehouse. Reference ${labelAwb}.`,
+      detailRows: [
+        { label: 'Reference', value: labelAwb },
+        {
+          label: 'Ship by',
+          value: ticket.shipByAt?.toISOString().slice(0, 10) ?? 'See your order',
+        },
+        {
+          label: 'Warehouse',
+          value: store.registeredAddress || 'See support on your order',
+        },
+      ],
     });
     if (!mailed.ok && !mailed.skipped) {
       throw new BadRequestException(

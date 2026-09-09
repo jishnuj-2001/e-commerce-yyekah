@@ -19,6 +19,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { AlertsService } from '../alerts/alerts.service';
 import { EligibilityService } from './eligibility.service';
+import { packLineShippableQty } from '../orders/pack-line.util';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
 
 /** Restock / release lines grouped by pack warehouse (multi-WH safe). */
@@ -60,12 +61,19 @@ export async function stockLinesByPackWarehouse(
 
   const byWh = new Map<string, { variantId: string; quantity: number }[]>();
   for (const pack of packs) {
+    if (
+      pack.status === FulfillmentPackStatus.EXCEPTION ||
+      pack.status === FulfillmentPackStatus.CANCELLED
+    ) {
+      continue;
+    }
     const wh = pack.warehouseId || fulfillmentWarehouseId || 'PRIMARY';
     const list = byWh.get(wh) ?? [];
     for (const pi of pack.lines) {
       const vid = pi.orderItem?.variantId;
       if (!vid) continue;
-      const qty = pi.quantity || pi.orderItem.quantity;
+      const qty = packLineShippableQty(pi);
+      if (qty < 1) continue;
       const hit = list.find((l) => l.variantId === vid);
       if (hit) hit.quantity += qty;
       else list.push({ variantId: vid, quantity: qty });

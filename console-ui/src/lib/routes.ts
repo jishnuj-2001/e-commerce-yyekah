@@ -52,7 +52,9 @@ export const ROUTES = {
   financeTax: "/finance/tax",
   financeExpenses: "/finance/expenses",
   financeLedger: "/finance/ledger",
-  shippingSim: "/shipping/sim",
+  shipping: "/shipping",
+  /** @deprecated use shipping */
+  shippingSim: "/shipping",
 } as const;
 
 export type OrdersListQuery = {

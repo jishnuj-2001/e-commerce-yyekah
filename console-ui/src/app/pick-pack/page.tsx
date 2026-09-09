@@ -27,7 +27,6 @@ import {
   type ApiOrder,
   type ApiWarehouse,
 } from "@/lib/api";
-import { delhiveryPublicTrackUrl } from "@/lib/delhivery-track";
 import { orderDetailPath, pickPackHref, ROUTES } from "@/lib/routes";
 import { GuidedLinesPanel } from "./guided-lines-panel";
 import {
@@ -35,6 +34,10 @@ import {
   formatFailPackReason,
   type FailPackReason,
 } from "./fail-pack-reason-dialog";
+import {
+  ShortPickDialog,
+  type ShortPickReason,
+} from "./short-pick-dialog";
 import {
   OrderStatus,
   STATUS_LABEL,
@@ -71,9 +74,18 @@ const QUEUE_SET = new Set<string>([
   "unassigned",
 ]);
 
-function suggestedWeightG(items: { quantity: number }[]) {
-  const qty = items.reduce((n, i) => n + i.quantity, 0);
+function suggestedWeightG(
+  items: { quantity: number; failedQty?: number }[],
+) {
+  const qty = items.reduce(
+    (n, i) => n + Math.max(0, i.quantity - (i.failedQty ?? 0)),
+    0,
+  );
   return String(Math.max(250, qty * 250));
+}
+
+function shippableQty(item: { quantity: number; failedQty?: number }) {
+  return Math.max(0, item.quantity - (item.failedQty ?? 0));
 }
 
 function scanAt(s: { at?: string; scannedAt?: string }) {
@@ -133,6 +145,20 @@ function PickPackInner() {
       quantity: number;
       imageUrl?: string | null;
     }[];
+  } | null>(null);
+  const [shortPickDialog, setShortPickDialog] = useState<{
+    packId: string;
+    packLabel: string;
+    line: {
+      orderItemId: string;
+      productName: string;
+      size: string;
+      quantity: number;
+      failedQty?: number;
+      imageUrl?: string | null;
+    };
+    maxQty: number;
+    defaultQty: number;
   } | null>(null);
   const [laneSwitching, setLaneSwitching] = useState(false);
   const [page, setPage] = useState(1);
@@ -714,12 +740,17 @@ function PickPackInner() {
     );
     const incomplete = selected.items.filter((item) => {
       if (exceptionIds.has(item.id) || stagedIds.has(item.id)) return false;
+      const packLine = (selected.packs ?? [])
+        .flatMap((p) => p.items)
+        .find((i) => i.id === item.id);
+      const need = shippableQty(packLine ?? item);
+      if (need < 1) return false;
       const line = deskSession.lines.find((l) => l.orderItemId === item.id);
-      return !line || line.pickedQty < item.quantity;
+      return !line || line.pickedQty < need;
     });
     if (incomplete.length > 0) {
       toast.info(
-        `Pick or stage Can’t pick for ${incomplete.length} open line${incomplete.length === 1 ? "" : "s"} before completing`,
+        `Pick remaining lines or short-pick missing SKUs (${incomplete.length} open)`,
       );
       return;
     }
@@ -729,7 +760,6 @@ function PickPackInner() {
     setBusy("complete");
     try {
       const nextSession = await consoleApi.completePick(selected.id, packId);
-      if (!applySession(nextSession, packId, gen)) return;
       const o = await consoleApi.getOrder(selected.id);
       if (!isCurrentWork(packId, gen)) return;
       setOrder(o);
@@ -739,6 +769,7 @@ function PickPackInner() {
           : "Pick complete — pack next",
       );
       advanceToLane("packing", packId, selected.id);
+      applySession(nextSession, packId, gen);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -796,13 +827,17 @@ function PickPackInner() {
         .flatMap((p) => p.items.map((i) => i.id)),
     );
     const blockedUnpicked = selected.items.filter((item) => {
+      const packLine = (selected.packs ?? [])
+        .flatMap((p) => p.items)
+        .find((i) => i.id === item.id);
+      if (shippableQty(packLine ?? item) < 1) return false;
       const line = deskSession.lines.find((l) => l.orderItemId === item.id);
       const picked = line?.pickedQty ?? 0;
       return picked < 1 && !exceptionIds.has(item.id);
     });
     if (blockedUnpicked.length > 0) {
       toast.info(
-        `Fail packs for ${blockedUnpicked.length} unpicked line${blockedUnpicked.length === 1 ? "" : "s"} before completing pack`,
+        `Short-pick or Fail pack for ${blockedUnpicked.length} unpicked line${blockedUnpicked.length === 1 ? "" : "s"} before completing pack`,
       );
       return;
     }
@@ -835,13 +870,15 @@ function PickPackInner() {
   ) {
     if (!selected) return;
     const pack = (selected.packs ?? []).find((p) => p.id === packId);
-    const lines = (pack?.items ?? []).map((i) => ({
-      orderItemId: i.id,
-      productName: i.productName,
-      size: i.size,
-      quantity: i.quantity,
-      imageUrl: i.imageUrl,
-    }));
+    const lines = (pack?.items ?? [])
+      .map((i) => ({
+        orderItemId: i.id,
+        productName: i.productName,
+        size: i.size,
+        quantity: shippableQty(i),
+        imageUrl: i.imageUrl,
+      }))
+      .filter((l) => l.quantity > 0);
     if (lines.length === 0) {
       toast.info("Pack has no lines");
       return;
@@ -904,7 +941,6 @@ function PickPackInner() {
 
   async function cantFulfillLine(itemId: string) {
     if (!selected) return;
-    const item = selected.items.find((i) => i.id === itemId);
     const pack =
       (selected.packs ?? []).find((p) =>
         p.items.some((i) => i.id === itemId),
@@ -919,16 +955,65 @@ function PickPackInner() {
       toast.info(`${pack.label} already failed`);
       return;
     }
-    const mode =
-      deskStep === "to_pick" || deskSession?.phase === "PICKING"
-        ? "stage"
-        : "commit";
-    openFailPack(
-      pack.id,
-      pack.label || `Pack ${pack.sequence}`,
-      item?.productName,
-      mode,
-    );
+    const packLine = pack.items.find((i) => i.id === itemId);
+    if (!packLine) return;
+    const remaining = shippableQty(packLine);
+    if (remaining < 1) {
+      toast.info("This line is already short-picked");
+      return;
+    }
+    const picked =
+      deskSession?.lines.find((l) => l.orderItemId === itemId)?.pickedQty ?? 0;
+    const unpicked = Math.max(0, remaining - picked);
+    setShortPickDialog({
+      packId: pack.id,
+      packLabel: pack.label || `Pack ${pack.sequence}`,
+      line: {
+        orderItemId: packLine.id,
+        productName: packLine.productName,
+        size: packLine.size,
+        quantity: packLine.quantity,
+        failedQty: packLine.failedQty,
+        imageUrl: packLine.imageUrl,
+      },
+      maxQty: remaining,
+      defaultQty: unpicked > 0 ? unpicked : remaining,
+    });
+  }
+
+  async function submitShortPick(reason: ShortPickReason) {
+    if (!selected || !shortPickDialog) return;
+    const packId = shortPickDialog.packId;
+    setBusy(`short-${packId}`);
+    try {
+      const res = await consoleApi.shortPick(selected.id, packId, {
+        orderItemId: shortPickDialog.line.orderItemId,
+        quantity: reason.quantity,
+        reason: `${reason.subject.trim()} — ${reason.message.trim()}`,
+        restockQty: reason.restockQty,
+      });
+      setShortPickDialog(null);
+      const o = await consoleApi.getOrder(selected.id);
+      setOrder(o);
+      if (res.packStatus === "EXCEPTION") {
+        toast.success(
+          `${res.packLabel} failed after short pick · refund ${res.refundTicketNumber ?? "n/a"}`,
+        );
+        advanceToLane("failed", packId, selected.id);
+        return;
+      }
+      await refreshSelected();
+      toast.success(
+        `Short pick ×${res.shortQty} · remaining ships on ${res.packLabel}${
+          res.refundTicketNumber ? ` · ${res.refundTicketNumber}` : ""
+        }`,
+      );
+    } catch (e) {
+      toast.error((e as Error).message);
+      throw e;
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function generateWaybill(packId?: string) {
@@ -946,6 +1031,7 @@ function PickPackInner() {
     }
     setBusy(targetPackId ? `waybill-${targetPackId}` : "waybill");
     try {
+      let awb = targetPack?.awbCode || selected.trackingNumber || undefined;
       if (!alreadyHasAwb) {
         await consoleApi.generateWaybill(selected.id, {
           weightG: g,
@@ -956,6 +1042,12 @@ function PickPackInner() {
         });
         const o = await consoleApi.getOrder(selected.id);
         setOrder(o);
+        awb =
+          (targetPackId
+            ? o.packs?.find((p) => p.id === targetPackId)?.awbCode
+            : o.packs?.[0]?.awbCode) ||
+          o.trackingNumber ||
+          awb;
         toast.success(
           targetPack
             ? `Waybill ready · ${targetPack.label} — ready for pickup`
@@ -965,7 +1057,10 @@ function PickPackInner() {
           advanceToLane("ready", targetPackId, selected.id);
         }
       }
-      await consoleApi.printShippingLabel(selected.id, targetPackId);
+      await consoleApi.printShippingLabel(selected.id, targetPackId, {
+        orderNumber: selected.orderNumber,
+        awb,
+      });
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -1089,8 +1184,8 @@ function PickPackInner() {
         description="Pick → pack → weigh & label → one waybill from the default warehouse."
         actions={
           (simPickup || simAfterPickup) && shippingProvider === "delhivery" ? (
-            <Link href={ROUTES.shippingSim} className="text-xs text-[var(--accent)] hover:underline">
-              Delivery simulator
+            <Link href={ROUTES.shipping} className="text-xs text-[var(--accent)] hover:underline">
+              Shipping
             </Link>
           ) : undefined
         }
@@ -1422,17 +1517,6 @@ function PickPackInner() {
                     >
                       Copy AWB
                     </Button>
-                    <a
-                      href={
-                        selected.trackingUrl ||
-                        delhiveryPublicTrackUrl(displayAwb)
-                      }
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[11px] text-[var(--accent)] hover:underline"
-                    >
-                      Delhivery track
-                    </a>
                   </div>
                 ) : null}
 
@@ -1536,11 +1620,13 @@ function PickPackInner() {
 
               {deskStep === "to_pick" ? (
                 selectedPack &&
-                selectedPack.status !== "PLANNED" &&
-                selectedPack.status !== "PICKING" ? (
+                (deskSession?.phase === "PACKING" ||
+                  deskSession?.phase === "DONE" ||
+                  (selectedPack.status !== "PLANNED" &&
+                    selectedPack.status !== "PICKING")) ? (
                   <Panel>
                     <h3 className="text-sm font-semibold text-ink">
-                      {selectedPack.label} is {packStatusLabel(selectedPack.status)}
+                      Pick complete for {selectedPack.label}
                     </h3>
                     <p className="mt-1 text-xs text-muted">
                       Pick is done for this pack. Open Pack to continue, or
@@ -1549,7 +1635,13 @@ function PickPackInner() {
                     <div className="mt-3">
                       <Button
                         size="sm"
-                        onClick={() => switchLane("packing")}
+                        onClick={() => {
+                          if (selectedPack.id && selected.id) {
+                            advanceToLane("packing", selectedPack.id, selected.id);
+                          } else {
+                            switchLane("packing");
+                          }
+                        }}
                       >
                         Open Pack
                       </Button>
@@ -1582,6 +1674,14 @@ function PickPackInner() {
                   onUnpickLine={(id) => void unpickLine(id)}
                   onCantFulfillLine={(id) => void cantFulfillLine(id)}
                   onClearFailIntent={(id) => void clearFailIntent(id)}
+                  onFailPack={(id) =>
+                    openFailPack(
+                      id,
+                      selectedPack?.label || "Pack",
+                      undefined,
+                      "stage",
+                    )
+                  }
                 />
                 )
               ) : null}
@@ -1603,6 +1703,14 @@ function PickPackInner() {
                   onComplete={() => void completePack()}
                   onUnpackLine={(id) => void unpackLine(id)}
                   onCantFulfillLine={(id) => void cantFulfillLine(id)}
+                  onFailPack={(id) =>
+                    openFailPack(
+                      id,
+                      selectedPack?.label || "Pack",
+                      undefined,
+                      "commit",
+                    )
+                  }
                 />
               ) : null}
 
@@ -1835,12 +1943,12 @@ function PickPackInner() {
                           Cancel pickup
                         </Button>
                       ) : null}
-                      {(simPickup || simAfterPickup) && displayAwb ? (
+                      {displayAwb ? (
                         <Link
-                          href={`${ROUTES.shippingSim}?orderId=${selected.id}`}
+                          href={`${ROUTES.shipping}?orderId=${selected.id}`}
                           className="text-xs text-[var(--accent)] hover:underline"
                         >
-                          Watch simulator
+                          Shipping status
                         </Link>
                       ) : null}
                     </div>
@@ -1889,6 +1997,20 @@ function PickPackInner() {
             setFailDialog(null);
           }}
           onConfirm={(reason) => submitFailPack(reason)}
+        />
+      ) : null}
+      {shortPickDialog ? (
+        <ShortPickDialog
+          packLabel={shortPickDialog.packLabel}
+          line={shortPickDialog.line}
+          maxQty={shortPickDialog.maxQty}
+          defaultQty={shortPickDialog.defaultQty}
+          busy={busy === `short-${shortPickDialog.packId}`}
+          onCancel={() => {
+            if (busy?.startsWith("short-")) return;
+            setShortPickDialog(null);
+          }}
+          onConfirm={(reason) => submitShortPick(reason)}
         />
       ) : null}
       </div>

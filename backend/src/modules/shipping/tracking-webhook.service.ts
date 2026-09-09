@@ -19,6 +19,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { InwardService } from '../inventory/inward.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
+import { packLineShippableQty } from '../orders/pack-line.util';
 import {
   allocatePackRefund,
   formatRefundBreakupText,
@@ -568,6 +569,17 @@ export class TrackingWebhookService {
             orderNumber: order.orderNumber,
             trackingNumber: order.trackingNumber || awb,
             courier: order.courier || shipment.courierName || 'Delhivery',
+            packLabel:
+              multi && shipment.fulfillmentPackId
+                ? (() => {
+                    const seq = packs.find(
+                      (p) => p.id === shipment.fulfillmentPackId,
+                    )?.sequence;
+                    return seq
+                      ? `Pack ${String.fromCharCode(64 + seq)}`
+                      : null;
+                  })()
+                : null,
           })
           .catch((e) =>
             this.logger.warn(
@@ -661,10 +673,10 @@ export class TrackingWebhookService {
 
     const stockLines =
       pack?.lines
-        .filter((l) => l.orderItem.variantId)
+        .filter((l) => l.orderItem.variantId && packLineShippableQty(l) > 0)
         .map((l) => ({
           variantId: l.orderItem.variantId as string,
-          quantity: l.quantity,
+          quantity: packLineShippableQty(l),
         })) ?? [];
 
     const orderFull = await this.prisma.order.findUnique({
@@ -694,13 +706,15 @@ export class TrackingWebhookService {
           orderDiscountPaise: orderFull?.discountPaise ?? 0,
           orderMerchandisePaise,
           shippingPaise: pack.shippingPaise,
-          lines: pack.lines.map((l) => ({
-            productName: l.orderItem.productName,
-            size: l.orderItem.size,
-            quantity: l.quantity,
-            unitPaise: l.orderItem.unitPaise,
-            productId: l.orderItem.productId,
-          })),
+          lines: pack.lines
+            .map((l) => ({
+              productName: l.orderItem.productName,
+              size: l.orderItem.size,
+              quantity: packLineShippableQty(l),
+              unitPaise: l.orderItem.unitPaise,
+              productId: l.orderItem.productId,
+            }))
+            .filter((l) => l.quantity > 0),
           orderLines: orderItems.map((i) => ({
             productId: i.productId,
             unitPaise: i.unitPaise,
@@ -827,6 +841,8 @@ export class TrackingWebhookService {
         .sendOrderCouldntShip({
           email: to,
           orderNumber: order.orderNumber,
+          kind: 'pack_fail',
+          lead: 'The courier returned this parcel to us. A refund to your original payment method is open; Finance emails when it is paid.',
         })
         .catch((e) =>
           this.logger.warn(

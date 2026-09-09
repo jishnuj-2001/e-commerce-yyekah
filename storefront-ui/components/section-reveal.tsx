@@ -9,6 +9,17 @@ import {
   type ReactNode,
 } from "react";
 
+export type RevealVariant =
+  | "rise"
+  | "fade"
+  | "fade-up"
+  | "slide"
+  | "fade-down"
+  | "fade-left"
+  | "fade-right"
+  | "zoom"
+  | "clip";
+
 type Props = {
   children: ReactNode;
   className?: string;
@@ -18,14 +29,9 @@ type Props = {
   once?: boolean;
   as?: ElementType;
   /** Enter motion */
-  variant?:
-    | "rise"
-    | "fade"
-    | "fade-up"
-    | "slide"
-    | "fade-down"
-    | "fade-left"
-    | "fade-right";
+  variant?: RevealVariant;
+  /** Item starts hidden and animates on its own, not with the parent band. */
+  item?: boolean;
   style?: CSSProperties;
 };
 
@@ -39,6 +45,7 @@ export default function SectionReveal({
   once = true,
   as: Tag = "div",
   variant = "rise",
+  item = false,
   style,
 }: Props) {
   const ref = useRef<HTMLElement | null>(null);
@@ -56,12 +63,15 @@ export default function SectionReveal({
       return;
     }
 
-    // Eager: if already near viewport on mount, show immediately (avoids blank bands).
-    const rect = el.getBoundingClientRect();
-    const vh = window.innerHeight || 800;
-    if (rect.top < vh * 0.92 && rect.bottom > vh * 0.08) {
-      setInView(true);
-      if (once) return;
+    // Bands already on screen stay visible. Item tiles still enter so first
+    // stills can blur/slide in instead of appearing fully formed.
+    if (!item) {
+      const rect = el.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      if (rect.top < vh * 0.92 && rect.bottom > vh * 0.08) {
+        setInView(true);
+        if (once) return;
+      }
     }
 
     const io = new IntersectionObserver(
@@ -73,18 +83,18 @@ export default function SectionReveal({
           setInView(false);
         }
       },
-      { rootMargin: "18% 0px 18% 0px", threshold: 0.01 },
+      { rootMargin: "0px 0px -12% 0px", threshold: 0.08 },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [once]);
+  }, [once, item]);
 
   return (
     <Tag
       ref={ref as never}
-      className={`section-reveal section-reveal--${variant} ${
-        inView ? "is-in" : ""
-      } ${className}`}
+      className={`section-reveal section-reveal--${variant}${
+        item ? " section-reveal-item" : ""
+      } ${inView ? "is-in" : ""} ${className}`}
       style={{
         ...style,
         transitionDelay: inView && delay ? `${delay}ms` : undefined,

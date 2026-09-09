@@ -30,7 +30,7 @@ function emptyDigits(len: number): string[] {
 const OTP_DIGIT_CLASS = "otp-digit-glass";
 
 export default function LoginModal() {
-  const { loginOpen, closeLogin, completeLogin } = useUiStore();
+  const { loginOpen, loginNotice, closeLogin, completeLogin } = useUiStore();
   const loginWithOtp = useAuthStore((s) => s.loginWithOtp);
   const loginWithCognito = useAuthStore((s) => s.loginWithCognito);
   const testAuthMode = isStorefrontTestAuthMode();
@@ -232,8 +232,17 @@ export default function LoginModal() {
               id="login-drawer-title"
               className="font-serif text-2xl tracking-tight text-ink"
             >
-              Sign in
+              {loginNotice === "session" ? "Sign in again" : "Sign in"}
             </h2>
+            {loginNotice === "session" ? (
+              <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                Your session ended. Sign in to continue.
+              </p>
+            ) : loginNotice === "account" ? (
+              <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                Sign in to view your account.
+              </p>
+            ) : null}
             <p className="mt-1 text-[11px] uppercase tracking-[0.16em] text-ink/40">
               {stepHint}
             </p>

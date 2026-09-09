@@ -2,6 +2,7 @@ import { normalizeCatalogProduct } from "@/lib/catalog";
 import { fetchJson, preloadImages } from "@/lib/fetch-json";
 import { setRuntimeStorefrontTestAuth } from "@/lib/cognito-customer";
 import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
+import { CUSTOMER_IMAGE_MAX_COUNT } from "@/lib/customer-upload";
 import type { Product } from "@/types";
 
 const API_URL =
@@ -115,6 +116,7 @@ export type CustomerOrder = {
   timeline?: OrderTimelineEvent[];
   scans?: CustomerShipmentScan[];
   createdAt: string;
+  paidAt?: string | null;
   deliveredAt?: string | null;
   items: {
     id?: string;
@@ -186,12 +188,17 @@ export function notifyAuthSessionExpired() {
   window.dispatchEvent(new CustomEvent("yyekah-auth-unauthorized"));
 }
 
+type SessionAwareResponse = Response & { sessionExpired?: boolean };
+
 async function parseError(res: Response): Promise<never> {
   const err = await res.json().catch(() => ({}));
   const msg = Array.isArray(err.message)
     ? err.message.join(", ")
     : err.message || `Request failed (${res.status})`;
-  throw Object.assign(new Error(msg), { status: res.status });
+  throw Object.assign(new Error(msg), {
+    status: res.status,
+    sessionExpired: Boolean((res as SessionAwareResponse).sessionExpired),
+  });
 }
 
 /** Refresh access cookie using HttpOnly refresh cookie. */
@@ -247,11 +254,14 @@ export async function authedFetch(
   let res = await doFetch();
   if (res.status === 401) {
     const refresh = await refreshAccessToken();
-    if (refresh.ok) res = await doFetch();
-    else if (refresh.expired) {
-      if (notifyOnExpired) notifyAuthSessionExpired();
-      else clearStoredAuth();
-      return res;
+    if (refresh.ok) {
+      res = await doFetch();
+    } else {
+      const expired = refresh.expired;
+      if (expired && notifyOnExpired) notifyAuthSessionExpired();
+      return Object.assign(res, {
+        sessionExpired: expired,
+      }) as SessionAwareResponse;
     }
   }
   return res;
@@ -460,7 +470,7 @@ export async function uploadReviewImages(
   files: File[],
 ): Promise<{ url: string; alt?: string }[]> {
   const out: { url: string; alt?: string }[] = [];
-  for (const file of files.slice(0, 3)) {
+  for (const file of files.slice(0, CUSTOMER_IMAGE_MAX_COUNT)) {
     const presign = await presignCustomerMedia({
       contentType: file.type || "image/jpeg",
       filename: file.name,
@@ -619,6 +629,7 @@ function normalizeCustomerOrder(raw: Record<string, unknown>): CustomerOrder {
       (raw.shippingPincode as string | null | undefined) ??
       shipping?.pincode ??
       null,
+    paidAt: raw.paidAt != null ? String(raw.paidAt) : null,
   };
 }
 

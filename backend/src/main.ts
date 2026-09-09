@@ -7,8 +7,8 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { allowedCorsOrigins } from './common/http/cors-origins';
 
-/** Ticket photo data-URLs: up to 3 × ~1.2MB → need headroom over default 100kb. */
-const BODY_LIMIT = '6mb';
+/** JSON bodies are small now — photos upload to S3, not as data-URLs. */
+const BODY_LIMIT = '1mb';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {

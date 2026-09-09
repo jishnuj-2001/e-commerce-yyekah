@@ -131,6 +131,7 @@ enum RefundTicketSource {
   CANCEL
   RETURN
   PACK_FAIL
+  SHORT_PICK
   RTO
   OTHER
 }
@@ -964,7 +965,11 @@ model PackLine {
   pack        FulfillmentPack @relation(fields: [packId], references: [id], onDelete: Cascade)
   orderItemId String
   orderItem   OrderItem      @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  /// Original units on this pack. Shippable = quantity − failedQty.
   quantity    Int
+  /// Units dropped at pick (refunded). Remaining units stay on this pack / AWB.
+  failedQty   Int            @default(0)
+  failReason  String?
 
   @@unique([packId, orderItemId])
   @@index([orderItemId])

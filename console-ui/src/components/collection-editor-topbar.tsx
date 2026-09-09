@@ -66,11 +66,12 @@ export function CollectionEditorTopbar({
   onSave: () => void;
   onPreview: () => void;
   onPublish: () => void;
-  onSchedule: () => void;
+  onSchedule: (featuredOnHome: boolean) => void;
   onReset: () => void;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [featureOnGoLive, setFeatureOnGoLive] = useState(true);
   const moreRef = useRef<HTMLDivElement>(null);
   const resetLabel =
     liveStatus === "LIVE" ? "Reset to live" : "Discard draft";
@@ -87,14 +88,10 @@ export function CollectionEditorTopbar({
   }, []);
 
   return (
-    <header
-      className="canva-editor-topbar flex h-12 shrink-0 items-center gap-3 px-3"
-      data-dirty={dirty ? "true" : "false"}
-      data-saving={saving ? "true" : "false"}
-    >
+    <header className="console-topbar flex h-[var(--topbar-h)] shrink-0 items-center gap-3 border-b border-line px-3 sm:px-4">
       <Link
         href={ROUTES.collections}
-        className="canva-icon-btn"
+        className="editor-icon-btn"
         aria-label="Back to collections"
       >
         <IconEditorBack className="h-4 w-4" />
@@ -102,14 +99,14 @@ export function CollectionEditorTopbar({
 
       <div className="min-w-0 flex-1">
         <input
-          className="w-full min-w-0 bg-transparent text-sm font-medium text-white outline-none placeholder:text-white/35"
+          className="w-full min-w-0 bg-transparent text-sm font-semibold text-ink outline-none placeholder:text-muted"
           value={title}
           onChange={(e) => onTitleChange(e.target.value)}
           placeholder="Untitled collection"
           aria-label="Collection name"
         />
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[10px] text-white/40">/{slug}</span>
+          <span className="font-mono text-[10px] text-muted">/{slug}</span>
           <SoftBadge tone={statusTone(liveStatus)}>{liveStatus}</SoftBadge>
           {hasPendingDraft ? (
             <SoftBadge tone="gold">Unpublished</SoftBadge>
@@ -118,10 +115,10 @@ export function CollectionEditorTopbar({
             aria-live="polite"
             className={`text-[10px] ${
               saveFailed
-                ? "text-red-300"
+                ? "text-[var(--danger)]"
                 : dirty
-                  ? "text-amber-200/90"
-                  : "text-white/40"
+                  ? "text-[var(--gold-dim)]"
+                  : "text-muted"
             }`}
           >
             {saveLabel({ saving, saveFailed, dirty })}
@@ -129,14 +126,14 @@ export function CollectionEditorTopbar({
         </div>
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
-          className="canva-icon-btn"
+          className="editor-icon-btn"
           disabled={busy}
           onClick={onPreview}
-          aria-label="Preview"
-          title="Preview"
+          aria-label="Preview on storefront"
+          title="Preview on storefront"
         >
           <IconEditorPreview className="h-4 w-4" />
         </button>
@@ -146,24 +143,18 @@ export function CollectionEditorTopbar({
           disabled={busy || (!dirty && !saveFailed)}
           loading={saving && !busy}
           onClick={onSave}
-          className="!h-10"
         >
           <IconEditorSave className="h-3.5 w-3.5" />
           Save
         </Button>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={onPublish}
-          className="!h-10"
-        >
+        <Button size="sm" disabled={busy} onClick={onPublish}>
           <IconEditorPublish className="h-3.5 w-3.5" />
           Publish
         </Button>
         <div className="relative" ref={moreRef}>
           <button
             type="button"
-            className="canva-icon-btn"
+            className={`editor-icon-btn ${moreOpen ? "is-open" : ""}`}
             aria-label="More actions"
             aria-expanded={moreOpen}
             onClick={() => {
@@ -174,23 +165,37 @@ export function CollectionEditorTopbar({
             <IconEditorMore className="h-4 w-4" />
           </button>
           {moreOpen ? (
-            <div className="canva-editor-menu absolute right-0 top-[calc(100%+6px)] z-50 w-56 overflow-hidden">
+            <div className="user-menu absolute right-0 top-[calc(100%+8px)] z-50 w-60">
               {scheduleOpen ? (
-                <div className="space-y-2 p-3">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                <div className="space-y-2 p-2">
+                  <p className="px-1 text-[11px] font-medium uppercase tracking-wide text-muted">
                     Schedule (IST)
                   </p>
                   <input
                     type="datetime-local"
-                    className="field mt-1 w-full bg-white text-ink"
+                    className="field w-full"
                     value={publishAt}
                     onChange={(e) => onPublishAtChange(e.target.value)}
                   />
+                  <label className="flex items-start gap-2 px-1 text-[12px] text-ink">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={featureOnGoLive}
+                      onChange={(e) => setFeatureOnGoLive(e.target.checked)}
+                    />
+                    <span>
+                      Feature on home when it goes live
+                      <span className="mt-0.5 block text-[11px] text-muted">
+                        Replaces the current home collection at the scheduled time.
+                      </span>
+                    </span>
+                  </label>
                   <Button
                     size="sm"
                     disabled={busy || !publishAt}
                     onClick={() => {
-                      onSchedule();
+                      onSchedule(featureOnGoLive);
                       setMoreOpen(false);
                       setScheduleOpen(false);
                     }}
@@ -199,18 +204,19 @@ export function CollectionEditorTopbar({
                   </Button>
                 </div>
               ) : (
-                <div className="py-1">
+                <div className="py-0.5">
                   <button
                     type="button"
-                    className="canva-editor-menu-item"
-                    onClick={() => setScheduleOpen(true)}
+                    onClick={() => {
+                      setFeatureOnGoLive(true);
+                      setScheduleOpen(true);
+                    }}
                   >
                     <IconEditorSchedule className="h-4 w-4" />
                     Schedule
                   </button>
                   <button
                     type="button"
-                    className="canva-editor-menu-item"
                     disabled={busy || !hasPendingDraft}
                     onClick={() => {
                       setMoreOpen(false);

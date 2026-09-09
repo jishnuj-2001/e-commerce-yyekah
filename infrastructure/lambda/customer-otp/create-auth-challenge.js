@@ -27,6 +27,8 @@ exports.handler = async (event) => {
     return event;
   }
   const code = sixDigitCode();
+  const codeDisplay =
+    code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
   const from = process.env.FROM_EMAIL || 'hello@yyekah.com';
   const template = process.env.OTP_TEMPLATE || 'yyekah-auth-otp';
   const logoUrl =
@@ -43,7 +45,7 @@ exports.handler = async (event) => {
         Source: `YYEKAH <${from}>`,
         Destination: { ToAddresses: [email] },
         Template: template,
-        TemplateData: JSON.stringify({ code, logoUrl }),
+        TemplateData: JSON.stringify({ code, codeDisplay, logoUrl }),
       }),
     );
   } catch (err) {

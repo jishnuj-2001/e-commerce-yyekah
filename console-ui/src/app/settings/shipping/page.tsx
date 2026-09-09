@@ -103,9 +103,9 @@ export default function SettingsShippingPage() {
                 Locations
               </Button>
             </Link>
-            <Link href={ROUTES.shippingSim}>
+            <Link href={ROUTES.shipping}>
               <Button size="sm" variant="secondary">
-                Delivery sim
+                Shipping board
               </Button>
             </Link>
           </>

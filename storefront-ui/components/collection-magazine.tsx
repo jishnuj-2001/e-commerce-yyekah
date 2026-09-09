@@ -6,7 +6,6 @@ import type {
   PublicCollection,
 } from "@/lib/collections-api";
 import { getCollectionBySlugClient } from "@/lib/collections-api";
-import ProductSlideCarousel from "@/components/product-slide-carousel";
 import { FadeImage } from "@/components/fade-image";
 import EditorialProductLink from "@/components/editorial-product-link";
 import SectionReveal from "@/components/section-reveal";
@@ -19,8 +18,10 @@ import { CollectionLookbookGrid } from "@/components/collection-lookbook-grid";
 import { CollectionCraftNotes } from "@/components/collection-craft-notes";
 import { CollectionCloseBand } from "@/components/collection-close-band";
 import { MagazineSectionHeader } from "@/components/magazine-section-header";
+import { MagazinePhoneMarquee } from "@/components/magazine-phone-marquee";
 import Link from "next/link";
 import { editionCtaLabel, EDITION_SHOP_HINT } from "@/lib/collection-cta";
+import { itemReveal } from "@/lib/magazine-shop-links";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
 
@@ -99,59 +100,48 @@ function midFrameCls(aspect: string) {
 }
 
 function revealVariant(
-  section: CollectionSection,
-): "rise" | "fade" | "fade-up" | "slide" | "fade-down" | "fade-left" | "fade-right" | undefined {
-  const r = String(section.reveal || "fade-up");
-  if (r === "none") return undefined;
-  if (r === "fade") return "fade";
-  if (r === "fade-up") return "fade-up";
-  if (r === "fade-down") return "fade-down";
-  if (r === "fade-left") return "fade-left";
-  if (r === "fade-right") return "fade-right";
-  if (r === "slide") return "slide";
-  return "rise";
+  _section?: CollectionSection,
+): "fade-up" {
+  void _section;
+  return "fade-up";
 }
 
-function mediaRevealClass(section: CollectionSection): string {
-  const r = String(section.revealMedia || section.reveal || "fade-up");
-  if (r === "none") return "magazine-reveal-media reveal-none";
-  if (r === "fade") return "magazine-reveal-media reveal-fade";
-  if (r === "fade-down") return "magazine-reveal-media reveal-fade-down";
-  if (r === "fade-left") return "magazine-reveal-media reveal-fade-left";
-  if (r === "fade-right") return "magazine-reveal-media reveal-fade-right";
+function mediaRevealClass(_section?: CollectionSection): string {
+  void _section;
   return "magazine-reveal-media";
 }
 
-function textRevealClass(section: CollectionSection): string {
-  const r = String(section.revealText || section.reveal || "fade-up");
-  if (r === "none") return "magazine-reveal-text reveal-none";
-  if (r === "fade") return "magazine-reveal-text reveal-fade";
-  if (r === "fade-down") return "magazine-reveal-text reveal-fade-down";
-  if (r === "fade-left") return "magazine-reveal-text reveal-fade-left";
-  if (r === "fade-right") return "magazine-reveal-text reveal-fade-right";
+function textRevealClass(_section?: CollectionSection): string {
+  void _section;
   return "magazine-reveal-text";
 }
 
-function productsForRail(
+function featuredLooks(
+  all: MagProduct[],
+  featuredIds: string[],
+): MagProduct[] {
+  if (!featuredIds.length) return [];
+  const byId = new Map(all.map((p) => [p.id, p]));
+  return featuredIds.map((id) => byId.get(id)).filter(Boolean) as MagProduct[];
+}
+
+function shopRemainder(
   section: CollectionSection,
   all: MagProduct[],
   featuredIds: string[],
 ): MagProduct[] {
+  const featured = new Set(featuredIds);
   const railIds = Array.isArray(section.productIds)
     ? (section.productIds as string[]).filter(Boolean)
     : [];
+  let list: MagProduct[];
   if (railIds.length) {
     const byId = new Map(all.map((p) => [p.id, p]));
-    return railIds.map((id) => byId.get(id)).filter(Boolean) as MagProduct[];
+    list = railIds.map((id) => byId.get(id)).filter(Boolean) as MagProduct[];
+  } else {
+    list = all;
   }
-  if (featuredIds.length) {
-    const byId = new Map(all.map((p) => [p.id, p]));
-    const ordered = featuredIds
-      .map((id) => byId.get(id))
-      .filter(Boolean) as MagProduct[];
-    return ordered.length ? ordered : all;
-  }
-  return all;
+  return list.filter((p) => !featured.has(p.id));
 }
 
 /**
@@ -253,9 +243,7 @@ export default function CollectionMagazine({
           type: "overview",
           visible: true,
           title: "The season",
-          body:
-            String(collection.subtitle || "").trim() ||
-            "Campaign stills — paced looks across the drop.",
+          body: "",
           galleryUrls: [],
           reveal: "fade-up",
         });
@@ -268,7 +256,7 @@ export default function CollectionMagazine({
         type: "overview",
         visible: true,
         title: "The season",
-        body: String(collection.subtitle || "").trim(),
+        body: "",
         galleryUrls: [],
         reveal: "fade-up",
       });
@@ -286,6 +274,11 @@ export default function CollectionMagazine({
     ...p,
     currencyCode: priceCurrency(p.currencyCode),
   }));
+
+  const linkProducts = [
+    ...featuredLooks(products, featuredIds),
+    ...products.filter((p) => !featuredIds.includes(p.id)),
+  ].map((p) => ({ id: p.id, name: p.name }));
 
   const editionShopCta = editionCtaLabel(ctaLabel);
 
@@ -309,13 +302,10 @@ export default function CollectionMagazine({
     const storyTitle = String(section.title || "").trim();
     const storyOrientation = String(section.orientation || "image-right");
     const storyStack = storyOrientation === "stack";
-    const slideProducts = productsForRail(section, products, featuredIds).slice(
-      0,
-      2,
-    );
+    const slideProducts = featuredLooks(products, featuredIds).slice(0, 2);
     if (!storyBody && !storyTitle && slideProducts.length === 0) return null;
     const variant = revealVariant(section);
-    const layoutCls = `magazine-section mx-auto w-full max-w-[1400px] px-4 py-14 sm:px-6 sm:py-16 lg:px-10 lg:py-20 ${
+    const layoutCls = `magazine-section magazine-inset mx-auto w-full max-w-[1400px] py-14 sm:py-16 lg:py-20 ${
       storyStack
         ? "flex flex-col gap-10"
         : "grid gap-10 lg:grid-cols-12 lg:items-center lg:gap-12 xl:gap-16"
@@ -355,7 +345,21 @@ export default function CollectionMagazine({
             <p className="mb-6 w-full text-center text-[11px] leading-relaxed text-ink/45 lg:text-left">
               {EDITION_SHOP_HINT}
             </p>
-            <ProductSlideCarousel products={slideProducts} wide />
+            <div className="magazine-product-stagger flex w-full flex-col gap-8">
+              {slideProducts.map((p) => (
+                <EditorialProductLink
+                  key={p.id}
+                  id={p.id}
+                  name={p.name}
+                  price={p.price}
+                  currencyCode={p.currencyCode}
+                  images={p.images}
+                  className="w-full"
+                  frameClassName="magazine-product-frame"
+                  sizes="(max-width:1024px) 92vw, 448px"
+                />
+              ))}
+            </div>
           </div>
         ) : null}
       </SectionReveal>
@@ -435,71 +439,102 @@ export default function CollectionMagazine({
     );
   }
 
-  function renderProductRail(section: CollectionSection, key: string) {
-    const rail = productsForRail(section, products, featuredIds);
-    if (!rail.length) return null;
+  let looksEmitted = false;
+
+  function renderProductTiles(
+    items: MagProduct[],
+    sizes = "(max-width:1024px) 92vw, 50vw",
+  ) {
+    return items.map((p, i) => (
+      <SectionReveal
+        key={p.id}
+        item
+        variant={itemReveal(i)}
+        delay={i * 70}
+      >
+        <EditorialProductLink
+          id={p.id}
+          name={p.name}
+          price={p.price}
+          currencyCode={p.currencyCode}
+          images={p.images}
+          className="w-full"
+          frameClassName="magazine-product-frame"
+          sizes={sizes}
+        />
+      </SectionReveal>
+    ));
+  }
+
+  function renderLooksBand(key: string) {
+    if (looksEmitted) return null;
+    const looks = featuredLooks(products, featuredIds).slice(0, 8);
+    if (!looks.length) return null;
+    looksEmitted = true;
+    return (
+      <section
+        key={key}
+        className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8"
+      >
+        <div className="mx-auto grid w-full max-w-[1400px] gap-4 sm:gap-5 lg:grid-cols-2 lg:items-end lg:gap-x-8 lg:gap-y-8">
+          {renderProductTiles(looks)}
+        </div>
+      </section>
+    );
+  }
+
+  function renderShopRail(section: CollectionSection, key: string) {
+    const remainder = shopRemainder(section, products, featuredIds);
     const title = String(section.title || "").trim();
     const body = String(section.body || "").trim();
-    const pair = rail.slice(0, 2);
-    const rest = rail.slice(2, 4);
+    const shown = remainder.slice(0, 8);
+    const hasMore = remainder.length > 8;
     const variant = revealVariant(section);
+    const shopCta = editionShopCta || "Shop the collection";
+
+    if (!shown.length) {
+      return (
+        <SectionReveal
+          key={key}
+          as="section"
+          variant={variant || "fade-up"}
+          className="magazine-section magazine-inset py-10 text-center sm:py-14"
+        >
+          <div className="magazine-reveal-text mx-auto max-w-md">
+            {title || body ? (
+              <MagazineSectionHeader eyebrow={title} body={body} />
+            ) : null}
+            <Link href={href} className="cta-link mt-8 inline-block">
+              {shopCta}
+            </Link>
+          </div>
+        </SectionReveal>
+      );
+    }
 
     return (
-      <div key={key}>
+      <SectionReveal
+        key={key}
+        as="section"
+        variant={variant || "fade-up"}
+        className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8"
+      >
         {title || body ? (
-          <SectionReveal
-            as="section"
-            variant={variant || "rise"}
-            className="magazine-section mx-auto max-w-[1400px] px-4 pb-2 pt-10 sm:px-6 lg:px-10"
-          >
+          <div className="magazine-reveal-text mx-auto mb-6 max-w-[1400px] sm:mb-10">
             <MagazineSectionHeader eyebrow={title} body={body} />
-          </SectionReveal>
+          </div>
         ) : null}
-        {pair[0] ? (
-          <SectionReveal
-            as="section"
-            variant={variant || "rise"}
-            className="magazine-section magazine-product-stagger mx-auto grid w-full max-w-[1400px] gap-10 px-4 py-12 sm:px-6 sm:py-14 lg:grid-cols-2 lg:items-end lg:justify-items-center lg:gap-x-16 lg:gap-y-10 lg:px-10 lg:py-20 xl:gap-x-20"
-          >
-            <EditorialProductLink
-              id={pair[0].id}
-              name={pair[0].name}
-              price={pair[0].price}
-              currencyCode={pair[0].currencyCode}
-              images={pair[0].images}
-              className="magazine-product-slot lg:justify-self-end"
-              frameClassName="magazine-product-frame"
-              sizes="(max-width:1024px) 92vw, 448px"
-            />
-            {pair[1] ? (
-              <EditorialProductLink
-                id={pair[1].id}
-                name={pair[1].name}
-                price={pair[1].price}
-                currencyCode={pair[1].currencyCode}
-                images={pair[1].images}
-                className="magazine-product-slot lg:justify-self-start"
-                frameClassName="magazine-product-frame"
-                sizes="(max-width:1024px) 92vw, 448px"
-              />
-            ) : rest.length > 0 ? (
-              <div className="magazine-product-slot lg:justify-self-start">
-                <ProductSlideCarousel products={rest} intervalMs={4800} wide />
-              </div>
-            ) : null}
-          </SectionReveal>
+        <div className="mx-auto grid w-full max-w-[1400px] gap-4 sm:gap-5 lg:grid-cols-2 lg:items-end lg:gap-x-8 lg:gap-y-8">
+          {renderProductTiles(shown)}
+        </div>
+        {hasMore ? (
+          <div className="magazine-reveal-text mt-10 text-center">
+            <Link href={href} className="cta-link inline-block">
+              {shopCta}
+            </Link>
+          </div>
         ) : null}
-        {rest.length > 0 && pair[1] ? (
-          <SectionReveal
-            as="section"
-            className="magazine-section mx-auto pb-20 lg:pb-28"
-          >
-            <div className={`${mediaRevealClass(section)} magazine-product-slot`}>
-              <ProductSlideCarousel products={rest} intervalMs={4800} wide />
-            </div>
-          </SectionReveal>
-        ) : null}
-      </div>
+      </SectionReveal>
     );
   }
 
@@ -718,7 +753,7 @@ export default function CollectionMagazine({
       String(section.imageUrl || "").trim() ||
       String(section.mobileImageUrl || "").trim();
     const mobile = String(section.mobileImageUrl || "").trim() || desktop;
-    const rail = productsForRail(section, products, featuredIds);
+    const rail = shopRemainder(section, products, featuredIds);
     if (!desktop && !rail.length) return null;
     const midTitle = String(section.title || "").trim();
     const midBody = String(section.body || "").trim();
@@ -797,10 +832,8 @@ export default function CollectionMagazine({
           </div>
         )}
         {rail.length > 0 ? (
-          <div
-            className={`${mediaRevealClass(section)} mx-auto w-full max-w-[1400px] px-4 pb-12 sm:px-6 lg:px-10`}
-          >
-            <ProductSlideCarousel products={rail.slice(0, 8)} wide />
+          <div className="magazine-product-stagger magazine-inset mx-auto grid w-full max-w-[1400px] gap-8 pb-12 lg:grid-cols-2">
+            {renderProductTiles(rail.slice(0, 8))}
           </div>
         ) : null}
       </SectionReveal>
@@ -808,8 +841,10 @@ export default function CollectionMagazine({
   }
 
   function renderSpotlight(section: CollectionSection, key: string) {
-    const rail = productsForRail(section, products, featuredIds);
+    if (looksEmitted) return null;
+    const rail = featuredLooks(products, featuredIds).slice(0, 8);
     if (!rail.length) return null;
+    looksEmitted = true;
     const title = String(section.title || "").trim();
     const body = String(section.body || "").trim();
     const variant = revealVariant(section);
@@ -820,7 +855,7 @@ export default function CollectionMagazine({
         key={key}
         as="section"
         variant={variant || "rise"}
-        className="magazine-section mx-auto w-full max-w-[1400px] px-4 py-14 sm:px-6 sm:py-16 lg:px-10 lg:py-20"
+        className="magazine-section magazine-inset mx-auto w-full max-w-[1400px] py-14 sm:py-16 lg:py-20"
       >
         {title || body ? (
           <div
@@ -847,29 +882,48 @@ export default function CollectionMagazine({
           </div>
         ) : null}
         <div
-          className={`${mediaRevealClass(section)} ${
+          className={
             runway
-              ? "flex gap-6 overflow-x-auto pb-2 snap-x"
-              : "grid gap-8 sm:grid-cols-2 lg:grid-cols-3"
-          }`}
+              ? "sm:flex sm:gap-6 sm:overflow-x-auto sm:pb-2"
+              : "magazine-product-stagger grid gap-8 sm:grid-cols-2 lg:grid-cols-3"
+          }
         >
-          {rail.slice(0, runway ? 6 : 3).map((p) => (
-            <div
-              key={p.id}
-              className={runway ? "w-[70vw] max-w-sm shrink-0 snap-start" : ""}
-            >
-              <EditorialProductLink
-                id={p.id}
-                name={p.name}
-                price={p.price}
-                currencyCode={p.currencyCode}
-                images={p.images}
-                className="magazine-product-slot"
-                frameClassName="magazine-product-frame"
-                sizes="(max-width:1024px) 70vw, 360px"
-              />
-            </div>
-          ))}
+          {runway ? (
+            <MagazinePhoneMarquee className="pb-2">
+              {rail.map((p) => (
+                <div
+                  key={p.id}
+                  className="w-[70vw] max-w-sm shrink-0 sm:w-[360px] sm:max-w-none"
+                >
+                  <EditorialProductLink
+                    id={p.id}
+                    name={p.name}
+                    price={p.price}
+                    currencyCode={p.currencyCode}
+                    images={p.images}
+                    className="w-full"
+                    frameClassName="magazine-product-frame"
+                    sizes="(max-width:1024px) 70vw, 360px"
+                  />
+                </div>
+              ))}
+            </MagazinePhoneMarquee>
+          ) : (
+            rail.map((p) => (
+              <div key={p.id}>
+                <EditorialProductLink
+                  id={p.id}
+                  name={p.name}
+                  price={p.price}
+                  currencyCode={p.currencyCode}
+                  images={p.images}
+                  className="w-full"
+                  frameClassName="magazine-product-frame"
+                  sizes="(max-width:1024px) 70vw, 360px"
+                />
+              </div>
+            ))
+          )}
         </div>
       </SectionReveal>
     );
@@ -950,7 +1004,7 @@ export default function CollectionMagazine({
       <SectionReveal
         key={`craft-group-${g}`}
         as="section"
-        className="magazine-section w-full px-4 py-14 sm:px-6 sm:py-16 md:px-10 lg:px-12 lg:py-20"
+        className="magazine-section magazine-inset w-full py-14 sm:py-16 lg:py-20"
       >
         <h2 className={`${textRevealClass(items[0]?.section || { type: "craft_story" })} mb-10 text-left font-serif text-2xl font-normal tracking-tight text-ink md:mb-14 md:text-3xl lg:mx-auto lg:mb-20 lg:max-w-[1400px] lg:text-4xl`}>
           Our Craft
@@ -978,12 +1032,6 @@ export default function CollectionMagazine({
     } else if (type === "editorial") {
       blocks.push(renderEditorial(section, key));
     } else if (type === "overview") {
-      const hasLooks = allSections.some(
-        (s) =>
-          sectionVisible(s) &&
-          (s.type === "stories" || s.key === "stories"),
-      );
-      if (hasLooks) return;
       const fallbackImages = products
         .map((p) => String(p.images?.[0] || "").trim())
         .filter(Boolean)
@@ -993,34 +1041,69 @@ export default function CollectionMagazine({
           key={key}
           section={section}
           fallbackImages={fallbackImages}
+          products={linkProducts}
+          heroTitle={collection.title}
+          heroSubtitle={String(collection.subtitle || "")}
+          shopHref={href}
         />,
       );
     } else if (type === "stories") {
-      const overview = allSections.find(
-        (s) => s.type === "overview" || s.key === "overview",
-      );
+      const storiesBody = String(section.body || "").trim();
       blocks.push(
         <CollectionStoriesBand
           key={key}
           section={section}
-          heading={collection.title}
-          lede={
-            String(section.body || "").trim() ||
-            String(overview?.body || "").trim() ||
-            String(collection.subtitle || "").trim()
-          }
+          lede={storiesBody}
+          products={linkProducts}
+          shopHref={href}
         />,
       );
     } else if (type === "reels" || type === "video") {
-      blocks.push(<CollectionReelsBand key={key} section={section} />);
+      blocks.push(
+        <CollectionReelsBand
+          key={key}
+          section={section}
+          products={linkProducts}
+          shopHref={href}
+        />,
+      );
     } else if (type === "photoshoot") {
-      blocks.push(<CollectionLookbookGrid key={key} section={section} />);
+      blocks.push(
+        <CollectionLookbookGrid
+          key={key}
+          section={section}
+          fallbackImages={featuredLooks(products, featuredIds)
+            .map((p) => String(p.images?.[0] || "").trim())
+            .filter(Boolean)}
+          products={linkProducts}
+          shopHref={href}
+        />,
+      );
     } else if (type === "lookbook" || type === "lookbook_grid") {
-      blocks.push(<CollectionLookbookGrid key={key} section={section} />);
+      blocks.push(
+        <CollectionLookbookGrid
+          key={key}
+          section={section}
+          fallbackImages={featuredLooks(products, featuredIds)
+            .map((p) => String(p.images?.[0] || "").trim())
+            .filter(Boolean)}
+          products={linkProducts}
+          shopHref={href}
+        />,
+      );
     } else if (type === "craft_notes") {
-      blocks.push(<CollectionCraftNotes key={key} section={section} />);
+      blocks.push(
+        <CollectionCraftNotes
+          key={key}
+          section={section}
+          products={linkProducts}
+          shopHref={href}
+        />,
+      );
     } else if (type === "product_rail") {
-      blocks.push(renderProductRail(section, key));
+      const looks = renderLooksBand(`${key}-looks`);
+      if (looks) blocks.push(looks);
+      blocks.push(renderShopRail(section, key));
     } else if (type === "spotlight") {
       blocks.push(renderSpotlight(section, key));
     } else if (type === "cta_band") {
@@ -1046,14 +1129,26 @@ export default function CollectionMagazine({
   );
   if (!hasRail && products.length > 0 && !usesDefaultBands) {
     const insertAt = Math.min(2, blocks.length);
-    blocks.splice(
-      insertAt,
-      0,
-      renderProductRail(
-        { type: "product_rail", title: "", body: "" },
-        "legacy-rail",
-      ),
-    );
+    const looks = renderLooksBand("legacy-looks");
+    if (looks) {
+      blocks.splice(insertAt, 0, looks);
+    }
+    blocks.splice(looks ? insertAt + 1 : insertAt, 0, renderShopRail(
+      { type: "product_rail", title: "", body: "" },
+      "legacy-rail",
+    ));
+  }
+
+  if (!looksEmitted) {
+    const extraLooks = renderLooksBand("looks-featured");
+    if (extraLooks) {
+      const closeAt = blocks.findIndex((b) => {
+        const k = String((b as { key?: string | null })?.key || "");
+        return k.includes("cta_band") || k.includes("-close");
+      });
+      if (closeAt >= 0) blocks.splice(closeAt, 0, extraLooks);
+      else blocks.push(extraLooks);
+    }
   }
 
   // Always append values if not authored (skip for seasonal templates)

@@ -43,6 +43,8 @@ function fromMyOrder(remote: CustomerOrder): ConfirmedOrder {
     orderNumber: remote.orderNumber,
     email: remote.email,
     status: remote.status,
+    createdAt: remote.createdAt,
+    paymentLabel: remote.paymentLabel,
     totalPaise: remote.totalPaise,
     subtotalPaise: remote.subtotalPaise,
     shippingPaise: remote.shippingPaise,
@@ -167,12 +169,7 @@ function Content() {
   const failedStatus =
     order?.status === "CANCELLED" || order?.status === "FAILED_PAYMENT";
   const waiting = confirming && !statusPaid && !failedStatus;
-  const multiPack = (order?.packs?.length ?? 0) > 1;
-  const bridgeStage = failedStatus
-    ? "failed"
-    : waiting
-      ? "pending"
-      : "placed";
+  const showDetails = statusPaid && hydratedFromApi && Boolean(order);
 
   if (!ready || !isLoggedIn()) {
     return (
@@ -210,49 +207,47 @@ function Content() {
             : "Order confirmed · YYEKAH"
         }
       />
-      <PostPaymentShell step={3}>
-        <PaymentBridge
-          stage={bridgeStage}
-          orderId={waiting || failedStatus ? order?.orderNumber || orderId : undefined}
-          subOverride={
-            waiting
-              ? "We're confirming your payment — this usually takes a moment."
-              : failedStatus
-                ? "This order was cancelled or payment did not complete."
-                : multiPack
-                  ? "Items may arrive in separate packs on different days."
-                  : undefined
-          }
-          onAccount={
-            failedStatus
-              ? () => router.push("/account?tab=orders")
-              : undefined
-          }
-        />
+      <PostPaymentShell step={3} wide={showDetails || (!waiting && !failedStatus)}>
+        {waiting || failedStatus ? (
+          <PaymentBridge
+            stage={failedStatus ? "failed" : "pending"}
+            orderId={order?.orderNumber || orderId}
+            subOverride={
+              waiting
+                ? "We're confirming your payment — this usually takes a moment."
+                : "This order was cancelled or payment did not complete."
+            }
+            onAccount={
+              failedStatus
+                ? () => router.push("/account?tab=orders")
+                : undefined
+            }
+          />
+        ) : null}
 
-        {statusPaid && hydratedFromApi && order ? (
+        {showDetails && order ? (
           <OrderConfirmationDetails order={order} />
         ) : !waiting && !failedStatus ? (
           <OrderConfirmationDetails loading animate={false} />
         ) : null}
 
         {!waiting && !failedStatus ? (
-          <div className="order-details-enter mt-10 flex flex-col items-stretch gap-3 sm:mt-12 sm:flex-row sm:justify-center">
-          <button
-            type="button"
-            className="cta-link"
-            onClick={() => router.push("/shop")}
-          >
-            Continue shopping
-          </button>
-          {order?.orderNumber ? (
-            <Link
-              href={`/account/orders/${encodeURIComponent(order.orderNumber)}`}
-              className="cta-link-muted text-center"
+          <div className="order-details-enter mt-8 flex flex-col items-stretch gap-3 sm:mt-10 sm:flex-row sm:justify-center">
+            {order?.orderNumber ? (
+              <Link
+                href={`/account/orders/${encodeURIComponent(order.orderNumber)}`}
+                className="cta-link text-center"
+              >
+                View order
+              </Link>
+            ) : null}
+            <button
+              type="button"
+              className="cta-link-muted"
+              onClick={() => router.push("/shop")}
             >
-              View order
-            </Link>
-          ) : null}
+              Continue shopping
+            </button>
           </div>
         ) : null}
       </PostPaymentShell>

@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { ROUTE_COMMITTED_EVENT } from "@/components/loader";
 
 function scrollWindowToTop() {
   if (typeof window === "undefined") return;
@@ -38,7 +39,12 @@ function PageTransitionInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Soft land at top when query changes (shop filters) without remount thrash
     scrollWindowToTop();
-  }, [search]);
+    window.dispatchEvent(
+      new CustomEvent(ROUTE_COMMITTED_EVENT, {
+        detail: { path: pathname, search },
+      }),
+    );
+  }, [pathname, search]);
 
   return (
     <div

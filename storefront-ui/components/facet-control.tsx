@@ -156,7 +156,7 @@ export function FacetOptionList({
                 }}
                 className={`facet-option-chip h-7 w-7 shrink-0 rounded-full border transition duration-150 ${
                   on
-                    ? "border-[color:var(--madder)] ring-2 ring-[color:var(--madder)]/35 scale-105"
+                    ? "border-ink ring-2 ring-ink/35 scale-105"
                     : "border-line"
                 }`}
                 aria-pressed={on}
@@ -177,13 +177,13 @@ export function FacetOptionList({
                 style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}
                 className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-150 ${
                   on
-                    ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
+                    ? "border-ink bg-ink text-white"
                     : "border-line text-ink/75 hover:border-ink/35"
                 }`}
               >
                 <span className="break-words">{o.label}</span>
                 {showCounts && o.count != null && o.count > 0 ? (
-                  <span className={on ? "text-[color:var(--madder)]" : "text-muted"}>
+                  <span className={on ? "text-white/70" : "text-muted"}>
                     {" "}
                     · {o.count}
                   </span>
@@ -327,7 +327,7 @@ export function SingleSelectChips({
         style={{ animationDelay: "0ms" }}
         className={`facet-option-chip border px-2.5 py-1.5 text-[11px] transition duration-300 ${
           active === null
-            ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
+            ? "border-ink bg-ink text-white"
             : "border-ink/15 text-ink/70 hover:border-ink/40"
         }`}
       >
@@ -343,7 +343,7 @@ export function SingleSelectChips({
             style={{ animationDelay: `${Math.min(i + 1, 12) * 28}ms` }}
             className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-300 ${
               on
-                ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
+                ? "border-ink bg-ink text-white"
                 : "border-ink/15 text-ink/70 hover:border-ink/40"
             }`}
           >
@@ -382,7 +382,7 @@ export function SizeOptionGrid({
             onClick={() => onToggle(s)}
             className={`border px-1 py-1.5 text-[11px] transition ${
               selected === s
-                ? "border-[color:var(--madder)] bg-[color:var(--madder)]/12 text-ink"
+                ? "border-ink bg-ink text-white"
                 : "border-line hover:border-ink/40"
             }`}
           >

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, FieldLabel } from "@/components/ui-kit";
+import { ListSelect } from "@/components/list-controls";
 import { S3ImageField } from "@/components/s3-image-field";
 import { S3VideoField } from "@/components/s3-video-field";
 import { CollectionProductPicker } from "@/components/collection-product-picker";
@@ -8,14 +9,7 @@ import {
   InspectorGroup,
   VisibilityToggle,
 } from "@/components/collection-inspector-groups";
-import {
-  VisualChoiceGroup,
-} from "@/components/collection-visual-controls";
-import type { CollectionGradientSides, CollectionSection } from "@/lib/api";
-import {
-  CONTENT_POSITION_OPTIONS,
-  REVEAL_OPTIONS,
-} from "@/lib/collection-editor-utils";
+import type { CollectionSection } from "@/lib/api";
 import {
   CRAFT_BODY_MAX,
   CRAFT_HEADING_MAX,
@@ -35,41 +29,36 @@ function Hint({ children }: { children: React.ReactNode }) {
   );
 }
 
-function MotionFields({
-  sectionReveal,
-  textReveal,
-  mediaReveal,
-  patch,
+function OpensProductSelect({
+  value,
+  members,
+  fallbackIndex,
+  onChange,
 }: {
-  sectionReveal: string;
-  textReveal: string;
-  mediaReveal: string;
-  patch: (p: Partial<CollectionSection>) => void;
+  value: string;
+  members: Member[];
+  fallbackIndex: number;
+  onChange: (productId: string) => void;
 }) {
+  const fallback = members[fallbackIndex];
   return (
-    <InspectorGroup title="Motion" defaultOpen={false}>
-      <VisualChoiceGroup
-        label="Section"
-        value={sectionReveal}
-        options={[...REVEAL_OPTIONS]}
-        onChange={(v) => patch({ reveal: v })}
-        columns={3}
+    <label className="block">
+      <FieldLabel>Opens product</FieldLabel>
+      <ListSelect
+        className="mt-1 w-full"
+        value={value}
+        onChange={onChange}
+        options={[
+          {
+            value: "",
+            label: fallback
+              ? `Default · ${fallback.name}`
+              : "Default · collection member",
+          },
+          ...members.map((m) => ({ value: m.id, label: m.name })),
+        ]}
       />
-      <VisualChoiceGroup
-        label="Text"
-        value={textReveal}
-        options={[...REVEAL_OPTIONS]}
-        onChange={(v) => patch({ revealText: v })}
-        columns={3}
-      />
-      <VisualChoiceGroup
-        label="Media"
-        value={mediaReveal}
-        options={[...REVEAL_OPTIONS]}
-        onChange={(v) => patch({ revealMedia: v })}
-        columns={3}
-      />
-    </InspectorGroup>
+    </label>
   );
 }
 
@@ -95,10 +84,6 @@ export function CollectionSectionInspector({
     onChange({ ...section, ...p, type: section.type, key: section.key });
   }
 
-  const sectionReveal = String(section.reveal || "fade-up");
-  const textReveal = String(section.revealText || sectionReveal);
-  const mediaReveal = String(section.revealMedia || sectionReveal);
-  const sides = (section.gradientSides || {}) as CollectionGradientSides;
   const gallery = Array.isArray(section.galleryUrls)
     ? section.galleryUrls
     : [];
@@ -179,62 +164,6 @@ export function CollectionSectionInspector({
               onChange={(url) => patch({ mobileImageUrl: url })}
               hint="Leave empty to reuse the desktop still."
             />
-          </InspectorGroup>
-          <InspectorGroup title="Layout" defaultOpen={false}>
-            <VisualChoiceGroup
-              label="Panel position"
-              value={String(section.contentPosition || "left")}
-              options={[...CONTENT_POSITION_OPTIONS]}
-              onChange={(v) => patch({ contentPosition: v })}
-              columns={3}
-            />
-            <div>
-              <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted">
-                Gradient fade
-              </p>
-              <Hint>Soft ink wash from the edges.</Hint>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {(
-                  [
-                    ["top", "Top"],
-                    ["bottom", "Bottom"],
-                    ["left", "Left"],
-                    ["right", "Right"],
-                  ] as const
-                ).map(([k, label]) => (
-                  <label key={k} className="flex items-center gap-2 text-[12px]">
-                    <input
-                      type="checkbox"
-                      checked={sides[k] !== false}
-                      onChange={(e) =>
-                        patch({
-                          gradientSides: { ...sides, [k]: e.target.checked },
-                        })
-                      }
-                    />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              <label className="mt-3 block">
-                <FieldLabel>Intensity ({sides.intensity ?? 55}%)</FieldLabel>
-                <input
-                  type="range"
-                  min={20}
-                  max={80}
-                  className="mt-1 w-full"
-                  value={sides.intensity ?? 55}
-                  onChange={(e) =>
-                    patch({
-                      gradientSides: {
-                        ...sides,
-                        intensity: Number(e.target.value),
-                      },
-                    })
-                  }
-                />
-              </label>
-            </div>
           </InspectorGroup>
         </>
       ) : null}
@@ -321,14 +250,17 @@ export function CollectionSectionInspector({
                 onChange={(e) => patch({ body: e.target.value })}
               />
               <Hint>
-                Shown to the left of the looks carousel. Empty uses the
-                collection subtitle.
+                Optional essay beside the looks carousel. Leave empty so this
+                band stays a label plus slideshow — it will not copy the hero.
               </Hint>
             </label>
           </InspectorGroup>
           <InspectorGroup title="Media">
-            <Hint>Instagram portraits. Auto-advance on the storefront.</Hint>
-            {cards.slice(0, 3).map((card, i) => (
+            <Hint>
+              Portrait stills on a marquee. Tap opens the product. Empty uses
+              collection members in order.
+            </Hint>
+            {cards.slice(0, 8).map((card, i) => (
               <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
                 <S3ImageField
                   label={`Look ${i + 1} still`}
@@ -351,14 +283,37 @@ export function CollectionSectionInspector({
                     patch({ cards: next });
                   }}
                 />
+                {members.length ? (
+                  <OpensProductSelect
+                    value={String(card.productId || "")}
+                    members={members}
+                    fallbackIndex={i}
+                    onChange={(productId) => {
+                      const next = [...cards];
+                      next[i] = { ...card, productId };
+                      patch({ cards: next });
+                    }}
+                  />
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    patch({ cards: cards.filter((_, j) => j !== i) })
+                  }
+                >
+                  Remove look
+                </Button>
               </div>
             ))}
-            {cards.length < 3 ? (
+            {cards.length < 8 ? (
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={() =>
-                  patch({ cards: [...cards, { imageUrl: "", title: "" }] })
+                  patch({
+                    cards: [...cards, { imageUrl: "", title: "", productId: "" }],
+                  })
                 }
               >
                 Add look
@@ -435,61 +390,58 @@ export function CollectionSectionInspector({
               />
             </label>
           </InspectorGroup>
-          <InspectorGroup title="Layout" defaultOpen={false}>
-            <VisualChoiceGroup
-              label="Video layout"
-              value={String(section.aspect || "") === "16/9" ? "16/9" : "9/16"}
-              options={[
-                { value: "9/16", label: "9:16 row" },
-                { value: "16/9", label: "16:9 stack" },
-              ]}
-              onChange={(aspect) =>
-                patch({ aspect: aspect as CollectionSection["aspect"] })
-              }
-              columns={2}
-            />
-          </InspectorGroup>
           <InspectorGroup title="Media">
             <Hint>
-              {String(section.aspect || "") === "16/9"
-                ? "Landscape 16:9 clips stacked vertically."
-                : "Portrait 9:16 clips in a horizontal row."}{" "}
-              Image only if no clip is set.
+              Portrait 9:16 clips on a reverse marquee. Each frame opens a
+              product. Empty uses members 1–4 in order.
             </Hint>
-            {[0, 1, 2].map((i) => {
-              const card = cards[i] || { imageUrl: "", videoUrl: "" };
+            {[0, 1, 2, 3].map((i) => {
+              const filled = Array.from({ length: 4 }, (_, j) => ({
+                imageUrl: "",
+                videoUrl: "",
+                productId: "",
+                ...(cards[j] || {}),
+              }));
+              const card = filled[i];
               return (
                 <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
                   <S3ImageField
                     label={`Frame ${i + 1} poster`}
                     value={String(card.imageUrl || "")}
                     folder={mediaFolder}
-                    cropRatio={
-                      String(section.aspect || "") === "16/9" ? [16, 9] : [9, 16]
-                    }
+                    cropRatio={[9, 16]}
                     onChange={(imageUrl) => {
-                      const next = [0, 1, 2].map(
-                        (j) => cards[j] || { imageUrl: "", videoUrl: "" },
-                      );
+                      const next = [...filled];
                       next[i] = { ...next[i], imageUrl };
-                      patch({ cards: next });
+                      patch({ cards: next, aspect: "9/16" });
                     }}
                   />
                   <S3VideoField
                     label={`Frame ${i + 1} video`}
                     folder={mediaFolder}
-                    kind={
-                      String(section.aspect || "") === "16/9" ? "desktop" : "mobile"
-                    }
+                    kind="mobile"
                     value={String(card.videoUrl || "")}
                     onChange={(videoUrl) => {
-                      const next = [0, 1, 2].map(
-                        (j) => cards[j] || { imageUrl: "", videoUrl: "" },
-                      );
+                      const next = [...filled];
                       next[i] = { ...next[i], videoUrl };
-                      patch({ cards: next });
+                      patch({ cards: next, aspect: "9/16" });
                     }}
                   />
+                  {members.length ? (
+                    <OpensProductSelect
+                      value={String(card.productId || "")}
+                      members={members}
+                      fallbackIndex={i}
+                      onChange={(productId) => {
+                        const next = [...filled];
+                        next[i] = {
+                          ...next[i],
+                          productId,
+                        };
+                        patch({ cards: next });
+                      }}
+                    />
+                  ) : null}
                 </div>
               );
             })}
@@ -690,18 +642,6 @@ export function CollectionSectionInspector({
               Add card
             </Button>
           </InspectorGroup>
-          <InspectorGroup title="Layout" defaultOpen={false}>
-            <VisualChoiceGroup
-              label="Card playback"
-              value={section.craftMode === "manual" ? "manual" : "auto"}
-              options={[
-                { value: "auto", label: "Auto" },
-                { value: "manual", label: "Manual only" },
-              ]}
-              onChange={(v) => patch({ craftMode: v })}
-              columns={2}
-            />
-          </InspectorGroup>
         </>
       ) : null}
 
@@ -748,18 +688,11 @@ export function CollectionSectionInspector({
               }
               onChange={(productIds) => patch({ productIds })}
               label="Products"
-              hint="Empty uses every collection member."
+              hint="Empty uses remaining members, excluding Looks."
             />
           ) : null}
         </InspectorGroup>
       ) : null}
-
-      <MotionFields
-        sectionReveal={sectionReveal}
-        textReveal={textReveal}
-        mediaReveal={mediaReveal}
-        patch={patch}
-      />
     </div>
   );
 }

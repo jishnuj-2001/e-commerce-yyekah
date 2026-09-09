@@ -1,32 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { FadeImage } from "@/components/fade-image";
-import { MagazineSectionHeader } from "@/components/magazine-section-header";
 import SectionReveal from "@/components/section-reveal";
 import type { CollectionSection } from "@/lib/collections-api";
-
-function revealVariant(
-  section: CollectionSection,
-): "rise" | "fade" | "fade-up" | "slide" | "fade-down" | "fade-left" | "fade-right" | undefined {
-  const r = String(section.reveal || "fade-up");
-  if (r === "none") return undefined;
-  if (r === "fade") return "fade";
-  if (r === "fade-down") return "fade-down";
-  if (r === "fade-left") return "fade-left";
-  if (r === "fade-right") return "fade-right";
-  if (r === "slide") return "slide";
-  if (r === "fade-up") return "fade-up";
-  return "rise";
-}
-
-function wrapDelta(i: number, active: number, count: number) {
-  let d = i - active;
-  const half = Math.floor(count / 2);
-  if (d > half) d -= count;
-  if (d < -half) d += count;
-  return d;
-}
+import {
+  mediaHref,
+  productCaption,
+  type MagazineLinkProduct,
+} from "@/lib/magazine-shop-links";
 
 function slideClass(i: number, active: number, leaving: number | null) {
   if (i === active) return "magazine-craft-slide is-enter";
@@ -36,8 +19,12 @@ function slideClass(i: number, active: number, leaving: number | null) {
 
 export function CollectionCraftNotes({
   section,
+  products = [],
+  shopHref,
 }: {
   section: CollectionSection;
+  products?: MagazineLinkProduct[];
+  shopHref?: string;
 }) {
   const extras = [
     String(section.imageUrl || "").trim(),
@@ -83,6 +70,7 @@ export function CollectionCraftNotes({
   const [paused, setPaused] = useState(false);
   const prev = useRef(0);
   const dragX = useRef<number | null>(null);
+  const dragged = useRef(false);
   const cycle = Math.max(cards.length, slides.length, 1);
 
   useEffect(() => {
@@ -116,14 +104,27 @@ export function CollectionCraftNotes({
 
   if (!cards.length && !slides.length) return null;
 
-  const variant = revealVariant(section);
   const cardI = cards.length ? index % cards.length : 0;
   const slideI = slides.length ? index % slides.length : 0;
   const slideLeaving =
     leaving != null && slides.length ? leaving % slides.length : null;
+  const activeSrc = String(cards[cardI]?.imageUrl || extras[0] || "").trim();
+  const imageRight = String(section.orientation || "") === "image-right";
+  const activeHref = mediaHref(
+    products,
+    cardI,
+    String(cards[cardI]?.productId || "").trim(),
+    shopHref,
+  );
+  const activeCaption = productCaption(
+    products,
+    cardI,
+    String(cards[cardI]?.productId || "").trim(),
+  );
 
   function onPointerDown(e: React.PointerEvent) {
     dragX.current = e.clientX;
+    dragged.current = false;
   }
 
   function onPointerUp(e: React.PointerEvent) {
@@ -132,89 +133,66 @@ export function CollectionCraftNotes({
     if (start == null) return;
     const dx = e.clientX - start;
     if (Math.abs(dx) < 48) return;
+    dragged.current = true;
     setPaused(true);
     if (dx > 0) go(index - 1);
     else go(index + 1);
   }
 
   return (
-    <SectionReveal
-      as="section"
-      variant={variant || "fade"}
-      className="magazine-section magazine-band magazine-craft mx-auto w-full py-8 sm:py-12 lg:py-16"
-    >
-      <MagazineSectionHeader
-        eyebrow="Craft"
-        className="mb-8 sm:mb-10"
-      />
-      <div className="magazine-craft-notes-row">
-        {cards.length ? (
-          <div className="magazine-reveal-media flex flex-col items-center">
-            <div
-              className="magazine-craft-deck"
-              aria-roledescription="carousel"
-              onPointerDown={onPointerDown}
-              onPointerUp={onPointerUp}
-              onPointerCancel={() => {
-                dragX.current = null;
-              }}
-            >
-              {cards.map((card, i) => {
-                const d = wrapDelta(i, cardI, cards.length);
-                const abs = Math.abs(d);
-                const hidden = abs > 2;
-                const src = String(card.imageUrl || "").trim();
-                return (
-                  <div
-                    key={`${src}-${i}`}
-                    className={`magazine-craft-card ${i === cardI ? "is-front" : ""}`}
-                    style={{
-                      zIndex: cards.length - abs,
-                      opacity: hidden ? 0 : 1 - abs * 0.16,
-                      transform: `translateX(${d * 2.35}rem) translateY(${abs * 0.4}rem) scale(${1 - abs * 0.1})`,
-                      filter: abs ? "brightness(0.72)" : "brightness(1)",
-                      pointerEvents: "none",
-                    }}
-                    aria-hidden={i !== cardI}
-                  >
-                    {src ? (
-                      <FadeImage
-                        src={src}
-                        alt=""
-                        fill
-                        className="object-cover"
-                        sizes="248px"
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            {cycle > 1 ? (
-              <div className="magazine-craft-dots" role="tablist" aria-label="Cards">
-                {Array.from({ length: cycle }, (_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    role="tab"
-                    aria-selected={i === index}
-                    className={`magazine-craft-dot ${i === index ? "is-on" : ""}`}
-                    onClick={() => {
-                      setPaused(true);
-                      go(i);
-                    }}
-                  >
-                    <span className="sr-only">Card {i + 1}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
+    <section className="magazine-section magazine-band magazine-craft magazine-spread mx-auto w-full py-5 sm:py-6 lg:py-8">
+      <div
+        className={`mx-auto grid max-w-[1400px] items-center gap-6 lg:grid-cols-12 lg:gap-10 ${
+          imageRight ? "lg:[&>*:first-child]:order-2" : ""
+        }`}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          dragX.current = null;
+        }}
+      >
+        {activeSrc ? (
+          <SectionReveal
+            item
+            variant="fade-up"
+            className="relative aspect-[4/5] w-full overflow-hidden bg-ink/5 lg:col-span-6"
+          >
+            {activeHref ? (
+              <Link
+                href={activeHref}
+                className="absolute inset-0 block"
+                aria-label={activeCaption || "View piece"}
+                onClick={(e) => {
+                  if (dragged.current) e.preventDefault();
+                }}
+              >
+                <FadeImage
+                  src={activeSrc}
+                  alt=""
+                  fill
+                  className="object-cover"
+                  sizes="(max-width: 1024px) 92vw, 50vw"
+                />
+              </Link>
+            ) : (
+              <FadeImage
+                src={activeSrc}
+                alt=""
+                fill
+                className="object-cover"
+                sizes="(max-width: 1024px) 92vw, 50vw"
+              />
+            )}
+          </SectionReveal>
         ) : null}
-
         {slides.length ? (
-          <div className="magazine-reveal-text w-full max-w-sm lg:flex-1">
-            <div className="magazine-craft-copy-panel mx-auto">
+          <SectionReveal
+            item
+            variant="fade-left"
+            delay={100}
+            className={activeSrc ? "lg:col-span-6" : "lg:col-span-12"}
+          >
+            <div className="magazine-craft-copy-panel mx-auto lg:mx-0">
               {slides.map((s, i) => (
                 <div
                   key={`${s.heading}-${i}`}
@@ -227,16 +205,39 @@ export function CollectionCraftNotes({
                     </h3>
                   ) : null}
                   {s.body ? (
-                    <p className="mt-3 line-clamp-5 text-[13px] leading-relaxed text-ink/70 md:text-sm">
+                    <p className="mt-3 text-[13px] leading-relaxed text-ink/70 md:text-sm">
                       {s.body}
                     </p>
                   ) : null}
                 </div>
               ))}
             </div>
-          </div>
+            {cycle > 1 ? (
+              <div
+                className="magazine-craft-dots mx-auto lg:mx-0"
+                role="tablist"
+                aria-label="Craft notes"
+              >
+                {Array.from({ length: cycle }, (_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    role="tab"
+                    aria-selected={i === index}
+                    className={`magazine-craft-dot ${i === index ? "is-on" : ""}`}
+                    onClick={() => {
+                      setPaused(true);
+                      go(i);
+                    }}
+                  >
+                    <span className="sr-only">Note {i + 1}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </SectionReveal>
         ) : null}
       </div>
-    </SectionReveal>
+    </section>
   );
 }

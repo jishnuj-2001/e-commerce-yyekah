@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import InlineEmailVerify from "@/components/inline-email-verify";
 import { BusyContent } from "@/components/loader";
+import { Skeleton } from "@/components/skeletons";
 import {
   fetchMyProductInterests,
   submitProductInterest,
@@ -134,7 +135,13 @@ export default function ShowInterestForm({
   }
 
   if (!ready || checking) {
-    return wrap(<p className="text-sm text-ink/50">Loading…</p>);
+    return wrap(
+      <div className="space-y-2" aria-busy="true" aria-label="Loading">
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-4 w-full max-w-sm" />
+        <Skeleton className="h-4 w-[80%] max-w-xs" />
+      </div>,
+    );
   }
 
   if (!isLoggedIn()) {

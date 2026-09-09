@@ -54,6 +54,7 @@ const SOURCE_OPTIONS = [
   { value: "CANCEL", label: "Cancel" },
   { value: "RETURN", label: "Return" },
   { value: "PACK_FAIL", label: "Pack fail" },
+  { value: "SHORT_PICK", label: "Short pick" },
   { value: "RTO", label: "RTO" },
   { value: "OTHER", label: "Other" },
 ] as const;
@@ -75,6 +76,8 @@ function refundSourceLabel(source?: string | null) {
       return "Return";
     case "PACK_FAIL":
       return "Pack fail";
+    case "SHORT_PICK":
+      return "Short pick";
     case "RTO":
       return "RTO";
     case "OTHER":

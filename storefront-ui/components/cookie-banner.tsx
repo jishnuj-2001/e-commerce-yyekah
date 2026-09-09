@@ -53,7 +53,7 @@ export default function CookieBanner() {
         <button
           type="button"
           onClick={dismiss}
-          className="inline-flex h-9 shrink-0 items-center justify-center bg-[color:var(--madder)] px-4 text-[10px] font-medium uppercase tracking-[0.16em] text-white"
+          className="inline-flex h-9 shrink-0 items-center justify-center bg-ink px-4 text-[10px] font-medium uppercase tracking-[0.16em] text-white"
         >
           OK
         </button>

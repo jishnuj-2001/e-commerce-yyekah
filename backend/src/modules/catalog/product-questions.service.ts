@@ -60,7 +60,7 @@ export class ProductQuestionsService {
 
   private productQuestionsUrl(productId: string, slug?: string | null) {
     const id = slug?.trim() || productId;
-    return `${this.storefrontOrigin()}/product/${encodeURIComponent(id)}#questions`;
+    return `${this.storefrontOrigin()}/product/${encodeURIComponent(id)}`;
   }
 
   private mapPublicAnswer(
@@ -170,7 +170,11 @@ export class ProductQuestionsService {
     const where: Prisma.ProductQuestionWhereInput = {
       userId,
       status: {
-        in: [ProductQuestionStatus.OPEN, ProductQuestionStatus.ANSWERED],
+        in: [
+          ProductQuestionStatus.OPEN,
+          ProductQuestionStatus.ANSWERED,
+          ProductQuestionStatus.REJECTED,
+        ],
       },
     };
     const [total, rows] = await this.prisma.$transaction([

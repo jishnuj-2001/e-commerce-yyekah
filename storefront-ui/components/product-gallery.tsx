@@ -1,7 +1,117 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FadeImage } from "@/components/fade-image";
+
+function ThumbRail({
+  images,
+  activeIndex,
+  onSelect,
+  size,
+}: {
+  images: string[];
+  activeIndex: number;
+  onSelect: (index: number) => void;
+  size: "mobile" | "desktop";
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+
+  const syncOverflow = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    const left = el.scrollLeft > 6;
+    const right = max > 6 && el.scrollLeft < max - 6;
+    setOverflow((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    syncOverflow();
+    const ro = new ResizeObserver(syncOverflow);
+    ro.observe(el);
+    el.addEventListener("scroll", syncOverflow, { passive: true });
+    window.addEventListener("resize", syncOverflow);
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", syncOverflow);
+      window.removeEventListener("resize", syncOverflow);
+    };
+  }, [images.length, syncOverflow]);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const thumb = el.children[activeIndex] as HTMLElement | undefined;
+    if (!thumb) return;
+    const thumbLeft = thumb.offsetLeft;
+    const thumbRight = thumbLeft + thumb.offsetWidth;
+    const viewLeft = el.scrollLeft;
+    const viewRight = viewLeft + el.clientWidth;
+    if (thumbLeft < viewLeft + 8) {
+      el.scrollTo({ left: Math.max(0, thumbLeft - 12), behavior: "smooth" });
+    } else if (thumbRight > viewRight - 8) {
+      el.scrollTo({
+        left: thumbRight - el.clientWidth + 12,
+        behavior: "smooth",
+      });
+    }
+  }, [activeIndex]);
+
+  return (
+    <div className="pdp-thumb-rail">
+      <div
+        ref={scrollerRef}
+        className="pdp-thumb-scroller"
+        onScroll={syncOverflow}
+      >
+        {images.map((src, i) => (
+          <button
+            key={`thumb-${src}-${i}`}
+            type="button"
+            aria-label={`View image ${i + 1}`}
+            aria-current={activeIndex === i ? "true" : undefined}
+            onClick={() => onSelect(i)}
+            className={`relative shrink-0 overflow-hidden border transition ${
+              size === "desktop"
+                ? "h-[4.5rem] w-[3.25rem] duration-200"
+                : "h-14 w-11"
+            } ${
+              activeIndex === i
+                ? "border-ink opacity-100"
+                : "border-ink/15 opacity-50 hover:opacity-80"
+            }`}
+          >
+            <FadeImage
+              src={src}
+              alt=""
+              fill
+              className="pointer-events-none object-cover"
+              sizes="52px"
+            />
+          </button>
+        ))}
+      </div>
+      <span
+        className={`pdp-thumb-fade is-left ${overflow.left ? "is-on" : ""}`}
+        aria-hidden
+      />
+      <span
+        className={`pdp-thumb-fade is-right ${overflow.right ? "is-on" : ""}`}
+        aria-hidden
+      />
+      {overflow.right ? (
+        <span className="pdp-thumb-more" aria-hidden>
+          More →
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 export function ProductGallery({
   images,
@@ -82,29 +192,13 @@ export function ProductGallery({
             <p className="mt-4 text-center text-[10px] uppercase tracking-[0.24em] text-ink/35">
               {activeIndex + 1} / {imgs.length}
             </p>
-            <div className="mt-3 flex justify-center gap-2 overflow-x-auto px-1 pb-1">
-              {imgs.map((src, i) => (
-                <button
-                  key={`dot-${src}-${i}`}
-                  type="button"
-                  aria-label={`View image ${i + 1}`}
-                  aria-current={activeIndex === i ? "true" : undefined}
-                  onClick={() => onSelect(i)}
-                  className={`relative h-14 w-11 shrink-0 overflow-hidden border transition ${
-                    activeIndex === i
-                      ? "border-ink opacity-100"
-                      : "border-ink/15 opacity-50"
-                  }`}
-                >
-                  <FadeImage
-                    src={src}
-                    alt=""
-                    fill
-                    className="pointer-events-none object-cover"
-                    sizes="44px"
-                  />
-                </button>
-              ))}
+            <div className="mt-3">
+              <ThumbRail
+                images={imgs}
+                activeIndex={activeIndex}
+                onSelect={onSelect}
+                size="mobile"
+              />
             </div>
           </>
         ) : null}
@@ -123,29 +217,13 @@ export function ProductGallery({
           />
         </div>
         {imgs.length > 1 ? (
-          <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
-            {imgs.map((src, i) => (
-              <button
-                key={`thumb-${src}-${i}`}
-                type="button"
-                aria-label={`View image ${i + 1}`}
-                aria-current={activeIndex === i ? "true" : undefined}
-                onClick={() => onSelect(i)}
-                className={`relative h-[4.5rem] w-[3.25rem] shrink-0 overflow-hidden border transition duration-200 ${
-                  activeIndex === i
-                    ? "border-ink opacity-100"
-                    : "border-ink/15 opacity-45 hover:opacity-80"
-                }`}
-              >
-                <FadeImage
-                  src={src}
-                  alt=""
-                  fill
-                  className="pointer-events-none object-cover"
-                  sizes="52px"
-                />
-              </button>
-            ))}
+          <div className="mt-4">
+            <ThumbRail
+              images={imgs}
+              activeIndex={activeIndex}
+              onSelect={onSelect}
+              size="desktop"
+            />
           </div>
         ) : null}
       </div>

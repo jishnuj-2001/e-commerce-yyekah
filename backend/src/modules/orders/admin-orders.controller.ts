@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -431,6 +432,35 @@ export class AdminOrdersController {
   ) {
     return this.fulfillment.completePack(id, packId, {
       allowIncomplete: Boolean(body?.allowIncomplete),
+    });
+  }
+
+  @Post(':id/packs/:packId/short-pick')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('pick_pack')
+  shortPick(
+    @Param('id') id: string,
+    @Param('packId') packId: string,
+    @Body()
+    body: {
+      orderItemId: string;
+      quantity?: number;
+      reason?: string;
+      restockQty?: number;
+    },
+    @CurrentUser() user: AuthUser,
+  ) {
+    if (!body?.orderItemId) {
+      throw new BadRequestException('orderItemId is required');
+    }
+    return this.fulfillment.shortPick({
+      orderIdOrNumber: id,
+      packId,
+      orderItemId: body.orderItemId,
+      quantity: body.quantity,
+      reason: body.reason,
+      restockQty: body.restockQty,
+      staffUserId: user.sub,
     });
   }
 

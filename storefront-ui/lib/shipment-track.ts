@@ -6,16 +6,15 @@ export function courierTrackUrl(trackingNumber: string): string {
 }
 
 export const TRACK_COPY = {
-  trackShipment: "Track shipment",
   trackingNumber: "Tracking no.",
   copyTrackingNumber: "Copy tracking number",
   trackingCopied: "Tracking number copied",
   trackingPending:
     "Your tracking number appears here once your order ships.",
   trackEachPack:
-    "Track each shipped shipment below — each has its own tracking number.",
-  trackOpensNewTab: "Opens courier tracking in a new tab",
+    "Each shipped parcel has its own tracking number below.",
   latestCourierUpdate: "Latest courier update",
+  openCarrierTracking: "Open carrier tracking",
 } as const;
 
 /** Map raw courier scan labels to plain customer language. */
@@ -30,12 +29,18 @@ export function friendlyCourierStatus(status: string): string {
 }
 
 /** Short message for failed packs — hide ops ticket / restock jargon. */
-export function customerPackExceptionMessage(note?: string | null): string {
+export function customerPackExceptionMessage(
+  note?: string | null,
+  opts?: { shortPick?: boolean },
+): string {
+  if (opts?.shortPick) {
+    return "We couldn't include every item. A refund was started for the missing pieces; the rest is still shipping.";
+  }
   if (!note?.trim()) {
-    return "We couldn't ship your order. A refund has been started.";
+    return "We couldn't ship this parcel. A refund has been started.";
   }
   if (/refund/i.test(note)) {
-    return "We couldn't ship your order. A refund has been started.";
+    return "We couldn't ship this parcel. A refund has been started.";
   }
-  return "We couldn't ship your order. See the Refund section for details.";
+  return "We couldn't ship this parcel. See the Refund section for details.";
 }

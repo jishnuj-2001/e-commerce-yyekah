@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useAuthStore } from "@/store/auth";
-import { useUiStore } from "@/store/ui";
+import { peekLoginNotice, useUiStore } from "@/store/ui";
 
 /**
  * Account routes are sensitive, so when signed out we should open the login modal
@@ -16,7 +16,8 @@ export function useRequireAccount() {
   return useCallback(() => {
     if (!ready) return false;
     if (isLoggedIn()) return true;
-    openLogin();
+    if (peekLoginNotice()) return false;
+    openLogin("account");
     return false;
   }, [ready, isLoggedIn, openLogin]);
 }

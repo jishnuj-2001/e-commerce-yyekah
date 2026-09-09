@@ -54,6 +54,56 @@ export function orderPipelineIndex(orderStatus: string): number {
   }
 }
 
+/** Numbered stepper used on order details + confirmation heroes. */
+export function FulfillmentPipeline({
+  status,
+  failed,
+}: {
+  status?: string;
+  failed?: boolean;
+}) {
+  if (failed || status === "EXCEPTION" || status === "CANCELLED") return null;
+  const packIdx = packPipelineIndex(status);
+  const idx = packIdx >= 0 ? packIdx : orderPipelineIndex(status || "");
+  if (idx < 0) return null;
+  return (
+    <ol className="mt-5 grid grid-cols-4 gap-2">
+      {FULFILLMENT_PIPELINE.map((step, i) => {
+        const done = i <= idx;
+        const active = i === idx;
+        return (
+          <li key={step} className="min-w-0 text-center">
+            <div className="flex items-center gap-1">
+              <span
+                className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-medium ${
+                  done
+                    ? active
+                      ? "bg-[color:var(--madder)] text-white sf-pipeline-current"
+                      : "bg-[color:var(--sage)] text-white"
+                    : "border border-ink/20 bg-white text-ink/30"
+                }`}
+              >
+                {done ? "✓" : i + 1}
+              </span>
+            </div>
+            <p
+              className={`mt-1.5 truncate text-[9px] uppercase tracking-[0.12em] sm:text-[10px] ${
+                active
+                  ? "text-[color:var(--madder)]"
+                  : done
+                    ? "text-ink"
+                    : "text-ink/35"
+              }`}
+            >
+              {step}
+            </p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export function PackProgressBar({ status }: { status?: string }) {
   if (status === "EXCEPTION" || status === "CANCELLED") return null;
   const idx = packPipelineIndex(status);
@@ -121,7 +171,13 @@ function TimelineRail({
   );
 }
 
-function TimelineBody({ events }: { events: PackTimelineEvent[] }) {
+function TimelineBody({
+  events,
+  newestFirst = false,
+}: {
+  events: PackTimelineEvent[];
+  newestFirst?: boolean;
+}) {
   const terminal = events.some(
     (e) => e.label === "Delivered" || e.kind === "refund",
   );
@@ -129,7 +185,10 @@ function TimelineBody({ events }: { events: PackTimelineEvent[] }) {
     <ol className="space-y-0">
       {events.map((event, i) => {
         const isLast = i === events.length - 1;
-        const current = isLast && !terminal && event.kind !== "refund";
+        const current =
+          (newestFirst ? i === 0 : isLast) &&
+          !terminal &&
+          event.kind !== "refund";
         return (
           <li key={`${event.at}-${event.label}-${i}`} className="flex gap-3 pb-5 last:pb-0">
             <TimelineRail
@@ -163,15 +222,31 @@ export function PackTimelineList({
   events,
   compact = false,
   defaultOpen = false,
+  alwaysOpen = false,
+  newestFirst = false,
 }: {
   events: PackTimelineEvent[];
   compact?: boolean;
   defaultOpen?: boolean;
+  alwaysOpen?: boolean;
+  newestFirst?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || alwaysOpen);
   if (!events.length) return null;
 
-  const latest = events[events.length - 1];
+  const ordered = newestFirst ? [...events].reverse() : events;
+  const latest = newestFirst ? ordered[0] : ordered[ordered.length - 1];
+
+  if (alwaysOpen) {
+    return (
+      <div className={compact ? "mt-3" : "mt-4"}>
+        <p className="mb-3 text-[10px] font-medium uppercase tracking-[0.12em] text-muted">
+          Tracking
+        </p>
+        <TimelineBody events={ordered} newestFirst={newestFirst} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -185,7 +260,7 @@ export function PackTimelineList({
       >
         <span className="min-w-0">
           <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">
-            Status updates
+            Tracking
           </span>
           {!open ? (
             <span className="mt-0.5 block truncate text-[11px] text-ink/80">
@@ -208,7 +283,7 @@ export function PackTimelineList({
       </button>
       {open ? (
         <div className="mt-3">
-          <TimelineBody events={events} />
+          <TimelineBody events={ordered} newestFirst={newestFirst} />
         </div>
       ) : null}
     </div>
