@@ -89,6 +89,12 @@ if [[ "$RUN_CDK" == "true" ]]; then
   put_neon_secret
 fi
 
+echo "==> SES templates upsert"
+cd "$ROOT/backend"
+if [[ ! -d node_modules ]]; then npm ci; fi
+npx ts-node --transpile-only scripts/deploy-ses-templates.ts
+cd "$ROOT"
+
 if [[ -n "${RAZORPAY_KEY_ID:-}" && -n "${RAZORPAY_KEY_SECRET:-}" && -n "${RAZORPAY_WEBHOOK_SECRET:-}" ]]; then
   echo "==> Update Razorpay secret"
   RAZORPAY_JSON=$(python3 - <<'PY'

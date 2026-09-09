@@ -2,7 +2,7 @@
 
 YYEKAH sends order, support, announcement, and shopper OTP mail through **SES only** (`EMAIL_TRANSPORT=ses`). Local/dev without credentials uses mock logging.
 
-Shared HTML lives in `backend/src/modules/notifications/email-layout.ts` (`wrapBrandedEmail`, `emailCta`, item rows, OTP body). CDK (`infrastructure/lib/ses-stack.ts`) and `npx ts-node scripts/deploy-ses-templates.ts` import `SES_TEMPLATE_SPECS` from that kit — do not paste a third copy of the shell.
+Shared HTML lives in `backend/src/modules/notifications/email-layout.ts` (`wrapBrandedEmail`, `emailCta`, item rows, OTP body). Deploy upserts `SES_TEMPLATE_SPECS` via `npx ts-node scripts/deploy-ses-templates.ts` — do not paste a third copy of the shell. CDK `YyekahSes-*` owns domain / sandbox identity and updates templates already in the stack; it does not create new SES template names (CloudFormation cannot adopt names that already exist).
 
 Layout is a **white canvas**, left logo, system sans, one full-width ink CTA. OTP is code-as-headline (no button). Product thumbs are HTTPS catalog URLs. Customer mail never links to a public courier tracker.
 
@@ -14,7 +14,7 @@ Configure in Console → **Settings → Infrastructure** (single From name/addre
 
 Storefront links in CTAs use `STOREFRONT_PUBLIC_URL` (default `https://www.yyekah.com`).
 
-## Templates (CDK `YyekahSes-*`)
+## Templates (`deploy-ses-templates.ts`)
 
 | Template | Event | CTA |
 | --- | --- | --- |
@@ -27,13 +27,13 @@ Storefront links in CTAs use `STOREFRONT_PUBLIC_URL` (default `https://www.yyeka
 | `yyekah-question-answered` | Product Q&A | View product |
 | `yyekah-question-rejected` | Question not published | View orders |
 | `yyekah-auth-otp` | Shopper 6-digit login / email-verify OTP | — |
-| `yyekah-email-otp` | Legacy alias (same HTML; CDK id `EmailOtp`) | — |
+| `yyekah-email-otp` | Legacy alias (same HTML as auth OTP) | — |
 
 Announcements use `sendHtml` (dynamic body). Optional `ctaLabel` + `ctaHref` (`/path` or `https://*.yyekah.com`) render a full-width ink button. Footer: Manage email preferences (`/account?tab=profile`).
 
 HTML is `color-scheme: light` (ink on white). Logo from `EMAIL_LOGO_URL` / `logo-ink.png`.
 
-After changing template HTML, **redeploy SES templates** without a full CDK pass:
+Deploy · Dev upserts these on every run (`scripts/deploy-ses-templates.ts`). CDK does not create new template names (they already exist in the account). After changing HTML locally:
 
 ```bash
 cd backend && npx ts-node --transpile-only scripts/deploy-ses-templates.ts

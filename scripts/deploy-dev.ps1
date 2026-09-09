@@ -72,6 +72,13 @@ if ($RootDomain) {
 if ($LASTEXITCODE -ne 0) { throw "cdk deploy failed" }
 }
 
+Write-Host "==> SES templates upsert"
+Set-Location (Join-Path $Root "backend")
+if (-not (Test-Path "node_modules")) { npm ci }
+npx ts-node --transpile-only scripts/deploy-ses-templates.ts
+if ($LASTEXITCODE -ne 0) { throw "SES template upsert failed" }
+Set-Location $Root
+
 aws secretsmanager put-secret-value `
   --secret-id $SecretName `
   --secret-string $DbUrl `

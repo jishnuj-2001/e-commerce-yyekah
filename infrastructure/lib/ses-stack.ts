@@ -12,13 +12,26 @@ export interface SesStackProps extends cdk.StackProps {
 }
 
 /**
- * SES transactional templates + optional sandbox / domain identity.
+ * SES identity + the templates already in YyekahSes-* CloudFormation.
+ * New SES names must not be added here — CreateTemplate fails if
+ * deploy-ses-templates.ts already registered them (AlreadyExists).
  */
+const CFN_OWNED_TEMPLATE_IDS = new Set([
+  'OrderConfirmed',
+  'OrderCancelled',
+  'OrderShipped',
+  'AuthOtp',
+  'EmailOtp',
+  'SupportReply',
+  'SupportStatus',
+]);
+
 export class SesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: SesStackProps) {
     super(scope, id, props);
 
     for (const t of SES_TEMPLATE_SPECS) {
+      if (!CFN_OWNED_TEMPLATE_IDS.has(t.id)) continue;
       new ses.CfnTemplate(this, t.id, {
         template: {
           templateName: t.name,
