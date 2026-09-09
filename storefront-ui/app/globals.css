@@ -756,6 +756,8 @@ body {
     display: flex;
     flex-wrap: nowrap;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -1137,6 +1139,7 @@ body {
   /* Above modal-root (110) and select-menu-portal (120) */
   .toast-host {
     z-index: 130;
+    top: calc(var(--storefront-chrome-h, 5.25rem) + 0.5rem);
   }
 
   .modal-backdrop {
@@ -1146,7 +1149,7 @@ body {
 
   .modal-is-leaving .modal-backdrop,
   .modal-is-leaving .modal-backdrop-dark {
-    animation: fade-out 0.28s cubic-bezier(0.3, 0, 1, 1) both;
+    animation: fade-out 0.38s cubic-bezier(0.2, 0, 0, 1) both;
   }
 
   .modal-panel-sheet {
@@ -1162,7 +1165,7 @@ body {
   }
 
   .modal-is-leaving .modal-panel-sheet {
-    animation: sheet-down 0.28s cubic-bezier(0.3, 0, 1, 1) both;
+    animation: sheet-down 0.38s cubic-bezier(0.2, 0, 0, 1) both;
   }
 
   .modal-panel-center {
@@ -1177,7 +1180,7 @@ body {
   }
 
   .modal-is-leaving .modal-panel-center {
-    animation: modal-out 0.28s cubic-bezier(0.3, 0, 1, 1) both;
+    animation: modal-out 0.38s cubic-bezier(0.2, 0, 0, 1) both;
   }
 
   /* Bottom sheet on phone; right panel on sm+ — shared by bag + sign-in */
@@ -1187,7 +1190,6 @@ body {
     padding-bottom: env(safe-area-inset-bottom, 0px);
     isolation: isolate;
     overflow: hidden;
-    contain: paint;
     background: #ffffff;
     border-top: 1px solid var(--line);
     box-shadow: 0 -8px 32px rgba(10, 10, 10, 0.08);
@@ -1206,7 +1208,8 @@ body {
   }
 
   .modal-is-leaving .drawer-panel {
-    animation: sheet-down 0.28s cubic-bezier(0.3, 0, 1, 1) both;
+    contain: none;
+    animation: sheet-down 0.38s cubic-bezier(0.2, 0, 0, 1) both;
   }
 
   .qa-thread {
@@ -1282,7 +1285,7 @@ body {
     }
 
     .modal-is-leaving .modal-panel-sheet {
-      animation: modal-out 0.28s cubic-bezier(0.3, 0, 1, 1) both;
+      animation: modal-out 0.38s cubic-bezier(0.2, 0, 0, 1) both;
     }
 
     .drawer-panel {
@@ -1298,7 +1301,8 @@ body {
     }
 
     .modal-is-leaving .drawer-panel {
-      animation: sheet-out 0.28s cubic-bezier(0.3, 0, 1, 1) both;
+      contain: none;
+      animation: sheet-out 0.38s cubic-bezier(0.2, 0, 0, 1) both;
     }
   }
 
@@ -2333,9 +2337,10 @@ body {
 /* Geo market hint — smooth enter / open / dismiss */
 .market-geo-hint {
   display: grid;
+  grid-template-rows: 0fr;
   overflow: hidden;
   border-bottom: 1px solid transparent;
-  background: color-mix(in srgb, var(--paper-muted) 60%, transparent);
+  background: #ffffff;
   transition:
     grid-template-rows 0.38s cubic-bezier(0.2, 0, 0, 1),
     opacity 0.32s cubic-bezier(0.2, 0, 0, 1),
@@ -2362,6 +2367,7 @@ body {
 
 .market-geo-hint-shell {
   overflow: hidden;
+  min-height: 0;
 }
 
 .market-geo-hint-inner {
@@ -2375,23 +2381,6 @@ body {
   font-size: 11px;
   line-height: 1.35;
   color: color-mix(in srgb, var(--ink) 70%, transparent);
-  transform: translateY(-6px);
-  opacity: 0;
-  transition:
-    transform 0.38s cubic-bezier(0.2, 0, 0, 1),
-    opacity 0.32s cubic-bezier(0.2, 0, 0, 1);
-}
-
-.market-geo-hint-open .market-geo-hint-inner {
-  transform: translateY(0);
-  opacity: 1;
-  transition-delay: 0.06s;
-}
-
-.market-geo-hint-closed .market-geo-hint-inner {
-  transform: translateY(-4px);
-  opacity: 0;
-  transition-delay: 0s;
 }
 
 .market-geo-hint-copy {
@@ -2492,9 +2481,7 @@ body {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 0%, rgba(255, 255, 255, 0.55), transparent 58%),
-    linear-gradient(180deg, #f4f4f4 0%, #e8e8e8 100%);
+  background: var(--paper);
   animation: market-switch-scene-in 0.55s cubic-bezier(0.2, 0, 0, 1) both;
 }
 
@@ -2504,328 +2491,70 @@ body {
   pointer-events: none;
 }
 
-.market-switch-curtain {
-  position: absolute;
-  inset: 0;
-  background: var(--paper);
-  transform: translateY(100%);
-  animation: market-switch-curtain-rise 0.72s cubic-bezier(0.2, 0, 0, 1) both;
-  z-index: 0;
-}
-
-.market-switch-scene-bg {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background:
-    radial-gradient(
-      ellipse 85% 65% at 50% 108%,
-      color-mix(in srgb, var(--sage) 11%, transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse 55% 42% at 50% -8%,
-      color-mix(in srgb, var(--ink) 4%, transparent),
-      transparent 68%
-    );
-  animation: market-switch-bg-breathe 2.8s cubic-bezier(0.45, 0, 0.55, 1)
-    infinite alternate;
-}
-
-.market-switch-orb {
-  position: absolute;
-  border-radius: 9999px;
-  pointer-events: none;
-  z-index: 1;
-  filter: blur(40px);
-  opacity: 0.35;
-}
-
-.market-switch-orb-a {
-  width: min(42vw, 280px);
-  height: min(42vw, 280px);
-  left: 8%;
-  top: 18%;
-  background: color-mix(in srgb, var(--sage) 28%, transparent);
-  animation: market-switch-orb-drift-a 3.2s cubic-bezier(0.45, 0, 0.55, 1)
-    infinite alternate;
-}
-
-.market-switch-orb-b {
-  width: min(36vw, 220px);
-  height: min(36vw, 220px);
-  right: 6%;
-  bottom: 16%;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  animation: market-switch-orb-drift-b 3.6s cubic-bezier(0.45, 0, 0.55, 1)
-    infinite alternate;
-}
-
-.market-switch-scene-lines {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0.6;
-}
-
-.market-switch-scene-lines span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    color-mix(in srgb, var(--ink) 14%, transparent) 16%,
-    color-mix(in srgb, var(--ink) 14%, transparent) 84%,
-    transparent
-  );
-  animation: market-switch-line-in 0.82s cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.market-switch-scene-lines span:first-child {
-  left: 10%;
-  animation-delay: 0.06s;
-}
-
-.market-switch-scene-lines span:nth-child(2) {
-  right: 10%;
-  animation-delay: 0.14s;
-}
-
-.market-switch-thread {
-  top: 42%;
-  left: -20%;
-  right: auto;
-  width: 140%;
-  height: 1px;
-  bottom: auto;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--sage) 55%, transparent) 50%,
-    transparent
-  );
-  animation: market-switch-thread-sweep 2.1s cubic-bezier(0.45, 0, 0.55, 1)
-    0.35s infinite;
-}
-
-.market-switch-thread-b {
-  top: 58%;
-  animation-delay: 0.95s;
-  opacity: 0.65;
-}
-
-.market-switch-frame {
+.market-switch-plain {
   position: relative;
   z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 0;
-  padding: 1.75rem 1.6rem 2.1rem;
+  gap: 0.4rem;
+  padding: 1.5rem 1.25rem;
   max-width: 22rem;
-  overflow: hidden;
-  contain: paint;
-  background: #ffffff;
-  border: 1px solid var(--line);
-  box-shadow: 0 18px 40px rgba(10, 10, 10, 0.08);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.market-switch-frame > * {
-  position: relative;
-  z-index: 1;
-}
-
-.market-switch-frame::after {
-  content: none;
-}
-
-.market-switch-logo-stage {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-.market-switch-ring {
-  position: absolute;
-  border-radius: 9999px;
-  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
-}
-
-.market-switch-ring-outer {
-  width: 5.75rem;
-  height: 5.75rem;
-  animation: market-switch-ring-pulse 2.4s cubic-bezier(0.45, 0, 0.55, 1)
-    infinite;
-}
-
-.market-switch-ring-inner {
-  width: 4.5rem;
-  height: 4.5rem;
-  animation: market-switch-ring-pulse 2.4s cubic-bezier(0.45, 0, 0.55, 1) 0.35s
-    infinite reverse;
-}
-
-.market-switch-logo-wrap {
-  animation: market-switch-logo-in 0.78s cubic-bezier(0.2, 0, 0, 1) 0.1s both;
 }
 
 .market-switch-logo {
-  height: 2.5rem;
-  width: auto;
-  object-fit: contain;
-  animation: market-switch-logo-shimmer 2.6s cubic-bezier(0.45, 0, 0.55, 1) 0.5s
-    infinite;
-}
-
-@media (min-width: 768px) {
-  .market-switch-ring-outer {
-    width: 6.5rem;
-    height: 6.5rem;
-  }
-
-  .market-switch-ring-inner {
-    width: 5rem;
-    height: 5rem;
-  }
-
-  .market-switch-logo {
-    height: 2.85rem;
-  }
+  display: block;
+  width: 5.5rem;
+  height: auto;
+  margin-bottom: 0.85rem;
 }
 
 .market-switch-eyebrow {
-  margin-top: 1.1rem;
-  font-size: 9px;
+  margin: 0;
+  font-size: 10px;
   font-weight: 500;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--ink) 42%, transparent);
-  animation: market-switch-rise 0.62s cubic-bezier(0.2, 0, 0, 1) 0.22s both;
-}
-
-.market-switch-eyebrow-gap {
-  margin-left: 0.55em;
-}
-
-.market-switch-title {
-  margin-top: 0.35rem;
-  font-family: var(--font-display), ui-serif, Georgia, serif;
-  font-size: clamp(1.35rem, 4.2vw, 1.85rem);
-  font-weight: 400;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  animation: market-switch-rise 0.68s cubic-bezier(0.2, 0, 0, 1) 0.32s both;
-}
-
-.market-switch-brand {
-  font-style: normal;
-  display: inline-block;
-  animation: market-switch-brand-settle 0.9s cubic-bezier(0.2, 0, 0, 1) 0.38s
-    both;
-}
-
-.market-switch-sep {
-  margin-inline: 0.35em;
-  color: color-mix(in srgb, var(--sage) 85%, transparent);
-  display: inline-block;
-  animation: market-switch-fade 0.5s cubic-bezier(0.2, 0, 0, 1) 0.52s both;
+  color: color-mix(in srgb, var(--ink) 45%, transparent);
+  animation: market-switch-copy-in 0.62s cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 .market-switch-region {
-  display: inline-block;
-  animation: market-switch-region-in 0.72s cubic-bezier(0.2, 0, 0, 1) 0.38s both;
+  margin: 0;
+  font-size: clamp(1.75rem, 4vw, 2.35rem);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+  animation: market-switch-copy-in 0.68s cubic-bezier(0.2, 0, 0, 1) 0.08s both;
 }
 
 .market-switch-meta {
-  margin-top: 0.45rem;
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--ink) 48%, transparent);
-  animation: market-switch-rise 0.56s cubic-bezier(0.2, 0, 0, 1) 0.58s both;
-}
-
-.market-switch-origin {
-  margin-top: 0.55rem;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--ink) 72%, transparent);
-  animation: market-switch-rise 0.56s cubic-bezier(0.2, 0, 0, 1) 0.64s both;
+  margin: 0.15rem 0 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--ink) 55%, transparent);
+  animation: market-switch-copy-in 0.64s cubic-bezier(0.2, 0, 0, 1) 0.16s both;
 }
 
 .market-switch-fulfillment {
-  margin-top: 0.4rem;
-  max-width: 18rem;
-  margin-inline: auto;
-  font-size: 11px;
-  line-height: 1.35;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--ink) 44%, transparent);
-  animation: market-switch-fade 0.58s cubic-bezier(0.2, 0, 0, 1) 0.72s both;
-}
-
-.market-switch-tagline {
-  margin-top: 0.55rem;
+  margin: 0.1rem 0 0;
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: color-mix(in srgb, var(--ink) 38%, transparent);
-  animation: market-switch-fade 0.58s cubic-bezier(0.2, 0, 0, 1) 0.68s both;
+  color: color-mix(in srgb, var(--ink) 40%, transparent);
+  animation: market-switch-copy-in 0.64s cubic-bezier(0.2, 0, 0, 1) 0.24s both;
 }
 
-.market-switch-progress {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  z-index: 4;
-}
-
-.market-switch-progress-track {
-  position: relative;
-  height: 2px;
-  overflow: hidden;
-  background: rgba(10, 10, 10, 0.08);
-  border: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.market-switch-progress-fill {
-  position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--sage) 35%, transparent),
-    var(--sage) 42%,
-    var(--ink) 100%
-  );
-  animation: market-switch-progress-fill var(--market-switch-duration)
-    cubic-bezier(0.22, 0.03, 0.26, 1) 0.15s forwards;
-}
-
-.market-switch-progress-glow {
-  position: absolute;
-  top: -1px;
-  left: 0;
-  width: 28%;
-  height: 4px;
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--sage) 55%, transparent);
-  filter: blur(3px);
-  opacity: 0;
-  animation: market-switch-progress-glow var(--market-switch-duration)
-    cubic-bezier(0.22, 0.03, 0.26, 1) 0.15s forwards;
+@keyframes market-switch-copy-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 @keyframes market-switch-scene-in {
@@ -2840,205 +2569,18 @@ body {
 @keyframes market-switch-scene-out {
   to {
     opacity: 0;
-    transform: scale(1.015);
-  }
-}
-
-@keyframes market-switch-curtain-rise {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-@keyframes market-switch-bg-breathe {
-  from {
-    opacity: 0.68;
-    transform: scale(1);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1.04);
-  }
-}
-
-@keyframes market-switch-orb-drift-a {
-  from {
-    transform: translate(0, 0);
-  }
-  to {
-    transform: translate(18px, -12px);
-  }
-}
-
-@keyframes market-switch-orb-drift-b {
-  from {
-    transform: translate(0, 0);
-  }
-  to {
-    transform: translate(-14px, 10px);
-  }
-}
-
-@keyframes market-switch-line-in {
-  from {
-    opacity: 0;
-    transform: scaleY(0.2);
-  }
-  to {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-}
-
-@keyframes market-switch-thread-sweep {
-  0% {
-    transform: translateX(-8%);
-    opacity: 0;
-  }
-  20% {
-    opacity: 0.75;
-  }
-  80% {
-    opacity: 0.75;
-  }
-  100% {
-    transform: translateX(8%);
-    opacity: 0;
-  }
-}
-
-@keyframes market-switch-logo-in {
-  from {
-    opacity: 0;
-    transform: translateY(22px) scale(0.9);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes market-switch-logo-shimmer {
-  0%,
-  100% {
-    filter: brightness(1);
-  }
-  50% {
-    filter: brightness(1.06);
-  }
-}
-
-@keyframes market-switch-ring-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.96);
-  }
-  50% {
-    opacity: 0.85;
-    transform: scale(1.04);
-  }
-}
-
-@keyframes market-switch-rise {
-  from {
-    opacity: 0;
-    transform: translateY(18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes market-switch-brand-settle {
-  from {
-    letter-spacing: 0.08em;
-    opacity: 0;
-  }
-  to {
-    letter-spacing: 0;
-    opacity: 1;
-  }
-}
-
-@keyframes market-switch-region-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px) skewX(-4deg);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) skewX(0deg);
-  }
-}
-
-@keyframes market-switch-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes market-switch-progress-fill {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-@keyframes market-switch-progress-glow {
-  0% {
-    opacity: 0;
-    left: 0;
-  }
-  15% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-    left: 72%;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .market-switch-scene,
   .market-switch-scene-exit,
-  .market-switch-curtain,
-  .market-switch-scene-bg,
-  .market-switch-orb,
-  .market-switch-scene-lines span,
-  .market-switch-logo-wrap,
-  .market-switch-logo,
-  .market-switch-ring,
   .market-switch-eyebrow,
-  .market-switch-title,
-  .market-switch-brand,
-  .market-switch-sep,
   .market-switch-region,
   .market-switch-meta,
-  .market-switch-origin,
-  .market-switch-fulfillment,
-  .market-switch-tagline,
-  .market-switch-progress-fill,
-  .market-switch-progress-glow,
-  .market-switch-frame::after {
+  .market-switch-fulfillment {
     animation: none !important;
-  }
-
-  .market-switch-curtain {
-    transform: none;
-  }
-
-  .market-switch-progress-fill {
-    transform: scaleX(1);
+    filter: none !important;
   }
 }
 
@@ -3620,6 +3162,8 @@ body {
 
 .pdp-thumb-rail {
   position: relative;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  padding-top: 0.85rem;
 }
 
 .pdp-thumb-scroller {
@@ -3629,7 +3173,14 @@ body {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
+  padding-inline: 1rem;
   padding-bottom: 0.25rem;
+}
+
+@media (min-width: 640px) {
+  .pdp-thumb-scroller {
+    padding-inline: 0;
+  }
 }
 
 .pdp-thumb-fade {
@@ -3826,7 +3377,7 @@ body {
 @keyframes toast-enter {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.96);
+    transform: translateY(-12px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -3841,7 +3392,7 @@ body {
   }
   to {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: translateY(-6px) scale(0.98);
   }
 }
 
@@ -4288,6 +3839,37 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .sf-pipeline-current {
     animation: none;
+  }
+}
+
+.nav-logo-ink-loop {
+  animation: nav-logo-ink 2.4s ease-in-out infinite;
+}
+
+@keyframes nav-logo-ink {
+  0%,
+  34% {
+    opacity: 1;
+    filter: none;
+  }
+  52%,
+  58% {
+    opacity: 0;
+    filter: blur(6px);
+  }
+  82%,
+  100% {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-logo-ink-loop {
+    animation: none;
+    opacity: 1;
+    filter: none;
+    transform: none;
   }
 }
 

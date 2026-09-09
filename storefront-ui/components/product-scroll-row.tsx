@@ -59,7 +59,7 @@ export default function ProductScrollRow({
   const showArrows = products.length > 2;
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       {showArrows && canPrev ? (
         <button
           type="button"

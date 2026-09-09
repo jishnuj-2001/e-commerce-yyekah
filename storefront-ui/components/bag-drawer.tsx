@@ -14,7 +14,7 @@ import { revalidateBagStock } from "@/lib/revalidate-bag-stock";
 import { notifyBagStockSync } from "@/lib/bag-stock-notify";
 import { useCartStore } from "@/store/cart";
 import { useUiStore } from "@/store/ui";
-import { BagLinesSkeleton } from "@/components/skeletons";
+import { BagLinesSkeleton, BagDrawerFooterSkeleton } from "@/components/skeletons";
 
 function isCheckoutRoute(path: string) {
   return (
@@ -287,6 +287,8 @@ export default function BagDrawer() {
             </ul>
           )}
         </div>
+
+        {!_hasHydrated ? <BagDrawerFooterSkeleton /> : null}
 
         {_hasHydrated && items.length > 0 ? (
           <div className="shrink-0 drawer-footer-glass px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">

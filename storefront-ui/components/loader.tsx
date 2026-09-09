@@ -200,6 +200,17 @@ export const ROUTE_BUSY_START_EVENT = "yyekah:route-busy-start";
 /** Fired when the destination page shell has mounted. */
 export const ROUTE_COMMITTED_EVENT = "yyekah:route-committed";
 
+/** Nav ink logo: start looping, finish to sharp, or snap off (back). */
+export const NAV_LOGO_EVENT = "yyekah:nav-logo";
+export type NavLogoPhase = "start" | "finish" | "abort";
+
+export function dispatchNavLogo(phase: NavLogoPhase) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(NAV_LOGO_EVENT, { detail: { phase } }),
+  );
+}
+
 export function isRouteProgressBarOnly(el: HTMLElement) {
   return (
     el.hasAttribute(ROUTE_PROGRESS_BAR_ONLY_ATTR) ||

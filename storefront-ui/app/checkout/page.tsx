@@ -27,7 +27,7 @@ import CheckoutOfferCard, {
   offerScopeLabel,
   type OfferAppliesTo,
 } from "@/components/checkout-offer-card";
-import { BagLinesSkeleton } from "@/components/skeletons";
+import { CheckoutPageSkeleton } from "@/components/skeletons";
 import AuthGate from "@/components/auth-gate";
 import {
   addressFormError,
@@ -221,18 +221,14 @@ export default function CheckoutPage() {
         const msg =
           bagStockDetailMessage(result) ||
           "Some items sold out and were removed from your bag";
-        toast(msg, "error");
         setStockDetail(msg);
         setError("stock");
       } else if (result.clamped) {
         const msg =
           bagStockDetailMessage(result) ||
           "Quantities updated to match available stock";
-        toast(msg, "error");
         setStockDetail(msg);
         setError("stock");
-      } else if (result.priceChanged) {
-        toast("Bag prices were updated to match the catalog", "success");
       }
       stockSynced.current = true;
     }
@@ -264,18 +260,14 @@ export default function CheckoutPage() {
       const msg =
         bagStockDetailMessage(result) ||
         "Some items sold out and were removed from your bag";
-      toast(msg, "error");
       setStockDetail(msg);
       setError("stock");
     } else if (result.clamped) {
       const msg =
         bagStockDetailMessage(result) ||
         "Quantities updated to match available stock";
-      toast(msg, "error");
       setStockDetail(msg);
       setError("stock");
-    } else if (result.priceChanged) {
-      toast("Bag prices were updated to match the catalog", "success");
     }
   }, [
     cartReady,
@@ -564,11 +556,7 @@ export default function CheckoutPage() {
   }
 
   if (!cartReady) {
-    return (
-      <main className="container-site py-6 md:py-8">
-        <BagLinesSkeleton />
-      </main>
-    );
+    return <CheckoutPageSkeleton />;
   }
 
   if (items.length === 0) {
@@ -581,11 +569,7 @@ export default function CheckoutPage() {
         </main>
       );
     }
-    return (
-      <main className="container-site py-6 md:py-8">
-        <BagLinesSkeleton rows={2} />
-      </main>
-    );
+    return <CheckoutPageSkeleton />;
   }
 
   if (!ready || !user) {
@@ -759,7 +743,6 @@ export default function CheckoutPage() {
       }
       if (useCartStore.getState().items.length === 0) {
         setError("Your bag is empty");
-        toast("Some items sold out and were removed from your bag", "error");
         return;
       }
 

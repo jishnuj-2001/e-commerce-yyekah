@@ -7,10 +7,11 @@ import {
   type MarketPublic,
 } from "@/lib/markets";
 import { MARKET_INTRO_STORAGE_KEY } from "@/lib/markets";
+import { NAV_LOGO_CYCLE_MS } from "@/lib/logo-ink-motion";
 import { useMarketStore } from "@/store/market";
 
-/** Branded overlay hold time (ms). */
-export const MARKET_SWITCH_MIN_MS = 1900;
+/** Hold at least one full nav ink loop before the overlay exits. */
+export const MARKET_SWITCH_MIN_MS = NAV_LOGO_CYCLE_MS;
 
 /** Fade-out before unmount on intro-only overlays. */
 export const MARKET_SWITCH_EXIT_MS = 520;

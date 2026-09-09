@@ -182,7 +182,7 @@ export function ProductGallery({
                 fill
                 priority={i === 0}
                 className="object-cover"
-                sizes="100vw"
+                sizes="100%"
               />
             </div>
           ))}

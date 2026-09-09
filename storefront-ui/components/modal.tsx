@@ -5,6 +5,7 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -24,6 +25,8 @@ type ModalProps = {
   backdropClassName?: string;
   rootClassName?: string;
   labelledBy?: string;
+  panelStyle?: CSSProperties;
+  rootStyle?: CSSProperties;
 };
 
 export default function Modal({
@@ -35,6 +38,8 @@ export default function Modal({
   backdropClassName = "",
   rootClassName = "",
   labelledBy,
+  panelStyle,
+  rootStyle,
 }: ModalProps) {
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -95,6 +100,7 @@ export default function Modal({
   return createPortal(
     <div
       className={`${rootCls} ${rootClassName} ${leaveCls}`}
+      style={rootStyle}
       role="dialog"
       aria-modal="true"
       aria-labelledby={labelledBy || fallbackId}
@@ -107,6 +113,7 @@ export default function Modal({
       />
       <div
         className={`${panelCls} ${panelClassName}`}
+        style={panelStyle}
         onClick={(e) => e.stopPropagation()}
       >
         {children}

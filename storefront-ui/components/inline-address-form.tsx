@@ -164,7 +164,6 @@ export default function InlineAddressForm({
         isDefault: makeDefault || addrForm.isDefault,
       });
       await refresh();
-      toast("Address saved");
       onSaved(saved);
     } catch (e) {
       const msg = (e as Error).message;

@@ -1201,7 +1201,7 @@ function AccountContent() {
                           </Link>
                         ) : null}
 
-                        <div className="mt-6 max-h-[22rem] space-y-5 overflow-y-auto">
+                        <div className="mt-6 space-y-5">
                           {messagesFor(selected).map((m) => (
                             <div key={m.id} className="text-sm">
                               <p className="text-[10px] uppercase tracking-wide text-ink/40">

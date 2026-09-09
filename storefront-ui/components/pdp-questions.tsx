@@ -15,6 +15,7 @@ import { hasVerifiedEmail } from "@/lib/contact";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "@/components/toast-host";
+import { usePhoneSheetViewport } from "@/lib/phone-sheet-viewport";
 
 const PROMPTS = [
   "Does this run large or small?",
@@ -75,6 +76,7 @@ export default function PdpQuestions({
   const [pending, setPending] = useState(false);
   const [submittedNote, setSubmittedNote] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const sheet = usePhoneSheetViewport(open);
 
   useEffect(() => {
     if (!open) return;
@@ -161,7 +163,9 @@ export default function PdpQuestions({
       onClose={onClose}
       variant="drawer"
       labelledBy="pdp-questions-title"
-      panelClassName="flex max-h-[92dvh] w-full flex-col overflow-hidden !p-0 sm:max-h-none sm:!max-w-md"
+      panelClassName="flex max-sm:h-[min(88dvh,100%)] max-sm:min-h-[min(88dvh,100%)] w-full flex-col overflow-hidden !p-0 sm:h-full sm:!max-w-md"
+      panelStyle={sheet.panelStyle}
+      rootStyle={sheet.rootStyle}
     >
       <div className="flex h-full min-h-0 flex-col">
         <div className="shrink-0 border-b border-ink/10 px-5 pb-4 pt-5">

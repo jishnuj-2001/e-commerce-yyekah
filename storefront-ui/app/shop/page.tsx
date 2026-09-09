@@ -1025,7 +1025,7 @@ function ShopInner() {
                 {pageQuery.loadingMore ? (
                   <ProductGridSkeleton
                     count={4}
-                    className="grid grid-cols-2 gap-x-3 gap-y-14 sm:gap-x-8 sm:gap-y-20"
+                    className="grid grid-cols-2 gap-x-2.5 gap-y-10 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24"
                   />
                 ) : hasMore ? (
                   <div className="flex justify-center py-10">

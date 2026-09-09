@@ -12,7 +12,7 @@ let savedBodyOverflow = "";
 let savedBodyOverscroll = "";
 
 /** Panel slide/fade — matches drawer + mobile nav CSS */
-export const PANEL_EXIT_MS = 320;
+export const PANEL_EXIT_MS = 380;
 
 export function lockStickyChromeScroll() {
   if (typeof document === "undefined") return;

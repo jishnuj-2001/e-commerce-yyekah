@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import Link from "next/link";
 import { MagazineMedia } from "@/components/magazine-media";
+import { usePlayAfterReveal } from "@/lib/play-after-reveal";
 
 export type StillSlide = {
   imageUrl: string;
@@ -33,6 +34,8 @@ export function MagazineStillCarousel({
   const [reduce, setReduce] = useState(false);
   const dragX = useRef<number | null>(null);
   const dragged = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const play = usePlayAfterReveal(rootRef);
 
   useEffect(() => {
     setReduce(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -47,12 +50,12 @@ export function MagazineStillCarousel({
   );
 
   useEffect(() => {
-    if (reduce || slides.length < 2) return;
+    if (reduce || slides.length < 2 || !play) return;
     const t = window.setInterval(() => {
       setIndex((i) => (i + 1) % slides.length);
     }, intervalMs);
     return () => window.clearInterval(t);
-  }, [intervalMs, reduce, slides.length]);
+  }, [intervalMs, reduce, slides.length, play]);
 
   if (!slides.length) return null;
 
@@ -72,7 +75,7 @@ export function MagazineStillCarousel({
   }
 
   return (
-    <div className={className}>
+    <div ref={rootRef} className={className}>
       <div
         className={`relative overflow-hidden ${frameClassName}`}
         onPointerDown={onPointerDown}

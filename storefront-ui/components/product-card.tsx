@@ -4,7 +4,11 @@ import Link from "next/link";
 import DualImageAuto from "@/components/dual-image-auto";
 import { Product } from "@/types";
 import { useFormatPrice } from "@/lib/use-format-price";
-import { merchBadgesFromProduct, promoBadgeClass } from "@/lib/product-badges";
+import {
+  merchBadgesFromProduct,
+  TILE_CHIP_NEW,
+  TILE_CHIP_OFFER,
+} from "@/lib/product-badges";
 import { productTileMeta } from "@/lib/product-display";
 
 /** Lookbook tile — tap through to PDP for size, bag, or show interest. */
@@ -38,17 +42,15 @@ export default function ProductCard({
               sizes="(max-width: 768px) 50vw, (max-width: 1280px) 50vw, 640px"
             />
           </div>
-          {promos[0] ? (
-            <span
-              className={`absolute left-2 top-2 z-[1] sm:left-3 sm:top-3 ${promoBadgeClass(promos[0], 0, "card")}`}
-            >
-              {promos[0]}
-            </span>
-          ) : null}
-          {product.onOffer ? (
-            <span className="absolute right-2 top-2 z-[1] text-[9px] font-medium uppercase tracking-[0.14em] text-[color:var(--madder)] sm:right-3 sm:top-3">
-              Offer
-            </span>
+          {promos[0] || product.onOffer ? (
+            <div className="absolute left-2 top-2 z-[1] flex flex-col items-start gap-1 sm:left-3 sm:top-3">
+              {promos[0] ? (
+                <span className={TILE_CHIP_NEW}>New</span>
+              ) : null}
+              {product.onOffer ? (
+                <span className={TILE_CHIP_OFFER}>Offer</span>
+              ) : null}
+            </div>
           ) : null}
         </div>
         <h3 className="mt-3 font-serif text-[15px] font-normal leading-snug tracking-tight text-ink sm:mt-5 sm:text-base md:text-lg">

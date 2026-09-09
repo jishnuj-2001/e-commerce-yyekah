@@ -219,7 +219,7 @@ export default function ShipmentTrackDrawer({
       onClose={onClose}
       variant="drawer"
       labelledBy="shipment-track-title"
-      panelClassName="flex max-h-[92dvh] w-full flex-col overflow-hidden !p-0 sm:max-h-none sm:!max-w-md"
+      panelClassName="flex max-sm:h-[min(88dvh,100%)] w-full flex-col overflow-hidden !p-0 sm:h-full sm:!max-w-md"
     >
       <div className="flex h-full min-h-0 flex-col">
         <div className="shrink-0 border-b border-ink/10 px-5 pb-4 pt-5">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type ToastTone = "default" | "success" | "error";
 
@@ -60,23 +60,46 @@ function ToastIcon({ tone }: { tone: ToastTone }) {
 
 export default function ToastHost() {
   const [items, setItems] = useState<Toast[]>([]);
+  const timers = useRef(new Map<number, number>());
 
   useEffect(() => {
-    pushToast = (message: string, tone: ToastTone = "default") => {
-      const id = ++toastId;
-      setItems((prev) => [...prev, { id, message, tone }].slice(-4));
-      const hold = tone === "error" ? 4800 : 3200;
+    function dismiss(id: number) {
+      setItems((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)),
+      );
       window.setTimeout(() => {
-        setItems((prev) =>
-          prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)),
+        setItems((prev) => prev.filter((t) => t.id !== id));
+        timers.current.delete(id);
+      }, 320);
+    }
+
+    pushToast = (message: string, tone: ToastTone = "default") => {
+      setItems((prev) => {
+        const existing = prev.find(
+          (t) => t.message === message && t.tone === tone && !t.leaving,
         );
-        window.setTimeout(() => {
-          setItems((prev) => prev.filter((t) => t.id !== id));
-        }, 320);
-      }, hold);
+        const hold = tone === "error" ? 4800 : 3200;
+        if (existing) {
+          const old = timers.current.get(existing.id);
+          if (old) window.clearTimeout(old);
+          timers.current.set(
+            existing.id,
+            window.setTimeout(() => dismiss(existing.id), hold),
+          );
+          return prev;
+        }
+        const id = ++toastId;
+        timers.current.set(
+          id,
+          window.setTimeout(() => dismiss(id), hold),
+        );
+        return [...prev, { id, message, tone }].slice(-4);
+      });
     };
     return () => {
       pushToast = null;
+      timers.current.forEach((id) => window.clearTimeout(id));
+      timers.current.clear();
     };
   }, []);
 
@@ -84,7 +107,7 @@ export default function ToastHost() {
 
   return (
     <div
-      className="toast-host pointer-events-none fixed bottom-3 left-3 flex w-[min(calc(100vw-1.5rem),15rem)] flex-col gap-2 sm:bottom-6 sm:left-6 sm:w-[min(100vw-2rem,22rem)] sm:gap-2.5"
+      className="toast-host pointer-events-none fixed left-3 flex w-[min(calc(100vw-1.5rem),15rem)] flex-col gap-2 sm:left-6 sm:w-[min(100vw-2rem,22rem)] sm:gap-2.5"
       aria-live="polite"
     >
       {items.map((t, i) => (

@@ -9,7 +9,7 @@ import {
 import { marketOverlayFulfillmentCopy } from "@/lib/market-copy";
 import { useMarketStore } from "@/store/market";
 
-/** Full-screen branded transition — market switch or first landing. */
+/** Full-screen market switch — paper, ink text, no chrome. */
 export default function MarketSwitchOverlay() {
   const switching = useMarketStore((s) => s.switching);
   const switchExiting = useMarketStore((s) => s.switchExiting);
@@ -39,55 +39,25 @@ export default function MarketSwitchOverlay() {
         } as CSSProperties
       }
     >
-      <div className="market-switch-curtain" aria-hidden />
-      <div className="market-switch-scene-bg" aria-hidden />
-      <div className="market-switch-orb market-switch-orb-a" aria-hidden />
-      <div className="market-switch-orb market-switch-orb-b" aria-hidden />
-
-      <div className="market-switch-scene-lines" aria-hidden>
-        <span />
-        <span />
-        <span className="market-switch-thread" />
-        <span className="market-switch-thread market-switch-thread-b" />
-      </div>
-
-      <div className="market-switch-frame">
-        <div className="market-switch-logo-stage">
-          <span className="market-switch-ring market-switch-ring-outer" />
-          <span className="market-switch-ring market-switch-ring-inner" />
-          <div className="market-switch-logo-wrap">
-            <Image
-              src="/brand/logo-ink.png"
-              alt="YYEKAH"
-              width={280}
-              height={136}
-              priority
-              unoptimized
-              className="market-switch-logo"
-            />
-          </div>
-        </div>
-
+      <div className="market-switch-plain">
+        <Image
+          src="/brand/logo-ink.png"
+          alt=""
+          width={1400}
+          height={678}
+          priority
+          unoptimized
+          aria-hidden
+          className="market-switch-logo nav-logo-ink-loop"
+        />
         <p className="market-switch-eyebrow">Shopping in</p>
-
-        <h1 className="market-switch-title">
-          <span className="market-switch-region">{target.name}</span>
-        </h1>
-
+        <p className="market-switch-region font-serif">{target.name}</p>
         {presentment ? (
           <p className="market-switch-meta">{presentment}</p>
         ) : null}
-
         <p className="market-switch-fulfillment">
           {marketOverlayFulfillmentCopy(target.name)}
         </p>
-      </div>
-
-      <div className="market-switch-progress" aria-hidden>
-        <div className="market-switch-progress-track">
-          <div className="market-switch-progress-fill" />
-          <div className="market-switch-progress-glow" />
-        </div>
       </div>
     </div>
   );

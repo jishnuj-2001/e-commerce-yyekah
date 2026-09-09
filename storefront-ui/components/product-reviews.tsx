@@ -11,6 +11,7 @@ import {
   type ProductReview,
   type ProductReviewsPayload,
 } from "@/lib/catalog";
+import { usePhoneSheetViewport } from "@/lib/phone-sheet-viewport";
 
 const MODAL_PAGE_SIZE = 20;
 
@@ -86,6 +87,7 @@ export default function ProductReviews({
     alt?: string;
   } | null>(null);
   const reviewsScrollRef = useRef<HTMLDivElement>(null);
+  const sheet = usePhoneSheetViewport(open);
 
   useEffect(() => {
     if (!open) return;
@@ -139,7 +141,9 @@ export default function ProductReviews({
         open={open}
         onClose={onClose}
         variant="drawer"
-        panelClassName="flex max-h-[92dvh] w-full flex-col overflow-hidden !p-0 sm:max-h-none sm:!max-w-md"
+        panelClassName="flex max-sm:h-[min(88dvh,100%)] max-sm:min-h-[min(88dvh,100%)] w-full flex-col overflow-hidden !p-0 sm:h-full sm:!max-w-md"
+        panelStyle={sheet.panelStyle}
+        rootStyle={sheet.rootStyle}
       >
         <div className="shrink-0 border-b border-ink/10 bg-paper px-5 pb-4 pt-5 sm:px-6">
           <div className="flex items-start justify-between gap-3">
@@ -213,7 +217,7 @@ export default function ProductReviews({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6"
         >
           {loading ? (
-            <ReviewsSectionSkeleton />
+            <ReviewsSectionSkeleton compact />
           ) : modalFiltered.length === 0 ? (
             <div className="skeleton-swap-in py-10 text-center">
               <p className="text-sm text-muted">

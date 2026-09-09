@@ -10,6 +10,7 @@ import {
   productCaption,
   type MagazineLinkProduct,
 } from "@/lib/magazine-shop-links";
+import { usePlayAfterReveal } from "@/lib/play-after-reveal";
 
 function slideClass(i: number, active: number, leaving: number | null) {
   if (i === active) return "magazine-craft-slide is-enter";
@@ -71,6 +72,8 @@ export function CollectionCraftNotes({
   const prev = useRef(0);
   const dragX = useRef<number | null>(null);
   const dragged = useRef(false);
+  const rootRef = useRef<HTMLElement>(null);
+  const play = usePlayAfterReveal(rootRef);
   const cycle = Math.max(cards.length, slides.length, 1);
 
   useEffect(() => {
@@ -95,12 +98,12 @@ export function CollectionCraftNotes({
   );
 
   useEffect(() => {
-    if (reduce || paused || cycle < 2) return;
+    if (reduce || paused || cycle < 2 || !play) return;
     const t = window.setInterval(() => {
       setIndex((i) => (i + 1) % cycle);
     }, 5000);
     return () => window.clearInterval(t);
-  }, [cycle, paused, reduce]);
+  }, [cycle, paused, reduce, play]);
 
   if (!cards.length && !slides.length) return null;
 
@@ -140,7 +143,10 @@ export function CollectionCraftNotes({
   }
 
   return (
-    <section className="magazine-section magazine-band magazine-craft magazine-spread mx-auto w-full py-5 sm:py-6 lg:py-8">
+    <section
+      ref={rootRef}
+      className="magazine-section magazine-band magazine-craft magazine-spread mx-auto w-full py-5 sm:py-6 lg:py-8"
+    >
       <div
         className={`mx-auto grid max-w-[1400px] items-center gap-6 lg:grid-cols-12 lg:gap-10 ${
           imageRight ? "lg:[&>*:first-child]:order-2" : ""

@@ -1,4 +1,4 @@
-/** Quiet text chips for the programmatic New merch badge only. */
+/** Quiet text chips for PDP; shop tiles use filled merch pills. */
 
 export const MAX_VISIBLE_PROMO_BADGES = 1;
 
@@ -7,6 +7,12 @@ const QUIET_CARD =
 
 const QUIET_PDP =
   "inline-block max-w-full truncate text-[10px] uppercase tracking-[0.16em] text-ink/60";
+
+const TILE_CHIP =
+  "inline-flex items-center px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.14em]";
+
+export const TILE_CHIP_NEW = `${TILE_CHIP} bg-ink text-white`;
+export const TILE_CHIP_OFFER = `${TILE_CHIP} bg-[color:var(--madder)] text-white`;
 
 function keyOf(label: string): string {
   return label.toUpperCase().replace(/[\s-]+/g, "_");

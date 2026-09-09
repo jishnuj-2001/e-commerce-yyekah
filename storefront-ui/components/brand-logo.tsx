@@ -2,6 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { NAV_LOGO_EVENT, ROUTE_COMMITTED_EVENT, type NavLogoPhase } from "@/components/loader";
+import { msUntilLogoInkSharp } from "@/lib/logo-ink-motion";
 
 export type LogoTone = "white" | "ink" | "cream" | "madder" | "brass" | "taupe";
 
@@ -49,6 +52,96 @@ const SIZES = {
   },
 } as const;
 
+function NavInkMark({
+  src,
+  width,
+  height,
+  imgClassName,
+}: {
+  src: string;
+  width: number;
+  height: number;
+  imgClassName: string;
+}) {
+  const wrapRef = useRef<HTMLImageElement>(null);
+  const finishTimer = useRef(0);
+  const playingRef = useRef(false);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) return;
+
+    function setLoop(next: boolean) {
+      playingRef.current = next;
+      setPlaying(next);
+    }
+
+    function stop() {
+      window.clearTimeout(finishTimer.current);
+      setLoop(false);
+    }
+
+    function finishToSharp() {
+      if (!playingRef.current) return;
+      window.clearTimeout(finishTimer.current);
+      const el = wrapRef.current;
+      if (!el) {
+        stop();
+        return;
+      }
+      finishTimer.current = window.setTimeout(stop, msUntilLogoInkSharp(el));
+    }
+
+    function onNavLogo(e: Event) {
+      const phase = (e as CustomEvent<{ phase?: NavLogoPhase }>).detail?.phase;
+      if (phase === "start") {
+        window.clearTimeout(finishTimer.current);
+        setLoop(true);
+        return;
+      }
+      if (phase === "abort") {
+        stop();
+        return;
+      }
+      if (phase === "finish") finishToSharp();
+    }
+
+    function onCommitted() {
+      finishToSharp();
+    }
+
+    function onBack() {
+      stop();
+    }
+
+    window.addEventListener(NAV_LOGO_EVENT, onNavLogo);
+    window.addEventListener(ROUTE_COMMITTED_EVENT, onCommitted);
+    window.addEventListener("popstate", onBack);
+    window.addEventListener("pageshow", onBack);
+    return () => {
+      window.removeEventListener(NAV_LOGO_EVENT, onNavLogo);
+      window.removeEventListener(ROUTE_COMMITTED_EVENT, onCommitted);
+      window.removeEventListener("popstate", onBack);
+      window.removeEventListener("pageshow", onBack);
+      window.clearTimeout(finishTimer.current);
+    };
+  }, []);
+
+  return (
+    <Image
+      ref={wrapRef}
+      src={src}
+      alt="yyekah"
+      width={width}
+      height={height}
+      priority
+      unoptimized
+      className={`${imgClassName} ${playing ? "nav-logo-ink-loop" : ""}`.trim()}
+    />
+  );
+}
+
 export default function BrandLogo({
   href = "/",
   variant = "nav",
@@ -57,17 +150,26 @@ export default function BrandLogo({
 }: BrandLogoProps) {
   const cfg = SIZES[variant];
   const src = LOGO_SRC[tone ?? cfg.tone];
-  const mark = (
-    <Image
-      src={src}
-      alt="yyekah"
-      width={cfg.width}
-      height={cfg.height}
-      priority={variant === "nav" || variant === "splash"}
-      unoptimized
-      className={`${cfg.className} object-contain object-left ${className}`}
-    />
-  );
+  const imgClassName = `${cfg.className} object-contain object-left ${className}`;
+  const mark =
+    variant === "nav" ? (
+      <NavInkMark
+        src={src}
+        width={cfg.width}
+        height={cfg.height}
+        imgClassName={imgClassName}
+      />
+    ) : (
+      <Image
+        src={src}
+        alt="yyekah"
+        width={cfg.width}
+        height={cfg.height}
+        priority={variant === "splash"}
+        unoptimized
+        className={imgClassName}
+      />
+    );
 
   if (href === null) return mark;
   return (

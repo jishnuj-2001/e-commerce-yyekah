@@ -448,7 +448,7 @@ export default function ProductView() {
       <DocumentTitle title={`${product.name} · YYEKAH`} />
 
       <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-start">
-        <div className="px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
+        <div className="min-w-0 px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
           <ProductGallery
             images={product.images}
             name={product.name}
@@ -457,7 +457,7 @@ export default function ProductView() {
           />
         </div>
 
-        <div className="animate-panel-in px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
+        <div className="animate-panel-in min-w-0 px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
           <p className="eyebrow-label">
             {product.collection || product.category || "YYEKAH"}
             {product.isOriginal === true

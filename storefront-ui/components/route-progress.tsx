@@ -1,16 +1,15 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   ROUTE_BUSY_START_EVENT,
   ROUTE_COMMITTED_EVENT,
   clearRouteBusyTarget,
+  dispatchNavLogo,
   isRouteProgressBarOnly,
   setRouteBusyTarget,
 } from "@/components/loader";
-
-type ProgressMode = "grow" | "sweep";
 
 type RouteKey = {
   path: string;
@@ -41,7 +40,7 @@ function snapshotLocation(): RouteKey {
 }
 
 /**
- * Hairline under the nav + inline busy on the clicked control.
+ * Drives the nav ink logo while a client route is in flight.
  * Stay busy until the destination page shell has mounted and painted —
  * not merely until Next updates the URL.
  */
@@ -49,18 +48,16 @@ function RouteProgressInner() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
-  const [active, setActive] = useState(false);
-  const [mode, setMode] = useState<ProgressMode>("grow");
-  const [progress, setProgress] = useState(0);
-  const [finishing, setFinishing] = useState(false);
   const originRef = useRef<RouteKey | null>(null);
   const routeRef = useRef<RouteKey>({ path: pathname, search });
   const startedAt = useRef(0);
   const finishTimer = useRef(0);
   const paintTimer = useRef(0);
+  const stuckTimer = useRef(0);
   const rafRef = useRef(0);
   const finishingRef = useRef(false);
   const activeRef = useRef(false);
+  const leftOriginRef = useRef(false);
 
   routeRef.current = { path: pathname, search };
 
@@ -68,76 +65,83 @@ function RouteProgressInner() {
     window.cancelAnimationFrame(rafRef.current);
     window.clearTimeout(finishTimer.current);
     window.clearTimeout(paintTimer.current);
+    window.clearTimeout(stuckTimer.current);
     clearRouteBusyTarget();
     originRef.current = null;
     finishingRef.current = false;
+    leftOriginRef.current = false;
     activeRef.current = false;
-    setActive(false);
-    setFinishing(false);
-    setProgress(0);
   }
 
-  function beginBusy(nextMode: ProgressMode) {
+  function beginBusy() {
     window.cancelAnimationFrame(rafRef.current);
     window.clearTimeout(finishTimer.current);
     window.clearTimeout(paintTimer.current);
+    window.clearTimeout(stuckTimer.current);
+    stuckTimer.current = window.setTimeout(() => {
+      finishingRef.current = true;
+      dispatchNavLogo("finish");
+      hideChrome();
+    }, 14000);
     finishingRef.current = false;
     if (!originRef.current) originRef.current = snapshotLocation();
+    leftOriginRef.current = false;
     startedAt.current = performance.now();
     activeRef.current = true;
-    setFinishing(false);
-    setActive(true);
-    setMode(nextMode);
-    if (nextMode === "grow") setProgress(14);
+    dispatchNavLogo("start");
   }
 
   function armFinish() {
-    if (!activeRef.current || finishingRef.current) return;
+    if (!activeRef.current) return;
     const origin = originRef.current;
     if (!origin) return;
-    if (sameRoute(routeRef.current, origin)) return;
+    if (sameRoute(routeRef.current, origin)) {
+      if (leftOriginRef.current || finishingRef.current) {
+        dispatchNavLogo("abort");
+        hideChrome();
+      }
+      return;
+    }
 
+    leftOriginRef.current = true;
+    if (finishingRef.current) return;
     finishingRef.current = true;
     window.cancelAnimationFrame(rafRef.current);
     window.clearTimeout(paintTimer.current);
-    // Two frames: new page is in the DOM. Hold through the start of page-enter
-    // so chrome doesn't die on the still-visible previous view.
     const hold = Math.max(160, 560 - (performance.now() - startedAt.current));
     rafRef.current = window.requestAnimationFrame(() => {
       rafRef.current = window.requestAnimationFrame(() => {
         paintTimer.current = window.setTimeout(() => {
-          setFinishing(true);
-          setProgress(100);
+          dispatchNavLogo("finish");
+          hideChrome();
         }, hold);
       });
     });
   }
 
   useEffect(() => {
-    activeRef.current = active;
-  }, [active]);
-
-  useEffect(() => {
     armFinish();
-  }, [active, pathname, search]);
-
-  useEffect(() => {
-    if (!finishing) return;
-    finishTimer.current = window.setTimeout(hideChrome, 400);
-    return () => window.clearTimeout(finishTimer.current);
-  }, [finishing]);
+  }, [pathname, search]);
 
   useEffect(() => {
     const onStart = () => {
       if (activeRef.current) return;
-      beginBusy("grow");
+      beginBusy();
     };
     const onCommitted = () => armFinish();
     window.addEventListener(ROUTE_BUSY_START_EVENT, onStart);
     window.addEventListener(ROUTE_COMMITTED_EVENT, onCommitted);
+    const onBack = () => {
+      dispatchNavLogo("abort");
+      hideChrome();
+    };
+    window.addEventListener("popstate", onBack);
+    window.addEventListener("pageshow", onBack);
     return () => {
       window.removeEventListener(ROUTE_BUSY_START_EVENT, onStart);
       window.removeEventListener(ROUTE_COMMITTED_EVENT, onCommitted);
+      window.removeEventListener("popstate", onBack);
+      window.removeEventListener("pageshow", onBack);
     };
   }, []);
 
@@ -174,9 +178,8 @@ function RouteProgressInner() {
         return;
       }
       if (anchor.target === "_blank" || anchor.hasAttribute("download")) return;
-      let url: URL;
       try {
-        url = new URL(href, window.location.origin);
+        const url = new URL(href, window.location.origin);
         if (url.origin !== window.location.origin) return;
         if (
           url.pathname === window.location.pathname &&
@@ -189,7 +192,7 @@ function RouteProgressInner() {
       }
 
       const barOnly = isRouteProgressBarOnly(anchor);
-      beginBusy(barOnly ? "sweep" : "grow");
+      beginBusy();
       if (!barOnly) setRouteBusyTarget(anchor);
     };
 
@@ -197,42 +200,7 @@ function RouteProgressInner() {
     return () => document.removeEventListener("click", onClick, true);
   }, []);
 
-  useEffect(() => {
-    if (!active || finishing || mode !== "grow") return;
-    const tick = window.setInterval(() => {
-      setProgress((p) => (p >= 90 ? p : p + Math.random() * 12));
-    }, 160);
-    const stuck = window.setTimeout(() => {
-      finishingRef.current = true;
-      setFinishing(true);
-      setProgress(100);
-    }, 14000);
-    return () => {
-      window.clearInterval(tick);
-      window.clearTimeout(stuck);
-    };
-  }, [active, finishing, mode]);
-
-  if (!active && !finishing) return null;
-
-  return (
-    <div className="route-progress-rail" aria-hidden>
-      {mode === "sweep" ? (
-        <div
-          className={`route-progress-sweep ${
-            finishing ? "route-progress-sweep-finishing" : ""
-          }`}
-        />
-      ) : (
-        <div
-          className={`route-progress-grow ${
-            finishing ? "route-progress-grow-finishing" : ""
-          }`}
-          style={{ width: `${progress}%` }}
-        />
-      )}
-    </div>
-  );
+  return null;
 }
 
 export default function RouteProgress() {

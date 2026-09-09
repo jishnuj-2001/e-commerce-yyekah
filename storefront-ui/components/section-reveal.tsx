@@ -74,6 +74,11 @@ export default function SectionReveal({
       }
     }
 
+    // Tiles inside the phone marquee live in overflow + a translating
+    // track, so observing the tile itself never intersects. Watch the
+    // marquee viewport instead.
+    const marquee = item ? el.closest(".magazine-phone-marquee") : null;
+    const ioTarget = marquee || el;
     const io = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -83,9 +88,11 @@ export default function SectionReveal({
           setInView(false);
         }
       },
-      { rootMargin: "0px 0px -12% 0px", threshold: 0.08 },
+      marquee
+        ? { rootMargin: "0px", threshold: 0.02 }
+        : { rootMargin: "0px 0px -12% 0px", threshold: 0.08 },
     );
-    io.observe(el);
+    io.observe(ioTarget);
     return () => io.disconnect();
   }, [once, item]);
 

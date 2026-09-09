@@ -47,7 +47,7 @@ export function ProductCardSkeleton() {
   return (
     <div className="animate-panel-in" aria-hidden>
       <Skeleton className="aspect-[3/4] w-full rounded-none" />
-      <Skeleton className="mt-5 h-4 w-[78%]" />
+      <Skeleton className="mt-3 h-4 w-[78%] sm:mt-5" />
       <Skeleton className="mt-2 h-3 w-[42%]" />
       <Skeleton className="mt-2 h-2.5 w-[55%]" />
     </div>
@@ -56,7 +56,7 @@ export function ProductCardSkeleton() {
 
 export function ProductGridSkeleton({
   count = 8,
-  className = "grid grid-cols-2 gap-x-3 gap-y-14 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24",
+  className = "grid grid-cols-2 gap-x-2.5 gap-y-10 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24",
 }: {
   count?: number;
   className?: string;
@@ -138,6 +138,85 @@ export function BagLinesSkeleton({
   );
 }
 
+/** Checkout page placeholder — stepper, items, forms, 28rem summary. */
+export function CheckoutPageSkeleton() {
+  return (
+    <main
+      className="mx-auto max-w-[1280px] overflow-x-clip px-4 pb-28 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12"
+      aria-busy="true"
+      aria-label="Loading checkout"
+    >
+      <div className="mb-8 flex max-w-full justify-center overflow-x-clip px-1 sm:mb-10">
+        <div className="inline-flex items-center">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="flex items-center">
+              <Skeleton className="h-5 w-5 rounded-none" />
+              {i < 2 ? (
+                <span className="mx-2 h-px w-6 bg-ink/12 sm:mx-4 sm:w-14" />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+      <Skeleton className="h-10 w-40 rounded-none sm:h-12" />
+      <Skeleton className="mt-2 mb-8 h-3.5 w-64 max-w-full rounded-none sm:mb-12" />
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-12 xl:gap-16">
+        <div className="space-y-10 sm:space-y-12">
+          <section>
+            <div className="mb-5 flex items-baseline justify-between gap-3">
+              <Skeleton className="h-7 w-20 rounded-none" />
+              <Skeleton className="h-3 w-16 rounded-none" />
+            </div>
+            <ul className="divide-y divide-ink/10">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <li key={i} className="flex gap-4 py-5">
+                  <Skeleton className="h-24 w-[4.5rem] shrink-0 rounded-none sm:h-28 sm:w-20" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-4 w-[70%] rounded-none" />
+                    <Skeleton className="h-3 w-24 rounded-none" />
+                    <Skeleton className="h-8 w-28 rounded-none" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="space-y-3">
+            <Skeleton className="h-7 w-24 rounded-none" />
+            <Skeleton className="h-11 w-full max-w-md rounded-none" />
+          </section>
+          <section className="space-y-3">
+            <Skeleton className="h-7 w-28 rounded-none" />
+            <Skeleton className="h-20 w-full rounded-none" />
+            <Skeleton className="h-20 w-full rounded-none" />
+          </section>
+        </div>
+        <div className="hidden space-y-4 border border-line bg-white/70 p-5 lg:block">
+          <Skeleton className="h-5 w-20 rounded-none" />
+          <Skeleton className="h-3 w-full rounded-none" />
+          <Skeleton className="h-3 w-[80%] rounded-none" />
+          <Skeleton className="mt-4 h-11 w-full rounded-none" />
+        </div>
+      </div>
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-white px-4 py-3.5 lg:hidden">
+        <Skeleton className="h-11 w-full rounded-none" />
+      </div>
+    </main>
+  );
+}
+
+export function BagDrawerFooterSkeleton() {
+  return (
+    <div className="shrink-0 drawer-footer-glass px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
+      <div className="flex items-baseline justify-between">
+        <Skeleton className="h-3 w-16 rounded-none" />
+        <Skeleton className="h-6 w-20 rounded-none" />
+      </div>
+      <Skeleton className="mt-2 h-3 w-48 max-w-full rounded-none" />
+      <Skeleton className="mt-4 h-12 w-full rounded-none" />
+    </div>
+  );
+}
+
 export function ProductDetailSkeleton() {
   return (
     <main
@@ -146,17 +225,19 @@ export function ProductDetailSkeleton() {
       aria-label="Loading product"
     >
       <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-start">
-        <div className="px-4 pt-4 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
+        <div className="min-w-0 px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
           <div className="lg:hidden">
             <Skeleton className="aspect-[3/4] w-full rounded-none" />
             <Skeleton className="mx-auto mt-4 h-2 w-10 rounded-none" />
-            <div className="mt-3 flex justify-center gap-2 pb-1">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton
-                  key={i}
-                  className="h-14 w-11 shrink-0 rounded-none"
-                />
-              ))}
+            <div className="pdp-thumb-rail mt-3">
+              <div className="flex gap-2 pb-1">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton
+                    key={i}
+                    className="h-14 w-11 shrink-0 rounded-none"
+                  />
+                ))}
+              </div>
             </div>
           </div>
           <div className="hidden lg:block">
@@ -172,41 +253,45 @@ export function ProductDetailSkeleton() {
           </div>
         </div>
 
-        <div className="px-4 py-8 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
+        <div className="min-w-0 px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
           <Skeleton className="h-2.5 w-24" />
           <Skeleton className="mt-5 h-9 w-[88%] md:h-11" />
           <Skeleton className="mt-6 h-5 w-28" />
 
           <Skeleton className="mt-8 h-2.5 w-14" />
-          <div className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-4">
-            {Array.from({ length: 8 }).map((_, i) => (
+          <div className="pdp-size-row mt-4">
+            {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton
                 key={i}
-                className="h-[2.75rem] w-full rounded-none"
+                className="h-[2.75rem] w-12 shrink-0 rounded-none"
               />
             ))}
           </div>
 
-          <div className="mt-10 border border-ink/10 bg-paper-muted/30 px-4 py-5 sm:px-5">
-            <Skeleton className="h-2.5 w-16" />
-            <Skeleton className="mt-4 h-11 w-full rounded-none" />
+          <div className="pdp-action-stage">
+            <div className="pdp-action-panel">
+              <Skeleton className="h-2.5 w-16" />
+              <Skeleton className="mt-4 h-11 w-full rounded-none" />
+            </div>
           </div>
 
           <Skeleton className="mt-6 h-3 w-48 max-w-full" />
 
-          <div className="mt-10 border border-ink/10 bg-[#fafafa] p-4 sm:p-5">
-            <Skeleton className="h-2.5 w-24" />
-            <Skeleton className="mt-3 h-3.5 w-full max-w-md" />
-            <Skeleton className="mt-2 h-3.5 w-[75%] max-w-xs" />
-          </div>
-
-          <div className="mt-10 divide-y divide-ink/10 border border-ink/10">
+          <div className="mt-10 space-y-3">
             {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="px-4 py-4 sm:px-5">
-                <Skeleton className="h-3 w-32" />
-              </div>
+              <Skeleton key={i} className="h-3 w-full max-w-md" />
             ))}
           </div>
+        </div>
+      </div>
+
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-white px-4 py-3 md:hidden">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="mt-1.5 h-3 w-16" />
+          </div>
+          <Skeleton className="h-10 w-24 shrink-0 rounded-none" />
         </div>
       </div>
     </main>
@@ -215,29 +300,38 @@ export function ProductDetailSkeleton() {
 
 export function OrderRowSkeleton() {
   return (
-    <div className="border-b border-ink/10 py-6 sm:py-8">
-      <div className="flex gap-4 sm:gap-6">
-        <div className="flex shrink-0 -space-x-3">
-          <Skeleton tone="paper" className="h-[4.75rem] w-14 rounded-none sm:h-24 sm:w-[4.5rem]" />
-          <Skeleton tone="paper" className="h-[4.75rem] w-14 rounded-none sm:h-24 sm:w-[4.5rem]" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-2">
-          <Skeleton tone="paper" className="h-3 w-20" />
-          <Skeleton tone="paper" className="h-6 w-36 sm:h-7" />
-          <Skeleton tone="paper" className="h-4 w-full max-w-sm" />
-          <div className="flex items-center justify-between pt-2">
-            <Skeleton tone="paper" className="h-6 w-20" />
-            <Skeleton tone="paper" className="h-3 w-16" />
+    <article className="account-glass-card">
+      <div className="p-4 sm:p-5">
+        <div className="flex gap-4 sm:gap-5">
+          <div className="flex shrink-0 -space-x-2.5">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton
+                key={i}
+                tone="paper"
+                className="h-[4.5rem] w-12 rounded-none ring-2 ring-white sm:h-20 sm:w-14"
+              />
+            ))}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+              <div className="min-w-0 space-y-2">
+                <Skeleton tone="paper" className="h-3 w-20" />
+                <Skeleton tone="paper" className="h-6 w-36 sm:h-7" />
+              </div>
+              <Skeleton tone="paper" className="h-6 w-16 rounded-full" />
+            </div>
+            <Skeleton tone="paper" className="mt-2 h-4 w-full max-w-sm" />
+            <Skeleton tone="paper" className="mt-3 h-4 w-20" />
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
 export function OrdersListSkeleton({ count = 3 }: { count?: number }) {
   return (
-    <div aria-busy="true" aria-label="Loading orders">
+    <div className="grid gap-4 sm:gap-5" aria-busy="true" aria-label="Loading orders">
       {Array.from({ length: count }).map((_, i) => (
         <OrderRowSkeleton key={i} />
       ))}
@@ -305,21 +399,30 @@ export function AccountSidebarSkeleton() {
 
 export function AccountProfileSkeleton() {
   return (
-    <section className="space-y-10" aria-busy="true" aria-label="Loading profile">
-      <div className="flex flex-wrap gap-6">
-        <div>
-          <Skeleton tone="paper" className="h-3 w-10" />
-          <Skeleton tone="paper" className="mt-1 h-4 w-28" />
+    <section className="space-y-6 sm:space-y-8" aria-busy="true" aria-label="Loading profile">
+      <div className="account-glass-card space-y-4 p-5 sm:p-6">
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+          <div>
+            <Skeleton tone="paper" className="h-3 w-10" />
+            <Skeleton tone="paper" className="mt-1 h-4 w-28" />
+          </div>
+          <div>
+            <Skeleton tone="paper" className="h-3 w-12" />
+            <Skeleton tone="paper" className="mt-1 h-4 w-40" />
+          </div>
         </div>
-        <div>
-          <Skeleton tone="paper" className="h-3 w-12" />
-          <Skeleton tone="paper" className="mt-1 h-4 w-40" />
-        </div>
+        <Skeleton tone="paper" className="h-4 w-48 max-w-full" />
       </div>
-      <div className="space-y-5">
-        <Skeleton tone="paper" className="h-8 w-36" />
+      <div className="account-glass-card space-y-5 p-5 sm:p-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <Skeleton tone="paper" className="h-3 w-16" />
+            <Skeleton tone="paper" className="mt-1 h-8 w-36" />
+          </div>
+          <Skeleton tone="paper" className="h-3 w-14" />
+        </div>
         {Array.from({ length: 2 }).map((_, i) => (
-          <div key={i} className="border-b border-ink/10 py-5">
+          <div key={i} className="border-b border-ink/10 py-5 last:border-0 last:pb-0">
             <Skeleton tone="paper" className="h-4 w-32" />
             <Skeleton tone="paper" className="mt-2 h-3 w-full max-w-sm" />
             <Skeleton tone="paper" className="mt-1.5 h-3 w-40" />
@@ -607,62 +710,63 @@ export function OrderConfirmationSkeleton() {
   );
 }
 
-/** Full confirmation page placeholder (stepper + hero + details). */
+/** Full confirmation page placeholder (stepper + payment bridge + pack list). */
 export function OrderConfirmationPageSkeleton() {
   return (
     <main>
-      <div className="container-site animate-panel-in py-6 md:py-10">
+      <div className="container-site animate-panel-in overflow-x-clip py-8 md:py-12">
         <div
           className="mx-auto max-w-lg"
           aria-busy="true"
           aria-label="Loading order confirmation"
         >
-          <div className="mx-auto mb-8 flex max-w-xl items-center justify-center gap-2 md:mb-10 md:gap-4">
-            <Skeleton tone="soft" className="h-7 w-7 rounded-full" />
-            <Skeleton tone="paper" className="hidden h-3 w-10 sm:block" />
-            <Skeleton tone="paper" className="h-px w-6 md:w-10" />
-            <Skeleton tone="soft" className="h-7 w-7 rounded-full" />
-            <Skeleton tone="paper" className="hidden h-3 w-14 sm:block" />
-            <Skeleton tone="paper" className="h-px w-6 md:w-10" />
-            <Skeleton tone="soft" className="h-7 w-7 rounded-full" />
-            <Skeleton tone="paper" className="hidden h-3 w-10 sm:block" />
+          <div className="mb-8 flex max-w-full justify-center overflow-x-clip px-1 sm:mb-10">
+            <div className="inline-flex items-center">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="flex items-center">
+                  <Skeleton tone="soft" className="h-5 w-5 rounded-none" />
+                  {i < 2 ? (
+                    <span className="mx-2 h-px w-6 bg-ink/12 sm:mx-4 sm:w-14" />
+                  ) : null}
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="border border-line bg-white px-6 py-10 text-center md:px-10">
+          <div className="mx-auto w-full min-w-0 px-1 py-6 text-center sm:py-8">
             <Skeleton
               tone="soft"
-              className="mx-auto h-20 w-20 rounded-full"
+              className="mx-auto h-16 w-16 rounded-none"
             />
             <Skeleton
               tone="paper"
-              className="mx-auto mt-6 h-3 w-28 rounded-none"
+              className="mx-auto mt-6 h-3 w-20 rounded-none"
             />
             <Skeleton
               tone="soft"
-              className="mx-auto mt-3 h-9 w-56 max-w-full rounded-none"
+              className="mx-auto mt-3 h-8 w-56 max-w-full rounded-none"
             />
             <Skeleton
               tone="paper"
-              className="mx-auto mt-3 h-3 w-64 max-w-full rounded-none"
-            />
-            <Skeleton
-              tone="soft"
-              className="mx-auto mt-4 h-4 w-36 rounded-none"
+              className="mx-auto mt-3 h-3.5 w-64 max-w-full rounded-none"
             />
           </div>
 
-          <OrderConfirmationSkeleton />
-
-          <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
-            <Skeleton
-              tone="soft"
-              className="h-11 w-full rounded-none sm:w-44"
-            />
-            <Skeleton
-              tone="paper"
-              className="h-11 w-full rounded-none sm:w-36"
-            />
-          </div>
+          <ul className="divide-y divide-line border border-line bg-white">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <li key={i} className="flex gap-3 px-4 py-3">
+                <Skeleton
+                  tone="soft"
+                  className="h-16 w-12 shrink-0 rounded-none"
+                />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton tone="soft" className="h-4 w-3/4 rounded-none" />
+                  <Skeleton tone="paper" className="h-3 w-24 rounded-none" />
+                </div>
+                <Skeleton tone="soft" className="h-4 w-14 shrink-0 rounded-none" />
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </main>
@@ -810,17 +914,41 @@ export function CollectionMagazineSkeleton() {
         tone="dark"
         className="magazine-hero--below-nav h-[100svh] min-h-[100dvh] w-full rounded-none"
       />
-      <div className="mx-auto max-w-[1400px] px-4 pt-16 md:px-8">
-        <div className="mx-auto max-w-xl space-y-3 text-center">
-          <Skeleton className="mx-auto h-2.5 w-20" />
-          <Skeleton className="mx-auto h-9 w-64 max-w-full" />
-          <Skeleton className="mx-auto h-3.5 w-[85%]" />
-        </div>
-        <div className="mx-auto mt-14 max-w-xl">
-          <ProductCardSkeleton />
+      <div className="overflow-hidden px-4 py-10 sm:hidden">
+        <div className="flex gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton
+              key={i}
+              className="aspect-[4/5] w-[42vw] shrink-0 rounded-none"
+            />
+          ))}
         </div>
       </div>
-      <div className="mx-auto mt-20 max-w-[1400px] px-4 md:px-8">
+      <div className="mx-auto hidden max-w-[1400px] px-8 py-16 sm:block">
+        <div className="grid items-center gap-10 lg:grid-cols-12">
+          <div className="lg:col-span-5 space-y-3">
+            <Skeleton className="h-2.5 w-20" />
+            <Skeleton className="h-9 w-64 max-w-full" />
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-[85%]" />
+          </div>
+          <Skeleton className="aspect-[4/5] w-full rounded-none lg:col-span-7" />
+        </div>
+        <div className="mt-16 grid grid-cols-3 gap-6">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="aspect-[3/4] w-full rounded-none" />
+          ))}
+        </div>
+        <div className="mt-16 grid items-center gap-10 lg:grid-cols-12">
+          <Skeleton className="aspect-[4/5] w-full rounded-none lg:col-span-6" />
+          <div className="lg:col-span-6 space-y-3">
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-[80%]" />
+          </div>
+        </div>
+      </div>
+      <div className="mx-auto mt-8 max-w-[1400px] px-4 md:mt-12 md:px-8">
         <ProductSectionSkeleton count={4} align="center" />
       </div>
     </main>
@@ -870,7 +998,20 @@ export function RelatedSectionSkeleton({
   );
 }
 
-export function ReviewsSectionSkeleton() {
+export function ReviewsSectionSkeleton({
+  compact = false,
+}: {
+  compact?: boolean;
+}) {
+  if (compact) {
+    return (
+      <div className="py-10 text-center" aria-busy="true" aria-label="Loading reviews">
+        <Skeleton className="mx-auto h-6 w-28" />
+        <Skeleton className="mx-auto mt-4 h-3.5 w-48 max-w-full" />
+        <Skeleton className="mx-auto mt-2 h-3.5 w-36" />
+      </div>
+    );
+  }
   return (
     <section aria-busy="true" aria-label="Loading reviews">
       <div className="flex flex-wrap items-end justify-between gap-3">
