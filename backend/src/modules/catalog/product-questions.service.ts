@@ -102,7 +102,7 @@ export class ProductQuestionsService {
     return product.id;
   }
 
-  /** Storefront: published answers for everyone; asker also sees their own OPEN. */
+  /** Storefront: published answers for everyone; asker also sees their own OPEN / REJECTED. */
   async listPublic(
     idOrSlug: string,
     params?: { page?: number; pageSize?: number; viewerUserId?: string | null },
@@ -121,8 +121,13 @@ export class ProductQuestionsService {
         ...(viewerUserId
           ? [
               {
-                status: ProductQuestionStatus.OPEN,
                 userId: viewerUserId,
+                status: {
+                  in: [
+                    ProductQuestionStatus.OPEN,
+                    ProductQuestionStatus.REJECTED,
+                  ],
+                },
               },
             ]
           : []),
@@ -160,15 +165,17 @@ export class ProductQuestionsService {
 
   async listMine(
     userId: string,
-    params?: { page?: number; pageSize?: number },
+    params?: { page?: number; pageSize?: number; productId?: string },
   ) {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(
       MAX_MINE_PAGE_SIZE,
       Math.max(1, params?.pageSize ?? 20),
     );
+    const productId = params?.productId?.trim() || undefined;
     const where: Prisma.ProductQuestionWhereInput = {
       userId,
+      ...(productId ? { productId } : {}),
       status: {
         in: [
           ProductQuestionStatus.OPEN,

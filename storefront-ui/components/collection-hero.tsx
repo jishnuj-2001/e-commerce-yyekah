@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { FadeImage } from "@/components/fade-image";
 import type { CollectionSection } from "@/lib/collections-api";
@@ -70,36 +70,51 @@ function panelTextCenter(pos: PanelPos): boolean {
 
 function HeroVideo({
   src,
-  poster,
   className,
 }: {
   src: string;
-  poster?: string;
   className?: string;
 }) {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [reduce, setReduce] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     setReduce(mq.matches);
   }, []);
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = true;
+    el.defaultMuted = true;
+    el.playsInline = true;
+    el.setAttribute("playsinline", "true");
+    el.setAttribute("webkit-playsinline", "true");
+    el.setAttribute("x-webkit-airplay", "deny");
+    const run = el.play();
+    if (run) void run.catch(() => {});
+  }, [src, reduce, failed]);
+
   if (!src || failed || reduce) return null;
 
   return (
     <video
-      className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${
-        ready ? "opacity-100" : "opacity-0"
+      ref={videoRef}
+      className={`magazine-loop-video pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${
+        ready ? "z-[2] opacity-100" : "z-0 opacity-0"
       } ${className || ""}`}
       src={src}
-      poster={poster}
       muted
       loop
       playsInline
       autoPlay
-      onCanPlay={() => setReady(true)}
+      controls={false}
+      disablePictureInPicture
+      disableRemotePlayback
+      onPlaying={() => setReady(true)}
       onError={() => setFailed(true)}
     />
   );
@@ -185,8 +200,8 @@ export function CollectionHero({
           <div
             className={
               mobileStill && mobileStill !== desktopStill
-                ? "hidden sm:block absolute inset-0"
-                : "absolute inset-0"
+                ? "pointer-events-none absolute inset-0 z-[1] hidden sm:block"
+                : "pointer-events-none absolute inset-0 z-[1]"
             }
           >
             <FadeImage
@@ -202,7 +217,7 @@ export function CollectionHero({
           </div>
         ) : null}
         {mobileStill && mobileStill !== desktopStill ? (
-          <div className="absolute inset-0 sm:hidden">
+          <div className="pointer-events-none absolute inset-0 z-[1] sm:hidden">
             <FadeImage
               src={mobileStill}
               alt=""
@@ -218,14 +233,12 @@ export function CollectionHero({
         {desktopVideo ? (
           <HeroVideo
             src={desktopVideo}
-            poster={desktopStill}
             className={mobileVideo !== desktopVideo ? "hidden sm:block" : ""}
           />
         ) : null}
         {mobileVideo && mobileVideo !== desktopVideo ? (
           <HeroVideo
             src={mobileVideo}
-            poster={mobileStill}
             className="sm:hidden"
           />
         ) : null}

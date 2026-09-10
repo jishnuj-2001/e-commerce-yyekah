@@ -86,10 +86,12 @@ export class MeQuestionsInboxController {
     @CurrentCustomer() customer: CustomerUser,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('productId') productId?: string,
   ) {
     return this.questions.listMine(customer.userId, {
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
+      productId: productId?.trim() || undefined,
     });
   }
 }

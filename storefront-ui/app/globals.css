@@ -641,7 +641,11 @@ body {
 
   /* Page CTAs — partial underline under label text only */
   .cta-link {
-    @apply relative inline-flex w-fit max-w-full items-center justify-center gap-2 min-h-11 px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-ink outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
+    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-11 border-0 bg-transparent px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-ink outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 0;
+    font-family: inherit;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
@@ -824,7 +828,11 @@ body {
   }
 
   .cta-link-muted {
-    @apply relative inline-flex w-fit max-w-full items-center justify-center gap-2 min-h-11 px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.13em] text-ink/55 outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.16em];
+    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-11 border-0 bg-transparent px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.13em] text-ink/55 outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.16em];
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 0;
+    font-family: inherit;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
@@ -897,7 +905,11 @@ body {
 
   /* Hero / on-photo CTAs — same motion as .cta-link, light on dark */
   .cta-link-on-dark {
-    @apply relative inline-flex w-fit max-w-full items-center justify-center gap-2 min-h-11 px-2 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-white outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
+    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-11 border-0 bg-transparent px-2 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-white outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 0;
+    font-family: inherit;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
@@ -1738,8 +1750,8 @@ body {
 /* Vertical page rails + section rhythm */
 .magazine-rail {
   width: 100%;
-  max-width: 1400px;
-  margin-inline: auto;
+  max-width: none;
+  margin-inline: 0;
   background: var(--paper);
 }
 
@@ -3766,6 +3778,24 @@ body {
   }
 }
 
+/* Hide Safari/iOS native play overlay on decorative loops. */
+.magazine-loop-video {
+  pointer-events: none;
+}
+.magazine-loop-video::-webkit-media-controls,
+.magazine-loop-video::-webkit-media-controls-enclosure,
+.magazine-loop-video::-webkit-media-controls-panel,
+.magazine-loop-video::-webkit-media-controls-overlay-play-button,
+.magazine-loop-video::-webkit-media-controls-start-playback-button,
+.magazine-loop-video::-webkit-media-controls-play-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 .magazine-kenburns {
   animation: magazine-kenburns 22s ease-in-out alternate infinite;
 }
@@ -3781,6 +3811,25 @@ body {
 }
 .magazine-stories-rail::-webkit-scrollbar {
   display: none;
+}
+
+.magazine-frames {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.magazine-frames-collage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 0;
+  line-height: 0;
+}
+
+.magazine-frames-span {
+  grid-column: 1 / -1;
 }
 
 .magazine-frames-rail {

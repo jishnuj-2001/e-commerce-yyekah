@@ -270,39 +270,36 @@ export function CollectionMagazinePreview({
 
   function renderReels(section: CollectionSection, key: string) {
     const srcs = collageSrcs(section);
-    const t = String(section.title || "").trim() || "Frames";
-    const stack = String(section.aspect || "") === "16/9";
+    const slots = (srcs.length ? srcs : ["", "", "", ""]).slice(0, 4);
+    const n = slots.length;
+    const span = (i: number) =>
+      n <= 1 || (n !== 2 && (i === 0 || (n === 4 && i === n - 1)));
+    const aspect = (i: number) =>
+      span(i) ? "aspect-video" : "aspect-[9/16]";
     return (
       <section
         key={key}
-        className={`magazine-section border-b border-line px-4 py-8 ${revealClass(section.reveal)}`}
+        className={`magazine-section p-0 ${revealClass(section.reveal)}`}
       >
-        <p className="mb-4 text-[10px] uppercase tracking-[0.32em] text-ink/40">
-          {t}
-        </p>
-        <div
-          className={
-            stack
-              ? "flex flex-col gap-1.5"
-              : "grid grid-cols-4 gap-1.5"
-          }
-        >
-          {(srcs.length ? srcs : ["", "", "", ""]).slice(0, 4).map((src, i) =>
-            src ? (
+        <div className="grid w-full grid-cols-2 gap-0">
+          {slots.map((src, i) => {
+            const cls = `min-w-0 overflow-hidden ${aspect(i)} ${
+              span(i) ? "col-span-2" : ""
+            }`;
+            return src ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 key={`${src}-${i}`}
                 src={src}
                 alt=""
-                className={`w-full object-cover ${stack ? "aspect-video" : "aspect-[9/16]"}`}
+                className={`w-full object-cover ${cls}`}
               />
             ) : (
-              <Placeholder
-                key={`ph-${i}`}
-                label={stack ? "16:9 video" : "9:16 video"}
-              />
-            ),
-          )}
+              <div key={`ph-${i}`} className={cls}>
+                <Placeholder label={aspect(i).includes("9/16") ? "9:16" : "16:9"} />
+              </div>
+            );
+          })}
         </div>
       </section>
     );

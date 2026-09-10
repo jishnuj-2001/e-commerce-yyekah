@@ -399,8 +399,14 @@ export type MyProductQuestion = {
   answer: { body: string; createdAt: string } | null;
 };
 
-export async function fetchMyQuestions(): Promise<MyProductQuestion[]> {
-  const res = await authedFetch("/me/questions");
+export async function fetchMyQuestions(
+  productId?: string,
+): Promise<MyProductQuestion[]> {
+  const q = new URLSearchParams();
+  if (productId) q.set("productId", productId);
+  q.set("pageSize", "30");
+  const suffix = q.toString() ? `?${q}` : "";
+  const res = await authedFetch(`/me/questions${suffix}`);
   if (!res.ok) await parseError(res);
   const data = (await res.json()) as { items?: MyProductQuestion[] };
   return Array.isArray(data.items) ? data.items : [];

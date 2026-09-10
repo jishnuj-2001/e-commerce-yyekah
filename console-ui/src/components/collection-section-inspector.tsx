@@ -392,8 +392,9 @@ export function CollectionSectionInspector({
           </InspectorGroup>
           <InspectorGroup title="Media">
             <Hint>
-              Portrait 9:16 clips on a reverse marquee. Each frame opens a
-              product. Empty uses members 1–4 in order.
+              Full-bleed collage, edge to edge like the hero: landscape 16:9,
+              two portrait 9:16 flush beside each other, landscape 16:9. No
+              gaps. Empty uses members 1–4 in order.
             </Hint>
             {[0, 1, 2, 3].map((i) => {
               const filled = Array.from({ length: 4 }, (_, j) => ({
@@ -403,28 +404,37 @@ export function CollectionSectionInspector({
                 ...(cards[j] || {}),
               }));
               const card = filled[i];
+              const landscape = i === 0 || i === 3;
+              const slot =
+                i === 0
+                  ? "Top · 16:9"
+                  : i === 1
+                    ? "Middle left · 9:16"
+                    : i === 2
+                      ? "Middle right · 9:16"
+                      : "Bottom · 16:9";
               return (
                 <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
                   <S3ImageField
-                    label={`Frame ${i + 1} poster`}
+                    label={`${slot} poster`}
                     value={String(card.imageUrl || "")}
                     folder={mediaFolder}
-                    cropRatio={[9, 16]}
+                    cropRatio={landscape ? [16, 9] : [9, 16]}
                     onChange={(imageUrl) => {
                       const next = [...filled];
                       next[i] = { ...next[i], imageUrl };
-                      patch({ cards: next, aspect: "9/16" });
+                      patch({ cards: next });
                     }}
                   />
                   <S3VideoField
-                    label={`Frame ${i + 1} video`}
+                    label={`${slot} video`}
                     folder={mediaFolder}
-                    kind="mobile"
+                    kind={landscape ? "desktop" : "mobile"}
                     value={String(card.videoUrl || "")}
                     onChange={(videoUrl) => {
                       const next = [...filled];
                       next[i] = { ...next[i], videoUrl };
-                      patch({ cards: next, aspect: "9/16" });
+                      patch({ cards: next });
                     }}
                   />
                   {members.length ? (

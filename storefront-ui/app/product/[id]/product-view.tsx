@@ -175,6 +175,21 @@ function groupedPdpAttributes(attrs: NonNullable<Product["attributes"]>) {
   return [...groups.entries()];
 }
 
+function questionMatchesProduct(q: MyProductQuestion, productId: string) {
+  return q.productId === productId || q.product.id === productId;
+}
+
+function mineQuestionsBlurb(rows: MyProductQuestion[]) {
+  if (rows.length === 0) return null;
+  if (rows.length > 1) {
+    return `You have ${rows.length} questions on this piece — open to read them.`;
+  }
+  const q = rows[0];
+  if (q.status === "ANSWERED") return "YYEKAH replied — open to read it.";
+  if (q.status === "REJECTED") return "We couldn’t publish your last question.";
+  return "You asked — we’ll email when YYEKAH replies.";
+}
+
 export default function ProductView() {
   const formatPrice = useFormatPrice();
   const pathname = usePathname();
@@ -200,7 +215,8 @@ export default function ProductView() {
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [reviewsOpen, setReviewsOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
-  const [myQuestion, setMyQuestion] = useState<MyProductQuestion | null>(null);
+  const [myQuestions, setMyQuestions] = useState<MyProductQuestion[]>([]);
+  const [mineTick, setMineTick] = useState(0);
   const addAction = useAction(600);
   const lookAction = useAction(800);
   const requireAuth = useRequireAuth();
@@ -246,6 +262,7 @@ export default function ProductView() {
     setSize("");
     setSizeGuideOpen(false);
     setReviewsOpen(false);
+    setQuestionsOpen(false);
   }, [id]);
 
   useEffect(() => {
@@ -263,26 +280,24 @@ export default function ProductView() {
 
   useEffect(() => {
     if (!product?.id || !user) {
-      setMyQuestion(null);
+      setMyQuestions([]);
       return;
     }
     let cancelled = false;
-    void fetchMyQuestions()
+    void fetchMyQuestions(product.id)
       .then((rows) => {
         if (cancelled) return;
-        const mine =
-          rows.find(
-            (q) => q.productId === product.id || q.product.id === product.id,
-          ) ?? null;
-        setMyQuestion(mine);
+        setMyQuestions(
+          rows.filter((q) => questionMatchesProduct(q, product.id)),
+        );
       })
       .catch(() => {
-        if (!cancelled) setMyQuestion(null);
+        if (!cancelled) setMyQuestions([]);
       });
     return () => {
       cancelled = true;
     };
-  }, [product?.id, user?.id]);
+  }, [product?.id, user?.id, mineTick]);
 
   useEffect(() => {
     if (!product?.sizes?.length) return;
@@ -506,15 +521,15 @@ export default function ProductView() {
               onClick={() => setQuestionsOpen(true)}
               className="text-[13px] font-medium text-ink underline decoration-ink/35 underline-offset-[5px] transition hover:decoration-ink"
             >
-              {myQuestion ? "Your question" : "Ask a question"}
+              {myQuestions.length > 1
+                ? "Your questions"
+                : myQuestions.length === 1
+                  ? "Your question"
+                  : "Ask a question"}
             </button>
-            {myQuestion ? (
+            {mineQuestionsBlurb(myQuestions) ? (
               <p className="basis-full text-[12px] leading-relaxed text-ink/45">
-                {myQuestion.status === "ANSWERED"
-                  ? "YYEKAH replied — open to read it."
-                  : myQuestion.status === "REJECTED"
-                    ? "We couldn’t publish your last question."
-                    : "You asked — we’ll email when YYEKAH replies."}
+                {mineQuestionsBlurb(myQuestions)}
               </p>
             ) : null}
           </div>
@@ -805,7 +820,9 @@ export default function ProductView() {
 
       <PdpQuestions
         productId={product.id}
+        mineQuestions={myQuestions}
         open={questionsOpen}
+        onAsked={() => setMineTick((n) => n + 1)}
         onClose={() => {
           setQuestionsOpen(false);
           if (typeof window === "undefined") return;

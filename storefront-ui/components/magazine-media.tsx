@@ -29,6 +29,7 @@ export function MagazineMedia({
   const [failed, setFailed] = useState(false);
   const [reduce, setReduce] = useState(false);
   const [inView, setInView] = useState(false);
+  const [live, setLive] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -39,6 +40,11 @@ export function MagazineMedia({
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+
+  useEffect(() => {
+    setFailed(false);
+    setLive(false);
+  }, [video]);
 
   const playVideo = Boolean(video) && !failed && !reduce;
 
@@ -58,40 +64,63 @@ export function MagazineMedia({
     if (!el) return;
     el.muted = true;
     el.defaultMuted = true;
+    el.playsInline = true;
+    el.setAttribute("playsinline", "true");
+    el.setAttribute("webkit-playsinline", "true");
+    el.setAttribute("x-webkit-airplay", "deny");
     if (playVideo && inView) {
       const run = el.play();
       if (run) void run.catch(() => {});
     } else {
       el.pause();
+      setLive(false);
     }
   }, [playVideo, inView]);
 
   return (
     <div ref={wrapRef} className={`relative overflow-hidden bg-ink/5 ${className}`}>
-      {still ? (
-        <FadeImage
-          src={still}
-          alt={alt}
-          fill
-          priority={priority}
-          className={`${imageClassName} ${
-            kenBurns && !playVideo && !reduce ? "magazine-kenburns" : ""
-          }`}
-          sizes={sizes}
-        />
-      ) : null}
       {playVideo ? (
         <video
           ref={videoRef}
-          className={`absolute inset-0 z-[1] h-full w-full object-cover ${imageClassName}`}
+          className={`magazine-loop-video pointer-events-none absolute inset-0 z-0 h-full w-full object-cover ${imageClassName}`}
           src={video}
-          poster={still || undefined}
           muted
           loop
           playsInline
           autoPlay
+          controls={false}
+          disablePictureInPicture
+          disableRemotePlayback
           preload={preload}
-          onError={() => setFailed(true)}
+          onPlaying={() => setLive(true)}
+          onError={() => {
+            setFailed(true);
+            setLive(false);
+          }}
+        />
+      ) : null}
+      {still ? (
+        <div
+          className={`pointer-events-none absolute inset-0 z-[1] transition-opacity duration-500 ${
+            live ? "opacity-0" : "opacity-100"
+          }`}
+          aria-hidden={live || undefined}
+        >
+          <FadeImage
+            src={still}
+            alt={alt}
+            fill
+            priority={priority}
+            className={`${imageClassName} ${
+              kenBurns && !live && !reduce ? "magazine-kenburns" : ""
+            }`}
+            sizes={sizes}
+          />
+        </div>
+      ) : playVideo && !live ? (
+        <div
+          className="pointer-events-none absolute inset-0 z-[1] bg-[var(--paper-muted,#efe8dc)]"
+          aria-hidden
         />
       ) : null}
       {!still && !playVideo ? (

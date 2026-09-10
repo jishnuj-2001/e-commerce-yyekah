@@ -10,7 +10,10 @@ import {
   getProductQuestions,
   type ProductQuestion,
 } from "@/lib/catalog";
-import { submitProductQuestion } from "@/lib/customer-api";
+import {
+  submitProductQuestion,
+  type MyProductQuestion,
+} from "@/lib/customer-api";
 import { hasVerifiedEmail } from "@/lib/contact";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuthStore } from "@/store/auth";
@@ -56,14 +59,24 @@ function matchScore(item: ProductQuestion, query: string) {
   return 0;
 }
 
+function mineStatusLabel(status: string) {
+  if (status === "ANSWERED") return "You · YYEKAH replied";
+  if (status === "REJECTED") return "You · not published";
+  return "You · awaiting reply";
+}
+
 export default function PdpQuestions({
   productId,
+  mineQuestions = [],
   open,
   onClose,
+  onAsked,
 }: {
   productId: string;
+  mineQuestions?: MyProductQuestion[];
   open: boolean;
   onClose: () => void;
+  onAsked?: () => void;
 }) {
   const ready = useAuthStore((s) => s.ready);
   const user = useAuthStore((s) => s.user);
@@ -130,6 +143,7 @@ export default function PdpQuestions({
         `We’ll email ${addr} when YYEKAH replies.`,
       );
       toast("Question submitted", "success");
+      onAsked?.();
     } catch (err) {
       toast(
         err instanceof Error ? err.message : "Could not submit question",
@@ -142,8 +156,18 @@ export default function PdpQuestions({
 
   const loggedIn = ready && isLoggedIn() && user;
   const canAsk = loggedIn && hasVerifiedEmail(user);
-  const published = items.filter((q) => q.status === "ANSWERED" && q.answer?.body);
-  const mineOpen = items.filter((q) => q.mine && q.status === "OPEN");
+  const mine = (mineQuestions.length
+    ? mineQuestions
+    : items.filter((q) => q.mine)
+  ).slice().sort((a, b) => {
+    const ta = Date.parse(a.createdAt) || 0;
+    const tb = Date.parse(b.createdAt) || 0;
+    return tb - ta;
+  });
+  const mineIds = new Set(mine.map((q) => q.id));
+  const published = items.filter(
+    (q) => q.status === "ANSWERED" && q.answer?.body && !mineIds.has(q.id),
+  );
   const trimmed = query.trim();
   const searching = trimmed.length >= 2;
   const matches = useMemo(() => {
@@ -178,7 +202,11 @@ export default function PdpQuestions({
                 id="pdp-questions-title"
                 className="mt-1 font-serif text-2xl tracking-tight text-ink"
               >
-                Questions
+                {mine.length > 1
+                  ? "Your questions"
+                  : mine.length === 1
+                    ? "Your question"
+                    : "Questions"}
               </h2>
             </div>
             <button
@@ -214,17 +242,42 @@ export default function PdpQuestions({
             <QaListSkeleton />
           ) : (
             <div className="skeleton-swap-in">
-              {mineOpen.length > 0 ? (
-                <ul className="mb-6 space-y-4">
-                  {mineOpen.map((q) => (
+              {mine.length > 0 ? (
+                <div className="mb-6">
+                  <p className="mb-3 text-[10px] font-medium uppercase tracking-[0.18em] text-ink/45">
+                    {mine.length === 1 ? "Yours" : `${mine.length} from you`}
+                  </p>
+                  <ul className="space-y-4">
+                  {mine.map((q) => (
                     <li key={q.id} className="qa-thread border-b border-ink/10 pb-4">
                       <p className="text-[11px] uppercase tracking-[0.14em] text-ink/40">
-                        You · awaiting reply
+                        {mineStatusLabel(q.status)}
+                        {q.createdAt ? (
+                          <span className="ml-2 normal-case tracking-normal text-ink/30">
+                            · {formatDate(q.createdAt)}
+                          </span>
+                        ) : null}
                       </p>
                       <p className="mt-1.5 text-sm leading-relaxed text-ink">{q.body}</p>
+                      {q.status === "ANSWERED" && q.answer?.body ? (
+                        <div className="mt-3 border-l border-ink/15 pl-4">
+                          <p className="text-[10px] uppercase tracking-[0.16em] text-ink/40">
+                            YYEKAH
+                          </p>
+                          <p className="mt-1.5 text-sm leading-relaxed text-ink/70">
+                            {q.answer.body}
+                          </p>
+                        </div>
+                      ) : null}
+                      {q.status === "REJECTED" ? (
+                        <p className="mt-2 text-sm leading-relaxed text-ink/50">
+                          We could not publish this question.
+                        </p>
+                      ) : null}
                     </li>
                   ))}
-                </ul>
+                  </ul>
+                </div>
               ) : null}
 
               {searching && matches.length > 0 ? (
@@ -332,7 +385,7 @@ export default function PdpQuestions({
                           disabled={pending}
                           className="cta-link disabled:cursor-not-allowed disabled:opacity-35"
                         >
-                          <BusyContent busy={pending} tone="dark">
+                          <BusyContent busy={pending} tone="dark" variant="underline">
                             Submit question
                           </BusyContent>
                         </button>

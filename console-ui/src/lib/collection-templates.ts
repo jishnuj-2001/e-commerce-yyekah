@@ -99,13 +99,12 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       type: "reels",
       label: "Frames",
       description:
-        "Up to four 9:16 clips on a reverse marquee. Each frame can open a product.",
+        "Full-bleed collage like the hero: 16:9, two 9:16 flush beside each other, 16:9. No gaps. Each frame can open a product.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
         revealText: "fade-up",
         revealMedia: "fade",
-        aspect: "9/16",
       },
     },
     {
@@ -289,7 +288,6 @@ export function buildDefaultSections(
         ...base,
         title: "Frames",
         body: "",
-        aspect: "9/16",
         cards: [
           { imageUrl: "", videoUrl: "" },
           { imageUrl: "", videoUrl: "" },
