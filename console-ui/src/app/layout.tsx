@@ -29,15 +29,16 @@ export const metadata: Metadata = {
   applicationName: "YYEKAH Console",
   icons: {
     icon: [
+      { url: "/favicon.ico", sizes: "any" },
       {
-        url: "/brand/favicon-512-console.png?v=7",
+        url: "/brand/favicon-512-console.png?v=8",
         sizes: "512x512",
         type: "image/png",
       },
-      { url: "/brand/favicon-32.png?v=7", sizes: "32x32", type: "image/png" },
+      { url: "/brand/favicon-32.png?v=8", sizes: "32x32", type: "image/png" },
     ],
-    apple: [{ url: "/brand/favicon-512-console.png?v=7", sizes: "512x512" }],
-    shortcut: ["/brand/favicon-32.png?v=7"],
+    apple: [{ url: "/brand/favicon-512-console.png?v=8", sizes: "512x512" }],
+    shortcut: ["/favicon.ico"],
   },
 };
 

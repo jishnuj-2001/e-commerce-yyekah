@@ -31,21 +31,45 @@ const sans = Outfit({
   variable: "--font-sans",
 });
 
+const siteTitle = "YYEKAH · Clothing that feels like home";
+const siteDescription =
+  "Indian slow fashion. Originals we design, Selects we curate. Buy less. Choose better. Wear longer.";
+const siteUrl =
+  process.env.NEXT_PUBLIC_STOREFRONT_URL || "https://www.yyekah.com";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
-    default: "YYEKAH · Clothing that feels like home",
+    default: siteTitle,
     template: "%s · YYEKAH",
   },
-  description:
-    "Indian slow fashion. Originals we design, Selects we curate. Buy less. Choose better. Wear longer.",
+  description: siteDescription,
   applicationName: "YYEKAH",
   icons: {
     icon: [
-      { url: "/brand/favicon-512.png?v=7", sizes: "512x512", type: "image/png" },
-      { url: "/brand/favicon-32.png?v=7", sizes: "32x32", type: "image/png" },
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/brand/favicon-512.png?v=8", sizes: "512x512", type: "image/png" },
+      { url: "/brand/favicon-32.png?v=8", sizes: "32x32", type: "image/png" },
     ],
-    apple: [{ url: "/brand/favicon-512.png?v=7", sizes: "512x512" }],
-    shortcut: ["/brand/favicon-32.png?v=7"],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180" },
+      { url: "/brand/favicon-512.png?v=8", sizes: "512x512" },
+    ],
+    shortcut: ["/favicon.ico"],
+  },
+  openGraph: {
+    type: "website",
+    siteName: "YYEKAH",
+    title: siteTitle,
+    description: siteDescription,
+    images: [
+      {
+        url: "/brand/favicon-512.png?v=8",
+        width: 512,
+        height: 512,
+        alt: "YYEKAH",
+      },
+    ],
   },
 };
 
