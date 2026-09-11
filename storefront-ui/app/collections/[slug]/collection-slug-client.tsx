@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { notFound, useParams } from "next/navigation";
+import { notFound, usePathname } from "next/navigation";
 import CollectionMagazine from "@/components/collection-magazine";
 import { CollectionMagazineSkeleton } from "@/components/skeletons";
 import {
@@ -11,9 +11,21 @@ import {
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
 
+/** Static export bakes params.slug as `_`; CloudFront keeps the real URL. */
+function collectionSlugFromPath(pathname: string): string {
+  const parts = pathname.split("/").filter(Boolean);
+  if (parts[0] !== "collections" || !parts[1] || parts[1] === "_") return "";
+  try {
+    return decodeURIComponent(parts[1]);
+  } catch {
+    return parts[1];
+  }
+}
+
 export default function CollectionSlugClient() {
-  const params = useParams<{ slug: string }>();
-  const slug = params?.slug || "";
+  const pathname = usePathname();
+  const pathSlug = collectionSlugFromPath(pathname);
+  const [slug, setSlug] = useState<string | undefined>(undefined);
   const [collection, setCollection] = useState<
     PublicCollection | null | undefined
   >(undefined);
@@ -21,7 +33,16 @@ export default function CollectionSlugClient() {
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
   useEffect(() => {
-    if (!slug || slug === "_") {
+    const live =
+      typeof window !== "undefined"
+        ? collectionSlugFromPath(window.location.pathname)
+        : "";
+    setSlug(live || pathSlug);
+  }, [pathSlug]);
+
+  useEffect(() => {
+    if (slug === undefined) return;
+    if (!slug) {
       setCollection(null);
       return;
     }
@@ -43,15 +64,11 @@ export default function CollectionSlugClient() {
     };
   }, [slug, marketReady, marketHandle]);
 
-  if (!slug || slug === "_") {
-    notFound();
-  }
-
-  if (collection === undefined) {
+  if (slug === undefined || collection === undefined) {
     return <CollectionMagazineSkeleton />;
   }
 
-  if (!collection) {
+  if (!slug || !collection) {
     notFound();
   }
 

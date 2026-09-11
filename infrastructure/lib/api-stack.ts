@@ -225,8 +225,8 @@ export class ApiStack extends cdk.Stack {
           : {}),
         CUSTOMER_JWT_ACCESS_TTL: '1h',
         CUSTOMER_JWT_REFRESH_TTL: '14d',
-        // Custom domains are same-site (www/api.yyekah.com). Use COOKIE_SAMESITE=none only for raw CloudFront hosts.
-        COOKIE_SAMESITE: 'lax',
+        // None so localhost / CloudFront UIs can send cookies to the API host.
+        COOKIE_SAMESITE: 'none',
         EMAIL_TRANSPORT: 'brevo',
         EMAIL_FROM_AUTH: 'hello@yyekah.com',
         EMAIL_FROM_ORDERS: 'hello@yyekah.com',

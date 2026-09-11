@@ -243,11 +243,15 @@ sync_api_storefront_test_auth() {
   local otp_code=""
   local storefront_public="${SF_URL:-}"
   storefront_public="${storefront_public%/}"
-  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} STOREFRONT_PUBLIC_URL=${storefront_public:-<unset>}"
-  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH" "$otp_code" "$storefront_public"
+  local console_public="${CO_URL:-}"
+  console_public="${console_public%/}"
+  local sf_cf="${SF_CF_DOMAIN:-}"
+  local co_cf="${CO_CF_DOMAIN:-}"
+  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} STOREFRONT_PUBLIC_URL=${storefront_public:-<unset>} COOKIE_SAMESITE=none"
+  python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH" "$otp_code" "$storefront_public" "$console_public" "$sf_cf" "$co_cf"
 import json, subprocess, sys
 
-cluster, service, region, auth_value, otp_code, storefront_public = sys.argv[1:7]
+cluster, service, region, auth_value, otp_code, storefront_public, console_public, sf_cf, co_cf = sys.argv[1:10]
 
 def aws_json(args):
     return json.loads(subprocess.check_output(["aws", *args, "--region", region], text=True))
@@ -291,12 +295,23 @@ for container in td.get("containerDefinitions", []):
     env = upsert_env(env, "OTP_DEV_CODE", "")
     env = upsert_env(env, "EMAIL_TRANSPORT", "brevo")
     env = upsert_env(env, "STOREFRONT_PUBLIC_URL", storefront_public)
-    cookie_samesite = (
-        "none"
-        if (not storefront_public or "cloudfront.net" in storefront_public)
-        else "lax"
-    )
-    env = upsert_env(env, "COOKIE_SAMESITE", cookie_samesite)
+    # None: localhost + CloudFront hosts can send cookies to api.dev (Lax cannot).
+    # Custom domains stay valid (Secure + Origin CSRF).
+    env = upsert_env(env, "COOKIE_SAMESITE", "none")
+    origins = []
+    for raw in (
+        "http://localhost:3000",
+        "http://localhost:3001",
+        storefront_public,
+        console_public,
+        f"https://{sf_cf}" if sf_cf and sf_cf != "None" else "",
+        f"https://{co_cf}" if co_cf and co_cf != "None" else "",
+    ):
+        o = (raw or "").strip().rstrip("/")
+        if o and o not in origins:
+            origins.append(o)
+    if origins:
+        env = upsert_env(env, "CORS_ORIGINS", ",".join(origins))
     container["environment"] = env
 
 new_td = aws_json(["ecs", "register-task-definition", "--cli-input-json", json.dumps(td)])
