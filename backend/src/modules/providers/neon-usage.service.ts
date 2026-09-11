@@ -3,9 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   ProviderSeverity,
-  severityFromRatio,
   maxSeverity,
 } from './provider-severity.util';
+import { InfraSettingsService } from './infra-settings.service';
+import { neonCapsForPlan, ratioSeverity } from './infra-thresholds';
 
 export type NeonUsageMetrics = {
   computeCuHours: number;
@@ -18,6 +19,7 @@ export type NeonUsageMetrics = {
   dbLatencyMs?: number;
   configured: boolean;
   lastPolledAt?: string;
+  planId?: string;
 };
 
 @Injectable()
@@ -27,6 +29,7 @@ export class NeonUsageService {
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
+    private readonly infra: InfraSettingsService,
   ) {}
 
   getLimits(): {
@@ -61,23 +64,30 @@ export class NeonUsageService {
     }
   }
 
-  computeSeverity(metrics: NeonUsageMetrics): ProviderSeverity {
-    const computeSev = severityFromRatio(
+  async computeSeverity(metrics: NeonUsageMetrics): Promise<ProviderSeverity> {
+    const t = await this.infra.resolved();
+    const computeSev = ratioSeverity(
       metrics.computeCuHours,
       metrics.computeLimit,
+      t,
     );
-    const storageSev = severityFromRatio(
+    const storageSev = ratioSeverity(
       metrics.storageGb,
       metrics.storageLimit,
+      t,
     );
-    const transferSev = severityFromRatio(
+    const transferSev = ratioSeverity(
       metrics.transferGb,
       metrics.transferLimit,
+      t,
     );
     let sev = maxSeverity([computeSev, storageSev, transferSev]);
-    if (metrics.dbLatencyMs != null && metrics.dbLatencyMs > 2000) {
+    if (metrics.dbLatencyMs != null && metrics.dbLatencyMs > t.neon.latencyHighMs) {
       sev = maxSeverity([sev, 'high']);
-    } else if (metrics.dbLatencyMs != null && metrics.dbLatencyMs > 500) {
+    } else if (
+      metrics.dbLatencyMs != null &&
+      metrics.dbLatencyMs > t.neon.latencyWarnMs
+    ) {
       sev = maxSeverity([sev, 'warning']);
     }
     return sev;
@@ -125,13 +135,41 @@ export class NeonUsageService {
       }
       const body = (await res.json()) as {
         project?: {
+          plan_id?: string;
           compute_time_seconds?: number;
           data_storage_bytes_hour?: number;
           data_transfer_bytes?: number;
           consumption_period_start?: string;
+          settings?: {
+            quota?: {
+              compute_time_seconds?: number;
+              data_transfer_bytes?: number;
+              logical_size_bytes?: number;
+            };
+          };
+          quota?: {
+            compute_time_seconds?: number;
+            data_transfer_bytes?: number;
+            logical_size_bytes?: number;
+          };
         };
       };
       const p = body.project;
+      const planId = p?.plan_id;
+      const planCaps = neonCapsForPlan(planId);
+      const quota = p?.settings?.quota ?? p?.quota;
+      const quotaCompute =
+        quota?.compute_time_seconds != null
+          ? quota.compute_time_seconds / 3600
+          : undefined;
+      const quotaStorage =
+        quota?.logical_size_bytes != null
+          ? quota.logical_size_bytes / 1_000_000_000
+          : undefined;
+      const quotaTransfer =
+        quota?.data_transfer_bytes != null
+          ? quota.data_transfer_bytes / 1_000_000_000
+          : undefined;
       const computeCuHours = (p?.compute_time_seconds ?? 0) / 3600;
       const storageGb =
         (p?.data_storage_bytes_hour ?? 0) / (744 * 1_000_000_000);
@@ -139,13 +177,26 @@ export class NeonUsageService {
 
       const metrics: NeonUsageMetrics = {
         ...base,
+        planId,
+        computeLimit:
+          quotaCompute && quotaCompute > 0
+            ? quotaCompute
+            : planCaps?.compute ?? computeLimit,
+        storageLimit:
+          quotaStorage && quotaStorage > 0
+            ? quotaStorage
+            : planCaps?.storage ?? storageLimit,
+        transferLimit:
+          quotaTransfer && quotaTransfer > 0
+            ? quotaTransfer
+            : planCaps?.transfer ?? transferLimit,
         computeCuHours: Math.round(computeCuHours * 100) / 100,
         storageGb: Math.round(storageGb * 1000) / 1000,
         transferGb: Math.round(transferGb * 1000) / 1000,
         cycleStart: p?.consumption_period_start,
         lastPolledAt: new Date().toISOString(),
       };
-      return { metrics, severity: this.computeSeverity(metrics) };
+      return { metrics, severity: await this.computeSeverity(metrics) };
     } catch (e) {
       this.logger.warn(`Neon poll failed: ${(e as Error).message}`);
       return {

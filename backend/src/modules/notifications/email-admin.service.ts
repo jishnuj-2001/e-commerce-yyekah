@@ -3,8 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
+  CONSOLE_EMAIL_CATEGORIES,
   DEFAULT_EMAIL_LOGO_URL,
   DEFAULT_FROM_MAILBOX,
+  LIVE_EMAIL_EVENTS,
   canonicalFromMailbox,
   defaultCategoryEnabled,
   defaultEventEnabled,
@@ -12,7 +14,6 @@ import {
   EMAIL_CATEGORIES,
   EMAIL_CATEGORY_LABELS,
   EMAIL_EVENT_META,
-  EMAIL_EVENTS,
   EmailCategory,
   EmailEvent,
   parseMailboxAddress,
@@ -128,16 +129,19 @@ export class EmailAdminService {
       supportReplyEmailDefault: row.supportReplyEmailDefault,
       requireTrackingForShipped: row.requireTrackingForShipped,
       dailySoftCap: row.dailySoftCap,
+      otpMaxPerHour: row.otpMaxPerHour,
+      otpMaxPerDay: row.otpMaxPerDay,
+      otpAlwaysOn: true,
       fromAddresses,
       logoUrl,
       catalog: {
-        categories: EMAIL_CATEGORIES.map((c) => ({
+        categories: CONSOLE_EMAIL_CATEGORIES.map((c) => ({
           key: c,
           label: EMAIL_CATEGORY_LABELS[c],
-          events: EMAIL_EVENTS.filter((e) => EMAIL_EVENT_META[e].category === c).map(
-            (e) => ({ key: e, label: EMAIL_EVENT_META[e].label }),
-          ),
-        })),
+          events: LIVE_EMAIL_EVENTS.filter(
+            (e) => EMAIL_EVENT_META[e].category === c,
+          ).map((e) => ({ key: e, label: EMAIL_EVENT_META[e].label })),
+        })).filter((c) => c.events.length > 0),
       },
       transport: this.notifications.resolveTransport(),
       testOtpMode: isStorefrontTestAuth(this.config),
@@ -157,6 +161,8 @@ export class EmailAdminService {
     logoUrl?: string | null;
     requireTrackingForShipped?: boolean;
     dailySoftCap?: number;
+    otpMaxPerHour?: number | null;
+    otpMaxPerDay?: number | null;
   }) {
     await this.notifications.getOrCreateSettings();
     const data: Prisma.EmailSettingsUpdateInput = {};
@@ -196,11 +202,26 @@ export class EmailAdminService {
     if (typeof body.dailySoftCap === 'number') {
       data.dailySoftCap = body.dailySoftCap;
     }
+    if (body.otpMaxPerHour !== undefined) {
+      const n = body.otpMaxPerHour;
+      data.otpMaxPerHour =
+        typeof n === 'number' && Number.isFinite(n) && n > 0
+          ? Math.min(50, Math.round(n))
+          : null;
+    }
+    if (body.otpMaxPerDay !== undefined) {
+      const n = body.otpMaxPerDay;
+      data.otpMaxPerDay =
+        typeof n === 'number' && Number.isFinite(n) && n > 0
+          ? Math.min(200, Math.round(n))
+          : null;
+    }
     await this.prisma.emailSettings.update({
       where: { id: 'default' },
       data,
     });
     this.notifications.invalidateSettingsCache();
+    this.notifications.invalidateOtpCapCache();
     return this.getSettings();
   }
 

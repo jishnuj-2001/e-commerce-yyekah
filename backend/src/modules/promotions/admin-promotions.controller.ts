@@ -59,10 +59,12 @@ class CreateCouponDto {
   usageLimit?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   startsAt?: string;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   endsAt?: string;
 
@@ -111,15 +113,19 @@ class UpdateCouponDto {
   minSubtotalPaise?: number;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null)
   @Type(() => Number)
   @IsInt()
+  @Min(1)
   usageLimit?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   startsAt?: string | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   endsAt?: string | null;
 
@@ -140,6 +146,7 @@ class UpdateCouponDto {
   targetIds?: string[];
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   marketId?: string | null;
 }

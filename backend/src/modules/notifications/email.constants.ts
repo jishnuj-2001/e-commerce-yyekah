@@ -77,6 +77,37 @@ export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
   CATALOG: 'Catalog',
 };
 
+/**
+ * Events with a real Nest `sendEmail` caller. Console toggles hide the rest
+ * (packed / delivered / SMS OTP have no sender; OTP is always on).
+ */
+export const LIVE_EMAIL_EVENTS: EmailEvent[] = [
+  'ORDER_CONFIRMED',
+  'ORDER_SHIPPED',
+  'ORDER_CANCELLED',
+  'ORDER_PACK_FAILED',
+  'SUPPORT_TICKET_OPENED',
+  'SUPPORT_REPLY',
+  'SUPPORT_APPROVED',
+  'SUPPORT_RETURN_LABEL',
+  'SUPPORT_REJECTED',
+  'SUPPORT_RECEIVED',
+  'SUPPORT_REFUND_PENDING',
+  'SUPPORT_REFUND_PAID',
+  'SUPPORT_RESOLVED',
+  'SUPPORT_CLOSED',
+  'ANNOUNCEMENT_SEND',
+  'PRODUCT_QUESTION_ANSWERED',
+  'PRODUCT_QUESTION_REJECTED',
+];
+
+export const LIVE_EMAIL_EVENT_SET: Set<EmailEvent> = new Set(LIVE_EMAIL_EVENTS);
+
+/** Categories that still have a live toggleable event (Auth is locked / always-on OTP). */
+export const CONSOLE_EMAIL_CATEGORIES: EmailCategory[] = EMAIL_CATEGORIES.filter(
+  (c) => c !== 'AUTH',
+);
+
 export function defaultCategoryEnabled(): Record<EmailCategory, boolean> {
   return {
     ORDERS: true,

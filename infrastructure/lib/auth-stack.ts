@@ -11,6 +11,8 @@ export interface AuthStackProps extends cdk.StackProps {
   consoleCallbackUrls: string[];
   /** From address for shopper OTP via Brevo. */
   customerPoolEmailFrom?: string;
+  /** Nest API origin so CreateAuthChallenge can log real OTP sends. */
+  apiBaseUrl?: string;
 }
 
 export class AuthStack extends cdk.Stack {
@@ -112,11 +114,14 @@ export class AuthStack extends cdk.Stack {
     const otpLambdaCode = lambda.Code.fromAsset(
       path.join(__dirname, '../lambda/customer-otp'),
     );
-    const otpEnv = {
+    const otpEnv: Record<string, string> = {
       FROM_EMAIL: customerEmailFrom,
       LOGO_URL: 'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png',
       BREVO_SECRET_ARN: this.brevoSecret.secretArn,
     };
+    if (props.apiBaseUrl?.trim()) {
+      otpEnv.API_BASE_URL = props.apiBaseUrl.trim().replace(/\/$/, '');
+    }
 
     const defineAuthChallenge = new lambda.Function(
       this,
@@ -139,7 +144,7 @@ export class AuthStack extends cdk.Stack {
         runtime: lambda.Runtime.NODEJS_22_X,
         handler: 'create-auth-challenge.handler',
         code: otpLambdaCode,
-        timeout: cdk.Duration.seconds(15),
+        timeout: cdk.Duration.seconds(20),
         environment: otpEnv,
         description: 'Generate 6-digit OTP and send via Brevo',
       },

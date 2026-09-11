@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isIndiaMarket } from '../orders/checkout-market.util';
+import { formatCouponOfferCopy } from './coupon-copy';
 
 export type DiscountQuote = {
   coupon: Coupon;
@@ -269,7 +270,8 @@ export class PromotionsService {
   ): Promise<DiscountQuote | null> {
     if (coupon.type !== CouponType.PERCENT) return null;
     if (coupon.value < 1 || coupon.value > 100) return null;
-    if (!coupon.autoApply && !ctx.allowExplicitCode) return null;
+    if (!coupon.autoApply) return null;
+    if (!this.isCurrentlyValid(coupon)) return null;
     if (!(await this.isEligible(coupon, ctx))) return null;
     const qualifyingProductIds = await this.qualifyingProductIds(coupon, ctx);
     if (this.isScopedToLines(coupon.appliesTo) && qualifyingProductIds.length === 0) {
@@ -315,6 +317,9 @@ export class PromotionsService {
     });
     if (!coupon || !this.isCurrentlyValid(coupon)) {
       throw new BadRequestException('Invalid or inactive coupon');
+    }
+    if (!coupon.autoApply) {
+      throw new BadRequestException('Coupon does not apply to this cart');
     }
     const discountCtx: CheckoutDiscountContext = { ...ctx, subtotalPaise };
     const quoted = await this.quoteForCoupon(coupon, {
@@ -550,6 +555,44 @@ export class PromotionsService {
     return done({ showFilter: true, productIds: [...productIds] });
   }
 
+  /**
+   * Shop PLP for `?offer=<couponCode>`: PRODUCTS / COLLECTION target products.
+   * CUSTOMERS coupons have no PLP. ALL coupons return null (use generic on-offer).
+   */
+  async shopOfferProductIdsForCode(code: string): Promise<{
+    productIds: string[] | null;
+    ignore: boolean;
+  }> {
+    const token = code.trim();
+    if (!token) return { productIds: null, ignore: true };
+    const coupon = await this.prisma.coupon.findFirst({
+      where: {
+        code: { equals: token, mode: 'insensitive' },
+        active: true,
+      },
+    });
+    if (!coupon) return { productIds: [], ignore: false };
+    if (coupon.appliesTo === CouponAppliesTo.CUSTOMERS) {
+      return { productIds: [], ignore: true };
+    }
+    if (coupon.appliesTo === CouponAppliesTo.ALL) {
+      return { productIds: null, ignore: false };
+    }
+    const productIds = new Set<string>();
+    if (coupon.appliesTo === CouponAppliesTo.PRODUCTS) {
+      for (const id of coupon.targetIds) productIds.add(id);
+    } else if (coupon.appliesTo === CouponAppliesTo.COLLECTION) {
+      if (coupon.targetIds.length) {
+        const links = await this.prisma.collectionProduct.findMany({
+          where: { collectionId: { in: coupon.targetIds } },
+          select: { productId: true },
+        });
+        for (const l of links) productIds.add(l.productId);
+      }
+    }
+    return { productIds: [...productIds], ignore: false };
+  }
+
   /** Public list of active offers (for offers page / cart hints). */
   async listPublicOffers(ctx: {
     marketId?: string;
@@ -574,35 +617,80 @@ export class PromotionsService {
       if (!(await this.isPubliclyVisible(c, ctx))) continue;
       visible.push(c);
     }
+    const marketIds = [
+      ...new Set(visible.map((c) => c.marketId).filter((id): id is string => Boolean(id))),
+    ];
+    const collectionIds = [
+      ...new Set(
+        visible
+          .filter((c) => c.appliesTo === CouponAppliesTo.COLLECTION)
+          .flatMap((c) => c.targetIds),
+      ),
+    ];
+    const productIds = [
+      ...new Set(
+        visible
+          .filter((c) => c.appliesTo === CouponAppliesTo.PRODUCTS)
+          .flatMap((c) => c.targetIds),
+      ),
+    ];
+    const [markets, collections, products] = await Promise.all([
+      marketIds.length
+        ? this.prisma.market.findMany({
+            where: { id: { in: marketIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([] as { id: string; name: string }[]),
+      collectionIds.length
+        ? this.prisma.collection.findMany({
+            where: { id: { in: collectionIds } },
+            select: { id: true, title: true },
+          })
+        : Promise.resolve([] as { id: string; title: string }[]),
+      productIds.length
+        ? this.prisma.product.findMany({
+            where: { id: { in: productIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const marketName = new Map(markets.map((m) => [m.id, m.name]));
+    const collectionTitle = new Map(collections.map((x) => [x.id, x.title]));
+    const productName = new Map(products.map((x) => [x.id, x.name]));
     return visible.map((c) => {
-        const fallback =
-          (c.type === CouponType.PERCENT
-            ? `${c.value}% off`
-            : `₹${(c.value / 100).toLocaleString('en-IN', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })} off`) +
-          (c.minSubtotalPaise > 0
-            ? ` on orders above ₹${(c.minSubtotalPaise / 100).toLocaleString(
-                'en-IN',
-                {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                },
-              )}`
-            : '');
-        return {
-          code: null,
-          label: c.label?.trim() || fallback,
-          type: c.type,
-          value: c.value,
-          minSubtotalPaise: c.minSubtotalPaise,
-          autoApply: c.autoApply,
-          endsAt: c.endsAt,
-          appliesTo: c.appliesTo,
-          marketId: c.marketId,
-        };
+      const copy = formatCouponOfferCopy({
+        code: c.code,
+        label: c.label,
+        type: c.type,
+        value: c.value,
+        minSubtotalPaise: c.minSubtotalPaise,
+        usageLimit: c.usageLimit,
+        startsAt: c.startsAt,
+        endsAt: c.endsAt,
+        appliesTo: c.appliesTo,
+        autoApply: c.autoApply,
+        marketName: c.marketId ? marketName.get(c.marketId) : null,
+        collectionTitles:
+          c.appliesTo === CouponAppliesTo.COLLECTION
+            ? c.targetIds.map((id) => collectionTitle.get(id) || '').filter(Boolean)
+            : [],
+        productNames:
+          c.appliesTo === CouponAppliesTo.PRODUCTS
+            ? c.targetIds.map((id) => productName.get(id) || '').filter(Boolean)
+            : [],
       });
+      return {
+        code: null,
+        label: copy.publicLabel,
+        type: c.type,
+        value: c.value,
+        minSubtotalPaise: c.minSubtotalPaise,
+        autoApply: c.autoApply,
+        endsAt: c.endsAt,
+        appliesTo: c.appliesTo,
+        marketId: c.marketId,
+      };
+    });
   }
 
   async quotePublic(

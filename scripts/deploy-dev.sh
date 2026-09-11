@@ -119,6 +119,23 @@ PY
     echo "WARN: could not update yyekah/${ENV_NAME}/brevo (create stacks / secret first)"
 fi
 
+if [[ -n "${NEON_API_KEY:-}" && "${NEON_API_KEY}" != "replace-me" && -n "${NEON_PROJECT_ID:-}" && "${NEON_PROJECT_ID}" != "replace-me" ]]; then
+  echo "==> Update Neon management secret"
+  NEON_MGMT_JSON=$(python3 - <<'PY'
+import json, os
+print(json.dumps({
+  "NEON_API_KEY": os.environ["NEON_API_KEY"],
+  "NEON_PROJECT_ID": os.environ["NEON_PROJECT_ID"],
+}))
+PY
+)
+  aws secretsmanager put-secret-value \
+    --secret-id "yyekah/${ENV_NAME}/neon-mgmt" \
+    --secret-string "$NEON_MGMT_JSON" \
+    --region "$AWS_REGION" >/dev/null || \
+    echo "WARN: could not update yyekah/${ENV_NAME}/neon-mgmt (create stacks / secret first)"
+fi
+
 if [[ -n "${DELHIVERY_API_TOKEN:-}" && "${DELHIVERY_API_TOKEN}" != "replace-me" ]]; then
   echo "==> Update Delhivery secret"
   DELHIVERY_JSON=$(python3 - <<'PY'

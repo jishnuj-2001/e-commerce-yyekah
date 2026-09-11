@@ -91,6 +91,7 @@ export class BrevoEmailService {
     html: string;
     text?: string;
     tags?: string[];
+    headers?: Record<string, string>;
     attachments?: { name: string; contentType: string; data: Buffer }[];
   }): Promise<BrevoSendResult> {
     if (this.resolveTransport() === 'mock') {
@@ -117,6 +118,9 @@ export class BrevoEmailService {
         ...(params.text ? { textContent: params.text } : {}),
         ...(sender.replyTo ? { replyTo: { email: sender.replyTo } } : {}),
         ...(tags.length ? { tags } : {}),
+        ...(params.headers && Object.keys(params.headers).length
+          ? { headers: params.headers }
+          : {}),
       };
       if (params.attachments?.length) {
         body.attachment = params.attachments.slice(0, 3).map((att) => ({

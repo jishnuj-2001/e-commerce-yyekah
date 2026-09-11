@@ -17,6 +17,7 @@ import {
   Tabs,
 } from "@/components/ui-kit";
 import { consoleApi, type OpsAlertItem } from "@/lib/api";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import {
   OPS_ALERT_CATEGORY_LABEL,
   OPS_ALERT_FEED_CATEGORIES,
@@ -97,6 +98,18 @@ function InboxView() {
       cancelled = true;
     };
   }, [loadPage]);
+
+  usePollingResource(
+    async () => {
+      const [dash, counts] = await Promise.all([
+        consoleApi.dashboard().catch(() => null),
+        consoleApi.orderCounts().catch(() => null),
+      ]);
+      setNowItems(inboxNowChips(dash, counts));
+      await loadPage(undefined, true);
+    },
+    { intervalMs: 15_000, immediate: false },
+  );
 
   const loadMore = useCallback(async () => {
     const cursor = nextCursorRef.current;

@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
 import { ROUTES } from "@/lib/routes";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import { ShippingSimPanel } from "./shipping-sim-panel";
 
 export default function ShippingPage() {
@@ -64,13 +65,21 @@ export default function ShippingPage() {
 
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(), 60_000);
-    return () => clearInterval(t);
   }, [load]);
+
+  usePollingResource(load, { intervalMs: 60_000, immediate: false });
 
   const selected = useMemo(
     () => items.find((i) => i.packId === selectedId) ?? null,
     [items, selectedId],
+  );
+  const transitItems = useMemo(
+    () => items.filter((i) => i.lane !== "returned"),
+    [items],
+  );
+  const returnedItems = useMemo(
+    () => items.filter((i) => i.lane === "returned"),
+    [items],
   );
 
   const showSim = simAfterPickup || provider === "simulator";
@@ -106,14 +115,14 @@ export default function ShippingPage() {
             </p>
             {loading && items.length === 0 ? (
               <p className="mt-3 text-xs text-muted">Loading shipments…</p>
-            ) : items.length === 0 ? (
+            ) : transitItems.length === 0 ? (
               <EmptyState
                 title="No labelled shipments"
                 description="Generate a waybill on Pick & pack. Status appears here after pickup."
               />
             ) : (
               <ul className="mt-2 divide-y divide-line">
-                {items.map((row) => {
+                {transitItems.map((row) => {
                   const active = row.packId === selectedId;
                   return (
                     <li key={row.packId}>
@@ -145,6 +154,44 @@ export default function ShippingPage() {
                 })}
               </ul>
             )}
+            {returnedItems.length > 0 ? (
+              <>
+                <p className="mt-5 text-[10px] font-medium uppercase tracking-wide text-muted">
+                  Returned
+                </p>
+                <ul className="mt-2 divide-y divide-line">
+                  {returnedItems.map((row) => {
+                    const active = row.packId === selectedId;
+                    return (
+                      <li key={row.packId}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(row.packId)}
+                          className={`flex w-full flex-col items-start gap-0.5 px-1 py-2.5 text-left ${
+                            active ? "bg-[var(--accent-soft)]" : ""
+                          }`}
+                        >
+                          <span className="flex w-full items-center justify-between gap-2">
+                            <span className="text-sm font-medium">
+                              {row.orderNumber}
+                            </span>
+                            <SoftBadge tone="gold">RTO</SoftBadge>
+                          </span>
+                          <span className="text-[11px] text-muted">
+                            {row.exceptionNote ||
+                              row.latestScan?.status ||
+                              "Returned to origin"}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted">
+                            {row.awbCode}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            ) : null}
           </Panel>
           <Panel>
             {selected ? (

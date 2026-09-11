@@ -1215,7 +1215,7 @@ async function seedCollections(
             key: 'shop',
             type: 'product_rail',
             visible: true,
-            title: 'The pieces',
+            title: 'Designer\'s Picks',
             body: 'Originals and Selects from this edition.',
             productIds,
             reveal: 'fade-up',

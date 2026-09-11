@@ -30,6 +30,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
 import { ROUTES } from "@/lib/routes";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import { moneyMinor } from "../finance-chrome";
 import { financeHref } from "../finance-query";
 import {
@@ -184,8 +185,8 @@ function FinanceRefundsPageInner() {
     return res.items;
   }
 
-  async function reload() {
-    setLoading(true);
+  async function reload(silent = false) {
+    if (!silent) setLoading(true);
     try {
       const list = await fetchList();
       if (ticketParam && !deepLinkDone) {
@@ -222,6 +223,11 @@ function FinanceRefundsPageInner() {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, page, dateFrom, dateTo, marketFilter, sourceFilter]);
+
+  usePollingResource(() => reload(true), {
+    intervalMs: 20_000,
+    immediate: false,
+  });
 
   useEffect(() => {
     const href = financeHref(ROUTES.financeRefunds, {

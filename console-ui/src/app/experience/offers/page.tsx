@@ -130,11 +130,13 @@ export default function OffersPage() {
       ]);
       setCoupons(Array.isArray(c) ? (c as Coupon[]) : []);
       setMarkets(
-        (m as { id: string; name: string; handle: string }[]).map((x) => ({
-          id: x.id,
-          name: x.name,
-          handle: x.handle,
-        })),
+        (m as { id: string; name: string; handle: string; status?: string }[])
+          .filter((x) => x.status === "ACTIVE")
+          .map((x) => ({
+            id: x.id,
+            name: x.name,
+            handle: x.handle,
+          })),
       );
     } catch (e) {
       toast.error((e as Error).message);
@@ -318,15 +320,15 @@ export default function OffersPage() {
         type: "PERCENT" as const,
         value: Number(form.value),
         minSubtotalPaise: Math.round((Number(form.minOrder) || 0) * 100),
-        ...(form.usageLimit
-          ? { usageLimit: Number(form.usageLimit) }
-          : {}),
-        ...(form.startsAt ? { startsAt: form.startsAt } : {}),
-        ...(form.endsAt ? { endsAt: form.endsAt } : {}),
+        usageLimit: form.usageLimit.trim()
+          ? Number(form.usageLimit)
+          : null,
+        startsAt: form.startsAt || null,
+        endsAt: form.endsAt || null,
         autoApply: true,
         appliesTo: form.appliesTo,
         targetIds: form.appliesTo === "ALL" ? [] : form.targetIds,
-        ...(form.marketId.trim() ? { marketId: form.marketId.trim() } : {}),
+        marketId: form.marketId.trim() || null,
       };
       if (editingId) {
         await consoleApi.updateCoupon(editingId, body);

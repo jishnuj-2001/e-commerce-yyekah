@@ -58,6 +58,34 @@ function otpHtml(codeDisplay, logoUrl) {
 </html>`;
 }
 
+async function nestOtp(path, email) {
+  const base = (process.env.API_BASE_URL || '').replace(/\/$/, '');
+  if (!base) return null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2500);
+    const res = await fetch(`${base}/api/auth/otp/${path}`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ email }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    const body = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, body };
+  } catch (err) {
+    console.warn(
+      'create-auth-challenge nest otp',
+      path,
+      err && err.message ? err.message : err,
+    );
+    return null;
+  }
+}
+
 async function brevoApiKey() {
   if (cachedApiKey) return cachedApiKey;
   const direct = (process.env.BREVO_API_KEY || '').trim();
@@ -122,6 +150,17 @@ exports.handler = async (event) => {
   event.response.privateChallengeParameters = { answer: code };
   event.response.challengeMetadata = 'YYEKAH_EMAIL_OTP';
 
+  const peek = await nestOtp('quota', email);
+  if (
+    peek &&
+    peek.body &&
+    peek.body.enforced &&
+    Number(peek.body.remaining) === 0
+  ) {
+    console.warn('create-auth-challenge OTP quota reached', email);
+    throw new Error('OTP_QUOTA');
+  }
+
   const apiKey = await brevoApiKey();
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -145,5 +184,6 @@ exports.handler = async (event) => {
     throw new Error(`Brevo OTP send failed (${res.status})`);
   }
 
+  await nestOtp('sent', email);
   return event;
 };

@@ -34,6 +34,10 @@ import {
 import { getRefundCopy } from "@/lib/mock-tracking";
 import { toast } from "@/components/toast-host";
 import { BusyContent } from "@/components/loader";
+import {
+  DisplayNameField,
+  saveDisplayName,
+} from "@/components/display-name-field";
 import Modal from "@/components/modal";
 import { useAuthStore } from "@/store/auth";
 import {
@@ -344,6 +348,7 @@ export default function OrderActionsPanel({
     order.items[0]?.productId || undefined,
   );
   const [pending, setPending] = useState(false);
+  const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [selfShipTracking, setSelfShipTracking] = useState("");
   const [selfShipPending, setSelfShipPending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -638,6 +643,10 @@ export default function OrderActionsPanel({
       toast("Please write a short review", "error");
       return;
     }
+    if (!authUser?.name?.trim()) {
+      const saved = await saveDisplayName(displayNameDraft);
+      if (!saved) return;
+    }
     setPending(true);
     try {
       let images: { url: string; alt?: string }[] = [];
@@ -722,6 +731,7 @@ export default function OrderActionsPanel({
     setProductId(first.productId);
     setRating(5);
     setNote("");
+    setDisplayNameDraft(authUser?.name?.trim() || "");
     resetPhotoPicker();
     setModal("review");
   }
@@ -1265,6 +1275,13 @@ export default function OrderActionsPanel({
                       className="input-field mt-2 min-h-[6rem] resize-y"
                     />
                   </label>
+                  {!authUser?.name?.trim() ? (
+                    <DisplayNameField
+                      value={displayNameDraft}
+                      onChange={setDisplayNameDraft}
+                      id="review-display-name"
+                    />
+                  ) : null}
                   <div>
                     <p className="field-label">
                       Photos (optional, max {MAX_TICKET_PHOTOS})

@@ -18,6 +18,10 @@ import { hasVerifiedEmail } from "@/lib/contact";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "@/components/toast-host";
+import {
+  DisplayNameField,
+  saveDisplayName,
+} from "@/components/display-name-field";
 import { usePhoneSheetViewport } from "@/lib/phone-sheet-viewport";
 
 const PROMPTS = [
@@ -88,15 +92,17 @@ export default function PdpQuestions({
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const [submittedNote, setSubmittedNote] = useState<string | null>(null);
+  const [displayNameDraft, setDisplayNameDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const sheet = usePhoneSheetViewport(open);
 
   useEffect(() => {
     if (!open) return;
     setSubmittedNote(null);
+    setDisplayNameDraft(user?.name?.trim() || "");
     const t = window.setTimeout(() => inputRef.current?.focus(), 380);
     return () => window.clearTimeout(t);
-  }, [open]);
+  }, [open, user?.name]);
 
   useEffect(() => {
     if (!open) return;
@@ -122,6 +128,10 @@ export default function PdpQuestions({
       return;
     }
     if (!hasVerifiedEmail(user)) return;
+    if (!user?.name?.trim()) {
+      const saved = await saveDisplayName(displayNameDraft);
+      if (!saved) return;
+    }
     setPending(true);
     try {
       const created = await submitProductQuestion(productId, body);
@@ -379,6 +389,12 @@ export default function PdpQuestions({
                           void submit(trimmed);
                         }}
                       >
+                        {!user?.name?.trim() ? (
+                          <DisplayNameField
+                            value={displayNameDraft}
+                            onChange={setDisplayNameDraft}
+                          />
+                        ) : null}
                         <p className="text-sm leading-relaxed text-ink">{trimmed}</p>
                         <button
                           type="submit"

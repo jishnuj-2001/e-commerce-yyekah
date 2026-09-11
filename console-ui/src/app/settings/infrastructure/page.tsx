@@ -5,10 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { RequireRole } from "@/components/require-role";
 import { SectionLoader } from "@/components/loader";
 import {
-  InfrastructureHealthGrid,
-  buildHealthRows,
-} from "@/components/infrastructure/infrastructure-health-grid";
-import {
   Button,
   DataPanel,
   EmptyState,
@@ -40,6 +36,8 @@ function normalizeMessageSettings(raw: MessageSettings): MessageSettings {
     fromName: raw.fromName ?? "",
     fromAddress: raw.fromAddress || "hello@yyekah.com",
     fromAddresses: { ...(raw.fromAddresses ?? {}) },
+    otpMaxPerHour: raw.otpMaxPerHour ?? null,
+    otpMaxPerDay: raw.otpMaxPerDay ?? null,
   };
 }
 
@@ -51,12 +49,6 @@ export default function SettingsInfrastructurePage() {
   const [providers, setProviders] = useState<Awaited<
     ReturnType<typeof consoleApi.getProvidersStatus>
   > | null>(null);
-  const [payments, setPayments] = useState<Awaited<
-    ReturnType<typeof consoleApi.getPaymentsStatus>
-  > | null>(null);
-  const [shipping, setShipping] = useState<Awaited<
-    ReturnType<typeof consoleApi.getShippingStatus>
-  > | null>(null);
   const [messages, setMessages] = useState<MessageSettings | null>(null);
   const [initial, setInitial] = useState<MessageSettings | null>(null);
   const [logs, setLogs] = useState<
@@ -65,30 +57,26 @@ export default function SettingsInfrastructurePage() {
   const [mailAnalytics30, setMailAnalytics30] = useState<Awaited<
     ReturnType<typeof consoleApi.getMessageAnalytics>
   > | null>(null);
-
-  const healthRows = useMemo(
-    () => (providers ? buildHealthRows(providers, payments, shipping) : []),
-    [providers, payments, shipping],
-  );
-  const healthData = useMemo(
-    () => ({ rows: healthRows, polledAt: providers?.polledAt ?? null }),
-    [healthRows, providers?.polledAt],
-  );
+  const [thresholds, setThresholds] = useState<Awaited<
+    ReturnType<typeof consoleApi.getInfraThresholds>
+  > | null>(null);
+  const [thresholdsInitial, setThresholdsInitial] = useState<Awaited<
+    ReturnType<typeof consoleApi.getInfraThresholds>
+  > | null>(null);
 
   const load = useCallback(
     async (refresh = false) => {
       if (refresh) setRefreshing(true);
       else setLoading(true);
       try {
-        const [p, m, pay, ship, analytics30, logRows] = await Promise.all([
+        const [p, m, analytics30, logRows, thresh] = await Promise.all([
           refresh
             ? consoleApi.refreshProviders("30d")
             : consoleApi.getProvidersStatus("30d"),
           consoleApi.getMessageSettings(),
-          consoleApi.getPaymentsStatus().catch(() => null),
-          consoleApi.getShippingStatus().catch(() => null),
           consoleApi.getMessageAnalytics({ range: "30d" }).catch(() => null),
           consoleApi.getProviderLogs({ limit: 20 }).catch(() => []),
+          consoleApi.getInfraThresholds().catch(() => null),
         ]);
         const normalized = normalizeMessageSettings({
           ...m,
@@ -98,10 +86,12 @@ export default function SettingsInfrastructurePage() {
         setProviders(p);
         setMessages(normalized);
         setInitial(normalized);
-        setPayments(pay);
-        setShipping(ship);
         setMailAnalytics30(analytics30);
         setLogs(logRows);
+        if (thresh) {
+          setThresholds(thresh);
+          setThresholdsInitial(thresh);
+        }
       } catch (e) {
         toast.error((e as Error).message);
       } finally {
@@ -116,6 +106,12 @@ export default function SettingsInfrastructurePage() {
     void load(false);
   }, [load]);
 
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#cloud") {
+      window.location.replace("/?tab=providers");
+    }
+  }, []);
+
   const dirty = useMemo(() => {
     if (!messages || !initial) return false;
     return (
@@ -127,7 +123,9 @@ export default function SettingsInfrastructurePage() {
       JSON.stringify(messages.categoryEnabled) !==
         JSON.stringify(initial.categoryEnabled) ||
       JSON.stringify(messages.eventEnabled) !==
-        JSON.stringify(initial.eventEnabled)
+        JSON.stringify(initial.eventEnabled) ||
+      messages.otpMaxPerHour !== initial.otpMaxPerHour ||
+      messages.otpMaxPerDay !== initial.otpMaxPerDay
     );
   }, [messages, initial]);
 
@@ -143,6 +141,8 @@ export default function SettingsInfrastructurePage() {
           outboundPaused: messages.outboundPaused,
           categoryEnabled: messages.categoryEnabled,
           eventEnabled: messages.eventEnabled,
+          otpMaxPerHour: messages.otpMaxPerHour,
+          otpMaxPerDay: messages.otpMaxPerDay,
         }),
       );
       setMessages(updated);
@@ -155,6 +155,24 @@ export default function SettingsInfrastructurePage() {
     }
   }
 
+  async function saveThresholds() {
+    if (!thresholds) return;
+    setPending("thresholds");
+    try {
+      const next = await consoleApi.updateInfraThresholds(thresholds);
+      setThresholds(next);
+      setThresholdsInitial(next);
+      toast.success("Alert thresholds saved");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  const thresholdsDirty =
+    JSON.stringify(thresholds) !== JSON.stringify(thresholdsInitial);
+
   if (loading) {
     return (
       <RequireRole permission="settings.store">
@@ -164,7 +182,6 @@ export default function SettingsInfrastructurePage() {
   }
 
   const brevo = providers?.brevo;
-  const neon = providers?.neon;
   const analytics = providers?.emailAnalytics;
   const outboundPaused = Boolean(
     messages?.outboundPaused || providers?.outboundPaused,
@@ -179,71 +196,36 @@ export default function SettingsInfrastructurePage() {
       <PageHeader
         eyebrow="Settings"
         title="Infrastructure"
-        description="Email delivery, cloud health, and commerce providers."
+        description="From addresses, live email events, outbound pause, sign-in caps, and plan-based alert thresholds."
         actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={refreshing}
-            onClick={() => void load(true)}
-          >
-            Refresh
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={ROUTES.homeProviders}
+              className="text-xs font-medium text-[var(--accent)] hover:underline"
+            >
+              Live usage
+            </Link>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={refreshing}
+              onClick={() => void load(true)}
+            >
+              Refresh
+            </Button>
+          </div>
         }
       />
 
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <StatTile
-          label="Brevo"
-          value={
-            outboundPaused
-              ? "Paused"
-              : brevo?.creditsRemaining != null
-                ? String(brevo.creditsRemaining)
-                : brevo?.configured
-                  ? "On"
-                  : "Check"
-          }
-          tone={
-            outboundPaused
-              ? "warning"
-              : brevo?.configured
-                ? "success"
-                : "warning"
-          }
+          label="Outbound"
+          value={outboundPaused ? "Paused" : "Live"}
+          tone={outboundPaused ? "warning" : "success"}
           hint={
-            [
-              brevo?.creditsRemaining != null ? "credits left" : null,
-              brevo?.sentLast24h != null
-                ? `${brevo.sentLast24h} sent · 24h`
-                : null,
-              brevo?.sentLast30d != null
-                ? `${brevo.sentLast30d} sent · 30d`
-                : null,
-              brevo?.domainAuthenticated === true ? "domain ok" : null,
-              brevo?.helloSenderActive === false ? "hello@ off" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || "—"
-          }
-        />
-        <StatTile
-          label="Neon"
-          value={
-            neon?.configured
-              ? `${neon.computeCuHours ?? 0} / ${neon.computeLimit ?? "—"}`
-              : "—"
-          }
-          hint={
-            [
-              "CU-h this cycle",
-              neon?.storageGb != null
-                ? `${neon.storageGb.toFixed(1)} / ${neon.storageLimit} GB`
-                : null,
-              neon?.dbLatencyMs != null ? `${neon.dbLatencyMs}ms` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || "—"
+            brevo?.configured
+              ? "Brevo connected"
+              : "Check email credentials"
           }
         />
         <StatTile
@@ -255,10 +237,186 @@ export default function SettingsInfrastructurePage() {
         />
         <StatTile
           label="OTP cap"
-          value={`${providers?.otpLimits?.perHour ?? 3} / hr · ${providers?.otpLimits?.perDay ?? 10} / day`}
+          value={`${messages?.otpMaxPerHour ?? providers?.otpLimits?.perHour ?? 3} / hr · ${messages?.otpMaxPerDay ?? providers?.otpLimits?.perDay ?? 10} / day`}
           hint="Per shopper email — not a store-wide budget"
         />
       </div>
+
+      {thresholds ? (
+        <Panel className="mt-4">
+          <PanelHeader
+            title="Alert thresholds"
+            description="Brevo and Neon max come from the live plan. These percentages and latency cutoffs paint the severity badge."
+            actions={
+              <Button
+                size="sm"
+                loading={pending === "thresholds"}
+                disabled={!thresholdsDirty}
+                onClick={() => void saveThresholds()}
+              >
+                Save thresholds
+              </Button>
+            }
+          />
+          <div className="grid gap-3 sm:grid-cols-3">
+            {(
+              [
+                ["ratioWarnPct", "Warn % of plan"],
+                ["ratioHighPct", "High % of plan"],
+                ["ratioCriticalPct", "Critical % of plan"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="block">
+                <FieldLabel>{label}</FieldLabel>
+                <input
+                  className="field mt-1"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={thresholds[key]}
+                  onChange={(e) =>
+                    setThresholds((t) =>
+                      t ? { ...t, [key]: Number(e.target.value) } : t,
+                    )
+                  }
+                />
+              </label>
+            ))}
+            <label className="block">
+              <FieldLabel>Brevo bounce warn %</FieldLabel>
+              <input
+                className="field mt-1"
+                type="number"
+                min={0}
+                max={100}
+                value={thresholds.brevo.bounceWarnPct}
+                onChange={(e) =>
+                  setThresholds((t) =>
+                    t
+                      ? {
+                          ...t,
+                          brevo: {
+                            ...t.brevo,
+                            bounceWarnPct: Number(e.target.value),
+                          },
+                        }
+                      : t,
+                  )
+                }
+              />
+            </label>
+            <label className="block">
+              <FieldLabel>Neon latency warn (ms)</FieldLabel>
+              <input
+                className="field mt-1"
+                type="number"
+                min={1}
+                value={thresholds.neon.latencyWarnMs}
+                onChange={(e) =>
+                  setThresholds((t) =>
+                    t
+                      ? {
+                          ...t,
+                          neon: {
+                            ...t.neon,
+                            latencyWarnMs: Number(e.target.value),
+                          },
+                        }
+                      : t,
+                  )
+                }
+              />
+            </label>
+            <label className="block">
+              <FieldLabel>Neon latency high (ms)</FieldLabel>
+              <input
+                className="field mt-1"
+                type="number"
+                min={1}
+                value={thresholds.neon.latencyHighMs}
+                onChange={(e) =>
+                  setThresholds((t) =>
+                    t
+                      ? {
+                          ...t,
+                          neon: {
+                            ...t.neon,
+                            latencyHighMs: Number(e.target.value),
+                          },
+                        }
+                      : t,
+                  )
+                }
+              />
+            </label>
+            <label className="block">
+              <FieldLabel>ECS warn %</FieldLabel>
+              <input
+                className="field mt-1"
+                type="number"
+                min={1}
+                max={100}
+                value={thresholds.ecs.cpuWarn}
+                onChange={(e) =>
+                  setThresholds((t) =>
+                    t
+                      ? { ...t, ecs: { ...t.ecs, cpuWarn: Number(e.target.value) } }
+                      : t,
+                  )
+                }
+              />
+            </label>
+            <label className="block">
+              <FieldLabel>ECS high %</FieldLabel>
+              <input
+                className="field mt-1"
+                type="number"
+                min={1}
+                max={100}
+                value={thresholds.ecs.cpuHigh}
+                onChange={(e) =>
+                  setThresholds((t) =>
+                    t
+                      ? { ...t, ecs: { ...t.ecs, cpuHigh: Number(e.target.value) } }
+                      : t,
+                  )
+                }
+              />
+            </label>
+            <label className="block">
+              <FieldLabel>ALB p95 warn (ms)</FieldLabel>
+              <input
+                className="field mt-1"
+                type="number"
+                min={1}
+                value={thresholds.alb.p95WarnMs}
+                onChange={(e) =>
+                  setThresholds((t) =>
+                    t
+                      ? {
+                          ...t,
+                          alb: { ...t.alb, p95WarnMs: Number(e.target.value) },
+                        }
+                      : t,
+                  )
+                }
+              />
+            </label>
+          </div>
+          <p className="mt-3 text-[11px] text-muted">
+            {providers?.brevo?.planType
+              ? `Brevo plan ${providers.brevo.planType}${
+                  providers.brevo.creditsLimit
+                    ? ` · ${providers.brevo.creditsLimit} credits`
+                    : ""
+                }.`
+              : "Brevo plan loads on Refresh."}{" "}
+            {providers?.neon?.planId
+              ? `Neon plan ${providers.neon.planId} · ${providers.neon.computeLimit} CU-h / ${providers.neon.storageLimit} GB / ${providers.neon.transferLimit} GB.`
+              : "Neon plan loads on Refresh."}
+          </p>
+        </Panel>
+      ) : null}
 
       {messages ? (
         <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-2">
@@ -325,6 +483,51 @@ export default function SettingsInfrastructurePage() {
                 {messages.outboundPaused ? "Resume" : "Pause"}
               </Button>
             </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <FieldLabel>OTP max / hour</FieldLabel>
+                <input
+                  className="field mt-1"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={messages.otpMaxPerHour ?? providers?.otpLimits?.perHour ?? 3}
+                  onChange={(e) =>
+                    setMessages((m) =>
+                      m
+                        ? {
+                            ...m,
+                            otpMaxPerHour: Number(e.target.value) || null,
+                          }
+                        : m,
+                    )
+                  }
+                />
+              </label>
+              <label className="block">
+                <FieldLabel>OTP max / day</FieldLabel>
+                <input
+                  className="field mt-1"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={messages.otpMaxPerDay ?? providers?.otpLimits?.perDay ?? 10}
+                  onChange={(e) =>
+                    setMessages((m) =>
+                      m
+                        ? {
+                            ...m,
+                            otpMaxPerDay: Number(e.target.value) || null,
+                          }
+                        : m,
+                    )
+                  }
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-[11px] text-muted">
+              Sign-in codes always send. Caps are per shopper email.
+            </p>
           </Panel>
 
           <DataPanel
@@ -340,6 +543,13 @@ export default function SettingsInfrastructurePage() {
                 </tr>
               </thead>
               <tbody>
+                <tr>
+                  <td className="font-medium text-ink">Sign-in codes</td>
+                  <td>
+                    <SoftBadge tone="olive">Always on</SoftBadge>
+                  </td>
+                  <td className="text-right text-[11px] text-muted">Locked</td>
+                </tr>
                 {(messages.catalog?.categories ?? []).flatMap((cat) => [
                   <tr key={cat.key}>
                     <td className="font-medium text-ink">{cat.label}</td>
@@ -458,45 +668,6 @@ export default function SettingsInfrastructurePage() {
           </table>
         </DataPanel>
       ) : null}
-
-      <div className="mt-4 space-y-4">
-        <Panel flush>
-          <InfrastructureHealthGrid
-            embedded
-            filter="cloud"
-            title="Cloud providers"
-            healthData={healthData}
-            refreshing={refreshing}
-            onRefresh={() => void load(true)}
-          />
-        </Panel>
-        <Panel flush>
-          <InfrastructureHealthGrid
-            embedded
-            filter="commerce"
-            title="Payments & shipping"
-            healthData={healthData}
-            refreshing={refreshing}
-            onRefresh={() => void load(true)}
-          />
-        </Panel>
-        <p className="text-xs text-muted">
-          Credentials:{" "}
-          <Link
-            href={ROUTES.settingsPayments}
-            className="font-medium text-ink hover:underline"
-          >
-            Payments
-          </Link>
-          {" · "}
-          <Link
-            href={ROUTES.settingsShipping}
-            className="font-medium text-ink hover:underline"
-          >
-            Shipping
-          </Link>
-        </p>
-      </div>
 
       <DataPanel
         className="mt-4"

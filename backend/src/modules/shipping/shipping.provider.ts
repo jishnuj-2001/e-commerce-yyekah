@@ -40,6 +40,11 @@ export type CreateShipmentInput = {
   packCount?: number;
   itemCount?: number;
   deliveryNo?: string;
+  shippingMode?: 'Surface' | 'Express';
+  packageType?: string;
+  packageTypeCustom?: string;
+  plasticPackaging?: boolean;
+  qrPayload?: string;
   merchant?: {
     brand?: string;
     fromName?: string;

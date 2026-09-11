@@ -4,18 +4,49 @@ import { useEffect, useRef, useState } from "react";
 
 type ToastTone = "default" | "success" | "error";
 
+export type ToastOptions = {
+  tone?: ToastTone;
+  href?: string;
+  label?: string;
+  onAction?: () => void;
+  holdMs?: number;
+};
+
 type Toast = {
   id: number;
   message: string;
   tone: ToastTone;
+  href?: string;
+  label?: string;
+  onAction?: () => void;
+  holdMs: number;
   leaving?: boolean;
 };
 
-let pushToast: ((message: string, tone?: ToastTone) => void) | null = null;
+let pushToast: ((toast: Omit<Toast, "id" | "leaving">) => void) | null = null;
 let toastId = 0;
 
-export function toast(message: string, tone: ToastTone = "default") {
-  pushToast?.(message, tone);
+function normalizeOpts(
+  toneOrOpts?: ToastTone | ToastOptions,
+): Omit<Toast, "id" | "leaving" | "message"> {
+  if (!toneOrOpts || typeof toneOrOpts === "string") {
+    const tone = toneOrOpts ?? "default";
+    return { tone, holdMs: tone === "error" ? 4800 : 3200 };
+  }
+  const tone = toneOrOpts.tone ?? "default";
+  const actionable = Boolean(toneOrOpts.href || toneOrOpts.onAction);
+  return {
+    tone,
+    href: toneOrOpts.href,
+    label: toneOrOpts.label,
+    onAction: toneOrOpts.onAction,
+    holdMs: toneOrOpts.holdMs ?? (actionable ? 8000 : tone === "error" ? 4800 : 3200),
+  };
+}
+
+export function toast(message: string, toneOrOpts?: ToastTone | ToastOptions) {
+  const opts = normalizeOpts(toneOrOpts);
+  pushToast?.({ message, ...opts });
 }
 
 function ToastIcon({ tone }: { tone: ToastTone }) {
@@ -73,12 +104,16 @@ export default function ToastHost() {
       }, 320);
     }
 
-    pushToast = (message: string, tone: ToastTone = "default") => {
+    pushToast = (next) => {
       setItems((prev) => {
         const existing = prev.find(
-          (t) => t.message === message && t.tone === tone && !t.leaving,
+          (t) =>
+            t.message === next.message &&
+            t.tone === next.tone &&
+            t.href === next.href &&
+            !t.leaving,
         );
-        const hold = tone === "error" ? 4800 : 3200;
+        const hold = next.holdMs;
         if (existing) {
           const old = timers.current.get(existing.id);
           if (old) window.clearTimeout(old);
@@ -93,7 +128,7 @@ export default function ToastHost() {
           id,
           window.setTimeout(() => dismiss(id), hold),
         );
-        return [...prev, { id, message, tone }].slice(-4);
+        return [...prev, { id, ...next }].slice(-4);
       });
     };
     return () => {
@@ -105,23 +140,43 @@ export default function ToastHost() {
 
   if (!items.length) return null;
 
+  function runAction(t: Toast) {
+    t.onAction?.();
+  }
+
   return (
     <div
       className="toast-host pointer-events-none fixed flex w-[min(calc(100vw-1.5rem),15rem)] flex-col gap-2 sm:w-[min(100vw-2rem,22rem)] sm:gap-2.5"
       aria-live="polite"
     >
-      {items.map((t, i) => (
-        <div
-          key={t.id}
-          role="status"
-          style={{ animationDelay: `${i * 40}ms` }}
-          className={`toast-card ${t.tone} ${t.leaving ? "toast-leaving" : "toast-enter"}`}
-        >
-          <div className="toast-shimmer" aria-hidden />
-          <ToastIcon tone={t.tone} />
-          <p className="toast-message">{t.message}</p>
-        </div>
-      ))}
+      {items.map((t, i) => {
+        const actionLabel = t.label || (t.href || t.onAction ? "Open" : null);
+        return (
+          <div
+            key={t.id}
+            role="status"
+            style={{ animationDelay: `${i * 40}ms` }}
+            className={`toast-card ${t.tone} ${t.leaving ? "toast-leaving" : "toast-enter"}`}
+          >
+            <div className="toast-shimmer" aria-hidden />
+            <ToastIcon tone={t.tone} />
+            <p className="toast-message">{t.message}</p>
+            {actionLabel && t.href ? (
+              <a href={t.href} className="toast-action">
+                {actionLabel}
+              </a>
+            ) : actionLabel && t.onAction ? (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => runAction(t)}
+              >
+                {actionLabel}
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

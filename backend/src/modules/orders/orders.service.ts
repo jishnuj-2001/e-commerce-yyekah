@@ -25,7 +25,11 @@ import {
 } from './order-timeline.util';
 import { buildPackTimeline } from './pack-timeline.util';
 import { renderPackingSlipHtml } from './packing-slip.util';
-import { renderInvoicePdf, formatSequentialInvoice } from './invoice.util';
+import {
+  renderInvoicePdf,
+  renderInvoiceHtml,
+  formatSequentialInvoice,
+} from './invoice.util';
 import {
   DEFAULT_GST_BREAKUP_OPTS,
   resolveDefaultGstRateBps,
@@ -436,6 +440,12 @@ export class OrdersService {
               shippingPaise: number;
               awbCode: string | null;
               exceptionNote: string | null;
+              packageType?: string | null;
+              packageTypeCustom?: string | null;
+              packageWeightG?: number | null;
+              packageLengthCm?: number | null;
+              packageWidthCm?: number | null;
+              packageHeightCm?: number | null;
               updatedAt: Date;
               failIntentReason?: string | null;
               failIntentRestock?: unknown;
@@ -490,6 +500,12 @@ export class OrdersService {
             shippingPaise: p.shippingPaise,
             awbCode: p.awbCode,
             exceptionNote: p.exceptionNote,
+            packageType: p.packageType ?? null,
+            packageTypeCustom: p.packageTypeCustom ?? null,
+            packageWeightG: p.packageWeightG ?? null,
+            packageLengthCm: p.packageLengthCm ?? null,
+            packageWidthCm: p.packageWidthCm ?? null,
+            packageHeightCm: p.packageHeightCm ?? null,
             failIntentReason: p.failIntentReason ?? null,
             failIntentAt: p.failIntentAt?.toISOString() ?? null,
             failIntentRestock: Array.isArray(p.failIntentRestock)
@@ -2177,6 +2193,48 @@ export class OrdersService {
     });
     if (!order) throw new NotFoundException('Order not found');
     return this.buildInvoicePdf(order);
+  }
+
+  async getInvoiceHtmlForAdmin(
+    idOrNumber: string,
+    paper: 'a4' | 'thermal' = 'a4',
+  ) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        OR: [{ id: idOrNumber }, { orderNumber: idOrNumber }],
+      },
+      include: { items: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    const unpaid =
+      order.status === OrderStatus.PENDING_PAYMENT ||
+      order.status === OrderStatus.FAILED_PAYMENT ||
+      (!order.paidAt && order.status === OrderStatus.CANCELLED);
+    if (unpaid) {
+      throw new BadRequestException(
+        'Invoice is available after payment is confirmed',
+      );
+    }
+    let taxInvoiceNumber = order.taxInvoiceNumber;
+    if (!taxInvoiceNumber) {
+      taxInvoiceNumber = await this.allocateTaxInvoiceNumber();
+      await this.prisma.order.update({
+        where: { id: order.id },
+        data: { taxInvoiceNumber },
+      });
+    }
+    const store = await this.settings.get();
+    const defaultGstRateBps = await resolveDefaultGstRateBps(
+      this.prisma,
+      order.marketId,
+    );
+    const gstOpts = { ...DEFAULT_GST_BREAKUP_OPTS, defaultGstRateBps };
+    return renderInvoiceHtml(
+      await this.invoicePayload({ ...order, taxInvoiceNumber }),
+      store,
+      gstOpts,
+      paper,
+    );
   }
 
   private async buildInvoicePdf(order: {

@@ -11,6 +11,7 @@ import {
   TableSkeleton,
 } from "@/components/ui-kit";
 import { useToast } from "@/components/toast";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import {
   consoleApi,
   type ApiDeliverySim,
@@ -34,7 +35,7 @@ function scanTime(sc: ApiShipmentScan & { scannedAt?: string }) {
 }
 
 function simRunLabel(s: ApiDeliverySim) {
-  if (s.kind === "RVP") {
+  if (s.kind === "RVP" || s.kind === "RVP_FAIL") {
     return (
       s.ticket?.ticketNumber ||
       s.ticket?.order?.orderNumber ||
@@ -47,6 +48,9 @@ function simRunLabel(s: ApiDeliverySim) {
 function stageLabel(status: string) {
   const s = status.toLowerCase();
   if (s.includes("manifest")) return "Manifested";
+  if (s.includes("undeliver") || s.includes("ndr")) return "Undelivered";
+  if (s.includes("rto")) return status;
+  if (s.includes("fail") || s.includes("cancel")) return "Pickup failed";
   if (s.includes("transit")) return "In Transit";
   if (s.includes("hub") || s.includes("warehouse") || s === "pending")
     return "At hub";
@@ -93,6 +97,18 @@ export function ShippingSimPanel() {
       instructions?: string;
       delayMs: number;
     }[];
+    rtoStages?: {
+      status: string;
+      location?: string;
+      instructions?: string;
+      delayMs: number;
+    }[];
+    rvpFailStages?: {
+      status: string;
+      location?: string;
+      instructions?: string;
+      delayMs: number;
+    }[];
   } | null>(null);
   const [awaiting, setAwaiting] = useState<ApiSimAwaiting[]>([]);
   const [active, setActive] = useState<ApiDeliverySim[]>([]);
@@ -134,6 +150,8 @@ export function ShippingSimPanel() {
         delayScale: m.delayScale,
         stages: m.stages,
         rvpStages: m.rvpStages,
+        rtoStages: m.rtoStages,
+        rvpFailStages: m.rvpFailStages,
       });
       setAwaiting(wait);
       setActive(a);
@@ -178,33 +196,31 @@ export function ShippingSimPanel() {
 
   useEffect(() => {
     void loadList();
-    const t = setInterval(() => void loadList(), 8000);
-    return () => clearInterval(t);
   }, [loadList]);
+
+  usePollingResource(loadList, { intervalMs: 8_000, immediate: false });
 
   useEffect(() => {
     if (selectedKind !== "run" || !selectedId) {
       setDetail(null);
-      return;
     }
-    let cancelled = false;
-    const pull = () => {
-      void consoleApi
-        .getDeliverySim(selectedId)
-        .then((d) => {
-          if (!cancelled) setDetail(d);
-        })
-        .catch(() => {
-          if (!cancelled) setDetail(null);
-        });
-    };
-    pull();
-    const t = setInterval(pull, 4000);
-    return () => {
-      cancelled = true;
-      clearInterval(t);
-    };
   }, [selectedId, selectedKind]);
+
+  usePollingResource(
+    async () => {
+      if (selectedKind !== "run" || !selectedId) return;
+      try {
+        setDetail(await consoleApi.getDeliverySim(selectedId));
+      } catch {
+        setDetail(null);
+      }
+    },
+    {
+      intervalMs: 4_000,
+      enabled: selectedKind === "run" && Boolean(selectedId),
+      immediate: true,
+    },
+  );
 
   const selectedAwaiting =
     selectedKind === "awaiting"
@@ -223,8 +239,16 @@ export function ShippingSimPanel() {
   );
   const step = selected?.stepIndex ?? 0;
   const total = selected?.totalSteps ?? FALLBACK_STAGES.length;
-  const isRvp = selected?.kind === "RVP";
-  const laneStages = isRvp && meta?.rvpStages?.length ? meta.rvpStages : meta?.stages;
+  const isRvp = selected?.kind === "RVP" || selected?.kind === "RVP_FAIL";
+  const isForward = selected?.kind === "FORWARD" || selected?.kind === "FORWARD_RTO";
+  const laneStages =
+    selected?.kind === "FORWARD_RTO" && meta?.rtoStages?.length
+      ? meta.rtoStages
+      : selected?.kind === "RVP_FAIL" && meta?.rvpFailStages?.length
+        ? meta.rvpFailStages
+        : isRvp && meta?.rvpStages?.length
+          ? meta.rvpStages
+          : meta?.stages;
   const stageLabels = useMemo(() => {
     if (laneStages?.length) {
       return laneStages.map((s) => stageLabel(s.status));
@@ -273,10 +297,36 @@ export function ShippingSimPanel() {
       await consoleApi.forceSimComplete(id);
       await loadList();
       toast.success(
-        selected?.kind === "RVP"
+        isRvp
           ? "Return delivered to warehouse — inward is ready for QA"
           : "Simulation completed — order marked delivered",
       );
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function forceRto(id: string) {
+    setBusy(`rto-${id}`);
+    try {
+      await consoleApi.forceSimRto(id);
+      await loadList();
+      toast.success("RTO simulated — pack failed, stock restocked, refund ticket opened");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function forceRvpFail(id: string) {
+    setBusy(`rvp-fail-${id}`);
+    try {
+      await consoleApi.forceSimRvpFail(id);
+      await loadList();
+      toast.success("Pickup failed — ticket stays on Support as FAILED");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -474,7 +524,11 @@ export function ShippingSimPanel() {
                             {simRunLabel(s)}
                           </span>
                           <span className="mt-0.5 block truncate font-mono text-[11px] text-muted">
-                            {s.kind === "RVP" ? `RVP · ${s.awbCode}` : s.awbCode}
+                            {s.kind === "RVP" || s.kind === "RVP_FAIL"
+                              ? `${s.kind === "RVP_FAIL" ? "RVP fail" : "RVP"} · ${s.awbCode}`
+                              : s.kind === "FORWARD_RTO"
+                                ? `RTO · ${s.awbCode}`
+                                : s.awbCode}
                           </span>
                         </span>
                         <SoftBadge tone="terracotta">
@@ -746,14 +800,46 @@ export function ShippingSimPanel() {
                     >
                       Next scan now
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={busy === `done-${selected.id}`}
-                      onClick={() => void forceComplete(selected.id)}
-                    >
-                      Jump to delivered
-                    </Button>
+                    {isForward && selected.kind !== "FORWARD_RTO" ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={busy === `done-${selected.id}`}
+                          onClick={() => void forceComplete(selected.id)}
+                        >
+                          Jump to delivered
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={busy === `rto-${selected.id}`}
+                          onClick={() => void forceRto(selected.id)}
+                        >
+                          Simulate RTO
+                        </Button>
+                      </>
+                    ) : null}
+                    {selected.kind === "RVP" ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={busy === `done-${selected.id}`}
+                          onClick={() => void forceComplete(selected.id)}
+                        >
+                          Complete to warehouse
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={busy === `rvp-fail-${selected.id}`}
+                          onClick={() => void forceRvpFail(selected.id)}
+                        >
+                          Simulate pickup failed
+                        </Button>
+                      </>
+                    ) : null}
                   </>
                 ) : (
                   <p className="text-xs text-muted">Simulation finished.</p>

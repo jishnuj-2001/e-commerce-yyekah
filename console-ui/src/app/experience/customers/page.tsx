@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { RequireRole } from "@/components/require-role";
 import {
@@ -22,12 +21,10 @@ import { useToast } from "@/components/toast";
 import { consoleApi } from "@/lib/api";
 import { formatINR } from "@/lib/mock-data";
 import {
-  customerHasEmail,
   customerMetaLine,
   customerPrimaryLabel,
   customerProfileKey,
 } from "@/lib/customer-display";
-import { gmailComposeUrl } from "@/lib/gmail";
 
 const PAGE_SIZE = 20;
 
@@ -58,7 +55,6 @@ export default function CustomersPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -105,48 +101,6 @@ export default function CustomersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, qDebounced, sort, page]);
 
-  const checkedList = useMemo(() => [...checked], [checked]);
-  const allOnPageChecked =
-    rows.length > 0 &&
-    rows.every((r) => checked.has(customerProfileKey(r)));
-  const actionEmails = useMemo(
-    () => checkedList.filter((k) => customerHasEmail(k)),
-    [checkedList],
-  );
-
-  function toggleChecked(key: string) {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
-
-  function togglePage() {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (allOnPageChecked) {
-        for (const r of rows) next.delete(customerProfileKey(r));
-      } else {
-        for (const r of rows) next.add(customerProfileKey(r));
-      }
-      return next;
-    });
-  }
-
-  async function copyEmails(emails: string[]) {
-    if (emails.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(emails.join(", "));
-      toast.success(
-        emails.length === 1 ? "Email copied" : `${emails.length} emails copied`,
-      );
-    } catch {
-      toast.error("Could not copy");
-    }
-  }
-
   return (
     <RequireRole permission="customers">
       <PageHeader
@@ -173,54 +127,6 @@ export default function CustomersPage() {
                 { value: "orders", label: "Orders" },
               ]}
             />
-            {actionEmails.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void copyEmails(actionEmails)}
-                >
-                  Copy {actionEmails.length} email
-                  {actionEmails.length === 1 ? "" : "s"}
-                </Button>
-                <a
-                  className="inline-flex"
-                  href={gmailComposeUrl({ bcc: actionEmails })}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Button size="sm" variant="ghost">
-                    Email
-                  </Button>
-                </a>
-                {actionEmails.length === 1 ? (
-                  <>
-                    <Link
-                      href={`/experience/support?q=${encodeURIComponent(actionEmails[0])}`}
-                    >
-                      <Button size="sm" variant="ghost">
-                        Tickets
-                      </Button>
-                    </Link>
-                    <Link
-                      href={`/orders?q=${encodeURIComponent(actionEmails[0])}`}
-                    >
-                      <Button size="sm" variant="ghost">
-                        Orders
-                      </Button>
-                    </Link>
-                  </>
-                ) : (
-                  <Link
-                    href={`/experience/campaigns?to=${encodeURIComponent(actionEmails.join(","))}`}
-                  >
-                    <Button size="sm" variant="ghost">
-                      Announce
-                    </Button>
-                  </Link>
-                )}
-              </div>
-            ) : null}
           </div>
         </div>
 
@@ -241,14 +147,6 @@ export default function CustomersPage() {
             <table className="console-table min-w-[720px]">
               <thead>
                 <tr>
-                  <th className="w-8">
-                    <input
-                      type="checkbox"
-                      checked={allOnPageChecked}
-                      onChange={togglePage}
-                      aria-label="Select page"
-                    />
-                  </th>
                   <th>Customer</th>
                   <th>Status</th>
                   <th>Orders</th>
@@ -268,19 +166,6 @@ export default function CustomersPage() {
                       )
                     }
                   >
-                    <td
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleChecked(profileKey);
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked.has(profileKey)}
-                        onChange={() => toggleChecked(profileKey)}
-                        aria-label={`Select ${customerPrimaryLabel(r)}`}
-                      />
-                    </td>
                     <td>
                       <p className="font-medium">{customerPrimaryLabel(r)}</p>
                       <p className="text-[11px] text-muted">
@@ -291,10 +176,6 @@ export default function CustomersPage() {
                       <div className="flex flex-wrap gap-1">
                         {r.registered || r.emailVerified ? (
                           <SoftBadge tone="olive">Registered</SoftBadge>
-                        ) : r.email && customerHasEmail(r.email) && !r.registered ? (
-                          <SoftBadge tone="gold">Unverified</SoftBadge>
-                        ) : r.source === "order_only" ? (
-                          <SoftBadge tone="gold">Guest</SoftBadge>
                         ) : null}
                         {r.announceEmailOptIn ? (
                           <SoftBadge tone="terracotta">Opt-in</SoftBadge>
@@ -308,7 +189,7 @@ export default function CustomersPage() {
                 })}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="!py-8 text-center text-muted">
+                    <td colSpan={4} className="!py-8 text-center text-muted">
                       No customers match your search.
                     </td>
                   </tr>

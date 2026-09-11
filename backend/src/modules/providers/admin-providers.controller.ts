@@ -1,11 +1,114 @@
-import { Controller, Get, Post, Body, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Query, UseGuards } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsNumber,
+  IsObject,
+  IsOptional,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { EmailAdminService } from '../notifications/email-admin.service';
 import { ProvidersService } from './providers.service';
+
+class NestedNums {
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  bounceWarnPct?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  bounceMinSent?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  latencyWarnMs?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  latencyHighMs?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  cpuWarn?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  cpuHigh?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  cpuCritical?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  p95WarnMs?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  fiveXxHigh?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  fiveXxCritical?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  errorWarnPct?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  errorCriticalPct?: number;
+}
+
+class UpdateInfraThresholdsDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  ratioWarnPct?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  ratioHighPct?: number;
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(200)
+  ratioCriticalPct?: number;
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => NestedNums)
+  brevo?: NestedNums;
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => NestedNums)
+  neon?: NestedNums;
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => NestedNums)
+  ecs?: NestedNums;
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => NestedNums)
+  alb?: NestedNums;
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => NestedNums)
+  cloudfront?: NestedNums;
+}
 
 @Controller('admin/providers')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -20,6 +123,26 @@ export class AdminProvidersController {
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
   status(@Query('range') range?: string) {
     return this.providers.getStatus(range || '7d');
+  }
+
+  @Get('history')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  history(@Query('limit') limit?: string) {
+    return this.providers.snapshotHistory(limit ? Number(limit) : 24);
+  }
+
+  @Get('thresholds')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  thresholds() {
+    return this.providers.getThresholds();
+  }
+
+  @Patch('thresholds')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  updateThresholds(@Body() body: UpdateInfraThresholdsDto) {
+    return this.providers.updateThresholds(
+      body as Parameters<ProvidersService['updateThresholds']>[0],
+    );
   }
 
   @Post('refresh')

@@ -224,7 +224,7 @@ export class StorefrontBarService {
 
       where: { featuredOnHome: true, status: 'LIVE' },
 
-      orderBy: { publishAt: 'desc' },
+      orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
 
     });
 

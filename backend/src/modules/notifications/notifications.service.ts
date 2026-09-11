@@ -34,11 +34,16 @@ import {
   formatOtpDisplay,
   orderAccountUrl,
   storefrontPath,
+  apiPath,
   wrapBrandedEmail,
   type EmailLineItem,
 } from './email-layout';
 import { BrevoEmailService } from './brevo-email.service';
 import { EmailRateLimitService } from './email-rate-limit.service';
+import {
+  signAnnouncementUnsubToken,
+  verifyAnnouncementUnsubToken,
+} from './mail-unsubscribe.util';
 
 export type SendEmailResult = {
   ok: boolean;
@@ -92,6 +97,10 @@ export class NotificationsService {
 
   invalidateSettingsCache() {
     this.settingsCache = null;
+  }
+
+  invalidateOtpCapCache() {
+    this.rateLimit.invalidateOtpCapCache();
   }
 
   private async loadSettings(): Promise<EmailSettingsRow> {
@@ -219,6 +228,7 @@ export class NotificationsService {
     footerNote?: string;
     preheader?: string;
     forceLight?: boolean;
+    headers?: Record<string, string>;
     attachments?: { name: string; contentType: string; dataUrl: string }[];
   }): Promise<SendEmailResult> {
     const email = params.to?.trim().toLowerCase();
@@ -330,6 +340,7 @@ export class NotificationsService {
       html,
       text: params.text,
       tags: [params.category, params.event],
+      headers: params.headers,
       attachments: attachmentBuffers.length ? attachmentBuffers : undefined,
     });
 
@@ -668,6 +679,26 @@ export class NotificationsService {
     });
   }
 
+  private jwtSecret() {
+    return (
+      this.config.get<string>('CUSTOMER_JWT_SECRET') ||
+      this.config.get<string>('JWT_SECRET') ||
+      'dev-yyekah-jwt'
+    );
+  }
+
+  async unsubscribeAnnouncement(
+    token: string,
+  ): Promise<{ ok: boolean; email?: string }> {
+    const email = verifyAnnouncementUnsubToken(token.trim(), this.jwtSecret());
+    if (!email) return { ok: false };
+    await this.prisma.user.updateMany({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      data: { announceEmailOptIn: false },
+    });
+    return { ok: true, email };
+  }
+
   async sendAnnouncement(params: {
     to: string;
     subject: string;
@@ -676,7 +707,10 @@ export class NotificationsService {
     ctaLabel?: string | null;
     ctaHref?: string | null;
   }): Promise<SendEmailResult> {
-    const prefsHref = storefrontPath('/account?tab=profile');
+    const unsubToken = signAnnouncementUnsubToken(params.to, this.jwtSecret());
+    const unsubHref = apiPath(
+      `/mail/unsubscribe?token=${encodeURIComponent(unsubToken)}`,
+    );
     const ctaLabel = params.ctaLabel?.trim() || '';
     const ctaHref = params.ctaHref?.trim() || '';
     const ctaBlock = ctaLabel && ctaHref ? emailCta(ctaHref, ctaLabel) : '';
@@ -687,14 +721,18 @@ export class NotificationsService {
       subject: params.subject,
       preheader: params.bodyText.replace(/\s+/g, ' ').slice(0, 90),
       meta: { campaignId: params.campaignId },
-      footerNote: `You’re receiving this because announcement emails are on. <a href="${prefsHref}" style="color:#737373">Manage email preferences</a>`,
+      headers: {
+        'List-Unsubscribe': `<${unsubHref}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      footerNote: `Unsubscribe from YYEKAH offers. <a href="${unsubHref}" style="color:#737373">Unsubscribe from YYEKAH offers</a>`,
       html: `
         <div style="line-height:1.5;font-size:16px">${escapeEmailText(params.bodyText)}</div>
         ${ctaBlock}
       `,
       text: `${params.bodyText}${
         ctaLabel && ctaHref ? `\n\n${ctaLabel}: ${ctaHref}` : ''
-      }\n\nManage email preferences: ${prefsHref}`,
+      }\n\nUnsubscribe from YYEKAH offers: ${unsubHref}`,
     });
   }
 

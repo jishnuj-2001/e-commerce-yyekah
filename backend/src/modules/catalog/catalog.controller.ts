@@ -16,6 +16,16 @@ function parseBool(v?: string): boolean | undefined {
   return undefined;
 }
 
+function parseOfferQuery(v?: string): {
+  onOffer?: boolean;
+  offerCode?: string;
+} {
+  if (v == null || v === '') return {};
+  const bool = parseBool(v);
+  if (bool !== undefined) return { onOffer: bool };
+  return { offerCode: v.trim() };
+}
+
 /** Parse attr.<key>=value (repeatable) from the query string. */
 function parseAttrQuery(
   query: Request['query'],
@@ -83,7 +93,7 @@ export class CatalogController {
       priceMin: priceMin != null && priceMin !== '' ? Number(priceMin) : undefined,
       priceMax: priceMax != null && priceMax !== '' ? Number(priceMax) : undefined,
       isOriginal: parseBool(isOriginal),
-      onOffer: parseBool(offer),
+      ...parseOfferQuery(offer),
       sort,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,

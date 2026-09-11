@@ -204,8 +204,30 @@ export class CustomerAuthService {
     if (!trimmed) throw new UnauthorizedException('OTP is required');
 
     if (this.hash(trimmed) !== challenge.codeHash) {
-      throw new UnauthorizedException('Incorrect OTP');
+      throw new UnauthorizedException(
+        "That code isn't right. Please try again.",
+      );
     }
+  }
+
+  async peekOtpQuota(input: { email?: string }) {
+    if (!input.email?.trim()) {
+      throw new BadRequestException('Enter a valid email address');
+    }
+    return this.emailRateLimit.getOtpQuota(normalizeEmail(input.email));
+  }
+
+  /**
+   * Record a Cognito/Brevo OTP that actually went out (not an HTTP/Cognito call).
+   * Deduped so Lambda + storefront can both confirm the same send.
+   */
+  async recordOtpEmailSent(input: { email?: string }) {
+    if (!input.email?.trim()) {
+      throw new BadRequestException('Enter a valid email address');
+    }
+    return this.emailRateLimit.recordOtpEmailSent(normalizeEmail(input.email), {
+      source: 'cognito-brevo',
+    });
   }
 
   async requestOtp(input: { email?: string }) {
@@ -257,6 +279,7 @@ export class CustomerAuthService {
       },
     });
 
+    const quota = await this.emailRateLimit.getOtpQuota(destination);
     return {
       ok: true,
       channel,
@@ -265,6 +288,7 @@ export class CustomerAuthService {
       emailed: true,
       delivery,
       testMode: true,
+      quota,
     };
   }
 
@@ -283,10 +307,14 @@ export class CustomerAuthService {
       orderBy: { createdAt: 'desc' },
     });
     if (!challenge || challenge.expiresAt < new Date()) {
-      throw new UnauthorizedException('OTP expired — request a new one');
+      throw new UnauthorizedException(
+        'This code has expired. Request a new one.',
+      );
     }
     if (challenge.attempts >= 5) {
-      throw new UnauthorizedException('Too many attempts — request a new OTP');
+      throw new UnauthorizedException(
+        'Too many attempts. Request a new code.',
+      );
     }
 
     await this.prisma.otpChallenge.update({
@@ -480,8 +508,6 @@ export class CustomerAuthService {
       phone: user.phone,
       name: user.name,
       emailVerified: Boolean(user.emailVerifiedAt),
-      // Phone set via login OTP historically; treat as verified until timestamp backfilled on next login.
-      phoneVerified: Boolean(user.phoneVerifiedAt) || Boolean(user.phone),
       announceEmailOptIn: user.announceEmailOptIn,
       addresses: user.addresses,
     };
@@ -533,7 +559,6 @@ export class CustomerAuthService {
       phone: user.phone,
       name: user.name,
       emailVerified: Boolean(user.emailVerifiedAt),
-      phoneVerified: Boolean(user.phoneVerifiedAt),
       announceEmailOptIn: user.announceEmailOptIn,
       addresses: user.addresses,
     }));
@@ -576,10 +601,14 @@ export class CustomerAuthService {
       orderBy: { createdAt: 'desc' },
     });
     if (!challenge || challenge.expiresAt < new Date()) {
-      throw new UnauthorizedException('OTP expired — request a new one');
+      throw new UnauthorizedException(
+        'This code has expired. Request a new one.',
+      );
     }
     if (challenge.attempts >= 5) {
-      throw new UnauthorizedException('Too many attempts — request a new OTP');
+      throw new UnauthorizedException(
+        'Too many attempts. Request a new code.',
+      );
     }
 
     await this.prisma.otpChallenge.update({
@@ -619,9 +648,62 @@ export class CustomerAuthService {
       phone: user.phone,
       name: user.name,
       emailVerified: Boolean(user.emailVerifiedAt),
-      phoneVerified: Boolean(user.phoneVerifiedAt),
       addresses: user.addresses,
     };
+  }
+
+  async getEngagementHints(userId: string) {
+    const settings = await this.prisma.storeSettings.findUnique({
+      where: { id: 'default' },
+      select: { reviewsEnabled: true },
+    });
+    if (settings && settings.reviewsEnabled === false) {
+      return { review: null as null };
+    }
+
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const orders = await this.prisma.order.findMany({
+      where: {
+        userId,
+        deliveredAt: { gte: since },
+      },
+      orderBy: { deliveredAt: 'desc' },
+      take: 8,
+      select: {
+        orderNumber: true,
+        items: {
+          select: {
+            productId: true,
+            productName: true,
+            variant: {
+              select: {
+                product: { select: { id: true, name: true, slug: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const order of orders) {
+      for (const item of order.items) {
+        const productId = item.productId || item.variant?.product?.id;
+        if (!productId) continue;
+        const productName =
+          item.variant?.product?.name?.trim() || item.productName;
+        const productSlug = item.variant?.product?.slug?.trim() || productId;
+        return {
+          review: {
+            productId,
+            productName,
+            productSlug,
+            orderNumber: order.orderNumber,
+          },
+        };
+      }
+    }
+
+    return { review: null as null };
   }
 
   async listOrders(userId: string) {

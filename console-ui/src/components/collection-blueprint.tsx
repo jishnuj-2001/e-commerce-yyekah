@@ -92,7 +92,8 @@ function sectionIcon(key: string) {
       return IconLooks;
     case "reels":
       return IconFrames;
-    case "lookbook":
+    case "editions":
+      return IconEditorPages;
     case "overview":
       return IconMedia;
     case "shop":

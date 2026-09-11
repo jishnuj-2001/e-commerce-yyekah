@@ -3,6 +3,7 @@ import { fetchJson, preloadImages } from "@/lib/fetch-json";
 import { setRuntimeStorefrontTestAuth } from "@/lib/cognito-customer";
 import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
 import { CUSTOMER_IMAGE_MAX_COUNT } from "@/lib/customer-upload";
+import type { OtpEmailQuota } from "@/lib/signin-messages";
 import type { Product } from "@/types";
 
 const API_URL =
@@ -20,7 +21,6 @@ export type CustomerProfile = {
   phone: string | null;
   name: string | null;
   emailVerified?: boolean;
-  phoneVerified?: boolean;
   announceEmailOptIn?: boolean;
   addresses: CustomerAddress[];
 };
@@ -191,12 +191,25 @@ export function notifyAuthSessionExpired() {
 type SessionAwareResponse = Response & { sessionExpired?: boolean };
 
 async function parseError(res: Response): Promise<never> {
-  const err = await res.json().catch(() => ({}));
-  const msg = Array.isArray(err.message)
-    ? err.message.join(", ")
-    : err.message || `Request failed (${res.status})`;
+  const err = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const rawMessage = err.message;
+  const msg = Array.isArray(rawMessage)
+    ? rawMessage.join(", ")
+    : typeof rawMessage === "string"
+      ? rawMessage
+      : `Request failed (${res.status})`;
   throw Object.assign(new Error(msg), {
     status: res.status,
+    code: typeof err.code === "string" ? err.code : undefined,
+    remaining:
+      typeof err.remaining === "number" ? err.remaining : undefined,
+    remainingHour:
+      typeof err.remainingHour === "number" ? err.remainingHour : undefined,
+    remainingDay:
+      typeof err.remainingDay === "number" ? err.remainingDay : undefined,
+    retryAfterSec:
+      typeof err.retryAfterSec === "number" ? err.retryAfterSec : undefined,
+    limit: err.limit === "hour" || err.limit === "day" ? err.limit : undefined,
     sessionExpired: Boolean((res as SessionAwareResponse).sessionExpired),
   });
 }
@@ -281,10 +294,34 @@ export async function requestOtp(input: { email?: string; phone?: string }) {
     destination: string;
     expiresInSec: number;
     emailed?: boolean;
-    delivery?: "resend" | "mock" | "skipped" | "msg91";
+    delivery?: "resend" | "mock" | "skipped" | "msg91" | "brevo";
     testMode?: boolean;
     devHint?: string;
+    quota?: OtpEmailQuota;
   }>;
+}
+
+export async function peekOtpQuota(email: string) {
+  const res = await fetch(`${API_URL}/auth/otp/quota`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    ...API_CREDENTIALS,
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json() as Promise<OtpEmailQuota>;
+}
+
+/** Log a confirmed OTP email send (Brevo accepted), then return remaining quota. */
+export async function recordOtpEmailSent(email: string) {
+  const res = await fetch(`${API_URL}/auth/otp/sent`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    ...API_CREDENTIALS,
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json() as Promise<OtpEmailQuota>;
 }
 
 export async function verifyOtp(input: {
@@ -592,6 +629,21 @@ export async function verifyContactOtp(input: {
 export async function fetchMyOrders(): Promise<CustomerOrder[]> {
   const res = await authedFetch("/me/orders");
   if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export type EngagementHints = {
+  review: {
+    productId: string;
+    productName: string;
+    productSlug: string;
+    orderNumber: string;
+  } | null;
+};
+
+export async function fetchEngagementHints(): Promise<EngagementHints> {
+  const res = await authedFetch("/me/hints", { notifyOnExpired: false });
+  if (!res.ok) return { review: null };
   return res.json();
 }
 

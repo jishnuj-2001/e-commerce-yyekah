@@ -154,6 +154,20 @@ export class CustomerAuthController {
   ) {}
 
   @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Post('auth/otp/quota')
+  peekOtpQuota(@Body() body: RequestOtpDto) {
+    return this.auth.peekOtpQuota(body);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Post('auth/otp/sent')
+  recordOtpEmailSent(@Body() body: RequestOtpDto) {
+    return this.auth.recordOtpEmailSent(body);
+  }
+
+  @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('auth/otp/request')
   requestOtp(@Body() body: RequestOtpDto) {
@@ -255,6 +269,13 @@ export class CustomerAuthController {
     @Body() body: VerifyOtpDto,
   ) {
     return this.auth.verifyContactOtp(customer.userId, body);
+  }
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('me/hints')
+  engagementHints(@CurrentCustomer() customer: CustomerUser) {
+    return this.auth.getEngagementHints(customer.userId);
   }
 
   @Public()

@@ -11,6 +11,7 @@ import {
 } from "@/components/ui-kit";
 import { ListSearch, ListSelect } from "@/components/list-controls";
 import { useToast } from "@/components/toast";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import { consoleApi } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
 
@@ -22,13 +23,19 @@ type Detail = Awaited<
   ReturnType<typeof consoleApi.getAnnouncementCampaign>
 >;
 
+type ComposeType = "COUPON" | "COLLECTION" | "OTHER";
+
 export function CampaignsPanel() {
   const toast = useToast();
   const [selectedTo, setSelectedTo] = useState<string[]>([]);
-  const [type, setType] = useState<"COUPON" | "OTHER">("OTHER");
+  const [type, setType] = useState<ComposeType>("COUPON");
   const [couponId, setCouponId] = useState("");
+  const [collectionId, setCollectionId] = useState("");
   const [coupons, setCoupons] = useState<
     { id: string; code: string; label: string | null; appliesTo?: string }[]
+  >([]);
+  const [collections, setCollections] = useState<
+    { id: string; title: string; periodCode: string | null }[]
   >([]);
   const [subject, setSubject] = useState("");
   const [bodyText, setBodyText] = useState("");
@@ -47,10 +54,11 @@ export function CampaignsPanel() {
     optedInWithEmail: number;
     optedInNoEmail: number;
     optedOut: number;
-    override: boolean;
-    eligible: { userId: string; email: string }[];
-    skipped: { email: string; reason: string }[];
-  } | null>(null);
+      override: boolean;
+      audienceLabel?: string;
+      eligible: { userId: string; email: string }[];
+      skipped: { email: string; reason: string }[];
+    } | null>(null);
 
   useEffect(() => {
     const to = new URLSearchParams(window.location.search).get("to") || "";
@@ -67,29 +75,35 @@ export function CampaignsPanel() {
     setList(rows);
   }, []);
 
-  const loadAudience = useCallback(async (emails?: string[]) => {
-    const a = await consoleApi.getAnnouncementAudience(
-      emails?.length ? emails : undefined,
-    );
-    setAudience(a);
-  }, []);
+  const loadAudience = useCallback(
+    async (emails?: string[], nextCouponId?: string) => {
+      const a = await consoleApi.getAnnouncementAudience(
+        emails?.length ? emails : undefined,
+        type === "COUPON" ? nextCouponId || couponId || undefined : undefined,
+      );
+      setAudience(a);
+    },
+    [type, couponId],
+  );
 
   useEffect(() => {
     Promise.all([
       loadList(),
       loadAudience(selectedTo.length ? selectedTo : undefined).catch(() => null),
       consoleApi.listCoupons().catch(() => []),
+      consoleApi.listCollections().catch(() => []),
     ])
-      .then(([, , c]) => {
+      .then(([, , c, cols]) => {
         const rows = (
           c as {
             id: string;
             code: string;
             label: string | null;
             appliesTo?: string;
+            active?: boolean;
           }[]
         )
-          .filter((x) => x.appliesTo !== "CUSTOMERS")
+          .filter((x) => x.active !== false)
           .map((x) => ({
             id: x.id,
             code: x.code,
@@ -98,6 +112,15 @@ export function CampaignsPanel() {
           }));
         setCoupons(rows);
         if (rows[0]) setCouponId(rows[0].id);
+        const live = (cols as { id: string; title: string; periodCode: string | null; status: string }[])
+          .filter((x) => x.status === "LIVE")
+          .map((x) => ({
+            id: x.id,
+            title: x.title,
+            periodCode: x.periodCode,
+          }));
+        setCollections(live);
+        if (live[0]) setCollectionId(live[0].id);
       })
       .catch((e) => toast.error((e as Error).message))
       .finally(() => setLoading(false));
@@ -106,10 +129,11 @@ export function CampaignsPanel() {
 
   useEffect(() => {
     if (loading) return;
-    void loadAudience(selectedTo.length ? selectedTo : undefined).catch(
-      () => null,
-    );
-  }, [selectedTo, loadAudience, loading]);
+    void loadAudience(
+      selectedTo.length ? selectedTo : undefined,
+      type === "COUPON" ? couponId : undefined,
+    ).catch(() => null);
+  }, [selectedTo, loadAudience, loading, type, couponId]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -117,30 +141,67 @@ export function CampaignsPanel() {
       return;
     }
     let cancelled = false;
-    const tick = () => {
-      void consoleApi
-        .getAnnouncementCampaign(selectedId)
-        .then((d) => {
-          if (!cancelled) setDetail(d);
-          if (
-            !cancelled &&
-            (d.status === "SENDING" || d.pending > 0)
-          ) {
-            setTimeout(tick, 1200);
-          } else {
-            void loadList();
-          }
-        })
-        .catch((e) => {
-          if (!cancelled) toast.error((e as Error).message);
-        });
-    };
-    tick();
+    void consoleApi
+      .getAnnouncementCampaign(selectedId)
+      .then((d) => {
+        if (!cancelled) setDetail(d);
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error((e as Error).message);
+      });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+  }, [selectedId, toast]);
+
+  const sending =
+    Boolean(selectedId) &&
+    Boolean(detail) &&
+    (detail?.status === "SENDING" || (detail?.pending ?? 0) > 0);
+
+  const pollCampaign = useCallback(async () => {
+    if (!selectedId) return;
+    try {
+      const d = await consoleApi.getAnnouncementCampaign(selectedId);
+      setDetail(d);
+      if (d.status !== "SENDING" && d.pending <= 0) {
+        void loadList();
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [selectedId, loadList, toast]);
+
+  usePollingResource(pollCampaign, {
+    intervalMs: 1200,
+    enabled: sending,
+    pauseWhenHidden: true,
+    immediate: false,
+  });
+
+  useEffect(() => {
+    if (loading) return;
+    if (type === "COUPON" && !couponId) return;
+    if (type === "COLLECTION" && !collectionId) return;
+    let cancelled = false;
+    void consoleApi
+      .previewAnnouncement({
+        type,
+        couponId: type === "COUPON" ? couponId : undefined,
+        collectionId: type === "COLLECTION" ? collectionId : undefined,
+      })
+      .then((preview) => {
+        if (cancelled) return;
+        setSubject(preview.subject);
+        setBodyText(preview.bodyText);
+        setCtaLabel(preview.ctaLabel ?? "");
+        setCtaHref(preview.ctaHref ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [type, couponId, collectionId, loading]);
 
   const filteredHistory = useMemo(() => {
     let rows = [...list];
@@ -164,24 +225,6 @@ export function CampaignsPanel() {
     return rows;
   }, [list, historyQ, historySort]);
 
-  async function applyDefaults() {
-    setPending("defaults");
-    try {
-      const preview = await consoleApi.previewAnnouncement({
-        type,
-        couponId: type === "COUPON" ? couponId : undefined,
-      });
-      setSubject(preview.subject);
-      setBodyText(preview.bodyText);
-      setCtaLabel(preview.ctaLabel ?? "");
-      setCtaHref(preview.ctaHref ?? "");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setPending(null);
-    }
-  }
-
   async function send() {
     if (!subject.trim() || !bodyText.trim()) {
       toast.error("Subject and body are required");
@@ -194,12 +237,14 @@ export function CampaignsPanel() {
         subject,
         bodyText,
         couponId: type === "COUPON" ? couponId : null,
+        collectionId: type === "COLLECTION" ? collectionId : null,
         saleWindowId: null,
         ctaLabel: ctaLabel.trim() || null,
         ctaHref: ctaHref.trim() || null,
         emails: selectedTo.length ? selectedTo : null,
       })) as Detail;
       setSelectedId(created.id);
+      setDetail(created);
       await loadList();
       await loadAudience(selectedTo.length ? selectedTo : undefined).catch(
         () => null,
@@ -259,17 +304,18 @@ export function CampaignsPanel() {
           <Panel>
             <PanelHeader
               title="Compose"
-              description="Email blast to opted-in shoppers with verified profile email. Not the storefront top bar — that is Announcements."
+              description="Offer, live collection, or custom mail to opted-in shoppers. Transport is Brevo transactional — not a newsletter list."
             />
             <label className="mb-3 block">
-              <FieldLabel>Template</FieldLabel>
+              <FieldLabel>Type</FieldLabel>
               <ListSelect
                 className="w-full"
                 value={type}
-                onChange={(v) => setType(v as typeof type)}
+                onChange={(v) => setType(v as ComposeType)}
                 options={[
-                  { value: "OTHER", label: "Custom message" },
-                  { value: "COUPON", label: "From live offer" },
+                  { value: "COUPON", label: "Offer" },
+                  { value: "COLLECTION", label: "Live collection" },
+                  { value: "OTHER", label: "Custom" },
                 ]}
               />
             </label>
@@ -284,22 +330,29 @@ export function CampaignsPanel() {
                   options={coupons.map((c) => ({
                     value: c.id,
                     label: c.code,
-                    detail: c.label || undefined,
+                    detail: [c.label, c.appliesTo].filter(Boolean).join(" · ") || undefined,
                   }))}
                   placeholder="Select offer"
                 />
               </label>
             ) : null}
-            <div className="mb-3 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={pending === "defaults"}
-                onClick={() => void applyDefaults()}
-              >
-                Load defaults
-              </Button>
-            </div>
+            {type === "COLLECTION" ? (
+              <label className="mb-3 block">
+                <FieldLabel>Collection</FieldLabel>
+                <ListSelect
+                  className="w-full"
+                  searchable
+                  value={collectionId}
+                  onChange={setCollectionId}
+                  options={collections.map((c) => ({
+                    value: c.id,
+                    label: c.title,
+                    detail: c.periodCode || undefined,
+                  }))}
+                  placeholder="Select collection"
+                />
+              </label>
+            ) : null}
             <label className="mb-3 block">
               <FieldLabel>Subject</FieldLabel>
               <input
@@ -331,7 +384,7 @@ export function CampaignsPanel() {
                 className="field"
                 value={ctaHref}
                 onChange={(e) => setCtaHref(e.target.value)}
-                placeholder="/offers or https://www.yyekah.com/…"
+                placeholder="/shop?offer=…"
               />
               <p className="mt-1 text-[11px] text-muted">
                 Optional. Both fields together. Path or https://*.yyekah.com.
@@ -339,22 +392,26 @@ export function CampaignsPanel() {
             </label>
             <div className="mb-3 rounded-[8px] border border-line bg-[var(--paper-deep)] px-3 py-2.5 text-[13px]">
               <p className="font-medium text-ink">
-                {selectedTo.length > 0
-                  ? "This send:"
-                  : "Announcement emails on:"}{" "}
+                {audience?.audienceLabel ||
+                  (selectedTo.length > 0
+                    ? "This send:"
+                    : "Opted-in with verified email:")}{" "}
                 <span className="tabular-nums text-[var(--accent)]">
-                  {audience?.optedInWithEmail ?? "…"}
+                  {audience?.eligible.length ?? audience?.optedInWithEmail ?? "…"}
                 </span>
               </p>
               <p className="mt-1 text-xs text-muted">
                 {selectedTo.length > 0
                   ? "Eligible selected shoppers (opt-in + verified email)."
-                  : "Sends to opted-in shoppers with a verified profile email."}
+                  : coupons.find((c) => c.id === couponId)?.appliesTo ===
+                      "CUSTOMERS" && type === "COUPON"
+                    ? "Customer-only offer — only those shoppers, if opted in."
+                    : "Sends to opted-in shoppers with a verified profile email."}
               </p>
-              {audience && audience.optedInWithEmail < 1 ? (
+              {audience && audience.eligible.length < 1 ? (
                 <p className="mt-2 text-xs text-[var(--accent)]">
                   Nobody qualifies yet — shoppers need verified profile email and
-                  announcement emails turned on.
+                  offers emails turned on.
                 </p>
               ) : null}
             </div>
@@ -363,7 +420,7 @@ export function CampaignsPanel() {
               disabled={
                 !subject.trim() ||
                 !bodyText.trim() ||
-                (audience != null && audience.optedInWithEmail < 1)
+                (audience != null && audience.eligible.length < 1)
               }
               onClick={() => void send()}
             >

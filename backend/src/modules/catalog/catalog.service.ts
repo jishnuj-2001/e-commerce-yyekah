@@ -18,6 +18,12 @@ import { ConfigService } from '@nestjs/config';
 import { assertAllowedMediaUrl } from '../../common/http/allowed-media-url';
 import { CUSTOMER_IMAGE_MAX_COUNT } from '../../common/http/customer-upload';
 
+function publicReviewAuthorName(name: string | null | undefined) {
+  const n = name?.trim();
+  if (!n || n.includes('@')) return 'Customer';
+  return n;
+}
+
 export type CreateProductReviewInput = {
   rating: number;
   title?: string;
@@ -144,6 +150,8 @@ export type CatalogListParams = {
   priceMax?: number;
   isOriginal?: boolean;
   onOffer?: boolean;
+  /** Coupon code from `?offer=<code>` (not `1` / `true`). */
+  offerCode?: string;
   sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'featured';
   page?: number;
   pageSize?: number;
@@ -192,7 +200,11 @@ export class CatalogService {
   } satisfies Prisma.ProductInclude;
 
   private bestsellerCache: { at: number; ids: string[] } | null = null;
-  private newIdsCache: { at: number; ids: Set<string> } | null = null;
+  private newIdsCache: {
+    key: string;
+    at: number;
+    ids: Set<string>;
+  } | null = null;
 
   /** Top sellers by paid order units (90d), cached briefly. */
   private async bestsellerProductIds(limit = 12): Promise<string[]> {
@@ -236,21 +248,29 @@ export class CatalogService {
    */
   private async newCollectionProductIds(): Promise<Set<string>> {
     const now = Date.now();
-    if (this.newIdsCache && now - this.newIdsCache.at < 60_000) {
-      return this.newIdsCache.ids;
-    }
-    const ids = new Set<string>();
     const featured = await this.prisma.collection.findFirst({
       where: { status: 'LIVE', featuredOnHome: true },
-      select: { id: true, periodCode: true, title: true },
+      orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
+      select: { id: true, updatedAt: true, periodCode: true, title: true },
     });
     const latest =
       featured ??
       (await this.prisma.collection.findFirst({
         where: { status: 'LIVE' },
         orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
-        select: { id: true, periodCode: true, title: true },
+        select: { id: true, updatedAt: true, periodCode: true, title: true },
       }));
+    const key = latest
+      ? `${latest.id}:${latest.updatedAt.toISOString()}`
+      : 'none';
+    if (
+      this.newIdsCache &&
+      this.newIdsCache.key === key &&
+      now - this.newIdsCache.at < 60_000
+    ) {
+      return this.newIdsCache.ids;
+    }
+    const ids = new Set<string>();
     if (latest) {
       const links = await this.prisma.collectionProduct.findMany({
         where: { collectionId: latest.id },
@@ -274,7 +294,7 @@ export class CatalogService {
         for (const p of byTax) ids.add(p.id);
       }
     }
-    this.newIdsCache = { at: now, ids };
+    this.newIdsCache = { key, at: now, ids };
     return ids;
   }
 
@@ -458,6 +478,26 @@ export class CatalogService {
     };
   }
 
+  private constrainProductIds(
+    where: Prisma.ProductWhereInput,
+    ids: string[],
+  ) {
+    const incoming = ids.length ? ids : ['__none__'];
+    const existing = where.id;
+    if (
+      existing &&
+      typeof existing === 'object' &&
+      'in' in existing &&
+      Array.isArray(existing.in)
+    ) {
+      const set = new Set(existing.in as string[]);
+      const next = incoming.filter((id) => set.has(id));
+      where.id = { in: next.length ? next : ['__none__'] };
+      return;
+    }
+    where.id = { in: incoming };
+  }
+
   private async buildBaseWhere(
     params?: CatalogListParams,
     opts?: { includeFacetFilters?: boolean },
@@ -522,10 +562,24 @@ export class CatalogService {
     }
     if (params?.isOriginal === true) where.isOriginal = true;
     if (params?.isOriginal === false) where.isOriginal = false;
-    if (params?.onOffer) {
+    if (params?.offerCode?.trim()) {
+      const resolved = await this.promotions.shopOfferProductIdsForCode(
+        params.offerCode.trim(),
+      );
+      if (resolved.productIds) {
+        this.constrainProductIds(where, resolved.productIds);
+      } else if (!resolved.ignore) {
+        const offerMeta = await this.promotions.shopOfferFilterMeta();
+        if (offerMeta.showFilter && offerMeta.productIds.length) {
+          this.constrainProductIds(where, offerMeta.productIds);
+        }
+      } else {
+        this.constrainProductIds(where, []);
+      }
+    } else if (params?.onOffer) {
       const offerMeta = await this.promotions.shopOfferFilterMeta();
       if (offerMeta.showFilter && offerMeta.productIds.length) {
-        where.id = { in: offerMeta.productIds };
+        this.constrainProductIds(where, offerMeta.productIds);
       }
     }
     if (params?.q?.trim()) {
@@ -1217,7 +1271,7 @@ export class CatalogService {
       distribution,
       items: reviews.map((r) => ({
         id: r.id,
-        authorName: r.authorName,
+        authorName: publicReviewAuthorName(r.authorName),
         rating: r.rating,
         title: r.title,
         body: r.body,
@@ -1265,9 +1319,12 @@ export class CatalogService {
         'Verify your email before leaving a product review',
       );
     }
-
-    // Never put email in authorName — profile name or generic fallback.
-    const authorName = user.name?.trim() || 'Customer';
+    const authorName = user.name?.trim();
+    if (!authorName) {
+      throw new BadRequestException(
+        'Add a display name on your profile before leaving a review',
+      );
+    }
 
     let verified = false;
     const orderNumber = input.orderNumber?.trim();

@@ -57,6 +57,18 @@ class UpdateEmailSettingsDto {
   @Min(1)
   @Max(10000)
   dailySoftCap?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  otpMaxPerHour?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  otpMaxPerDay?: number | null;
 }
 
 @Controller('admin/email')

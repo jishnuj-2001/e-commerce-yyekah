@@ -62,6 +62,8 @@ jobs:
       RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
       DELHIVERY_API_TOKEN: ${{ secrets.DELHIVERY_API_TOKEN }}
       BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
 
     steps:
       - name: Require Release_Dev

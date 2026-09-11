@@ -243,6 +243,7 @@ model OpsAlert {
 
   @@index([createdAt])
   @@index([readAt])
+  @@index([type, createdAt])
 }
 
 model AuditEvent {
@@ -257,6 +258,7 @@ model AuditEvent {
 
   @@index([createdAt])
   @@index([entity, entityId])
+  @@index([actorId, createdAt])
 }
 
 model OtpChallenge {
@@ -271,6 +273,7 @@ model OtpChallenge {
   createdAt     DateTime @default(now())
 
   @@index([destination, channel])
+  @@index([expiresAt])
 }
 
 model Address {
@@ -829,6 +832,7 @@ model InventoryAdjustment {
   createdAt   DateTime       @default(now())
 
   @@index([warehouseId])
+  @@index([createdAt])
 }
 
 enum InwardSource {
@@ -944,6 +948,13 @@ model FulfillmentPack {
   shippingPaise     Int                   @default(0)
   awbCode           String?
   exceptionNote     String?
+  /// Flyer / carton preset or CUSTOM (see package-types.ts).
+  packageType       String?
+  packageTypeCustom String?
+  packageWeightG    Int?
+  packageLengthCm   Int?
+  packageWidthCm    Int?
+  packageHeightCm   Int?
   /// Staged during pick — committed (restock + refund) only on complete pick.
   failIntentReason  String?
   failIntentRestock Json?
@@ -1487,6 +1498,7 @@ model SupportTicketMessage {
 enum AnnouncementType {
   COUPON
   SALE
+  COLLECTION
   OTHER
 }
 
@@ -1511,6 +1523,7 @@ model AnnouncementCampaign {
   bodyText      String
   couponId      String?
   saleWindowId  String?
+  collectionId  String?
   ctaLabel      String?
   ctaHref       String?
   status        AnnouncementCampaignStatus  @default(DRAFT)
@@ -1714,6 +1727,8 @@ model ProcessedWebhookEvent {
   id        String   @id // razorpay event id or payment id
   source    String   @default("razorpay")
   createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 /// Console Email page — category/event toggles + From/logo overrides.
@@ -1730,9 +1745,19 @@ model EmailSettings {
   requireTrackingForShipped Boolean  @default(true)
   supportReplyEmailDefault  Boolean  @default(true)
   dailySoftCap              Int      @default(80)
+  /// Per-address OTP email caps (null = env EMAIL_OTP_MAX_PER_HOUR / DAY)
+  otpMaxPerHour             Int?
+  otpMaxPerDay              Int?
   /// JSON map category key -> from address (ORDERS, SUPPORT, AUTH, ANNOUNCEMENTS)
   fromAddresses             Json?
   updatedAt                 DateTime @updatedAt
+}
+
+/// Console Infrastructure — alert % / latency cutoffs (plan caps come from vendors).
+model InfraSettings {
+  id          String   @id @default("default")
+  thresholds  Json     @default("{}")
+  updatedAt   DateTime @updatedAt
 }
 
 /// Polled provider usage snapshots (Resend, MSG91, Neon, AWS ECS/ALB).
@@ -1795,4 +1820,5 @@ model EmailSendLog {
   @@index([channel, createdAt])
   @@index([createdAt])
   @@index([outcome, createdAt])
+  @@index([toEmail, event, createdAt])
 }

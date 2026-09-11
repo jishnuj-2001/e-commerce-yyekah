@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -101,6 +102,44 @@ const RVP_STEPS: SimStep[] = [
   },
 ];
 
+/** Forward undeliverable: OFD then RTO. First RT scan hits handleForwardRto. */
+const FORWARD_RTO_STEPS: SimStep[] = [
+  ...SIM_STEPS.slice(0, 4),
+  {
+    status: 'Undelivered',
+    statusType: 'UD',
+    location: 'Local facility',
+    instructions: 'NDR: consignee unavailable',
+    delayMs: 270_000,
+  },
+  {
+    status: 'RTO In Transit',
+    statusType: 'RT',
+    location: 'Destination hub',
+    instructions: 'Return to origin initiated',
+    delayMs: 330_000,
+  },
+  {
+    status: 'RTO Delivered',
+    statusType: 'RT',
+    location: 'Origin hub',
+    instructions: 'Returned to origin',
+    delayMs: 390_000,
+  },
+];
+
+/** Reverse pickup cancelled before warehouse. Sets RvpStatus.FAILED. */
+const RVP_FAIL_STEPS: SimStep[] = [
+  RVP_STEPS[0],
+  {
+    status: 'Pickup Failed',
+    statusType: 'UD',
+    location: 'Customer address',
+    instructions: 'Reverse pickup failed / cancelled by courier',
+    delayMs: 60_000,
+  },
+];
+
 function scaledStages(steps: SimStep[], scale: number) {
   return steps.map((s) => ({
     status: s.status,
@@ -150,6 +189,8 @@ export class DeliverySimService implements OnModuleDestroy {
       delayScale: scale,
       stages: scaledStages(SIM_STEPS, scale),
       rvpStages: scaledStages(RVP_STEPS, scale),
+      rtoStages: scaledStages(FORWARD_RTO_STEPS, scale),
+      rvpFailStages: scaledStages(RVP_FAIL_STEPS, scale),
     };
   }
 
@@ -161,7 +202,10 @@ export class DeliverySimService implements OnModuleDestroy {
   }
 
   private stepsFor(kind: string) {
-    return kind === 'RVP' ? RVP_STEPS : SIM_STEPS;
+    if (kind === 'RVP') return RVP_STEPS;
+    if (kind === 'RVP_FAIL') return RVP_FAIL_STEPS;
+    if (kind === 'FORWARD_RTO') return FORWARD_RTO_STEPS;
+    return SIM_STEPS;
   }
 
   async startAfterPickup(params: {
@@ -502,7 +546,7 @@ export class DeliverySimService implements OnModuleDestroy {
     },
   >(run: T): T & { scans?: ReturnType<DeliverySimService['syntheticScans']> } {
     const steps = this.stepsFor(run.kind);
-    if (run.kind === 'RVP' || !run.shipment?.scans) {
+    if (run.kind === 'RVP' || run.kind === 'RVP_FAIL' || !run.shipment?.scans) {
       return {
         ...run,
         scans: this.syntheticScans(
@@ -573,6 +617,72 @@ export class DeliverySimService implements OnModuleDestroy {
     this.clearTimers(runId);
     return this.prisma.deliverySimulationRun.findUniqueOrThrow({
       where: { id: runId },
+    });
+  }
+
+  async forceRto(runId: string) {
+    const run = await this.prisma.deliverySimulationRun.findUnique({
+      where: { id: runId },
+    });
+    if (!run) throw new NotFoundException('Simulation not found');
+    if (run.status !== DeliverySimStatus.RUNNING) return run;
+    if (run.kind !== 'FORWARD' && run.kind !== 'FORWARD_RTO') {
+      throw new BadRequestException('RTO sim is only for forward runs');
+    }
+
+    this.clearTimers(runId);
+    if (run.kind === 'FORWARD') {
+      const dispatchedIdx = 3;
+      let idx = run.stepIndex;
+      while (idx <= dispatchedIdx) {
+        await this.applyStep(runId, run.awbCode, idx);
+        idx += 1;
+      }
+      await this.prisma.deliverySimulationRun.update({
+        where: { id: runId },
+        data: { kind: 'FORWARD_RTO' },
+      });
+    }
+
+    const fresh = await this.prisma.deliverySimulationRun.findUniqueOrThrow({
+      where: { id: runId },
+    });
+    for (let i = fresh.stepIndex; i < FORWARD_RTO_STEPS.length; i++) {
+      await this.applyStep(runId, run.awbCode, i);
+    }
+    this.clearTimers(runId);
+    return this.prisma.deliverySimulationRun.findUniqueOrThrow({
+      where: { id: runId },
+    });
+  }
+
+  async forceRvpFail(runId: string) {
+    const run = await this.prisma.deliverySimulationRun.findUnique({
+      where: { id: runId },
+    });
+    if (!run) throw new NotFoundException('Simulation not found');
+    if (run.status !== DeliverySimStatus.RUNNING) return run;
+    if (run.kind !== 'RVP' && run.kind !== 'RVP_FAIL') {
+      throw new BadRequestException('Pickup-failed sim is only for reverse runs');
+    }
+
+    this.clearTimers(runId);
+    await this.prisma.deliverySimulationRun.update({
+      where: { id: runId },
+      data: { kind: 'RVP_FAIL' },
+    });
+    const fail = RVP_FAIL_STEPS[RVP_FAIL_STEPS.length - 1];
+    await this.tracking.ingestDelhiveryPayload(
+      this.buildPayload(run.awbCode, fail),
+      'sim',
+    );
+    return this.prisma.deliverySimulationRun.update({
+      where: { id: runId },
+      data: {
+        status: DeliverySimStatus.COMPLETED,
+        completedAt: new Date(),
+        stepIndex: RVP_FAIL_STEPS.length,
+      },
     });
   }
 }

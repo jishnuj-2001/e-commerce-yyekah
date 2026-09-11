@@ -7,14 +7,8 @@ import { useUiStore } from "@/store/ui";
 import { toast } from "@/components/toast-host";
 import { ACCOUNT_NAV } from "@/lib/account-nav";
 
-function displayFirstName(user: {
-  name?: string | null;
-  email?: string | null;
-  phone?: string | null;
-}) {
+function displayFirstName(user: { name?: string | null }) {
   if (user.name?.trim()) return user.name.trim().split(/\s+/)[0];
-  if (user.email) return user.email.split("@")[0];
-  if (user.phone) return user.phone.replace(/^\+91/, "");
   return "there";
 }
 

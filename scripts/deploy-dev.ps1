@@ -120,6 +120,25 @@ if ($BrevoKey -and $BrevoKey -ne "replace-me") {
   Write-Warning "BREVO_API_KEY missing — OTP and order mail fail until secret yyekah/$EnvName/brevo is set."
 }
 
+$NeonApiKey = $env:NEON_API_KEY
+if (-not $NeonApiKey) { $NeonApiKey = Read-DotEnvValue $BackendEnv "NEON_API_KEY" }
+$NeonProjectId = $env:NEON_PROJECT_ID
+if (-not $NeonProjectId) { $NeonProjectId = Read-DotEnvValue $BackendEnv "NEON_PROJECT_ID" }
+if ($NeonApiKey -and $NeonApiKey -ne "replace-me" -and $NeonProjectId -and $NeonProjectId -ne "replace-me") {
+  $NeonJson = (@{ NEON_API_KEY = $NeonApiKey; NEON_PROJECT_ID = $NeonProjectId } | ConvertTo-Json -Compress)
+  aws secretsmanager put-secret-value `
+    --secret-id "yyekah/$EnvName/neon-mgmt" `
+    --secret-string $NeonJson `
+    --region $Region 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not update yyekah/$EnvName/neon-mgmt (create stacks / secret first)."
+  } else {
+    Write-Host "==> Updated Neon management secret"
+  }
+} else {
+  Write-Warning "NEON_API_KEY / NEON_PROJECT_ID missing — Providers Neon tile stays Not configured until yyekah/$EnvName/neon-mgmt is set."
+}
+
 Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
 if (-not (Test-Path "node_modules")) { npm ci }

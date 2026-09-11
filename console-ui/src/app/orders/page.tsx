@@ -30,10 +30,8 @@ import {
   type ApiWarehouse,
   type ApiMarket,
 } from "@/lib/api";
-import {
-  DESK_ELIGIBLE_STATUSES,
-  pickPackDeskHref,
-} from "@/lib/orders-desk";
+import { DESK_ELIGIBLE_STATUSES, pickPackDeskHref } from "@/lib/orders-desk";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import {
   ORDER_VIEWS,
   orderViewById,
@@ -292,6 +290,32 @@ function OrdersInner() {
     paymentStatus,
     marketId,
   ]);
+
+  usePollingResource(
+    async () => {
+      const listParams: Parameters<typeof consoleApi.listOrders>[0] = {
+        q: qDebounced || undefined,
+        page,
+        pageSize: PAGE_SIZE,
+        sort,
+        warehouseId: warehouseId === "ALL" ? undefined : warehouseId,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        paymentStatus:
+          view === "all" && paymentStatus !== "ALL" ? paymentStatus : undefined,
+        marketId: marketId === "ALL" ? undefined : marketId,
+      };
+      if (activeView.statuses?.length) {
+        listParams.statuses = activeView.statuses;
+      }
+      const res = await consoleApi.listOrders(listParams);
+      setList(res.items);
+      setTotal(res.total);
+      setTotalPages(res.totalPages);
+      refreshCounts();
+    },
+    { intervalMs: 15_000, immediate: false },
+  );
 
   async function exportCsv() {
     setExporting(true);

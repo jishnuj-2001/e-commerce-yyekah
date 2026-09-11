@@ -14,6 +14,7 @@ export const ROUTES = {
   settingsTaxes: "/settings/taxes",
   settingsPolicies: "/settings/policies",
   settingsInfrastructure: "/settings/infrastructure",
+  homeProviders: "/?tab=providers",
   /** @deprecated use settingsInfrastructure */
   settingsNotifications: "/settings/infrastructure",
   markets: "/markets",

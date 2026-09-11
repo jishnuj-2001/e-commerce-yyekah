@@ -73,7 +73,6 @@ async function profileAfterLogin(
         phone: user.phone,
         name: user.name,
         emailVerified: Boolean(user.email),
-        phoneVerified: Boolean(user.phone),
         addresses: [],
       }) satisfies CustomerProfile,
   );

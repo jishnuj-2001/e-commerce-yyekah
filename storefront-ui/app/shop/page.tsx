@@ -93,6 +93,7 @@ function buildShopQuery(state: {
   /** null = All, true = Originals, false = Selects */
   isOriginal: boolean | null;
   onOffer: boolean;
+  offerCode: string;
 }): string {
   const sp = new URLSearchParams();
   if (state.category && state.category !== "All") {
@@ -112,7 +113,8 @@ function buildShopQuery(state: {
   if (state.sort && state.sort !== "featured") sp.set("sort", state.sort);
   if (state.isOriginal === true) sp.set("isOriginal", "true");
   if (state.isOriginal === false) sp.set("isOriginal", "false");
-  if (state.onOffer) sp.set("offer", "1");
+  if (state.offerCode) sp.set("offer", state.offerCode);
+  else if (state.onOffer) sp.set("offer", "1");
   if (
     state.minPrice != null &&
     Number.isFinite(state.minPrice) &&
@@ -150,7 +152,12 @@ function ShopInner() {
       : isOriginalParam === "false"
         ? false
         : null;
-  const onOffer = params.get("offer") === "1";
+  const offerParam = params.get("offer") || "";
+  const onOffer = offerParam === "1";
+  const offerCode =
+    offerParam && offerParam !== "1" && offerParam.toLowerCase() !== "true"
+      ? offerParam
+      : "";
   const hasPriceMin = params.has("priceMin");
   const hasPriceMax = params.has("priceMax");
   const minPrice = (() => {
@@ -234,6 +241,7 @@ function ShopInner() {
         q: string;
         isOriginal: boolean | null;
         onOffer: boolean;
+        offerCode: string;
       }>,
     ) => {
       const nextMin =
@@ -263,6 +271,12 @@ function ShopInner() {
         isOriginal:
           patch.isOriginal !== undefined ? patch.isOriginal : isOriginal,
         onOffer: patch.onOffer !== undefined ? patch.onOffer : onOffer,
+        offerCode:
+          patch.offerCode !== undefined
+            ? patch.offerCode
+            : patch.onOffer !== undefined
+              ? ""
+              : offerCode,
       };
       const qs = buildShopQuery(next);
       const href = qs ? `/shop?${qs}` : "/shop";
@@ -282,6 +296,7 @@ function ShopInner() {
       maxPrice,
       isOriginal,
       onOffer,
+      offerCode,
       router,
     ],
   );
@@ -330,6 +345,7 @@ function ShopInner() {
     priceMax: api && hasPriceMax && maxPrice != null ? maxPrice : undefined,
     isOriginal: api && isOriginal != null ? isOriginal : undefined,
     onOffer: api && onOffer ? true : undefined,
+    offerCode: api && offerCode ? offerCode : undefined,
     sort: api ? apiSort : undefined,
     page: 1,
     pageSize: api ? PAGE_SIZE : undefined,
@@ -508,7 +524,8 @@ function ShopInner() {
     }
     if (key === "_category") writeFilters({ category: "All" });
     else if (key === "_collection") writeFilters({ collection: "All" });
-    else if (key === "_offer") writeFilters({ onOffer: false });
+    else if (key === "_offer") writeFilters({ onOffer: false, offerCode: "" });
+    else if (key === "_offer_code") writeFilters({ offerCode: "", onOffer: false });
     else toggleAttr(key, value, true);
   };
 
@@ -567,6 +584,7 @@ function ShopInner() {
         priceMax: hasPriceMax && maxPrice != null ? maxPrice : undefined,
         isOriginal: isOriginal != null ? isOriginal : undefined,
         onOffer: onOffer || undefined,
+        offerCode: offerCode || undefined,
         sort: apiSort,
         page: 1,
         pageSize: 1,
@@ -599,6 +617,7 @@ function ShopInner() {
     maxPrice,
     isOriginal,
     onOffer,
+    offerCode,
     apiSort,
   ]);
 
@@ -626,6 +645,13 @@ function ShopInner() {
         label: "On offer",
       });
     }
+    if (offerCode) {
+      chips.push({
+        key: "_offer_code",
+        value: offerCode,
+        label: `Offer: ${offerCode}`,
+      });
+    }
     for (const [key, values] of Object.entries(attrs)) {
       const facet = liveAttrFacets.find((f) => f.key === key);
       for (const value of values) {
@@ -638,7 +664,7 @@ function ShopInner() {
       }
     }
     return chips;
-  }, [attrs, liveAttrFacets, category, collection, collectionOptions, onOffer]);
+  }, [attrs, liveAttrFacets, category, collection, collectionOptions, onOffer, offerCode]);
 
   const draftChips = useMemo(() => {
     if (!draft) return [];

@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DateRangePicker } from "@/components/date-range-picker";
 import { DashboardAnalytics } from "@/components/dashboard/dashboard-analytics";
 import {
   DashboardKpiCard,
   DashboardOpsQueue,
 } from "@/components/dashboard/dashboard-metrics";
+import { DashboardProviders } from "@/components/dashboard/dashboard-providers";
 import {
   DashboardQuickLinks,
   DashboardStoreContext,
@@ -31,17 +33,26 @@ import { consoleApi } from "@/lib/api";
 import { rangeForPreset, type DatePreset } from "@/lib/date-range";
 import { formatINR } from "@/lib/mock-data";
 import { ROUTES } from "@/lib/routes";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 
-type Tab = "overview" | "analytics";
+type Tab = "overview" | "analytics" | "providers";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "overview", label: "Overview" },
   { value: "analytics", label: "Analytics" },
+  { value: "providers", label: "Providers" },
 ];
+
+function parseTab(raw: string | null): Tab {
+  if (raw === "analytics" || raw === "providers") return raw;
+  return "overview";
+}
 
 export function DashboardView() {
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>("overview");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tab = parseTab(searchParams.get("tab"));
   const [preset, setPreset] = useState<DatePreset>("30");
   const [applied, setApplied] = useState(() => rangeForPreset("30"));
   const [ops, setOps] = useState<Awaited<
@@ -62,49 +73,49 @@ export function DashboardView() {
     checkoutPaused: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([
+  const loadOverview = useCallback(async () => {
+    const [dash, counts, alertRes, settings, collections] = await Promise.all([
       consoleApi.dashboard(),
       consoleApi.orderCounts().catch(() => null),
       consoleApi.listAlerts().catch(() => null),
       consoleApi.getSettings().catch(() => null),
       consoleApi.listCollections().catch(() => null),
-    ])
-      .then(([dash, counts, alertRes, settings, collections]) => {
-        if (cancelled) return;
-        setOps(dash);
-        if (counts && typeof counts.pendingStuck === "number") {
-          setPendingStuck(counts.pendingStuck);
-        }
-        if (alertRes?.items) {
-          setAlerts(
-            alertRes.items.slice(0, 6).map((a) => ({
-              id: a.id,
-              title: a.title,
-              href: a.href,
-            })),
-          );
-        }
-        const featured =
-          collections?.find((c) => c.featuredOnHome && c.status === "LIVE") ||
-          collections?.find((c) => c.status === "LIVE") ||
-          collections?.[0] ||
-          null;
-        setOpsStrip({
-          collectionTitle: featured?.title ?? null,
-          periodCode: featured?.periodCode ?? null,
-          maintenanceMode: Boolean(settings?.maintenanceMode),
-          checkoutPaused: Boolean(settings?.checkoutPaused),
-        });
-      })
-      .catch((e) => {
-        if (!cancelled) toast.error((e as Error).message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [toast]);
+    ]);
+    setOps(dash);
+    if (counts && typeof counts.pendingStuck === "number") {
+      setPendingStuck(counts.pendingStuck);
+    }
+    if (alertRes?.items) {
+      setAlerts(
+        alertRes.items.slice(0, 6).map((a) => ({
+          id: a.id,
+          title: a.title,
+          href: a.href,
+        })),
+      );
+    }
+    const featured =
+      collections?.find((c) => c.featuredOnHome && c.status === "LIVE") ||
+      collections?.find((c) => c.status === "LIVE") ||
+      collections?.[0] ||
+      null;
+    setOpsStrip({
+      collectionTitle: featured?.title ?? null,
+      periodCode: featured?.periodCode ?? null,
+      maintenanceMode: Boolean(settings?.maintenanceMode),
+      checkoutPaused: Boolean(settings?.checkoutPaused),
+    });
+  }, []);
+
+  useEffect(() => {
+    void loadOverview().catch((e) => toast.error((e as Error).message));
+  }, [loadOverview, toast]);
+
+  usePollingResource(loadOverview, {
+    intervalMs: 30_000,
+    enabled: tab === "overview",
+    immediate: false,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -177,7 +188,16 @@ export function DashboardView() {
     [ops, pendingStuck, k?.pendingStuck],
   );
 
-  const showSkeleton = !ops || chartsLoading || !data || !k;
+  const showSkeleton =
+    tab !== "providers" && (!ops || chartsLoading || !data || !k);
+
+  function setTab(next: Tab) {
+    const qs = new URLSearchParams(searchParams.toString());
+    if (next === "overview") qs.delete("tab");
+    else qs.set("tab", next);
+    const s = qs.toString();
+    router.replace(s ? `/?${s}` : "/", { scroll: false });
+  }
 
   return (
     <div className="animate-fade-up">
@@ -199,6 +219,7 @@ export function DashboardView() {
           options={TABS}
         />
 
+        {tab !== "providers" ? (
         <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
           <div className="flex flex-wrap items-center gap-2 px-3 py-2">
             <DateRangePicker
@@ -216,9 +237,12 @@ export function DashboardView() {
             />
           </div>
         </div>
+        ) : null}
 
         <div className="p-3 sm:p-4">
-      {showSkeleton ? (
+      {tab === "providers" ? (
+        <DashboardProviders />
+      ) : showSkeleton || !k || !ops || !data ? (
         <DashboardSkeleton />
       ) : tab === "overview" ? (
         <div className="space-y-4">

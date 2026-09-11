@@ -27,6 +27,10 @@ class PreviewDto {
   @IsOptional()
   @IsString()
   saleWindowId?: string;
+
+  @IsOptional()
+  @IsString()
+  collectionId?: string;
 }
 
 class SendDto {
@@ -50,6 +54,10 @@ class SendDto {
   @IsOptional()
   @IsString()
   saleWindowId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  collectionId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -82,14 +90,19 @@ export class AdminAnnouncementsController {
 
   @Get('audience')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
-  audience(@Query('emails') emails?: string) {
+  audience(
+    @Query('emails') emails?: string,
+    @Query('couponId') couponId?: string,
+  ) {
     const list = emails
       ? emails
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean)
       : undefined;
-    return this.announcements.resolveSendAudience(list);
+    return this.announcements.resolveSendAudience(list, {
+      couponId: couponId?.trim() || undefined,
+    });
   }
 
   @Get(':id')

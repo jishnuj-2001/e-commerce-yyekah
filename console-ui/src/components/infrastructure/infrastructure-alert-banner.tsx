@@ -38,7 +38,7 @@ export function InfrastructureAlertBanner() {
 
   return (
     <Link
-      href={ROUTES.settingsInfrastructure}
+      href={ROUTES.homeProviders}
       className="interactive block rounded-[10px] border border-[var(--gold-dim)]/30 bg-[color-mix(in_srgb,var(--gold)_8%,var(--surface-solid))] px-4 py-3 hover:border-[var(--gold-dim)]/50"
     >
       <p className="text-sm font-medium text-ink">
@@ -46,7 +46,7 @@ export function InfrastructureAlertBanner() {
         attention
       </p>
       <p className="mt-0.5 text-xs text-muted">
-        Email delivery or cloud providers — open Infrastructure settings
+        Email delivery or cloud providers — open Home → Providers
       </p>
     </Link>
   );

@@ -11,7 +11,7 @@ import {
 import { useUiStore } from "@/store/ui";
 import { useAuthStore } from "@/store/auth";
 import { BusyContent, Spinner } from "@/components/loader";
-import { requestOtp } from "@/lib/customer-api";
+import { peekOtpQuota, recordOtpEmailSent, requestOtp } from "@/lib/customer-api";
 import {
   COGNITO_EMAIL_OTP_LEN,
   isStorefrontTestAuthMode,
@@ -20,6 +20,11 @@ import {
   verifyCognitoEmailOtp,
 } from "@/lib/cognito-customer";
 import { loginIdentityError } from "@/lib/validation";
+import {
+  friendlySignInError,
+  quotaBlockedMessage,
+  type OtpEmailQuota,
+} from "@/lib/signin-messages";
 import { toast } from "@/components/toast-host";
 import Modal from "@/components/modal";
 
@@ -42,6 +47,7 @@ export default function LoginModal() {
   const [secs, setSecs] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [quota, setQuota] = useState<OtpEmailQuota | null>(null);
   const [devHint, setDevHint] = useState<string | null>(null);
   const inputsRef = useRef<(HTMLInputElement | null)[]>([]);
   const verifyingRef = useRef(false);
@@ -51,6 +57,7 @@ export default function LoginModal() {
       setStep("identify");
       setDigits(emptyDigits(otpLen));
       setError(null);
+      setQuota(null);
       setDevHint(null);
       setCognitoSession(null);
       verifyingRef.current = false;
@@ -86,7 +93,7 @@ export default function LoginModal() {
           isNewUser = result.isNewUser;
         } else {
           if (!cognitoSession) {
-            throw new Error("Session expired — request a new code");
+            throw new Error("This code has expired. Request a new one.");
           }
           const tokens = await verifyCognitoEmailOtp(
             email.trim(),
@@ -105,8 +112,10 @@ export default function LoginModal() {
           "success",
         );
       } catch (e) {
-        setError((e as Error).message);
+        setError(friendlySignInError(e));
         setDigits(emptyDigits(otpLen));
+        setCognitoSession(null);
+        if (!quota || quota.remaining > 0) setSecs(0);
         requestAnimationFrame(() => inputsRef.current[0]?.focus());
       } finally {
         setPending(false);
@@ -121,6 +130,7 @@ export default function LoginModal() {
       completeLogin,
       testAuthMode,
       otpLen,
+      quota,
     ],
   );
 
@@ -187,24 +197,52 @@ export default function LoginModal() {
     setPending(true);
     setError(null);
     try {
+      const address = email.trim();
+      const before = await peekOtpQuota(address);
+      setQuota(before);
+      if (!before.allowed) {
+        const blocked = quotaBlockedMessage(before);
+        setError(blocked);
+        toast(blocked, "error");
+        return;
+      }
+
+      let nextQuota = before;
       if (testAuthMode) {
-        const res = await requestOtp({ email: email.trim() });
+        const res = await requestOtp({ email: address });
         setDigits(emptyDigits(otpLen));
         setStep("otp");
-        setSecs(60);
         setDevHint(res.testMode && res.devHint ? res.devHint : null);
-        toast(`OTP emailed to ${res.destination}`, "success");
+        if (res.quota) {
+          nextQuota = res.quota;
+          setQuota(res.quota);
+        }
+        toast(`We've emailed a code to ${res.destination}`, "success");
       } else {
-        const { session } = await startCognitoEmailOtp(email.trim());
+        const { session } = await startCognitoEmailOtp(address);
         setCognitoSession(session);
         setDigits(emptyDigits(otpLen));
         setStep("otp");
-        setSecs(60);
         setDevHint(null);
-        toast("Check your email for a sign-in code (check spam too)", "success");
+        try {
+          nextQuota = await recordOtpEmailSent(address);
+          setQuota(nextQuota);
+        } catch {
+          nextQuota = await peekOtpQuota(address).catch(() => before);
+          setQuota(nextQuota);
+        }
+        toast("Check your email for a sign-in code", "success");
+      }
+
+      const remaining = nextQuota.remaining;
+      setSecs(remaining > 0 ? 60 : 0);
+      if (remaining <= 0 && nextQuota.message) {
+        setError(null);
       }
     } catch (e) {
-      setError((e as Error).message);
+      const msg = friendlySignInError(e);
+      setError(msg);
+      toast(msg, "error");
     } finally {
       setPending(false);
     }
@@ -270,11 +308,19 @@ export default function LoginModal() {
                   onChange={(e) => {
                     setEmail(e.target.value);
                     setError(null);
+                    setQuota(null);
                   }}
                   autoComplete="email"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? "login-identify-error" : undefined}
                   disabled={pending}
                 />
               </label>
+              {error ? (
+                <p id="login-identify-error" className="field-alert" role="alert">
+                  {error}
+                </p>
+              ) : null}
 
               <div className="modal-footer-primary">
                 <button
@@ -346,17 +392,34 @@ export default function LoginModal() {
                 )}
               </div>
 
+              {error ? (
+                <p id="login-otp-error" className="field-alert" role="alert">
+                  {error}
+                </p>
+              ) : null}
+
               <div className="flex flex-col gap-3 pt-1">
-                <button
-                  type="button"
-                  className="cta-link-muted disabled:opacity-50"
-                  disabled={secs > 0 || pending}
-                  onClick={() => void sendOtp()}
-                >
-                  {secs > 0
-                    ? `Resend in 00:${String(secs).padStart(2, "0")}`
-                    : "Resend OTP"}
-                </button>
+                {quota && quota.remaining <= 0 ? (
+                  <p className="text-center text-sm leading-relaxed text-ink/55">
+                    {quotaBlockedMessage(quota)}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    className="cta-link-muted disabled:opacity-50"
+                    disabled={secs > 0 || pending}
+                    onClick={() => void sendOtp()}
+                  >
+                    {secs > 0
+                      ? `Resend in 00:${String(secs).padStart(2, "0")}`
+                      : "Resend code"}
+                  </button>
+                )}
+                {quota && quota.remaining > 0 && quota.hint ? (
+                  <p className="text-center text-[11px] text-muted">
+                    {quota.hint}
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   className="cta-link-muted disabled:opacity-50"
@@ -365,6 +428,8 @@ export default function LoginModal() {
                     setStep("identify");
                     setDigits(emptyDigits(otpLen));
                     setError(null);
+                    setQuota(null);
+                    setCognitoSession(null);
                   }}
                 >
                   Change email
@@ -372,8 +437,6 @@ export default function LoginModal() {
               </div>
             </div>
           )}
-
-          {error ? <p className="text-sm text-ink">{error}</p> : null}
         </div>
       </div>
     </Modal>

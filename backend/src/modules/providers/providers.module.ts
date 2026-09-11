@@ -6,19 +6,23 @@ import { AwsUsageService } from './aws-usage.service';
 import { NeonUsageService } from './neon-usage.service';
 import { ProvidersJobsService } from './providers-jobs.service';
 import { ProvidersService } from './providers.service';
+import { RetentionJobsService } from './retention-jobs.service';
 import { BrevoUsageService } from './brevo-usage.service';
+import { InfraSettingsService } from './infra-settings.service';
 
 @Module({
   imports: [NotificationsModule],
   controllers: [AdminProvidersController],
   providers: [
+    InfraSettingsService,
     BrevoUsageService,
     NeonUsageService,
     AwsCapacityService,
     AwsUsageService,
     ProvidersService,
     ProvidersJobsService,
+    RetentionJobsService,
   ],
-  exports: [ProvidersService],
+  exports: [ProvidersService, InfraSettingsService],
 })
 export class ProvidersModule {}

@@ -195,6 +195,8 @@ export type ApiShippingBoardItem = {
   packId: string;
   packLabel: string;
   packStatus: string;
+  lane?: "transit" | "returned";
+  exceptionNote?: string | null;
   orderId: string;
   orderNumber: string;
   customerName: string | null;
@@ -414,6 +416,12 @@ export type ApiOrder = {
     shippingPaise: number;
     awbCode: string | null;
     exceptionNote: string | null;
+    packageType?: string | null;
+    packageTypeCustom?: string | null;
+    packageWeightG?: number | null;
+    packageLengthCm?: number | null;
+    packageWidthCm?: number | null;
+    packageHeightCm?: number | null;
     failIntentReason?: string | null;
     failIntentAt?: string | null;
     failIntentRestock?: { orderItemId: string; quantity: number }[] | null;
@@ -879,9 +887,12 @@ export const consoleApi = {
   printShippingLabel: async (
     orderId: string,
     packId?: string,
-    opts?: { orderNumber?: string; awb?: string },
+    opts?: { orderNumber?: string; awb?: string; paper?: "a4" | "4x6" },
   ) => {
-    const qs = packId ? `?packId=${encodeURIComponent(packId)}` : "";
+    const params = new URLSearchParams();
+    if (packId) params.set("packId", packId);
+    params.set("paper", opts?.paper === "4x6" ? "4x6" : "a4");
+    const qs = `?${params.toString()}`;
     const doFetch = () =>
       fetch(`${API_URL}/admin/shipping/orders/${orderId}/label${qs}`, {
         ...API_CREDENTIALS,
@@ -926,6 +937,9 @@ export const consoleApi = {
       widthCm?: number;
       heightCm?: number;
       packId?: string;
+      packageType?: string;
+      packageTypeCustom?: string;
+      plasticPackaging?: boolean;
     },
   ) =>
     api(`/admin/shipping/orders/${orderId}/waybill`, {
@@ -957,6 +971,15 @@ export const consoleApi = {
       simAfterPickup: boolean;
       simPickup?: boolean;
       delayScale?: number;
+      packageTypes?: {
+        id: string;
+        label: string;
+        kind: string;
+        lengthCm: number | null;
+        widthCm: number | null;
+        heightCm: number | null;
+      }[];
+      defaultPackageType?: string;
       stages?: {
         status: string;
         location?: string;
@@ -964,6 +987,18 @@ export const consoleApi = {
         delayMs: number;
       }[];
       rvpStages?: {
+        status: string;
+        location?: string;
+        instructions?: string;
+        delayMs: number;
+      }[];
+      rtoStages?: {
+        status: string;
+        location?: string;
+        instructions?: string;
+        delayMs: number;
+      }[];
+      rvpFailStages?: {
         status: string;
         location?: string;
         instructions?: string;
@@ -992,6 +1027,14 @@ export const consoleApi = {
     }),
   forceSimComplete: (id: string) =>
     api<ApiDeliverySim>(`/admin/shipping/simulations/${id}/force-complete`, {
+      method: "POST",
+    }),
+  forceSimRto: (id: string) =>
+    api<ApiDeliverySim>(`/admin/shipping/simulations/${id}/force-rto`, {
+      method: "POST",
+    }),
+  forceSimRvpFail: (id: string) =>
+    api<ApiDeliverySim>(`/admin/shipping/simulations/${id}/force-rvp-fail`, {
       method: "POST",
     }),
   assignOrderWarehouse: (
@@ -1721,11 +1764,11 @@ export const consoleApi = {
         completedAt: string | null;
       }[]
     >("/admin/announcements"),
-  getAnnouncementAudience: (emails?: string[]) => {
-    const qs =
-      emails && emails.length
-        ? `?emails=${encodeURIComponent(emails.join(","))}`
-        : "";
+  getAnnouncementAudience: (emails?: string[], couponId?: string) => {
+    const q = new URLSearchParams();
+    if (emails && emails.length) q.set("emails", emails.join(","));
+    if (couponId) q.set("couponId", couponId);
+    const qs = q.toString();
     return api<{
       customers: number;
       optedIn: number;
@@ -1733,9 +1776,10 @@ export const consoleApi = {
       optedInNoEmail: number;
       optedOut: number;
       override: boolean;
+      audienceLabel?: string;
       eligible: { userId: string; email: string }[];
       skipped: { email: string; reason: string }[];
-    }>(`/admin/announcements/audience${qs}`);
+    }>(`/admin/announcements/audience${qs ? `?${qs}` : ""}`);
   },
   getAnnouncementCampaign: (id: string) =>
     api<{
@@ -1763,12 +1807,14 @@ export const consoleApi = {
     type: string;
     couponId?: string;
     saleWindowId?: string;
+    collectionId?: string;
   }) =>
     api<{
       subject: string;
       bodyText: string;
       couponId: string | null;
       saleWindowId: string | null;
+      collectionId?: string | null;
       ctaLabel?: string | null;
       ctaHref?: string | null;
     }>("/admin/announcements/preview", { method: "POST", json: body }),
@@ -1778,6 +1824,7 @@ export const consoleApi = {
     bodyText: string;
     couponId?: string | null;
     saleWindowId?: string | null;
+    collectionId?: string | null;
     ctaLabel?: string | null;
     ctaHref?: string | null;
     emails?: string[] | null;
@@ -1839,6 +1886,9 @@ export const consoleApi = {
       requireTrackingForShipped: boolean;
       supportReplyEmailDefault: boolean;
       dailySoftCap: number;
+      otpMaxPerHour?: number | null;
+      otpMaxPerDay?: number | null;
+      otpAlwaysOn?: boolean;
       catalog: {
         categories: {
           key: string;
@@ -1863,6 +1913,9 @@ export const consoleApi = {
       requireTrackingForShipped: boolean;
       supportReplyEmailDefault: boolean;
       dailySoftCap: number;
+      otpMaxPerHour?: number | null;
+      otpMaxPerDay?: number | null;
+      otpAlwaysOn?: boolean;
       catalog: {
         categories: {
           key: string;
@@ -2024,6 +2077,7 @@ export const consoleApi = {
         cycleStart?: string;
         dbLatencyMs?: number;
         configured: boolean;
+        planId?: string;
         severity: string;
       };
       brevo: {
@@ -2031,6 +2085,7 @@ export const consoleApi = {
         configured: boolean;
         planType?: string;
         creditsRemaining?: number;
+        creditsLimit?: number;
         relayEnabled?: boolean;
         sentLast24h?: number;
         delivered24h?: number;
@@ -2050,6 +2105,43 @@ export const consoleApi = {
       outboundPaused: boolean;
       otpLimits: { perHour: number; perDay: number };
       otpSendsLast24h: number;
+      thresholds: {
+        ratioWarnPct: number;
+        ratioHighPct: number;
+        ratioCriticalPct: number;
+        brevo: { bounceWarnPct: number; bounceMinSent: number };
+        neon: { latencyWarnMs: number; latencyHighMs: number };
+        ecs: { cpuWarn: number; cpuHigh: number; cpuCritical: number };
+        alb: { p95WarnMs: number; fiveXxHigh: number; fiveXxCritical: number };
+        cloudfront: { errorWarnPct: number; errorCriticalPct: number };
+      };
+      commerce: {
+        razorpay: {
+          payments24h: number;
+          capturedPaise24h: number;
+          failed24h: number;
+          refunds24h: number;
+          series: {
+            date: string;
+            payments?: number;
+            capturedPaise?: number;
+            failed?: number;
+            refunds?: number;
+          }[];
+        };
+        delhivery: {
+          created24h: number;
+          labelledOpen: number;
+          inTransit: number;
+          delivered24h: number;
+          failed24h: number;
+          series: {
+            date: string;
+            shipments?: number;
+            delivered?: number;
+          }[];
+        };
+      };
     }>(`/admin/providers/status${q}`);
   },
   setOutboundPaused: (paused: boolean) =>
@@ -2064,6 +2156,66 @@ export const consoleApi = {
       { method: "POST" },
     );
   },
+  getProvidersHistory: (limit = 24) =>
+    api<{
+      points: {
+        polledAt: string;
+        brevoSent24h?: number;
+        brevoCredits?: number;
+        brevoBounces24h?: number;
+        neonCompute?: number;
+        neonStorage?: number;
+        neonTransfer?: number;
+        neonLatencyMs?: number;
+        ecsCpu?: number;
+        ecsMem?: number;
+        ecsP95?: number;
+        albRequests?: number;
+        alb5xx?: number;
+        albP95?: number;
+        s3Requests?: number;
+        s3SizeBytes?: number;
+        cognitoSignIn?: number;
+        cfRequests?: number;
+        cfErrorPct?: number;
+      }[];
+      commerce: {
+        razorpay: {
+          date: string;
+          payments?: number;
+          capturedPaise?: number;
+          failed?: number;
+          refunds?: number;
+        }[];
+        delhivery: {
+          date: string;
+          shipments?: number;
+          delivered?: number;
+        }[];
+      };
+    }>(`/admin/providers/history?limit=${encodeURIComponent(String(limit))}`),
+  getInfraThresholds: () =>
+    api<{
+      ratioWarnPct: number;
+      ratioHighPct: number;
+      ratioCriticalPct: number;
+      brevo: { bounceWarnPct: number; bounceMinSent: number };
+      neon: { latencyWarnMs: number; latencyHighMs: number };
+      ecs: { cpuWarn: number; cpuHigh: number; cpuCritical: number };
+      alb: { p95WarnMs: number; fiveXxHigh: number; fiveXxCritical: number };
+      cloudfront: { errorWarnPct: number; errorCriticalPct: number };
+    }>("/admin/providers/thresholds"),
+  updateInfraThresholds: (body: Record<string, unknown>) =>
+    api<{
+      ratioWarnPct: number;
+      ratioHighPct: number;
+      ratioCriticalPct: number;
+      brevo: { bounceWarnPct: number; bounceMinSent: number };
+      neon: { latencyWarnMs: number; latencyHighMs: number };
+      ecs: { cpuWarn: number; cpuHigh: number; cpuCritical: number };
+      alb: { p95WarnMs: number; fiveXxHigh: number; fiveXxCritical: number };
+      cloudfront: { errorWarnPct: number; errorCriticalPct: number };
+    }>("/admin/providers/thresholds", { method: "PATCH", json: body }),
   getProviderLogs: (params?: {
     limit?: number;
     category?: string;
@@ -2109,6 +2261,7 @@ export const consoleApi = {
         startsAt: string | null;
         endsAt: string | null;
         appliesTo?: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS";
+        targetIds?: string[];
       }[]
     >("/admin/promotions/coupons"),
   createCoupon: (body: Record<string, unknown>) =>
@@ -2209,8 +2362,16 @@ export const consoleApi = {
       email: string;
       name: string | null;
       verifiedEmail: string | null;
-      verifiedPhone: string | null;
+      phone: string | null;
       announceEmailOptIn: boolean | null;
+      otpQuota?: {
+        usedHour: number;
+        usedDay: number;
+        maxHour: number;
+        maxDay: number;
+        remainingHour: number;
+        remainingDay: number;
+      } | null;
       orderCount: number;
       spentPaise: number;
       addresses?: {
@@ -2244,6 +2405,17 @@ export const consoleApi = {
     api(`/admin/customers/${encodeURIComponent(email)}/notes`, {
       method: "POST",
       json: { note },
+    }),
+  resetCustomerOtp: (email: string) =>
+    api<{
+      usedHour: number;
+      usedDay: number;
+      maxHour: number;
+      maxDay: number;
+      remainingHour: number;
+      remainingDay: number;
+    }>(`/admin/customers/${encodeURIComponent(email)}/otp-reset`, {
+      method: "POST",
     }),
 
   listContent: () =>
@@ -3014,6 +3186,37 @@ export const consoleApi = {
     URL.revokeObjectURL(url);
   },
 
+  /** Print GST invoice — A4 (default) or 80mm thermal. */
+  printOrderInvoice: async (
+    orderId: string,
+    opts?: { orderNumber?: string; paper?: "a4" | "thermal" },
+  ) => {
+    const doFetch = () =>
+      fetch(
+        `${API_URL}/admin/orders/${orderId}/invoice-print?paper=${opts?.paper === "thermal" ? "thermal" : "a4"}`,
+        {
+          ...API_CREDENTIALS,
+          headers: authHeaders(),
+        },
+      );
+    let res = await doFetch();
+    if (res.status === 401) {
+      const refreshed = await refreshConsoleSession();
+      if (refreshed) res = await doFetch();
+    }
+    if (!res.ok) await parseApiError(res);
+    const html = await res.text();
+    if (!html.trim()) {
+      throw new Error("Invoice was empty");
+    }
+    await printHtmlInFrame(
+      html,
+      opts?.orderNumber
+        ? `YYEKAH-${opts.orderNumber}-invoice`
+        : "Tax invoice",
+    );
+  },
+
   listMarketsAdmin: () => api<ApiMarket[]>("/admin/markets"),
   getMarketAdmin: (id: string) => api<ApiMarket>(`/admin/markets/${id}`),
   createMarket: (body: Partial<ApiMarket>) =>
@@ -3179,7 +3382,8 @@ export type CollectionSectionType =
   | "photoshoot"
   | "overview"
   | "spotlight"
-  | "cta_band";
+  | "cta_band"
+  | "other_collections";
 
 export type CollectionCraftCard = {
   imageUrl?: string;

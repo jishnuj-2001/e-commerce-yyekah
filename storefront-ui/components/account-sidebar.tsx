@@ -14,10 +14,7 @@ export default function AccountSidebar() {
   const { user, isLoggedIn, ready } = useAuthStore();
 
   const onOrderDetail = pathname.includes("/account/orders/");
-  const first =
-    user?.name?.trim().split(/\s+/)[0] ||
-    user?.email?.split("@")[0] ||
-    "there";
+  const first = user?.name?.trim().split(/\s+/)[0] || "there";
 
   if (!ready) return <AccountSidebarSkeleton />;
   if (!isLoggedIn() || !user) return null;

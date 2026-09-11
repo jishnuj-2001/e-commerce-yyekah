@@ -44,6 +44,8 @@ export function CollectionEditorTopbar({
   saveFailed,
   busy,
   publishAt,
+  featuredOnHome,
+  currentHomeTitle,
   onTitleChange,
   onPublishAtChange,
   onSave,
@@ -61,6 +63,8 @@ export function CollectionEditorTopbar({
   saveFailed: boolean;
   busy: boolean;
   publishAt: string;
+  featuredOnHome: boolean;
+  currentHomeTitle: string | null;
   onTitleChange: (v: string) => void;
   onPublishAtChange: (v: string) => void;
   onSave: () => void;
@@ -108,6 +112,15 @@ export function CollectionEditorTopbar({
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
           <span className="font-mono text-[10px] text-muted">/{slug}</span>
           <SoftBadge tone={statusTone(liveStatus)}>{liveStatus}</SoftBadge>
+          {liveStatus === "LIVE" && featuredOnHome ? (
+            <SoftBadge tone="olive">On home</SoftBadge>
+          ) : featuredOnHome ? (
+            <span className="text-[10px] text-muted">
+              Will replace
+              {currentHomeTitle ? ` “${currentHomeTitle}”` : " current"} on home
+              when live
+            </span>
+          ) : null}
           {hasPendingDraft ? (
             <SoftBadge tone="gold">Unpublished</SoftBadge>
           ) : null}
@@ -187,7 +200,9 @@ export function CollectionEditorTopbar({
                     <span>
                       Feature on home when it goes live
                       <span className="mt-0.5 block text-[11px] text-muted">
-                        Replaces the current home collection at the scheduled time.
+                        {currentHomeTitle
+                          ? `Replaces “${currentHomeTitle}” on home at the scheduled time.`
+                          : "Becomes the home magazine at the scheduled time."}
                       </span>
                     </span>
                   </label>

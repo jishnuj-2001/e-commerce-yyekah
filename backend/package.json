@@ -30,6 +30,7 @@
     "seed:markets": "ts-node --transpile-only prisma/seed-markets.ts",
     "seed:prod-bootstrap": "ts-node --transpile-only prisma/seed-prod-bootstrap.ts",
     "seed:demo-collections": "ts-node --transpile-only prisma/seed-demo-collections.ts",
+    "seed:magazine-four": "ts-node --transpile-only prisma/seed-magazine-four.ts",
     "audit:products": "ts-node --transpile-only scripts/audit-product-compliance.ts",
     "warehouse:sync-delhivery": "ts-node --transpile-only prisma/scripts/sync-delhivery-warehouse.ts"
   },

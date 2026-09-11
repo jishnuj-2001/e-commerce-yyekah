@@ -55,7 +55,7 @@ export const SETTINGS_SECTIONS = [
   {
     id: "infrastructure",
     title: "Infrastructure",
-    description: "Email delivery, cloud providers, and platform health.",
+    description: "From addresses, live email events, OTP caps, and provider alert thresholds.",
   },
 ] as const;
 

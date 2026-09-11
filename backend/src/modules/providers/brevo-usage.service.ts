@@ -9,6 +9,8 @@ import {
   ProviderSeverity,
   maxSeverity,
 } from './provider-severity.util';
+import { InfraSettingsService } from './infra-settings.service';
+import { ratioSeverity } from './infra-thresholds';
 
 export type BrevoAggregatedStats = {
   requests?: number;
@@ -24,6 +26,8 @@ export type BrevoUsageMetrics = {
   configured: boolean;
   planType?: string;
   creditsRemaining?: number;
+  /** Plan send cap inferred from remaining + sends in the billing window. */
+  creditsLimit?: number;
   relayEnabled?: boolean;
   sentLast24h?: number;
   delivered24h?: number;
@@ -47,6 +51,7 @@ export class BrevoUsageService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly brevo: BrevoEmailService,
+    private readonly infra: InfraSettingsService,
   ) {}
 
   isConfigured(): boolean {
@@ -55,22 +60,31 @@ export class BrevoUsageService {
     return kind === 'api' || kind === 'unknown';
   }
 
-  computeSeverity(metrics: BrevoUsageMetrics): ProviderSeverity {
+  async computeSeverity(metrics: BrevoUsageMetrics): Promise<ProviderSeverity> {
     if (!metrics.configured) return 'warning';
+    const t = await this.infra.resolved();
     const levels: ProviderSeverity[] = ['info'];
     if (metrics.error) levels.push('warning');
     if (metrics.relayEnabled === false) levels.push('critical');
     if (metrics.domainAuthenticated === false) levels.push('critical');
     if (metrics.helloSenderActive === false) levels.push('warning');
-    const credits = metrics.creditsRemaining;
-    if (credits != null) {
-      if (credits <= 0) levels.push('critical');
-      else if (credits < 10) levels.push('high');
-      else if (credits < 50) levels.push('warning');
+    if (metrics.creditsLimit && metrics.creditsLimit > 0) {
+      const used = Math.max(
+        0,
+        metrics.creditsLimit - (metrics.creditsRemaining ?? 0),
+      );
+      levels.push(ratioSeverity(used, metrics.creditsLimit, t));
+    } else if (metrics.creditsRemaining != null) {
+      if (metrics.creditsRemaining <= 0) levels.push('critical');
     }
     const sent = metrics.sentLast24h ?? 0;
     const bounces = (metrics.bounces24h ?? 0) + (metrics.complaints24h ?? 0);
-    if (sent >= 10 && bounces / sent >= 0.05) levels.push('warning');
+    if (
+      sent >= t.brevo.bounceMinSent &&
+      bounces / sent >= t.brevo.bounceWarnPct / 100
+    ) {
+      levels.push('warning');
+    }
     return maxSeverity(levels);
   }
 
@@ -114,7 +128,7 @@ export class BrevoUsageService {
     if (!configured) {
       return {
         metrics: { ...base, error: brevoKeyError(keyKind) ?? undefined },
-        severity: this.computeSeverity(base),
+        severity: await this.computeSeverity(base),
       };
     }
 
@@ -155,10 +169,20 @@ export class BrevoUsageService {
       const root = domains.find((d) => d.domainName === 'yyekah.com');
       const hello = senders.find((s) => s.email === 'hello@yyekah.com');
 
+      const sentWindow =
+        planType && planType.toLowerCase() !== 'free'
+          ? month.requests ?? 0
+          : day.requests ?? 0;
+      const creditsLimit =
+        creditsRemaining != null
+          ? Math.max(creditsRemaining + sentWindow, creditsRemaining)
+          : undefined;
+
       const metrics: BrevoUsageMetrics = {
         ...base,
         planType,
         creditsRemaining,
+        creditsLimit,
         relayEnabled,
         sentLast24h: day.requests,
         delivered24h: day.delivered,
@@ -172,7 +196,7 @@ export class BrevoUsageService {
         lastPolledAt: new Date().toISOString(),
         error: pollError,
       };
-      return { metrics, severity: this.computeSeverity(metrics) };
+      return { metrics, severity: await this.computeSeverity(metrics) };
     } catch (e) {
       this.logger.warn(`Brevo usage poll failed: ${(e as Error).message}`);
       return {

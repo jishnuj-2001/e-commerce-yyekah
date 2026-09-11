@@ -31,15 +31,7 @@ export class OriginCsrfGuard implements CanActivate {
 
     const path = (req.originalUrl || req.url || '').split('?')[0];
     if (path.includes('/webhooks')) return true;
-
-    const cookies = req.cookies || {};
-    const hasAuthCookie = Boolean(
-      cookies[CUSTOMER_ACCESS_COOKIE] ||
-        cookies[CUSTOMER_REFRESH_COOKIE] ||
-        cookies[STAFF_ACCESS_COOKIE] ||
-        cookies[STAFF_REFRESH_COOKIE],
-    );
-    if (!hasAuthCookie) return true;
+    if (path.includes('/mail/unsubscribe')) return true;
 
     const allowed = allowedCorsOrigins(this.config);
     const headerOrigin =
@@ -53,7 +45,27 @@ export class OriginCsrfGuard implements CanActivate {
       ) ||
       undefined;
 
-    if (!isAllowedOrigin(origin, allowed)) {
+    // Browser calls send Origin. Reject unknown sites even without cookies
+    // (JSON CSRF / stolen-session POSTs from a fake origin).
+    if (origin) {
+      if (!isAllowedOrigin(origin, allowed)) {
+        throw new ForbiddenException('Request origin is not allowed');
+      }
+      return true;
+    }
+
+    const cookies = req.cookies || {};
+    const hasAuthCookie = Boolean(
+      cookies[CUSTOMER_ACCESS_COOKIE] ||
+        cookies[CUSTOMER_REFRESH_COOKIE] ||
+        cookies[STAFF_ACCESS_COOKIE] ||
+        cookies[STAFF_REFRESH_COOKIE],
+    );
+    const production =
+      (this.config.get<string>('NODE_ENV') || '').trim().toLowerCase() ===
+      'production';
+    // Cookie session with no Origin/Referer is not a normal browser POST.
+    if (hasAuthCookie && production) {
       throw new ForbiddenException('Request origin is not allowed');
     }
     return true;

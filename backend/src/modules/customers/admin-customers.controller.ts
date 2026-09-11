@@ -63,4 +63,10 @@ export class AdminCustomersController {
       user.email || user.sub,
     );
   }
+
+  @Post(':email/otp-reset')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  resetOtp(@Param('email') email: string) {
+    return this.customers.resetOtp(decodeURIComponent(email));
+  }
 }

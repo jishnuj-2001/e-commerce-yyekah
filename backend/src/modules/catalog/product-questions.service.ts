@@ -43,9 +43,16 @@ export class ProductQuestionsService {
     private readonly config: ConfigService,
   ) {}
 
-  private publicDisplayName(displayName: string | null | undefined) {
+  private publicDisplayName(
+    displayName: string | null | undefined,
+    email?: string | null,
+  ) {
     const n = displayName?.trim();
-    return n || 'Customer';
+    if (!n) return 'Customer';
+    if (n.includes('@')) return 'Customer';
+    const local = email?.split('@')[0]?.trim().toLowerCase();
+    if (local && n.toLowerCase() === local) return 'Customer';
+    return n.split(/\s+/)[0];
   }
 
   private storefrontOrigin() {
@@ -147,7 +154,7 @@ export class ProductQuestionsService {
       productId,
       items: rows.map((q) => ({
         id: q.id,
-        displayName: this.publicDisplayName(q.displayName),
+        displayName: this.publicDisplayName(q.displayName, q.email),
         body: q.body,
         status: q.status,
         mine: Boolean(viewerUserId && q.userId === viewerUserId),
@@ -202,7 +209,7 @@ export class ProductQuestionsService {
         id: q.id,
         productId: q.productId,
         product: q.product,
-        displayName: this.publicDisplayName(q.displayName),
+        displayName: this.publicDisplayName(q.displayName, q.email),
         body: q.body,
         status: q.status,
         createdAt: q.createdAt.toISOString(),
@@ -242,6 +249,12 @@ export class ProductQuestionsService {
         'Verify your email before asking a product question',
       );
     }
+    const profileName = user.name?.trim();
+    if (!profileName) {
+      throw new BadRequestException(
+        'Add a display name on your profile before asking a product question',
+      );
+    }
 
     const openCount = await this.prisma.productQuestion.count({
       where: { userId, status: ProductQuestionStatus.OPEN },
@@ -266,10 +279,7 @@ export class ProductQuestionsService {
       );
     }
 
-    const displayName =
-      user.name?.trim()?.split(/\s+/)[0] ||
-      user.email.split('@')[0] ||
-      null;
+    const displayName = profileName.split(/\s+/)[0];
 
     const attachments = this.normalizeCustomerAttachments(input.attachments);
 
@@ -298,7 +308,7 @@ export class ProductQuestionsService {
 
     return {
       id: row.id,
-      displayName: this.publicDisplayName(row.displayName),
+      displayName: this.publicDisplayName(row.displayName, row.email),
       body: row.body,
       status: row.status,
       mine: true,

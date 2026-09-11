@@ -4,26 +4,28 @@ import { AdminEmailController } from './admin-email.controller';
 import { AdminMessagesController } from './admin-messages.controller';
 import { EmailAdminService } from './email-admin.service';
 import { EmailRateLimitService } from './email-rate-limit.service';
+import { MailPublicController } from './mail-public.controller';
 import { NotificationsService } from './notifications.service';
 import { BrevoEmailService } from './brevo-email.service';
-import { SnsSmsService } from './sns-sms.service';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [AdminEmailController, AdminMessagesController],
+  controllers: [
+    AdminEmailController,
+    AdminMessagesController,
+    MailPublicController,
+  ],
   providers: [
     NotificationsService,
     EmailAdminService,
     BrevoEmailService,
     EmailRateLimitService,
-    SnsSmsService,
   ],
   exports: [
     NotificationsService,
     EmailAdminService,
     BrevoEmailService,
     EmailRateLimitService,
-    SnsSmsService,
   ],
 })
 export class NotificationsModule {}

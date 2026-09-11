@@ -118,13 +118,43 @@ function CollectionsHub() {
   }
 
   async function toggleFeatured(c: ApiCollection) {
+    const liveHome = rows.find(
+      (r) => r.status === "LIVE" && r.featuredOnHome && r.id !== c.id,
+    );
+    if (c.status === "LIVE" && c.featuredOnHome) {
+      const ok = await confirm({
+        title: "Remove from home?",
+        description: liveHome
+          ? `Home will show the latest live edition instead of “${c.title}”.`
+          : rows.some((r) => r.status === "LIVE" && r.id !== c.id)
+            ? `Home will fall back to the latest live edition instead of “${c.title}”.`
+            : `“${c.title}” is the live home magazine. Removing it from home leaves the empty “next collection is being prepared” state if no other live edition exists.`,
+        confirmLabel: "Remove from home",
+        tone: "danger",
+      });
+      if (!ok) return;
+    } else if (c.status !== "LIVE" && !c.featuredOnHome && liveHome) {
+      const ok = await confirm({
+        title: "Replace home when live?",
+        description: `When this edition goes live it will replace “${liveHome.title}” on home.`,
+        confirmLabel: "Will replace on home",
+      });
+      if (!ok) return;
+    }
     setPending(`feature:${c.id}`);
     try {
       await consoleApi.updateCollection(c.id, {
         featuredOnHome: !c.featuredOnHome,
       });
+      const nextOn = !c.featuredOnHome;
       toast.success(
-        c.featuredOnHome ? "Removed from home" : "Featured on home",
+        !nextOn
+          ? "Removed from home"
+          : c.status === "LIVE"
+            ? "On home"
+            : liveHome
+              ? `Will replace “${liveHome.title}” on home when live`
+              : "Will be on home when live",
       );
       await load();
     } catch (e) {
@@ -240,8 +270,8 @@ function CollectionsHub() {
               </Button>
             </div>
             <p className="mt-2 text-[11px] text-muted">
-              Creates with template defaults (hero, stories, lookbook, shop, craft).
-              spotlight, quote, CTAs). Edit in a new tab.
+              Creates with template defaults (hero, looks, overview, frames,
+              shop, other collections). Edit in a new tab.
             </p>
           </div>
 
@@ -265,7 +295,13 @@ function CollectionsHub() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((c) => (
+                  {rows.map((c) => {
+                    const liveHome = rows.find(
+                      (r) => r.status === "LIVE" && r.featuredOnHome,
+                    );
+                    const onHome =
+                      c.status === "LIVE" && c.featuredOnHome;
+                    return (
                     <tr key={c.id}>
                       <td>
                         <div className="min-w-0">
@@ -287,8 +323,16 @@ function CollectionsHub() {
                         ) : null}
                       </td>
                       <td>
-                        {c.featuredOnHome ? (
-                          <SoftBadge tone="olive">Featured</SoftBadge>
+                        {onHome ? (
+                          <SoftBadge tone="olive">On home</SoftBadge>
+                        ) : c.featuredOnHome ? (
+                          <span className="text-[11px] leading-snug text-muted">
+                            Will replace
+                            {liveHome && liveHome.id !== c.id
+                              ? ` “${liveHome.title}”`
+                              : " current"}{" "}
+                            on home when live
+                          </span>
                         ) : (
                           <span className="text-[11px] text-muted">—</span>
                         )}
@@ -320,7 +364,11 @@ function CollectionsHub() {
                             loading={pending === `feature:${c.id}`}
                             onClick={() => void toggleFeatured(c)}
                           >
-                            {c.featuredOnHome ? "Unfeature" : "Feature"}
+                            {c.status === "LIVE" && c.featuredOnHome
+                              ? "Unfeature"
+                              : c.featuredOnHome
+                                ? "Clear home intent"
+                                : "Feature"}
                           </Button>
                           {c.status !== "ARCHIVED" ? (
                             <Button
@@ -344,7 +392,8 @@ function CollectionsHub() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

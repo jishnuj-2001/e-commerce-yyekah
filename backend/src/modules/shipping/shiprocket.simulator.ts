@@ -5,6 +5,11 @@ import type {
   ProviderShipmentResult,
   ShippingProvider,
 } from './shipping.provider';
+import { formatFacilityAddress } from './brand-print';
+import {
+  formatWeightLabel,
+  packageTypeLabel,
+} from './package-types';
 import {
   buildDelhiveryStyleLabelHtml,
   shipmentLabelExtras,
@@ -88,6 +93,26 @@ export class ShiprocketSimulator implements ShippingProvider {
   ): string {
     const wh = input.warehouseAddress;
     const ship = input.shipping;
+    const mode = input.shippingMode === 'Express' ? 'Express' : 'Surface';
+    const pickupName = input.pickupName;
+    const returnAddr = formatFacilityAddress({
+      shiprocketPickupName: pickupName,
+      line1: wh.line1,
+      line2: wh.line2,
+      city: wh.city,
+      state: wh.state,
+      pincode: wh.pincode,
+      country: 'India',
+      phone: wh.phone,
+      email: wh.email,
+      contactPersonName: wh.contactPersonName,
+      registeredName: wh.registeredName,
+      returnSameAsPickup: wh.returnSameAsPickup ?? true,
+      returnLine1: wh.returnLine1,
+      returnPincode: wh.returnPincode,
+      returnCity: wh.returnCity,
+      returnState: wh.returnState,
+    });
     return buildDelhiveryStyleLabelHtml({
       awb: input.awbCode,
       orderNumber: input.orderNumber,
@@ -96,11 +121,19 @@ export class ShiprocketSimulator implements ShippingProvider {
       addrLine: [ship.line1, ship.line2].filter(Boolean).join(', '),
       cityLine: [ship.city, ship.state, ship.pincode].filter(Boolean).join(', '),
       phone: ship.phone || '',
-      pickupName: input.pickupName,
-      returnAddr: [wh.line1, wh.city, wh.pincode].filter(Boolean).join(', '),
-      weight: input.weightKg != null ? String(input.weightKg) : undefined,
-      products: input.productDescription || 'Merchandise',
-      ...shipmentLabelExtras(input),
+      pickupName,
+      returnAddr,
+      weight: formatWeightLabel(
+        input.weightKg != null ? Math.round(input.weightKg * 1000) : null,
+        input.weightKg,
+      ),
+      products: input.productDescription || 'Clothing',
+      ...shipmentLabelExtras({
+        ...input,
+        service: `Delhivery ${mode}`,
+        boxType: packageTypeLabel(input.packageType, input.packageTypeCustom),
+        qrPayload: input.qrPayload,
+      }),
     });
   }
 }

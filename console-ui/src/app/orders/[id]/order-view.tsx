@@ -465,6 +465,46 @@ export default function OrderView() {
                     <button
                       type="button"
                       className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
+                      disabled={invoiceBusy}
+                      onClick={() => {
+                        setInvoiceBusy(true);
+                        void consoleApi
+                          .printOrderInvoice(order.id, {
+                            orderNumber: order.orderNumber,
+                            paper: "a4",
+                          })
+                          .catch((e) => toast.error((e as Error).message))
+                          .finally(() => {
+                            setInvoiceBusy(false);
+                            setPrintOpen(false);
+                          });
+                      }}
+                    >
+                      Print invoice (A4)
+                    </button>
+                    <button
+                      type="button"
+                      className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
+                      disabled={invoiceBusy}
+                      onClick={() => {
+                        setInvoiceBusy(true);
+                        void consoleApi
+                          .printOrderInvoice(order.id, {
+                            orderNumber: order.orderNumber,
+                            paper: "thermal",
+                          })
+                          .catch((e) => toast.error((e as Error).message))
+                          .finally(() => {
+                            setInvoiceBusy(false);
+                            setPrintOpen(false);
+                          });
+                      }}
+                    >
+                      Print invoice (thermal)
+                    </button>
+                    <button
+                      type="button"
+                      className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
                       disabled={slipBusy}
                       onClick={() => {
                         setSlipBusy(true);

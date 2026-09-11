@@ -17,6 +17,7 @@ import { CircleLoader, SectionLoader } from "@/components/loader";
 import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { consoleApi, type ApiMarket, type SupportTicketAdmin } from "@/lib/api";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 import { formatDate, formatMoney } from "@/lib/mock-data";
 import { useAuth } from "@/components/auth-provider";
 import { canPermission } from "@/lib/auth";
@@ -430,8 +431,8 @@ function SupportPageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadList = useCallback(() => {
-    setLoading(true);
+  const loadList = useCallback((silent = false) => {
+    if (!silent) setLoading(true);
     const qp = listParamsForQueue(queue);
     consoleApi
       .listSupportTickets({
@@ -458,6 +459,11 @@ function SupportPageInner() {
   useEffect(() => {
     loadList();
   }, [loadList]);
+
+  usePollingResource(() => loadList(true), {
+    intervalMs: 20_000,
+    immediate: false,
+  });
 
   const typeTotal = Object.values(statusCounts).reduce((s, n) => s + n, 0);
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -754,6 +760,19 @@ function SupportPageInner() {
                       {detail.returnLabelAwb.startsWith("SELF-")
                         ? `Self-ship ${detail.returnLabelAwb}`
                         : `AWB ${detail.returnLabelAwb}`}
+                    </SoftBadge>
+                  ) : null}
+                  {detail.rvpStatus && detail.rvpStatus !== "NONE" ? (
+                    <SoftBadge
+                      tone={
+                        detail.rvpStatus === "FAILED"
+                          ? "gold"
+                          : detail.rvpStatus === "DELIVERED_TO_WAREHOUSE"
+                            ? "olive"
+                            : undefined
+                      }
+                    >
+                      Reverse {detail.rvpStatus.replace(/_/g, " ").toLowerCase()}
                     </SoftBadge>
                   ) : null}
                 </div>

@@ -62,6 +62,7 @@ const auth = new AuthStack(app, `YyekahAuth-${envName}`, {
   env,
   envName,
   customerPoolEmailFrom,
+  apiBaseUrl: hosts ? `https://${hosts.api}` : undefined,
   storefrontCallbackUrls: [
     'http://localhost:3000',
     'https://www.yyekah.com',

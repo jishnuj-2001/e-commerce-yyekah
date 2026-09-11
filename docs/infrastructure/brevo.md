@@ -41,9 +41,11 @@ Optional Cursor plugin: a separate **MCP server API key** in Cursor → Plugins 
 
 Settings → SMTP & API → **Authorized IPs** can block unknown IPs for API **and** SMTP. Shared list.
 
-**Do not turn IP blocking on.** The API stack uses public subnets with `natGateways: 0`, so ECS outbound IPs change every task. The Cognito OTP lambda and your laptop also have ephemeral IPs. Blocking without a stable NAT Elastic IP will 401 OTP and order mail. Learning phase (list IPs, no block) is fine.
+**Do not turn IP blocking on.** The API stack uses public subnets with `natGateways: 0`, so ECS outbound IPs change every task. The Cognito OTP lambda and your laptop also have ephemeral IPs. Blocking without a stable NAT Elastic IP will 401 OTP and order mail.
 
-There is no useful public REST to manage this list. If you later want a lock, add a NAT gateway + Elastic IP first, then authorize that IP plus the operator’s home IP.
+Authorization for mail is the **REST API key** in Secrets Manager (`yyekah/{env}/brevo`), never in the storefront. Nest only calls Brevo after staff/customer session checks (and OTP from the Cognito lambda). Browser writes to our API must come from an allowed `Origin` (`CORS_ORIGINS` — www / console / localhost). That is not a substitute for Brevo’s IP list: Origin is a browser header on requests **to YYEKAH**, not something Brevo can verify.
+
+If you later want a lock at Brevo, add a NAT gateway + Elastic IP first (~$32/mo), put ECS + the OTP lambda behind it, then authorize that IP plus the operator’s home IP.
 
 ## From identity
 

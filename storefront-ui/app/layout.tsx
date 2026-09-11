@@ -14,6 +14,7 @@ import ChunkRecovery from "@/components/chunk-recovery";
 import MarketSwitchOverlay from "@/components/market-switch-overlay";
 import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
+import EngagementNudge from "@/components/engagement-nudge";
 import MaintenanceGate from "@/components/maintenance-gate";
 import CookieBanner from "@/components/cookie-banner";
 import BrandTheme from "@/components/brand-theme";
@@ -108,6 +109,9 @@ export default function RootLayout({
           <BrandTheme />
           <MarketSwitchOverlay />
           <ToastHost />
+          <Suspense fallback={null}>
+            <EngagementNudge />
+          </Suspense>
           <div className="flex min-h-screen min-w-0 flex-col bg-paper">
             <Suspense fallback={<HeaderFallback />}>
               <Header />

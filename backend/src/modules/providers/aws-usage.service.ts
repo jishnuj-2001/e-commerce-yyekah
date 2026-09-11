@@ -14,6 +14,7 @@ import {
   FargateUsageMetrics,
 } from './aws-capacity.service';
 import { ProviderSeverity, maxSeverity } from './provider-severity.util';
+import { InfraSettingsService } from './infra-settings.service';
 
 export type AlbUsageMetrics = {
   p95LatencyMs?: number;
@@ -66,6 +67,7 @@ export class AwsUsageService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly ecs: AwsCapacityService,
+    private readonly infra: InfraSettingsService,
   ) {}
 
   private region(): string {
@@ -174,9 +176,10 @@ export class AwsUsageService {
         target5xx: this.sum(byId.get('err5') ?? []),
       };
       let severity: ProviderSeverity = 'info';
-      if ((metrics.target5xx ?? 0) > 50) severity = 'critical';
-      else if ((metrics.target5xx ?? 0) > 10) severity = 'high';
-      else if ((metrics.p95LatencyMs ?? 0) > 3000) severity = 'warning';
+      const t = await this.infra.resolved();
+      if ((metrics.target5xx ?? 0) > t.alb.fiveXxCritical) severity = 'critical';
+      else if ((metrics.target5xx ?? 0) > t.alb.fiveXxHigh) severity = 'high';
+      else if ((metrics.p95LatencyMs ?? 0) > t.alb.p95WarnMs) severity = 'warning';
       return { metrics, severity };
     } catch (e) {
       this.logger.warn(`ALB poll failed: ${(e as Error).message}`);
@@ -504,8 +507,12 @@ export class AwsUsageService {
           errAvg != null ? Math.round(errAvg * 1000) / 10 : undefined,
       };
       let severity: ProviderSeverity = 'info';
-      if ((metrics.errorRatePct ?? 0) > 5) severity = 'critical';
-      else if ((metrics.errorRatePct ?? 0) > 1) severity = 'warning';
+      const t = await this.infra.resolved();
+      if ((metrics.errorRatePct ?? 0) > t.cloudfront.errorCriticalPct) {
+        severity = 'critical';
+      } else if ((metrics.errorRatePct ?? 0) > t.cloudfront.errorWarnPct) {
+        severity = 'warning';
+      }
       return { metrics, severity };
     } catch (e) {
       this.logger.warn(`CloudFront poll failed (${label}): ${(e as Error).message}`);

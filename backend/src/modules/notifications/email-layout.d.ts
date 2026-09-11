@@ -13,6 +13,8 @@ export type EmailMetaRow = {
 export declare function escapeEmailText(s: string): string;
 export declare function storefrontPublicUrl(): string;
 export declare function storefrontPath(path: string): string;
+export declare function apiPublicUrl(): string;
+export declare function apiPath(path: string): string;
 /** Path or already-absolute https URL → absolute storefront URL. */
 export declare function absoluteStorefrontHref(pathOrUrl: string): string;
 export declare function orderAccountUrl(orderNumber: string): string;

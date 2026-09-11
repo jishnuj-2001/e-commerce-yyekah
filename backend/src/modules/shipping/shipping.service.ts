@@ -21,6 +21,17 @@ import { ShiprocketSimulator } from './shiprocket.simulator';
 import type { CreateShipmentInput, ShippingProvider } from './shipping.provider';
 import { TrackingWebhookService } from './tracking-webhook.service';
 import { waybillFilename, waybillTitle } from './waybill-label';
+import {
+  waybillOrderQrPayload,
+  type LabelPaper,
+} from './brand-print';
+import {
+  DEFAULT_PACKAGE_TYPE,
+  PACKAGE_TYPES,
+  isPlasticPackage,
+  packDeliveryNo,
+  resolvePackageType,
+} from './package-types';
 
 @Injectable()
 export class ShippingService {
@@ -121,6 +132,9 @@ export class ShippingService {
       widthCm?: number;
       heightCm?: number;
       packId?: string;
+      packageType?: string;
+      packageTypeCustom?: string;
+      plasticPackaging?: boolean;
     },
   ) {
     const storeBits = await this.settings.get();
@@ -197,10 +211,37 @@ export class ShippingService {
     const pickupName =
       this.provider.name === 'delhivery'
         ? this.resolveDelhiveryPickupName(wh)
-        : wh.shiprocketPickupName?.trim() || wh.code || wh.name;
+        : wh.shiprocketPickupName?.trim() ||
+          wh.registeredName?.trim() ||
+          wh.name;
     const packCount = Math.max(1, packs.length || 1);
     const packIndex = pack?.sequence ?? 1;
     const itemCount = packItems.reduce((n, i) => n + i.quantity, 0) || 1;
+    const pkgType = resolvePackageType(
+      parcel?.packageType || pack?.packageType || DEFAULT_PACKAGE_TYPE,
+    );
+    const pkgCustom =
+      pkgType.id === 'CUSTOM'
+        ? (parcel?.packageTypeCustom || pack?.packageTypeCustom || '').trim() ||
+          undefined
+        : undefined;
+    const weightG =
+      parcel?.weightG ??
+      pack?.packageWeightG ??
+      Math.max(250, itemCount * 250);
+    const lengthCm =
+      parcel?.lengthCm ?? pack?.packageLengthCm ?? pkgType.lengthCm ?? undefined;
+    const widthCm =
+      parcel?.widthCm ?? pack?.packageWidthCm ?? pkgType.widthCm ?? undefined;
+    const heightCm =
+      parcel?.heightCm ?? pack?.packageHeightCm ?? pkgType.heightCm ?? undefined;
+    const productDescription =
+      packItems
+        .map((i) => i.productName)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(', ') || 'Clothing';
+    const shippingMode = 'Surface' as const;
 
     const result = await this.provider.createShipment({
       orderId: order.id,
@@ -218,28 +259,25 @@ export class ShippingService {
         phone: order.phone,
       },
       totalAmountInr: Math.max(1, Math.round(order.totalPaise / 100)),
-      productDescription: packItems
-        .map((i) => i.productName)
-        .slice(0, 3)
-        .join(', '),
-      weightKg: Math.max(
-        0.1,
-        parcel?.weightG
-          ? parcel.weightG / 1000
-          : Math.max(
-              0.5,
-              packItems.reduce((n, i) => n + i.quantity, 0) * 0.25,
-            ),
-      ),
-      lengthCm: parcel?.lengthCm,
-      widthCm: parcel?.widthCm,
-      heightCm: parcel?.heightCm,
+      productDescription,
+      weightKg: Math.max(0.1, weightG / 1000),
+      lengthCm,
+      widthCm,
+      heightCm,
       packIndex,
       packCount,
       itemCount,
       deliveryNo: pack
-        ? `YYK${String(pack.sequence).padStart(2, '0')}${pack.id.slice(-8).toUpperCase()}`
-        : order.orderNumber,
+        ? packDeliveryNo(wh.code, order.orderNumber, pack.sequence, packCount)
+        : packDeliveryNo(wh.code, order.orderNumber, 1, 1),
+      shippingMode,
+      packageType: pkgType.id,
+      packageTypeCustom: pkgCustom,
+      plasticPackaging:
+        pkgType.id === 'CUSTOM'
+          ? Boolean(parcel?.plasticPackaging)
+          : isPlasticPackage(pkgType.id),
+      qrPayload: waybillOrderQrPayload(order.orderNumber),
       merchant: {
         brand: storeBits.storeName?.trim() || 'YYEKAH',
         fromName:
@@ -273,6 +311,14 @@ export class ShippingService {
           data: {
             status: 'LABELLED',
             awbCode: result.awbCode,
+            packageType: pkgType.id,
+            packageTypeCustom: pkgCustom ?? null,
+            packageWeightG: Math.round(weightG),
+            packageLengthCm:
+              lengthCm != null ? Math.round(lengthCm) : null,
+            packageWidthCm: widthCm != null ? Math.round(widthCm) : null,
+            packageHeightCm:
+              heightCm != null ? Math.round(heightCm) : null,
           },
         });
       }
@@ -620,7 +666,14 @@ export class ShippingService {
     return this.tracking.getShipmentWithScans(orderIdOrNumber, packId);
   }
 
-  async printableLabel(orderIdOrNumber: string, packId?: string | null) {
+  async printableLabel(
+    orderIdOrNumber: string,
+    packId?: string | null,
+    paper: LabelPaper = 'a4',
+  ): Promise<
+    | { kind: 'pdf'; bytes: Buffer; filename: string; title: string }
+    | { kind: 'html'; html: string; filename: string; title: string }
+  > {
     const shipment = await this.getLatestShipment(orderIdOrNumber, packId);
     if (!shipment.awbCode && !shipment.labelHtml) {
       throw new BadRequestException('Label not available');
@@ -660,6 +713,13 @@ export class ShippingService {
       : order?.items ?? [];
     const itemCount =
       packItems.reduce((n, i) => n + (i.quantity ?? 0), 0) || 1;
+    const pkgType = resolvePackageType(pack?.packageType || DEFAULT_PACKAGE_TYPE);
+    const productDescription =
+      packItems
+        .map((i) => i.productName)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(', ') || 'Clothing';
     const labelInput =
       order && wh
         ? {
@@ -681,8 +741,29 @@ export class ShippingService {
             packCount: Math.max(1, packCount),
             itemCount,
             deliveryNo: pack
-              ? `YYK${String(pack.sequence).padStart(2, '0')}${pack.id.slice(-8).toUpperCase()}`
-              : order.orderNumber,
+              ? packDeliveryNo(
+                  wh.code,
+                  order.orderNumber,
+                  pack.sequence,
+                  Math.max(1, packCount),
+                )
+              : packDeliveryNo(wh.code, order.orderNumber, 1, 1),
+            shippingMode: 'Surface' as const,
+            packageType: pkgType.id,
+            packageTypeCustom: pack?.packageTypeCustom ?? undefined,
+            plasticPackaging:
+              pkgType.id === 'CUSTOM'
+                ? false
+                : isPlasticPackage(pkgType.id),
+            qrPayload: waybillOrderQrPayload(order.orderNumber),
+            productDescription,
+            weightKg:
+              pack?.packageWeightG != null
+                ? pack.packageWeightG / 1000
+                : undefined,
+            lengthCm: pack?.packageLengthCm ?? undefined,
+            widthCm: pack?.packageWidthCm ?? undefined,
+            heightCm: pack?.packageHeightCm ?? undefined,
             merchant: {
               brand: store.storeName?.trim() || 'YYEKAH',
               fromName:
@@ -697,78 +778,29 @@ export class ShippingService {
           }
         : null;
 
-    if (
-      this.provider.name === 'delhivery' &&
-      shipment.awbCode &&
-      labelInput &&
-      wh
-    ) {
-      try {
-        const pickupName = this.resolveDelhiveryPickupName(wh);
-        const printed = await this.delhivery.printableLabel(
+    // Always print our merchant HTML slip — never Delhivery's PDF.
+    if (shipment.awbCode && labelInput && wh) {
+      const pickupName =
+        this.provider.name === 'delhivery'
+          ? this.resolveDelhiveryPickupName(wh)
+          : wh.shiprocketPickupName?.trim() ||
+            wh.registeredName?.trim() ||
+            wh.name;
+      return {
+        kind: 'html' as const,
+        html: this.delhivery.localLabelHtml(
           shipment.awbCode,
           { ...labelInput, pickupName },
           pickupName,
-        );
-        if (printed.kind === 'pdf') {
-          return { kind: 'pdf' as const, bytes: printed.bytes, filename, title };
-        }
-        if (printed.html.length < 120_000) {
-          await this.prisma.shipment.update({
-            where: { id: shipment.id },
-            data: { labelHtml: printed.html },
-          });
-        }
-        return { kind: 'html' as const, html: printed.html, filename, title };
-      } catch (err) {
-        this.logger.warn(
-          `Delhivery packing slip refresh failed: ${(err as Error).message}`,
-        );
-        try {
-          const pickupName = this.resolveDelhiveryPickupName(wh);
-          return {
-            kind: 'html' as const,
-            html: this.delhivery.localLabelHtml(
-              shipment.awbCode,
-              { ...labelInput, pickupName },
-              pickupName,
-            ),
-            filename,
-            title,
-          };
-        } catch (localErr) {
-          this.logger.warn(
-            `Delhivery local label failed: ${(localErr as Error).message}`,
-          );
-        }
-      }
+          paper,
+        ),
+        filename,
+        title,
+      };
     }
 
     const stored = shipment.labelHtml?.trim() || '';
-    if (this.provider.name === 'delhivery' && looksLikeSimulator(stored)) {
-      if (shipment.awbCode && labelInput && wh) {
-        try {
-          const pickupName = this.resolveDelhiveryPickupName(wh);
-          return {
-            kind: 'html' as const,
-            html: this.delhivery.localLabelHtml(
-              shipment.awbCode,
-              { ...labelInput, pickupName },
-              pickupName,
-            ),
-            filename,
-            title,
-          };
-        } catch {
-          /* fall through */
-        }
-      }
-      throw new BadRequestException(
-        'Delhivery packing slip is not ready yet — wait a few seconds and print again',
-      );
-    }
-
-    if (!stored) {
+    if (!stored || looksLikeSimulator(stored)) {
       throw new BadRequestException('Label not available');
     }
     return { kind: 'html' as const, html: stored, filename, title };
@@ -781,7 +813,11 @@ export class ShippingService {
       const labelled = await this.prisma.fulfillmentPack.findMany({
         where: {
           status: {
-            in: [FulfillmentPackStatus.LABELLED, FulfillmentPackStatus.SHIPPED],
+            in: [
+              FulfillmentPackStatus.LABELLED,
+              FulfillmentPackStatus.SHIPPED,
+              FulfillmentPackStatus.EXCEPTION,
+            ],
           },
           awbCode: { not: null },
         },
@@ -803,7 +839,11 @@ export class ShippingService {
     const packs = await this.prisma.fulfillmentPack.findMany({
       where: {
         status: {
-          in: [FulfillmentPackStatus.LABELLED, FulfillmentPackStatus.SHIPPED],
+          in: [
+            FulfillmentPackStatus.LABELLED,
+            FulfillmentPackStatus.SHIPPED,
+            FulfillmentPackStatus.EXCEPTION,
+          ],
         },
         awbCode: { not: null },
       },
@@ -840,10 +880,21 @@ export class ShippingService {
           at: sc.scannedAt.toISOString(),
           source: sc.source,
         }));
+        const returned =
+          p.status === FulfillmentPackStatus.EXCEPTION &&
+          (/rto/i.test(p.exceptionNote || '') ||
+            scans.some(
+              (sc) =>
+                sc.statusType === 'RT' ||
+                /rto/i.test(sc.status || '') ||
+                /rto/i.test(sc.instructions || ''),
+            ));
         return {
           packId: p.id,
           packLabel: `Pack ${String.fromCharCode(64 + p.sequence)}`,
           packStatus: p.status,
+          lane: returned ? ('returned' as const) : ('transit' as const),
+          exceptionNote: p.exceptionNote,
           orderId: p.order.id,
           orderNumber: p.order.orderNumber,
           customerName: p.order.shippingName,
@@ -855,7 +906,9 @@ export class ShippingService {
           latestScan: scans[0] ?? null,
           scans,
         };
-      }),
+      }).filter(
+        (row) => row.packStatus !== FulfillmentPackStatus.EXCEPTION || row.lane === 'returned',
+      ),
     };
   }
 
@@ -876,6 +929,10 @@ export class ShippingService {
       delayScale: cfg.delayScale,
       stages: cfg.stages,
       rvpStages: cfg.rvpStages,
+      rtoStages: cfg.rtoStages,
+      rvpFailStages: cfg.rvpFailStages,
+      packageTypes: PACKAGE_TYPES,
+      defaultPackageType: DEFAULT_PACKAGE_TYPE,
       baseUrl:
         this.config.get<string>('DELHIVERY_BASE_URL') ||
         'https://staging-express.delhivery.com',

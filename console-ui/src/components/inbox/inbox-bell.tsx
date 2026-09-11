@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { IconBell } from "@/components/icons";
 import { InboxAlertRow } from "@/components/inbox/inbox-row";
@@ -13,6 +13,7 @@ import { useToast } from "@/components/toast";
 import { consoleApi, type OpsAlertItem } from "@/lib/api";
 import { isToastableSeverity, severityLabel } from "@/lib/ops-alert-catalog";
 import { ROUTES } from "@/lib/routes";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 
 const POLL_MS = 15_000;
 const HEADER_UNREAD = 3;
@@ -54,47 +55,40 @@ export function InboxBell({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
-  useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-
-    async function refresh() {
-      try {
-        const [dash, counts, feed] = await Promise.all([
-          consoleApi.dashboard().catch(() => null),
-          consoleApi.orderCounts().catch(() => null),
-          consoleApi.listAlerts({ unread: true, take: 20 }).catch(() => null),
-        ]);
-        if (cancelled) return;
-        setNowItems(inboxNowChips(dash, counts));
-        const items = feed?.items ?? [];
-        setUnreadCount(feed?.unreadCount ?? 0);
-        setUnread(items.slice(0, HEADER_UNREAD));
-        for (const a of items) {
-          if (seenIds.current.has(a.id)) continue;
-          seenIds.current.add(a.id);
-          if (firstPoll.current) continue;
-          if (!isToastableSeverity(a.severity)) continue;
-          const payload = {
-            title: a.title,
-            message: severityLabel(a.severity),
-          };
-          if (a.severity === "danger") toast.error(payload);
-          else toast.info(payload);
-        }
-        firstPoll.current = false;
-      } catch {
-        /* ignore poll errors */
+  const refresh = useCallback(async () => {
+    try {
+      const [dash, counts, feed] = await Promise.all([
+        consoleApi.dashboard().catch(() => null),
+        consoleApi.orderCounts().catch(() => null),
+        consoleApi.listAlerts({ unread: true, take: 20 }).catch(() => null),
+      ]);
+      setNowItems(inboxNowChips(dash, counts));
+      const items = feed?.items ?? [];
+      setUnreadCount(feed?.unreadCount ?? 0);
+      setUnread(items.slice(0, HEADER_UNREAD));
+      for (const a of items) {
+        if (seenIds.current.has(a.id)) continue;
+        seenIds.current.add(a.id);
+        if (firstPoll.current) continue;
+        if (!isToastableSeverity(a.severity)) continue;
+        const payload = {
+          title: a.title,
+          message: severityLabel(a.severity),
+        };
+        if (a.severity === "danger") toast.error(payload);
+        else toast.info(payload);
       }
+      firstPoll.current = false;
+    } catch {
+      /* ignore poll errors */
     }
+  }, [toast]);
 
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [toast, user]);
+  usePollingResource(refresh, {
+    intervalMs: POLL_MS,
+    enabled: Boolean(user),
+    immediate: true,
+  });
 
   async function openAlert(alert: OpsAlertItem, opts: { navigate: boolean }) {
     if (!alert.readAt) {

@@ -26,6 +26,7 @@ export default function CustomerDetailView() {
   const router = useRouter();
   const { user } = useAuth();
   const canWriteOrders = canPermission(user, "orders.write");
+  const canResetOtp = user?.role === "OWNER" || user?.role === "ADMIN";
   const toast = useToast();
   const emailFromPath = pathname.split("/").filter(Boolean).pop() || "";
   const email = decodeURIComponent(
@@ -37,6 +38,7 @@ export default function CustomerDetailView() {
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
+  const [otpBusy, setOtpBusy] = useState(false);
 
   useEffect(() => {
     if (!email) return;
@@ -61,6 +63,20 @@ export default function CustomerDetailView() {
       toast.error((e as Error).message);
     } finally {
       setNoteBusy(false);
+    }
+  }
+
+  async function resetOtp() {
+    if (!detail?.email) return;
+    setOtpBusy(true);
+    try {
+      const quota = await consoleApi.resetCustomerOtp(detail.email);
+      setDetail((d) => (d ? { ...d, otpQuota: quota } : d));
+      toast.success("Sign-in code counters reset");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setOtpBusy(false);
     }
   }
 
@@ -104,20 +120,21 @@ export default function CustomerDetailView() {
               <dl className="space-y-2 text-sm">
                 <div>
                   <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                    Verified email
+                    Email
+                    {detail.verifiedEmail ? " · verified" : ""}
                   </dt>
                   <dd className="mt-0.5">
-                    {detail.verifiedEmail || (
+                    {detail.verifiedEmail || detail.email || (
                       <span className="text-muted">Not on profile</span>
                     )}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                    Verified phone
+                    Mobile
                   </dt>
                   <dd className="mt-0.5">
-                    {detail.verifiedPhone || (
+                    {detail.phone || (
                       <span className="text-muted">Not on profile</span>
                     )}
                   </dd>
@@ -125,7 +142,7 @@ export default function CustomerDetailView() {
                 {detail.announceEmailOptIn != null ? (
                   <div>
                     <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                      Announcements
+                      Offers emails
                     </dt>
                     <dd className="mt-0.5">
                       {detail.verifiedEmail && detail.announceEmailOptIn
@@ -133,6 +150,33 @@ export default function CustomerDetailView() {
                         : detail.announceEmailOptIn
                           ? "Wants mail — needs verified email"
                           : "Opted out"}
+                    </dd>
+                  </div>
+                ) : null}
+                {detail.otpQuota ? (
+                  <div>
+                    <dt className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                      Sign-in codes
+                    </dt>
+                    <dd className="mt-0.5 text-sm">
+                      This hour {detail.otpQuota.usedHour}/{detail.otpQuota.maxHour}
+                      {" · "}
+                      last 24h {detail.otpQuota.usedDay}/{detail.otpQuota.maxDay}
+                      <span className="mt-0.5 block text-xs text-muted">
+                        {detail.otpQuota.remainingHour} remaining this hour,{" "}
+                        {detail.otpQuota.remainingDay} remaining today
+                      </span>
+                      {canResetOtp ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="mt-2"
+                          loading={otpBusy}
+                          onClick={() => void resetOtp()}
+                        >
+                          Reset counters
+                        </Button>
+                      ) : null}
                     </dd>
                   </div>
                 ) : null}

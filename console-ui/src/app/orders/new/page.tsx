@@ -279,8 +279,8 @@ function CreateOrderInner() {
       if (detail.verifiedEmail) setEmail(detail.verifiedEmail);
       else if (detail.email && detail.email.includes("@")) setEmail(detail.email);
       if (detail.name) setName(detail.name);
-      if (detail.verifiedPhone) {
-        const parsed = splitPhone(detail.verifiedPhone);
+      if (detail.phone) {
+        const parsed = splitPhone(detail.phone);
         setPhoneDial(parsed.dial);
         setPhoneNational(parsed.national);
       }
@@ -307,7 +307,7 @@ function CreateOrderInner() {
         last = {
           id: `last-${order.id}`,
           fullName: s.name || detail.name || c.name || "",
-          phone: order.phone || detail.verifiedPhone || c.phone || "",
+          phone: order.phone || detail.phone || c.phone || "",
           line1: s.line1 || "",
           line2: s.line2 ?? null,
           city: s.city || "",

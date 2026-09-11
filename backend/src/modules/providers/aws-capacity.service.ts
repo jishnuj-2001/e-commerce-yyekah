@@ -6,6 +6,8 @@ import {
 } from '@aws-sdk/client-cloudwatch';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { ProviderSeverity, maxSeverity } from './provider-severity.util';
+import { InfraSettingsService } from './infra-settings.service';
+import type { InfraThresholds } from './infra-thresholds';
 
 export type FargateUsageMetrics = {
   cpuPct?: number;
@@ -28,6 +30,7 @@ export class AwsCapacityService {
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
+    private readonly infra: InfraSettingsService,
   ) {}
 
   private getClient(): CloudWatchClient {
@@ -60,16 +63,23 @@ export class AwsCapacityService {
     return Boolean(cluster && service);
   }
 
-  computeSeverity(metrics: FargateUsageMetrics): ProviderSeverity {
+  computeSeverity(
+    metrics: FargateUsageMetrics,
+    t: InfraThresholds,
+  ): ProviderSeverity {
     let sev: ProviderSeverity = 'info';
     const cpu = metrics.cpuPct ?? 0;
     const mem = metrics.memoryPct ?? 0;
     if (metrics.unhealthyHosts != null && metrics.unhealthyHosts < 1) {
       return 'critical';
     }
-    if (mem >= 95 || cpu >= 95) sev = maxSeverity([sev, 'critical']);
-    else if (mem >= 85 || cpu >= 85) sev = maxSeverity([sev, 'high']);
-    else if (mem >= 70 || cpu >= 70) sev = maxSeverity([sev, 'warning']);
+    if (mem >= t.ecs.cpuCritical || cpu >= t.ecs.cpuCritical) {
+      sev = maxSeverity([sev, 'critical']);
+    } else if (mem >= t.ecs.cpuHigh || cpu >= t.ecs.cpuHigh) {
+      sev = maxSeverity([sev, 'high']);
+    } else if (mem >= t.ecs.cpuWarn || cpu >= t.ecs.cpuWarn) {
+      sev = maxSeverity([sev, 'warning']);
+    }
     return sev;
   }
 
@@ -211,7 +221,7 @@ export class AwsCapacityService {
         unhealthyHosts,
         lastPolledAt: new Date().toISOString(),
       };
-      const severity = this.computeSeverity(metrics);
+      const severity = this.computeSeverity(metrics, await this.infra.resolved());
       metrics.recommendation = this.recommendation(metrics, severity);
       return { metrics, severity };
     } catch (e) {

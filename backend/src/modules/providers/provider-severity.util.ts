@@ -19,7 +19,6 @@ export function severityFromRatio(used: number, limit: number): ProviderSeverity
   if (pct >= 100) return 'critical';
   if (pct >= 95) return 'high';
   if (pct >= 80) return 'warning';
-  if (pct >= 60) return 'info';
   return 'info';
 }
 

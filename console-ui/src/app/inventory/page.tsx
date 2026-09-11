@@ -31,6 +31,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
 import { ROUTES } from "@/lib/routes";
+import { usePollingResource } from "@/hooks/use-polling-resource";
 
 const PAGE_SIZE = 25;
 const HISTORY_PAGE_SIZE = 10;
@@ -347,6 +348,12 @@ function InventoryPageInner() {
     if (tab === "stock" && warehouseId) void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDebounced, lowOnly, sort, page, tab, warehouseId]);
+
+  usePollingResource(() => load(true), {
+    intervalMs: 20_000,
+    enabled: tab === "stock" && Boolean(warehouseId),
+    immediate: false,
+  });
 
   useEffect(() => {
     if (tab === "adjustments") void loadGlobalAdjustments(1);

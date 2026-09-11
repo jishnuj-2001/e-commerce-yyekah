@@ -363,7 +363,7 @@ function AccountContent() {
     try {
       await updateMe({ announceEmailOptIn: checked });
       await refresh();
-      toast(checked ? "Announcement emails on" : "Announcement emails off", "success");
+      toast(checked ? "Offers emails on" : "Offers emails off", "success");
     } catch (e) {
       setAnnounceOptIn(!checked);
       toast((e as Error).message, "error");
@@ -500,7 +500,7 @@ function AccountContent() {
                 }}
               >
                 <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
-                  Name
+                  Display name
                 </span>
                 <span className="mt-0.5 block text-ink group-hover:opacity-70">
                   {name.trim() || "Add name"}
@@ -544,10 +544,14 @@ function AccountContent() {
                 disabled={!hasVerifiedEmail(user)}
               />
               <span>
-                Announcement emails
+                YYEKAH offers and collection emails
                 {!hasVerifiedEmail(user) ? (
                   <span className="text-ink/40"> — verify email first</span>
-                ) : null}
+                ) : (
+                  <span className="mt-0.5 block text-[11px] text-ink/40">
+                    Order, support, and sign-in codes are always sent.
+                  </span>
+                )}
               </span>
             </label>
           </div>
@@ -667,7 +671,7 @@ function AccountContent() {
                     id="edit-name-title"
                     className="mt-1 font-serif text-2xl text-ink"
                   >
-                    Edit name
+                    Edit display name
                   </h2>
                 </div>
                 <button
@@ -684,10 +688,10 @@ function AccountContent() {
                   </button>
               </div>
               <label className="mt-5 block">
-                <span className="field-label">Name</span>
+                <span className="field-label">Display name</span>
                 <input
                   className="input-field"
-                  placeholder="Your name"
+                  placeholder="Shown on reviews and questions"
                   value={nameDraft}
                   onChange={(e) => {
                     setNameDraft(e.target.value);
@@ -695,6 +699,9 @@ function AccountContent() {
                   }}
                   autoFocus
                 />
+                <span className="mt-1.5 block text-[11px] leading-relaxed text-ink/45">
+                  This is you on the store — not the name a piece is delivered to.
+                </span>
               </label>
               {formError && nameModalOpen ? (
                 <p className="mt-2 text-sm text-ink">{formError}</p>

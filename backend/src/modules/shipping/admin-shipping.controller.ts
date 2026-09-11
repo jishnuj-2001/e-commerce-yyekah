@@ -7,6 +7,7 @@ import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { DeliverySimService } from './delivery-sim.service';
+import { parseLabelPaper } from './brand-print';
 import { ShippingService } from './shipping.service';
 
 class TestPincodeDto {
@@ -50,6 +51,9 @@ export class AdminShippingController {
       widthCm?: number;
       heightCm?: number;
       packId?: string;
+      packageType?: string;
+      packageTypeCustom?: string;
+      plasticPackaging?: boolean;
     },
   ) {
     return this.shipping.generateWaybill(id, body);
@@ -80,9 +84,14 @@ export class AdminShippingController {
   async label(
     @Param('id') id: string,
     @Query('packId') packId: string | undefined,
+    @Query('paper') paper: string | undefined,
     @Res() res: Response,
   ) {
-    const label = await this.shipping.printableLabel(id, packId || null);
+    const label = await this.shipping.printableLabel(
+      id,
+      packId || null,
+      parseLabelPaper(paper),
+    );
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Disposition',
@@ -114,6 +123,16 @@ export class AdminShippingController {
   @Post('simulations/:id/force-complete')
   forceComplete(@Param('id') id: string) {
     return this.deliverySim.forceComplete(id);
+  }
+
+  @Post('simulations/:id/force-rto')
+  forceRto(@Param('id') id: string) {
+    return this.deliverySim.forceRto(id);
+  }
+
+  @Post('simulations/:id/force-rvp-fail')
+  forceRvpFail(@Param('id') id: string) {
+    return this.deliverySim.forceRvpFail(id);
   }
 
   @Get('estimate')

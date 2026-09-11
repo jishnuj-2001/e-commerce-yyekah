@@ -78,6 +78,8 @@ export type CatalogPageParams = {
   priceMax?: number;
   isOriginal?: boolean;
   onOffer?: boolean;
+  /** Coupon code from `?offer=<code>` (not `1`). */
+  offerCode?: string;
   sort?: "newest" | "price_asc" | "price_desc" | "name" | "featured";
   page?: number;
   pageSize?: number;
@@ -352,6 +354,7 @@ function buildCatalogQuery(params: CatalogPageParams): string {
   if (params.isOriginal === true) q.set("isOriginal", "true");
   if (params.isOriginal === false) q.set("isOriginal", "false");
   if (params.onOffer === true) q.set("offer", "1");
+  if (params.offerCode?.trim()) q.set("offer", params.offerCode.trim());
   const sort = mapSortToApi(params.sort);
   if (sort) q.set("sort", sort);
   if (params.page) q.set("page", String(params.page));

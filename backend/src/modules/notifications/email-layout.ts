@@ -31,13 +31,38 @@ export function escapeEmailText(s: string): string {
 
 export function storefrontPublicUrl(): string {
   const raw = (process.env.STOREFRONT_PUBLIC_URL || '').trim().replace(/\/+$/, '');
-  return raw || 'https://www.yyekah.com';
+  if (raw) return raw;
+  const env = (process.env.ENV_NAME || process.env.NODE_ENV || '').toLowerCase();
+  if (env === 'dev' || env === 'development') return 'https://dev.yyekah.com';
+  return 'https://www.yyekah.com';
 }
 
 export function storefrontPath(path: string): string {
   const base = storefrontPublicUrl();
   const p = path.startsWith('/') ? path : `/${path}`;
   return `${base}${p}`;
+}
+
+export function apiPublicUrl(): string {
+  const raw = (
+    process.env.API_PUBLIC_URL ||
+    process.env.API_BASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '');
+  if (raw) return raw;
+  const sf = storefrontPublicUrl();
+  if (sf.includes('www.yyekah.com')) return 'https://api.yyekah.com';
+  if (sf.includes('dev.yyekah.com')) return 'https://api.dev.yyekah.com';
+  return 'http://localhost:4000';
+}
+
+export function apiPath(path: string): string {
+  const p = path.startsWith('/') ? path : `/${path}`;
+  const suffix = p.startsWith('/api/') ? p : `/api${p}`;
+  return `${apiPublicUrl()}${suffix}`;
 }
 
 /** Path or already-absolute https URL → absolute storefront URL. */

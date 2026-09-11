@@ -16,7 +16,7 @@ import {
   StatusBadge,
   Tabs,
 } from "@/components/ui-kit";
-import { CircleLoader, SectionLoader } from "@/components/loader";
+import { CircleLoader, SectionLoader, BrandLoader } from "@/components/loader";
 import { PanelLoaderStage } from "@/components/ui/panel-loader-stage";
 import { ListSearch, ListSelect } from "@/components/list-controls";
 import { useToast } from "@/components/toast";
@@ -28,6 +28,13 @@ import {
   type ApiWarehouse,
 } from "@/lib/api";
 import { orderDetailPath, pickPackHref, ROUTES } from "@/lib/routes";
+import { usePollingResource } from "@/hooks/use-polling-resource";
+import {
+  DEFAULT_PACKAGE_TYPE,
+  PACKAGE_TYPES,
+  resolvePackageType,
+  type PackageTypeId,
+} from "@/lib/package-types";
 import { GuidedLinesPanel } from "./guided-lines-panel";
 import {
   FailPackReasonDialog,
@@ -122,6 +129,7 @@ function PickPackInner() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [session, setSession] = useState<ApiFulfillmentSession | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [manualAwb, setManualAwb] = useState("");
   const [manualCourier, setManualCourier] = useState("Delhivery");
   const [reassignWhId, setReassignWhId] = useState("");
@@ -131,8 +139,16 @@ function PickPackInner() {
   const [simPickup, setSimPickup] = useState(false);
   const [weightG, setWeightG] = useState("500");
   const [lenCm, setLenCm] = useState("30");
-  const [widCm, setWidCm] = useState("25");
-  const [htCm, setHtCm] = useState("8");
+  const [widCm, setWidCm] = useState("40");
+  const [htCm, setHtCm] = useState("1");
+  const [packageType, setPackageType] = useState<PackageTypeId>(DEFAULT_PACKAGE_TYPE);
+  const [packageCustom, setPackageCustom] = useState("");
+  const [customPlastic, setCustomPlastic] = useState(false);
+  const [packageTypes, setPackageTypes] = useState(PACKAGE_TYPES);
+  const [laneAdvance, setLaneAdvance] = useState<string | null>(null);
+  const laneAdvanceTargetRef = useRef<Queue | null>(null);
+  const laneAdvanceRef = useRef<string | null>(null);
+  laneAdvanceRef.current = laneAdvance;
   const [failDialog, setFailDialog] = useState<{
     packId: string;
     packLabel: string;
@@ -326,6 +342,18 @@ function PickPackInner() {
         setSimAfterPickup(m.simAfterPickup);
         setSimPickup(Boolean(m.simPickup));
         setShippingProvider(m.provider);
+        if (m.packageTypes?.length) {
+          setPackageTypes(
+            m.packageTypes.map((t) => ({
+              id: t.id as PackageTypeId,
+              label: t.label,
+              kind: t.kind === "plastic" ? "plastic" : "box",
+              lengthCm: t.lengthCm,
+              widthCm: t.widthCm,
+              heightCm: t.heightCm,
+            })),
+          );
+        }
       })
       .catch(() => setShippingProvider(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -336,7 +364,8 @@ function PickPackInner() {
   }, [queue, warehouseFilter, qDebounced]);
 
   useEffect(() => {
-    const silent = skipLaneUiRef.current;
+    const silent =
+      skipLaneUiRef.current || Boolean(laneAdvanceRef.current);
     skipLaneUiRef.current = false;
     if (!silent && page === 1) {
       setLaneSwitching(true);
@@ -347,6 +376,16 @@ function PickPackInner() {
     void loadQueueCounts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, warehouseFilter, qDebounced, page]);
+
+  usePollingResource(
+    async () => {
+      await Promise.all([
+        loadList({ silent: true, forQueue: queue }),
+        loadQueueCounts(),
+      ]);
+    },
+    { intervalMs: 12_000, immediate: false },
+  );
 
   // Apply order/pack deep-link after the desk list is ready
   useEffect(() => {
@@ -420,7 +459,32 @@ function PickPackInner() {
     label: string;
   } | null>(null);
 
+  function applyPackagePreset(id: PackageTypeId, custom?: string | null) {
+    const t = resolvePackageType(id, packageTypes);
+    setPackageType(t.id as PackageTypeId);
+    if (t.id === "CUSTOM") {
+      setPackageCustom(custom ?? "");
+      return;
+    }
+    setPackageCustom("");
+    setCustomPlastic(t.kind === "plastic");
+    if (t.lengthCm != null) setLenCm(String(t.lengthCm));
+    if (t.widthCm != null) setWidCm(String(t.widthCm));
+    if (t.heightCm != null) setHtCm(String(t.heightCm));
+  }
+
+  function beginLaneAdvance(message: string, target: Queue) {
+    laneAdvanceTargetRef.current = target;
+    setLaneAdvance(message);
+  }
+
+  function clearLaneAdvance() {
+    laneAdvanceTargetRef.current = null;
+    setLaneAdvance(null);
+  }
+
   function switchLane(next: Queue) {
+    if (laneAdvanceRef.current) return;
     if (next === queue && !laneSwitching) return;
     skipLaneUiRef.current = false;
     setLaneSwitching(true);
@@ -436,10 +500,16 @@ function PickPackInner() {
     router.replace(pickPackHref({ stage: next }), { scroll: false });
   }
 
-  function advanceToLane(next: Queue, packId: string, orderId: string) {
+  function advanceToLane(
+    next: Queue,
+    packId: string,
+    orderId: string,
+    message?: string,
+  ) {
     skipLaneUiRef.current = true;
     loadedDetailIdRef.current = packId;
     setNextLaneHint(null);
+    if (message) beginLaneAdvance(message, next);
     setLaneSwitching(false);
     const moving = packList.find((p) => p.packId === packId);
     if (next !== queue) {
@@ -457,6 +527,16 @@ function PickPackInner() {
       void loadQueueCounts();
     }
   }
+
+  useEffect(() => {
+    if (!laneAdvance) return;
+    const target = laneAdvanceTargetRef.current;
+    if (target && queue !== target) return;
+    if (detailLoading) return;
+    if (!selectedId) return;
+    const t = window.setTimeout(() => clearLaneAdvance(), 450);
+    return () => window.clearTimeout(t);
+  }, [laneAdvance, queue, selectedId, detailLoading]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -530,7 +610,18 @@ function PickPackInner() {
         setManualCourier(o.courier || "Delhivery");
         setReassignWhId("");
         setReassignReason("");
-        setWeightG(suggestedWeightG(pack?.items ?? deskPack?.items ?? o.items));
+        setWeightG(
+          pack?.packageWeightG
+            ? String(pack.packageWeightG)
+            : suggestedWeightG(pack?.items ?? deskPack?.items ?? o.items),
+        );
+        applyPackagePreset(
+          (pack?.packageType as PackageTypeId) || DEFAULT_PACKAGE_TYPE,
+          pack?.packageTypeCustom,
+        );
+        if (pack?.packageLengthCm) setLenCm(String(pack.packageLengthCm));
+        if (pack?.packageWidthCm) setWidCm(String(pack.packageWidthCm));
+        if (pack?.packageHeightCm) setHtCm(String(pack.packageHeightCm));
       })
       .catch((e) => {
         if (!cancelled) toast.error((e as Error).message);
@@ -758,19 +849,29 @@ function PickPackInner() {
       Boolean(p.failIntentAt),
     ).length;
     setBusy("complete");
+    beginLaneAdvance("Pick complete — opening Pack…", "packing");
     try {
       const nextSession = await consoleApi.completePick(selected.id, packId);
       const o = await consoleApi.getOrder(selected.id);
-      if (!isCurrentWork(packId, gen)) return;
+      if (!isCurrentWork(packId, gen)) {
+        clearLaneAdvance();
+        return;
+      }
       setOrder(o);
       toast.success(
         stagedCount > 0
           ? `Pick complete · ${stagedCount} pack${stagedCount === 1 ? "" : "s"} failed & refunded`
           : "Pick complete — pack next",
       );
-      advanceToLane("packing", packId, selected.id);
+      advanceToLane(
+        "packing",
+        packId,
+        selected.id,
+        "Pick complete — opening Pack…",
+      );
       applySession(nextSession, packId, gen);
     } catch (e) {
+      clearLaneAdvance();
       toast.error((e as Error).message);
     } finally {
       setBusy(null);
@@ -845,17 +946,30 @@ function PickPackInner() {
       (p) => p.status === "EXCEPTION" || p.status === "CANCELLED",
     );
     setBusy("complete");
+    beginLaneAdvance("Packed — opening Label…", "waybill");
     try {
       const next = await consoleApi.completePack(selected.id, packId, {
         allowIncomplete,
       });
-      if (!applySession(next, packId, gen)) return;
+      if (!applySession(next, packId, gen)) {
+        clearLaneAdvance();
+        return;
+      }
       const o = await consoleApi.getOrder(selected.id);
-      if (!isCurrentWork(packId, gen)) return;
+      if (!isCurrentWork(packId, gen)) {
+        clearLaneAdvance();
+        return;
+      }
       setOrder(o);
       toast.success("Packed — weigh and print label");
-      advanceToLane("waybill", packId, selected.id);
+      advanceToLane(
+        "waybill",
+        packId,
+        selected.id,
+        "Packed — opening Label…",
+      );
     } catch (e) {
+      clearLaneAdvance();
       toast.error((e as Error).message);
     } finally {
       setBusy(null);
@@ -905,6 +1019,7 @@ function PickPackInner() {
           `${res.packLabel} staged — refund on Complete pick`,
         );
       } else {
+        beginLaneAdvance("Moving to Exceptions…", "failed");
         const res = await consoleApi.failPack(selected.id, failDialog.packId, {
           reason: formatFailPackReason(reason),
           restock: reason.restock,
@@ -915,9 +1030,15 @@ function PickPackInner() {
         toast.success(
           `${res.packLabel} failed · restocked · refund ${res.refundTicketNumber}`,
         );
-        advanceToLane("failed", failDialog.packId, selected.id);
+        advanceToLane(
+          "failed",
+          failDialog.packId,
+          selected.id,
+          "Moving to Exceptions…",
+        );
       }
     } catch (e) {
+      clearLaneAdvance();
       toast.error((e as Error).message);
       throw e;
     } finally {
@@ -999,7 +1120,7 @@ function PickPackInner() {
         toast.success(
           `${res.packLabel} failed after short pick · refund ${res.refundTicketNumber ?? "n/a"}`,
         );
-        advanceToLane("failed", packId, selected.id);
+        advanceToLane("failed", packId, selected.id, "Moving to Exceptions…");
         return;
       }
       await refreshSelected();
@@ -1030,6 +1151,9 @@ function PickPackInner() {
       return;
     }
     setBusy(targetPackId ? `waybill-${targetPackId}` : "waybill");
+    if (!alreadyHasAwb) {
+      beginLaneAdvance("Waybill ready — opening Handoff…", "ready");
+    }
     try {
       let awb = targetPack?.awbCode || selected.trackingNumber || undefined;
       if (!alreadyHasAwb) {
@@ -1039,6 +1163,11 @@ function PickPackInner() {
           widthCm: Number(widCm) || undefined,
           heightCm: Number(htCm) || undefined,
           packId: targetPackId,
+          packageType,
+          packageTypeCustom:
+            packageType === "CUSTOM" ? packageCustom.trim() || undefined : undefined,
+          plasticPackaging:
+            packageType === "CUSTOM" ? customPlastic : undefined,
         });
         const o = await consoleApi.getOrder(selected.id);
         setOrder(o);
@@ -1054,14 +1183,23 @@ function PickPackInner() {
             : "Waybill ready — ready for pickup",
         );
         if (targetPackId) {
-          advanceToLane("ready", targetPackId, selected.id);
+          advanceToLane(
+            "ready",
+            targetPackId,
+            selected.id,
+            "Waybill ready — opening Handoff…",
+          );
+        } else {
+          clearLaneAdvance();
         }
       }
       await consoleApi.printShippingLabel(selected.id, targetPackId, {
         orderNumber: selected.orderNumber,
         awb,
+        paper: "a4",
       });
     } catch (e) {
+      clearLaneAdvance();
       toast.error((e as Error).message);
     } finally {
       setBusy(null);
@@ -1071,6 +1209,7 @@ function PickPackInner() {
   async function readyPickup() {
     if (!selected) return;
     setBusy("pickup");
+    beginLaneAdvance("Pickup scheduled — opening In transit…", "out");
     try {
       const res = await consoleApi.readyForPickup(selected.id, {
         packId: selectedPack?.id,
@@ -1087,9 +1226,17 @@ function PickPackInner() {
         );
       }
       if (selectedPack?.id) {
-        advanceToLane("out", selectedPack.id, selected.id);
+        advanceToLane(
+          "out",
+          selectedPack.id,
+          selected.id,
+          "Pickup scheduled — opening In transit…",
+        );
+      } else {
+        clearLaneAdvance();
       }
     } catch (e) {
+      clearLaneAdvance();
       toast.error((e as Error).message);
     } finally {
       setBusy(null);
@@ -1154,6 +1301,51 @@ function PickPackInner() {
     }
   }
 
+  async function printLabel(paper: "a4" | "4x6", packId?: string) {
+    if (!selected) return;
+    const targetPackId = packId ?? selectedPackId ?? undefined;
+    const awb =
+      selected.packs?.find((p) => p.id === targetPackId)?.awbCode ||
+      selected.trackingNumber ||
+      undefined;
+    setBusy(
+      paper === "4x6"
+        ? `print-4x6-${targetPackId || "x"}`
+        : `print-a4-${targetPackId || "x"}`,
+    );
+    try {
+      await consoleApi.printShippingLabel(selected.id, targetPackId, {
+        orderNumber: selected.orderNumber,
+        awb,
+        paper,
+      });
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function printInvoice(paper: "a4" | "thermal") {
+    if (!selected) return;
+    setInvoiceBusy(true);
+    try {
+      await consoleApi.printOrderInvoice(selected.id, {
+        orderNumber: selected.orderNumber,
+        paper,
+      });
+      toast.success(
+        paper === "thermal"
+          ? "Invoice sent to thermal printer — pack it in the parcel"
+          : "Invoice sent to A4 printer — pack it in the parcel",
+      );
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setInvoiceBusy(false);
+    }
+  }
+
   async function copyAwb(awb: string) {
     try {
       await navigator.clipboard.writeText(awb);
@@ -1179,6 +1371,16 @@ function PickPackInner() {
   return (
     <RequireRole permission="pick_pack">
       <div className="animate-fade-up">
+      {laneAdvance ? (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(10,10,10,0.45)]"
+          role="alertdialog"
+          aria-busy="true"
+          aria-live="assertive"
+        >
+          <BrandLoader label={laneAdvance} />
+        </div>
+      ) : null}
       <PageHeader
         title="Pick & pack"
         description="Pick → pack → weigh & label → one waybill from the default warehouse."
@@ -1195,7 +1397,10 @@ function PickPackInner() {
         <Tabs
           className="px-2 sm:px-3"
           value={queue}
-          onChange={(v) => switchLane(v as Queue)}
+          onChange={(v) => {
+            if (laneAdvance) return;
+            switchLane(v as Queue);
+          }}
           options={[
             ...PIPELINE.map((step) => ({
               value: step.id,
@@ -1464,6 +1669,27 @@ function PickPackInner() {
                         Order detail
                       </Button>
                     </Link>
+                    {selected.status !== "PENDING_PAYMENT" &&
+                    selected.status !== "FAILED_PAYMENT" ? (
+                      <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={invoiceBusy}
+                        onClick={() => void printInvoice("a4")}
+                      >
+                        Print invoice (A4)
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={invoiceBusy}
+                        onClick={() => void printInvoice("thermal")}
+                      >
+                        Print invoice (thermal)
+                      </Button>
+                      </>
+                    ) : null}
                     {nextLaneHint ? (
                       <Button
                         size="sm"
@@ -1718,11 +1944,48 @@ function PickPackInner() {
                 <Panel>
                   <h2 className="text-sm font-semibold">Weigh & print label</h2>
                   <p className="mt-1 text-xs text-muted">
-                    Delhivery needs parcel weight in grams on the waybill
-                    (pickup itself only needs package count). Measure the packed
-                    box, then generate the label for this pack.
+                    Pick a flyer or carton (or Custom), weigh the packed parcel,
+                    then generate the waybill. A4 is the default print; 4×6 is
+                    for the label printer.
                   </p>
                   <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <label className="col-span-2">
+                      <span className="field-label">Box type</span>
+                      <select
+                        className="field"
+                        value={packageType}
+                        onChange={(e) =>
+                          applyPackagePreset(e.target.value as PackageTypeId)
+                        }
+                      >
+                        {packageTypes.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {packageType === "CUSTOM" ? (
+                      <>
+                      <label className="col-span-2">
+                        <span className="field-label">Custom type</span>
+                        <input
+                          className="field"
+                          value={packageCustom}
+                          onChange={(e) => setPackageCustom(e.target.value)}
+                          placeholder="e.g. Gift box"
+                        />
+                      </label>
+                      <label className="col-span-2 flex items-center gap-2 text-xs text-ink">
+                        <input
+                          type="checkbox"
+                          checked={customPlastic}
+                          onChange={(e) => setCustomPlastic(e.target.checked)}
+                        />
+                        Plastic flyer (Delhivery plastic packaging)
+                      </label>
+                      </>
+                    ) : null}
                     <label>
                       <span className="field-label">Weight (g)</span>
                       <input
@@ -1828,6 +2091,7 @@ function PickPackInner() {
                                 </Button>
                               ) : null}
                               {!failed ? (
+                                <div className="flex flex-wrap gap-1.5">
                                 <Button
                                   size="sm"
                                   loading={busy === `waybill-${p.id}`}
@@ -1835,9 +2099,20 @@ function PickPackInner() {
                                   onClick={() => void generateWaybill(p.id)}
                                 >
                                   {p.awbCode
-                                    ? "Print label"
+                                    ? "Print label (A4)"
                                     : "Generate waybill"}
                                 </Button>
+                                {p.awbCode ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={busy === `print-4x6-${p.id}`}
+                                    onClick={() => void printLabel("4x6", p.id)}
+                                  >
+                                    Print label (4×6)
+                                  </Button>
+                                ) : null}
+                                </div>
                               ) : null}
                             </div>
                           </li>
@@ -1911,6 +2186,26 @@ function PickPackInner() {
                   ) : null}
                   {deskStep === "ready" ? (
                     <div className="mt-3 flex flex-wrap items-center gap-3">
+                      {displayAwb ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={busy === `print-a4-${selectedPackId || "x"}`}
+                            onClick={() => void printLabel("a4")}
+                          >
+                            Print label (A4)
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={busy === `print-4x6-${selectedPackId || "x"}`}
+                            onClick={() => void printLabel("4x6")}
+                          >
+                            Print label (4×6)
+                          </Button>
+                        </>
+                      ) : null}
                       <Button
                         size="sm"
                         loading={busy === "pickup"}

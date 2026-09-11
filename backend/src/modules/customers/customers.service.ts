@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OrderStatus, Prisma, StaffRole } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { EmailRateLimitService } from '../notifications/email-rate-limit.service';
 
 type CustomerRow = {
   email: string;
@@ -33,7 +34,10 @@ function isRealEmail(email: string | null | undefined): email is string {
 
 @Injectable()
 export class CustomersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly emailRateLimit: EmailRateLimitService,
+  ) {}
 
   async list(params?: {
     q?: string;
@@ -276,13 +280,12 @@ export class CustomersService {
         email: true,
         phone: true,
         emailVerifiedAt: true,
-        phoneVerifiedAt: true,
         announceEmailOptIn: true,
       },
     });
 
     let verifiedEmail: string | null = null;
-    let verifiedPhone: string | null = null;
+    let profilePhone: string | null = null;
     let profileName: string | null = null;
     let announceEmailOptIn: boolean | null = null;
     let userId: string | null = null;
@@ -290,12 +293,10 @@ export class CustomersService {
     for (const u of users) {
       if (!userId) userId = u.id;
       if (!profileName && u.name) profileName = u.name;
+      if (!profilePhone && u.phone) profilePhone = u.phone;
       if (u.emailVerifiedAt && u.email?.includes('@')) {
         verifiedEmail = u.email;
         announceEmailOptIn = u.announceEmailOptIn;
-      }
-      if (u.phoneVerifiedAt && u.phone) {
-        verifiedPhone = u.phone;
       }
     }
 
@@ -315,16 +316,22 @@ export class CustomersService {
       return UNPAID.includes(o.status) ? sum : sum + o.totalPaise;
     }, 0);
 
+    const quotaEmail = (verifiedEmail || (isEmail ? normalized : '')).trim().toLowerCase();
+    const otpQuota = quotaEmail.includes('@')
+      ? await this.emailRateLimit.getOtpQuota(quotaEmail)
+      : null;
+
     return {
       email: verifiedEmail || orders[0]?.email || (isEmail ? normalized : ''),
       name: profileName || orders[0]?.shippingName || null,
       verifiedEmail,
-      verifiedPhone,
+      phone: profilePhone,
       announceEmailOptIn,
       userId,
       registered: Boolean(userId && verifiedEmail),
       orderCount: orders.length,
       spentPaise,
+      otpQuota,
       addresses: addresses.map((a) => ({
         id: a.id,
         fullName: a.fullName,
@@ -357,5 +364,9 @@ export class CustomersService {
         createdBy,
       },
     });
+  }
+
+  resetOtp(email: string) {
+    return this.emailRateLimit.softResetOtp(email.trim().toLowerCase());
   }
 }

@@ -239,6 +239,9 @@ export class ApiStack extends cdk.Stack {
         EMAIL_LOGO_URL: emailLogoUrl,
         // Shop login: Cognito CUSTOM_AUTH + Brevo OTP (not mock 123456).
         STOREFRONT_TEST_AUTH: 'false',
+        STOREFRONT_PUBLIC_URL: isProd
+          ? 'https://www.yyekah.com'
+          : 'https://dev.yyekah.com',
         ECS_CLUSTER: `yyekah-api-${props.envName}`,
         ECS_SERVICE: apiServiceName,
         ECS_TASK_CPU: '256',

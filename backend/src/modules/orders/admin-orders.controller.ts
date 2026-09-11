@@ -312,6 +312,20 @@ export class AdminOrdersController {
     return this.orders.packingSlipHtml(id);
   }
 
+  @Get(':id/invoice-print')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  @RequirePermission('orders.read')
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  invoicePrint(
+    @Param('id') id: string,
+    @Query('paper') paper?: string,
+  ) {
+    return this.orders.getInvoiceHtmlForAdmin(
+      id,
+      paper === 'thermal' ? 'thermal' : 'a4',
+    );
+  }
+
   @Get(':id/invoice')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
   @RequirePermission('orders.read')
@@ -323,7 +337,7 @@ export class AdminOrdersController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${filename}"`,
+      `inline; filename="${filename}"`,
     );
     res.setHeader('Content-Length', String(pdf.length));
     return res.send(pdf);

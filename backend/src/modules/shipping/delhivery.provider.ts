@@ -13,6 +13,11 @@ import type {
 } from './shipping.provider';
 import { DelhiveryApiService } from './delhivery-api.service';
 import { resolveReturnAddress } from './delhivery.util';
+import { formatFacilityAddress, type LabelPaper } from './brand-print';
+import {
+  formatWeightLabel,
+  packageTypeLabel,
+} from './package-types';
 import {
   buildDelhiveryStyleLabelHtml,
   shipmentLabelExtras,
@@ -178,13 +183,14 @@ export class DelhiveryProvider implements ShippingProvider {
       order: input.orderNumber,
       payment_mode: 'Prepaid',
       products_desc: this.sanitize(
-        input.productDescription || 'Apparel',
+        input.productDescription || 'Clothing',
       ),
       cod_amount: 0,
       total_amount: total,
       quantity: '1',
       weight: String(weightG),
-      shipping_mode: 'Surface',
+      shipping_mode: input.shippingMode === 'Express' ? 'Express' : 'Surface',
+      plastic_packaging: Boolean(input.plasticPackaging),
       return_name: this.sanitize(pickupName),
       return_add: this.sanitize(
         [ret.line1, ret.line2].filter(Boolean).join(', '),
@@ -276,126 +282,14 @@ export class DelhiveryProvider implements ShippingProvider {
     };
   }
 
-  /**
-   * Official Delhivery packing slip (4R PDF preferred) or Code-128 HTML label.
-   * Fresh on each print — S3 PDF links expire after 24h.
-   */
-  async printableLabel(
-    awb: string,
-    input: CreateShipmentInput,
-    pickupName: string,
-  ): Promise<{ kind: 'pdf'; bytes: Buffer } | { kind: 'html'; html: string }> {
-    const official = await this.fetchOfficialPdf(awb);
-    if (official && 'base64' in official) {
-      return {
-        kind: 'pdf',
-        bytes: Buffer.from(official.base64, 'base64'),
-      };
-    }
-    const jsonPayload = await this.fetchPackingSlipJson(awb, 'false');
-    const meta = jsonPayload?.packages?.[0] ?? null;
-    return {
-      kind: 'html',
-      html: this.buildCode128LabelHtml(input, awb, pickupName, meta),
-    };
-  }
-
-  /** Local Delhivery 4×6 HTML — never a Shiprocket / simulator slip. */
+  /** Merchant HTML slip — A4 by default; 4×6 for the label printer. */
   localLabelHtml(
     awb: string,
     input: CreateShipmentInput,
     pickupName: string,
+    paper?: LabelPaper,
   ): string {
-    return this.buildCode128LabelHtml(input, awb, pickupName, null);
-  }
-
-  /** Pull an official packing-slip PDF (4R then A4). Server-fetches the S3 URL to avoid CORS. */
-  private async fetchOfficialPdf(
-    awb: string,
-  ): Promise<{ base64: string } | { url: string } | null> {
-    for (const size of ['4R', 'A4'] as const) {
-      const json = await this.fetchPackingSlipJson(awb, 'true', size);
-      const pkg = json?.packages?.[0];
-      if (!pkg) continue;
-      const link = this.strField(pkg, 'pdf_download_link');
-      const encoding = this.strField(pkg, 'pdf_encoding');
-      if (link) {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 20_000);
-          try {
-            const res = await fetch(link, { signal: controller.signal });
-            if (res.ok) {
-              const buf = Buffer.from(await res.arrayBuffer());
-              if (buf.length > 80 && buf.subarray(0, 4).toString() === '%PDF') {
-                this.logger.log(
-                  `Packing slip PDF ${size} ${awb} (${buf.length} bytes)`,
-                );
-                return { base64: buf.toString('base64') };
-              }
-            }
-          } finally {
-            clearTimeout(timer);
-          }
-        } catch (e) {
-          this.logger.warn(
-            `Packing slip S3 fetch failed (${size}): ${(e as Error).message}`,
-          );
-        }
-        return { url: link };
-      }
-      if (encoding.length > 80 && /^[A-Za-z0-9+/=\s]+$/.test(encoding)) {
-        return { base64: encoding.replace(/\s/g, '') };
-      }
-    }
-    return null;
-  }
-
-  private async fetchPackingSlipJson(
-    awb: string,
-    pdf: 'true' | 'false',
-    pdfSize?: '4R' | 'A4',
-  ): Promise<{
-    packages?: Array<Record<string, unknown>>;
-    packages_found?: number;
-  } | null> {
-    const qs = new URLSearchParams({
-      wbns: awb,
-      pdf, // must be string "true"/"false" per Delhivery quirks
-    });
-    if (pdf === 'true' && pdfSize) qs.set('pdf_size', pdfSize);
-    const url = `${this.baseUrl()}/api/p/packing_slip?${qs.toString()}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25_000);
-    try {
-      const res = await fetch(url, {
-        method: 'GET',
-        headers: { Authorization: `Token ${this.token()}` },
-        signal: controller.signal,
-      });
-      const text = await res.text();
-      if (!res.ok) {
-        this.logger.warn(
-          `Packing slip pdf=${pdf} ${res.status}: ${text.slice(0, 200)}`,
-        );
-        return null;
-      }
-      try {
-        return JSON.parse(text) as {
-          packages?: Array<Record<string, unknown>>;
-          packages_found?: number;
-        };
-      } catch {
-        return null;
-      }
-    } catch (e) {
-      this.logger.warn(
-        `Packing slip pdf=${pdf} failed: ${(e as Error).message}`,
-      );
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.buildCode128LabelHtml(input, awb, pickupName, null, paper);
   }
 
   private strField(pkg: Record<string, unknown> | null | undefined, key: string) {
@@ -404,7 +298,7 @@ export class DelhiveryProvider implements ShippingProvider {
   }
 
   /**
-   * Delhivery-style 4×6 label when PDF is unavailable.
+   * Merchant packing slip (A4 / 4×6).
    * CODE128 barcodes per Delhivery packing-slip guidance (encoding 128).
    */
   private buildCode128LabelHtml(
@@ -412,6 +306,7 @@ export class DelhiveryProvider implements ShippingProvider {
     awb: string,
     pickupName: string,
     pkg?: Record<string, unknown> | null,
+    paper?: LabelPaper,
   ): string {
     const ship = input.shipping;
     const wh = input.warehouseAddress;
@@ -443,33 +338,34 @@ export class DelhiveryProvider implements ShippingProvider {
       this.strField(pkg, 'address') ||
       [ship.line1, ship.line2].filter(Boolean).join(', ');
     const cityLine = [ship.city, ship.state, destPin].filter(Boolean).join(', ');
-    const returnTo =
-      wh.returnSameAsPickup === false
-        ? {
-            line1: wh.returnLine1 || wh.line1,
-            line2: wh.line2,
-            city: wh.returnCity || wh.city,
-            state: wh.returnState || wh.state,
-            pincode: wh.returnPincode || wh.pincode,
-          }
-        : wh;
-    const returnAddr = [
-      returnTo.line1,
-      returnTo.line2,
-      [returnTo.city, returnTo.state, returnTo.pincode]
-        .filter(Boolean)
-        .join(', '),
-    ]
-      .filter(Boolean)
-      .join(', ');
-    const weight =
-      this.strField(pkg, 'weight') ||
-      (input.weightKg != null ? String(input.weightKg) : '');
+    const returnAddr = formatFacilityAddress({
+      shiprocketPickupName: pickupName,
+      line1: wh.line1,
+      line2: wh.line2,
+      city: wh.city,
+      state: wh.state,
+      pincode: wh.pincode,
+      country: 'India',
+      phone: wh.phone,
+      email: wh.email,
+      contactPersonName: wh.contactPersonName,
+      registeredName: wh.registeredName,
+      returnSameAsPickup: wh.returnSameAsPickup ?? true,
+      returnLine1: wh.returnLine1,
+      returnPincode: wh.returnPincode,
+      returnCity: wh.returnCity,
+      returnState: wh.returnState,
+    });
+    const mode = input.shippingMode === 'Express' ? 'Express' : 'Surface';
+    const weight = formatWeightLabel(
+      input.weightKg != null ? Math.round(input.weightKg * 1000) : null,
+      input.weightKg,
+    );
     const products =
       this.strField(pkg, 'products_desc') ||
       this.strField(pkg, 'product_description') ||
       input.productDescription ||
-      'Merchandise';
+      'Clothing';
 
     return buildDelhiveryStyleLabelHtml({
       awb,
@@ -484,7 +380,13 @@ export class DelhiveryProvider implements ShippingProvider {
       returnAddr,
       weight: weight || undefined,
       products,
-      ...shipmentLabelExtras(input),
+      paper,
+      ...shipmentLabelExtras({
+        ...input,
+        service: `Delhivery ${mode}`,
+        boxType: packageTypeLabel(input.packageType, input.packageTypeCustom),
+        qrPayload: input.qrPayload,
+      }),
     });
   }
 

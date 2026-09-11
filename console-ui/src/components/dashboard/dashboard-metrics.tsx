@@ -83,7 +83,8 @@ export function DashboardKpiCard({
   );
 }
 
-function SparkLine({ values }: { values: number[] }) {
+export function SparkLine({ values }: { values: number[] }) {
+  if (values.length < 2) return null;
   const max = Math.max(...values, 1);
   const min = Math.min(...values, 0);
   const span = Math.max(1, max - min);

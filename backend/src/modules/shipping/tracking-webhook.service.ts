@@ -269,6 +269,14 @@ export class TrackingWebhookService {
       statusType === 'DL' ||
       lower === 'delivered' ||
       lower.includes('delivered');
+    const instructions = (statusBlock.Instructions || '').toLowerCase();
+    const isPickupFailed =
+      !isDelivered &&
+      (lower.includes('pickup fail') ||
+        lower.includes('failed') ||
+        (lower.includes('cancelled') && lower.includes('pickup')) ||
+        instructions.includes('pickup failed') ||
+        instructions.includes('cancelled by courier'));
 
     const ticket = await this.prisma.supportTicket.findFirst({
       where: { returnLabelAwb: awb, type: SupportTicketType.RETURN },
@@ -291,11 +299,35 @@ export class TrackingWebhookService {
       return { ok: true, duplicate: true, rvp: true, ticketId: ticket.id };
     }
 
+    if (isPickupFailed) {
+      if (
+        ticket.rvpStatus === RvpStatus.DELIVERED_TO_WAREHOUSE ||
+        ticket.rvpStatus === RvpStatus.CANCELLED
+      ) {
+        return { ok: true, rvpFailed: true, already: true, ticketId: ticket.id };
+      }
+      if (ticket.rvpStatus !== RvpStatus.FAILED) {
+        await this.prisma.supportTicket.update({
+          where: { id: ticket.id },
+          data: { rvpStatus: RvpStatus.FAILED },
+        });
+        await this.prisma.supportTicketMessage.create({
+          data: {
+            ticketId: ticket.id,
+            authorKind: TicketMessageAuthor.SYSTEM,
+            body: `Reverse pickup failed (${status}${statusBlock.StatusLocation ? ` · ${statusBlock.StatusLocation}` : ''}). Retry RVP or ask the customer to self-ship.`,
+          },
+        });
+      }
+      return { ok: true, rvpFailed: true, ticketId: ticket.id, status };
+    }
+
     if (!isDelivered) {
       if (
         ticket.status === SupportTicketStatus.AWAITING_SHIPMENT &&
         ticket.rvpStatus !== RvpStatus.DELIVERED_TO_WAREHOUSE &&
-        ticket.rvpStatus !== RvpStatus.CANCELLED
+        ticket.rvpStatus !== RvpStatus.CANCELLED &&
+        ticket.rvpStatus !== RvpStatus.FAILED
       ) {
         const firstTransit = ticket.rvpStatus === RvpStatus.CREATED;
         await this.prisma.supportTicket.update({
@@ -764,6 +796,18 @@ export class TrackingWebhookService {
           stockLines,
           pack?.warehouseId ?? shipment.warehouseId,
         );
+        const restockWh = pack?.warehouseId ?? shipment.warehouseId;
+        for (const line of stockLines) {
+          await tx.inventoryAdjustment.create({
+            data: {
+              variantId: line.variantId,
+              warehouseId: restockWh,
+              delta: line.quantity,
+              reason: 'rto',
+              note: `RTO restock · AWB ${awb}`,
+            },
+          });
+        }
       }
       if (pack) {
         await tx.fulfillmentPack.update({
