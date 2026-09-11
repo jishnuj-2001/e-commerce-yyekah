@@ -120,6 +120,7 @@ export default function SettingsInfrastructurePage() {
     if (!messages || !initial) return false;
     return (
       messages.fromName !== initial.fromName ||
+      messages.fromAddress !== initial.fromAddress ||
       JSON.stringify(messages.fromAddresses ?? {}) !==
         JSON.stringify(initial.fromAddresses ?? {}) ||
       messages.outboundPaused !== initial.outboundPaused ||
@@ -137,6 +138,7 @@ export default function SettingsInfrastructurePage() {
       const updated = normalizeMessageSettings(
         await consoleApi.updateMessageSettings({
           fromName: messages.fromName,
+          fromAddress: messages.fromAddress,
           fromAddresses: messages.fromAddresses,
           outboundPaused: messages.outboundPaused,
           categoryEnabled: messages.categoryEnabled,
@@ -161,7 +163,8 @@ export default function SettingsInfrastructurePage() {
     );
   }
 
-  const ses = providers?.aws?.ses;
+  const brevo = providers?.brevo;
+  const neon = providers?.neon;
   const analytics = providers?.emailAnalytics;
   const outboundPaused = Boolean(
     messages?.outboundPaused || providers?.outboundPaused,
@@ -191,39 +194,69 @@ export default function SettingsInfrastructurePage() {
 
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile
-          label="SES"
+          label="Brevo"
           value={
             outboundPaused
               ? "Paused"
-              : ses?.configured
-                ? "Configured"
-                : "Check"
+              : brevo?.creditsRemaining != null
+                ? String(brevo.creditsRemaining)
+                : brevo?.configured
+                  ? "On"
+                  : "Check"
           }
           tone={
             outboundPaused
               ? "warning"
-              : ses?.configured
+              : brevo?.configured
                 ? "success"
                 : "warning"
           }
-          hint={messages?.transport ?? "—"}
+          hint={
+            [
+              brevo?.creditsRemaining != null ? "credits left" : null,
+              brevo?.sentLast24h != null
+                ? `${brevo.sentLast24h} sent · 24h`
+                : null,
+              brevo?.sentLast30d != null
+                ? `${brevo.sentLast30d} sent · 30d`
+                : null,
+              brevo?.domainAuthenticated === true ? "domain ok" : null,
+              brevo?.helloSenderActive === false ? "hello@ off" : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "—"
+          }
+        />
+        <StatTile
+          label="Neon"
+          value={
+            neon?.configured
+              ? `${neon.computeCuHours ?? 0} / ${neon.computeLimit ?? "—"}`
+              : "—"
+          }
+          hint={
+            [
+              "CU-h this cycle",
+              neon?.storageGb != null
+                ? `${neon.storageGb.toFixed(1)} / ${neon.storageLimit} GB`
+                : null,
+              neon?.dbLatencyMs != null ? `${neon.dbLatencyMs}ms` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "—"
+          }
         />
         <StatTile
           label="Sent · 30d"
           value={sent30 == null ? "—" : String(sent30)}
-        />
-        <StatTile
-          label="Failed · 30d"
-          value={failed30 == null ? "—" : String(failed30)}
-          tone={failed30 && failed30 > 0 ? "warning" : "default"}
-        />
-        <StatTile
-          label="Today / cap"
-          value={
-            mailAnalytics30 || analytics
-              ? `${(mailAnalytics30 ?? analytics)?.todaySent ?? "—"} / ${(mailAnalytics30 ?? analytics)?.dailySoftCap ?? "—"}`
-              : "—"
+          hint={
+            failed30 != null && failed30 > 0 ? `${failed30} failed` : "EmailSendLog"
           }
+        />
+        <StatTile
+          label="OTP cap"
+          value={`${providers?.otpLimits?.perHour ?? 3} / hr · ${providers?.otpLimits?.perDay ?? 10} / day`}
+          hint="Per shopper email — not a store-wide budget"
         />
       </div>
 
@@ -232,7 +265,7 @@ export default function SettingsInfrastructurePage() {
           <Panel>
             <PanelHeader
               title="From identity"
-              description="Display name and per-category From addresses."
+              description="All mail — orders, OTP, support, announcements — sends from this mailbox."
               actions={
                 <Button
                   size="sm"
@@ -256,37 +289,29 @@ export default function SettingsInfrastructurePage() {
                 }
               />
             </label>
-            <div className="mt-3 grid gap-3">
-              {(messages.catalog?.categories ?? []).map((cat) => (
-                <label key={cat.key} className="block">
-                  <FieldLabel>{cat.label} From</FieldLabel>
-                  <input
-                    className="field mt-1"
-                    type="email"
-                    value={
-                      messages.fromAddresses?.[cat.key] || "hello@yyekah.com"
+            <label className="mt-3 block">
+              <FieldLabel>From address</FieldLabel>
+              <input
+                className="field mt-1"
+                type="email"
+                value={messages.fromAddress || "hello@yyekah.com"}
+                onChange={(e) =>
+                  setMessages((m) => {
+                    if (!m) return m;
+                    const mailbox = e.target.value;
+                    const fromAddresses = { ...(m.fromAddresses ?? {}) };
+                    for (const cat of m.catalog?.categories ?? []) {
+                      fromAddresses[cat.key] = mailbox;
                     }
-                    onChange={(e) =>
-                      setMessages((m) =>
-                        m
-                          ? {
-                              ...m,
-                              fromAddresses: {
-                                ...(m.fromAddresses ?? {}),
-                                [cat.key]: e.target.value,
-                              },
-                            }
-                          : m,
-                      )
-                    }
-                  />
-                </label>
-              ))}
-            </div>
+                    return { ...m, fromAddress: mailbox, fromAddresses };
+                  })
+                }
+              />
+            </label>
             <div className="mt-4 flex items-center justify-between gap-3 rounded-[8px] border border-line px-3 py-3">
               <div>
                 <p className="text-sm font-medium text-ink">Pause outbound</p>
-                <p className="text-xs text-muted">Stops sends without changing templates.</p>
+                <p className="text-xs text-muted">Stops sends without changing toggles.</p>
               </div>
               <Button
                 size="sm"

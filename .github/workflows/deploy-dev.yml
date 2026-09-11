@@ -1,7 +1,7 @@
 # YYEKAH · Deploy · Dev
 # Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
 # Source of truth: branch Release_Dev
-# Storefront: workflow input storefront_test_auth (mock OTP 123456 vs Cognito email OTP)
+# Storefront: Cognito CUSTOM_AUTH + Brevo 6-digit OTP (STOREFRONT_TEST_AUTH=false)
 # Markets: activate/deactivate international markets in console (no build-time env flag)
 # Delivery (dev): Delhivery staging + DELHIVERY_SIM_PICKUP/AFTER_PICKUP via CDK (non-prod)
 # Console: always Cognito staff pool login
@@ -15,7 +15,7 @@ on:
         type: string
         default: "Release_Dev"
       run_cdk:
-        description: "First deploy / infra changes — CDK (Cognito, SES templates, ECS, S3, CloudFront)"
+        description: "First deploy / infra changes — CDK (Cognito, ECS, S3, CloudFront; destroys YyekahSes)"
         type: boolean
         default: false
       deploy_api:
@@ -28,10 +28,6 @@ on:
         default: true
       seed_markets:
         description: "After schema sync — upsert India + intl market seed (idempotent)"
-        type: boolean
-        default: true
-      storefront_test_auth:
-        description: "Dev shop — mock OTP 123456 on storefront + API (console stays Cognito)"
         type: boolean
         default: true
 
@@ -59,12 +55,13 @@ jobs:
       DEPLOY_API: ${{ inputs.deploy_api }}
       DEPLOY_WEB: ${{ inputs.deploy_web }}
       SEED_MARKETS: ${{ inputs.seed_markets == true && 'true' || 'false' }}
-      STOREFRONT_TEST_AUTH: ${{ inputs.storefront_test_auth == true && 'true' || 'false' }}
+      STOREFRONT_TEST_AUTH: "false"
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
       RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
       RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
       DELHIVERY_API_TOKEN: ${{ secrets.DELHIVERY_API_TOKEN }}
+      BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
 
     steps:
       - name: Require Release_Dev
@@ -151,17 +148,12 @@ jobs:
                 echo "| Assets | https://${MEDIA_ASSETS_HOST} |"
               fi
               echo ""
-              echo "Storefront auth: **${{ inputs.storefront_test_auth == true && 'mock OTP 123456 (test)' || 'Cognito email OTP' }}**"
+              echo "Storefront auth: **Cognito email OTP via Brevo**"
               echo "Markets: **console-controlled** (activate/deactivate in Console → Markets) · seed: \`${SEED_MARKETS}\`"
               echo "Delivery: **Delhivery staging + simulator** (DELHIVERY_SIM_PICKUP / AFTER_PICKUP on for non-prod)"
               echo "Console auth: **Cognito staff pool** (real login)"
-              if [ "${{ inputs.storefront_test_auth }}" = "true" ]; then
-                echo ""
-                echo "Shop test login: any email + OTP \`123456\` (no SES recipient verify needed)."
-              else
-                echo ""
-                echo "SES sandbox: verify storefront login email as identity + recipient before testing."
-              fi
+              echo ""
+              echo "Shop login: 6-digit code emailed by Brevo. Put \`BREVO_API_KEY\` on Environment \`dev\` and run CDK so secret \`yyekah/dev/brevo\` exists."
               echo ""
               echo "Razorpay webhook: **${API_PUBLIC%/}/webhooks/razorpay** (synced from CloudFront default if keys are in Secrets Manager)"
               echo "Branch: \`Release_Dev\` · SHA: \`${{ github.sha }}\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"

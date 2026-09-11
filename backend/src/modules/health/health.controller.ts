@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../../common/auth/public.decorator';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { classifyBrevoKey } from '../notifications/brevo-email.service';
 
 @Controller('health')
 @SkipThrottle()
@@ -48,9 +49,17 @@ export class HealthController {
     const transport = (this.config.get<string>('EMAIL_TRANSPORT') || '')
       .trim()
       .toLowerCase();
-    const region = (this.config.get<string>('AWS_REGION') || '').trim();
+    const keyKind = classifyBrevoKey(
+      this.config.get<string>('BREVO_API_KEY') || '',
+    );
     checks.email =
-      transport === 'ses' || (transport !== 'mock' && region) ? 'ses' : 'mock';
+      transport === 'mock'
+        ? 'mock'
+        : keyKind === 'api' || keyKind === 'unknown'
+          ? 'brevo'
+          : keyKind === 'smtp'
+            ? 'brevo-smtp-key'
+            : 'brevo-unconfigured';
 
     if (checks.database !== 'ok') {
       throw new ServiceUnavailableException({

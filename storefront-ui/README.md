@@ -125,9 +125,9 @@ Create a `.env.local` file:
 
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:4000/api
-NEXT_PUBLIC_STOREFRONT_TEST_AUTH=true
+NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false
 NEXT_PUBLIC_COGNITO_REGION=ap-south-1
 NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=
 NEXT_PUBLIC_COGNITO_CLIENT_ID=
-# When STOREFRONT_TEST_AUTH=false — Cognito passwordless email OTP
+# Cognito CUSTOM_AUTH + Brevo 6-digit OTP
 ```

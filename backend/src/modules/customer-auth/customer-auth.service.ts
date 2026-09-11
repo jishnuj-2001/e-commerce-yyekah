@@ -121,15 +121,8 @@ export class CustomerAuthService {
     return isStorefrontTestAuth(this.config);
   }
 
-  private devOtpCode(): string | null {
-    if (!this.isTestOtpMode()) return null;
-    const code = (this.config.get<string>('OTP_DEV_CODE') || '123456').trim();
-    return code || null;
-  }
-
-  private requireTestOtpCode(): string {
-    const code = this.devOtpCode() || '123456';
-    return code;
+  private sixDigitCode() {
+    return String(Math.floor(100000 + Math.random() * 900000));
   }
 
   private hash(code: string) {
@@ -210,11 +203,6 @@ export class CustomerAuthService {
     const trimmed = code.trim();
     if (!trimmed) throw new UnauthorizedException('OTP is required');
 
-    const devCode = this.devOtpCode();
-    if (devCode && trimmed === devCode) return;
-
-    if (devCode && trimmed === devCode) return;
-
     if (this.hash(trimmed) !== challenge.codeHash) {
       throw new UnauthorizedException('Incorrect OTP');
     }
@@ -223,7 +211,7 @@ export class CustomerAuthService {
   async requestOtp(input: { email?: string }) {
     if (!this.isTestOtpMode()) {
       throw new BadRequestException(
-        'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true for mock login',
+        'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true only for the API OTP path',
       );
     }
     if (!input.email?.trim()) {
@@ -232,83 +220,31 @@ export class CustomerAuthService {
     const destination = normalizeEmail(input.email);
     const channel = 'email';
 
-    const testMode = this.isTestOtpMode();
-
-    if (testMode) {
-      const code = this.requireTestOtpCode();
-      const codeHash = this.hash(code);
-      const existing = await this.prisma.otpChallenge.findFirst({
-        where: {
-          destination,
-          channel,
-          codeHash,
-          expiresAt: { gt: new Date() },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (existing) {
-        const expiresInSec = Math.max(
-          1,
-          Math.floor((existing.expiresAt.getTime() - Date.now()) / 1000),
-        );
-        return {
-          ok: true,
-          channel,
-          destination,
-          expiresInSec,
-          testMode: true,
-          delivery: 'mock',
-        };
-      }
-    }
-
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     await this.prisma.otpChallenge.deleteMany({
       where: { destination, channel: 'email' },
     });
 
-    let emailed: boolean | undefined;
-    let delivery: 'ses' | 'mock' | 'skipped' | undefined;
-    let codeHash = '';
-    let devHint: string | undefined;
-
-    if (testMode) {
-      const code = this.requireTestOtpCode();
-      codeHash = this.hash(code);
-      delivery = 'mock';
-      this.logger.log(
-        `[OTP:TEST] email=${destination} code=${code} (valid 10m, resend reuses same code)`,
+    await this.emailRateLimit.assertOtpEmailAllowed(destination);
+    const code = this.sixDigitCode();
+    const codeHash = this.hash(code);
+    const result = await this.notifications.sendEmailOtp({
+      to: destination,
+      code,
+    });
+    if (!result.ok) {
+      throw new BadRequestException(
+        result.error ||
+          'Could not email OTP via Brevo. Check BREVO_API_KEY and EMAIL_TRANSPORT.',
       );
-      const node = (
-        this.config.get<string>('NODE_ENV') ||
-        process.env.NODE_ENV ||
-        ''
-      ).toLowerCase();
-      if (node !== 'production') {
-        devHint = `Dev OTP: ${code}`;
-      }
-    } else {
-      await this.emailRateLimit.assertOtpEmailAllowed(destination);
-      const code = String(Math.floor(100000 + Math.random() * 900000));
-      codeHash = this.hash(code);
-      const result = await this.notifications.sendEmailOtp({
-        to: destination,
-        code,
-      });
-      if (!result.ok) {
-        throw new BadRequestException(
-          result.error?.includes('Email address is not verified')
-            ? 'Could not email OTP — verify this address in SES sandbox or use TEST_OTP=true locally.'
-            : result.error || 'Could not email OTP via SES. Check EMAIL_TRANSPORT and SES identity.',
-        );
-      }
-      if (result.skipped) {
-        throw new BadRequestException('Outbound email is paused — contact support.');
-      }
-      emailed = true;
-      delivery = result.mock ? 'mock' : 'ses';
-      this.logger.log(`[OTP] email=${destination} sent via SES (valid 10m)`);
     }
+    if (result.skipped) {
+      throw new BadRequestException('Outbound email is paused — contact support.');
+    }
+    const delivery: 'brevo' | 'mock' = result.mock ? 'mock' : 'brevo';
+    this.logger.log(
+      `[OTP] email=${destination} sent via ${delivery} (valid 10m)`,
+    );
 
     await this.prisma.otpChallenge.create({
       data: {
@@ -317,7 +253,7 @@ export class CustomerAuthService {
         codeHash,
         expiresAt,
         provider: null,
-        providerReqId: null,
+        providerReqId: result.providerId ?? null,
       },
     });
 
@@ -326,17 +262,16 @@ export class CustomerAuthService {
       channel,
       destination,
       expiresInSec: 600,
-      emailed,
+      emailed: true,
       delivery,
-      testMode: testMode || undefined,
-      devHint,
+      testMode: true,
     };
   }
 
   async verifyOtp(input: { email?: string; code: string }) {
     if (!this.isTestOtpMode()) {
       throw new BadRequestException(
-        'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true for mock login',
+        'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true only for the API OTP path',
       );
     }
     if (!input.email?.trim()) throw new BadRequestException('Email is required');

@@ -94,29 +94,16 @@ export const DEFAULT_FROM_FALLBACK = 'YYEKAH <hello@yyekah.com>';
 export const DEFAULT_EMAIL_LOGO_URL =
   'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png';
 
-/** Default per-category From — single mailbox for now. */
-export const DEFAULT_FROM_ADDRESSES: Record<EmailCategory, string> = {
-  ORDERS: 'orders@yyekah.com',
-  SUPPORT: 'hello@yyekah.com',
-  AUTH: 'hello@yyekah.com',
-  ANNOUNCEMENTS: 'hello@yyekah.com',
-  CATALOG: 'hello@yyekah.com',
-};
+export const DEFAULT_FROM_MAILBOX = 'hello@yyekah.com';
 
-/** SES template names (upserted by scripts/deploy-ses-templates.ts). */
-export const SES_TEMPLATES = {
-  ORDER_CONFIRMED: 'yyekah-order-confirmed',
-  ORDER_CANCELLED: 'yyekah-order-cancelled',
-  ORDER_SHIPPED: 'yyekah-order-shipped',
-  ORDER_PACK_FAILED: 'yyekah-order-couldnt-ship',
-  EMAIL_OTP: 'yyekah-auth-otp',
-  /** @deprecated alias — kept for in-flight deploys */
-  EMAIL_OTP_LEGACY: 'yyekah-email-otp',
-  SUPPORT_REPLY: 'yyekah-support-reply',
-  SUPPORT_STATUS: 'yyekah-support-status',
-  PRODUCT_QUESTION_ANSWERED: 'yyekah-question-answered',
-  PRODUCT_QUESTION_REJECTED: 'yyekah-question-rejected',
-} as const;
+/** All categories send from hello@ — including orders. */
+export const DEFAULT_FROM_ADDRESSES: Record<EmailCategory, string> = {
+  ORDERS: DEFAULT_FROM_MAILBOX,
+  SUPPORT: DEFAULT_FROM_MAILBOX,
+  AUTH: DEFAULT_FROM_MAILBOX,
+  ANNOUNCEMENTS: DEFAULT_FROM_MAILBOX,
+  CATALOG: DEFAULT_FROM_MAILBOX,
+};
 
 /** Events that always send even when outbound is paused. */
 export const ALWAYS_ENABLED_EVENTS: Set<EmailEvent> = new Set(['EMAIL_OTP']);
@@ -156,6 +143,13 @@ export function parseMailboxAddress(raw: string): string | null {
   return MAILBOX_RE.test(addr) ? addr : null;
 }
 
+/** Map leftover orders@ to hello@. */
+export function canonicalFromMailbox(raw: string): string {
+  const mailbox = parseMailboxAddress(raw);
+  if (mailbox === 'orders@yyekah.com') return DEFAULT_FROM_MAILBOX;
+  return mailbox || raw.trim();
+}
+
 /** Merge DEFAULT_FROM_ADDRESSES with optional per-category env overrides. */
 export function fromAddressesFromEnv(
   config?: ConfigService,
@@ -164,7 +158,8 @@ export function fromAddressesFromEnv(
   if (!config) return out;
   for (const cat of EMAIL_CATEGORIES) {
     const raw = (config.get<string>(ENV_FROM_KEYS[cat]) || '').trim();
-    if (raw) out[cat] = raw;
+    if (raw) out[cat] = canonicalFromMailbox(raw);
+    else out[cat] = canonicalFromMailbox(out[cat]);
   }
   return out;
 }

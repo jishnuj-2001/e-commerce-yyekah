@@ -5,6 +5,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   ALWAYS_ENABLED_EVENTS,
   applySandboxFromOverride,
+  canonicalFromMailbox,
   defaultCategoryEnabled,
   defaultEventEnabled,
   fromAddressesFromEnv,
@@ -13,7 +14,6 @@ import {
   EMAIL_EVENT_META,
   EmailCategory,
   EmailEvent,
-  SES_TEMPLATES,
 } from './email.constants';
 import {
   CouldntShipKind,
@@ -37,7 +37,7 @@ import {
   wrapBrandedEmail,
   type EmailLineItem,
 } from './email-layout';
-import { SesEmailService } from './ses-email.service';
+import { BrevoEmailService } from './brevo-email.service';
 import { EmailRateLimitService } from './email-rate-limit.service';
 
 export type SendEmailResult = {
@@ -68,7 +68,7 @@ export class NotificationsService {
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
-    private readonly ses: SesEmailService,
+    private readonly brevo: BrevoEmailService,
     private readonly rateLimit: EmailRateLimitService,
   ) {}
 
@@ -155,8 +155,8 @@ export class NotificationsService {
     return s.supportReplyEmailDefault !== false;
   }
 
-  resolveTransport(): 'mock' | 'ses' {
-    return this.ses.resolveTransport();
+  resolveTransport(): 'mock' | 'brevo' {
+    return this.brevo.resolveTransport();
   }
 
   resolveFromAddress(
@@ -170,7 +170,9 @@ export class NotificationsService {
       },
       this.config,
     );
-    const categoryAddr = category ? fromMap[category]?.trim() : '';
+    const categoryAddr = category
+      ? canonicalFromMailbox(fromMap[category] || '')
+      : '';
     const envFrom = (this.config.get<string>('EMAIL_FROM') || '').trim();
     const name = settings?.fromName?.trim() || 'YYEKAH';
 
@@ -179,7 +181,7 @@ export class NotificationsService {
       return `${name} <${categoryAddr}>`;
     }
     if (settings?.fromAddress?.trim()) {
-      const addr = settings.fromAddress.trim();
+      const addr = canonicalFromMailbox(settings.fromAddress.trim());
       if (addr.includes('<')) return addr;
       return `${name} <${addr}>`;
     }
@@ -217,8 +219,6 @@ export class NotificationsService {
     footerNote?: string;
     preheader?: string;
     forceLight?: boolean;
-    templateName?: string;
-    templateData?: Record<string, string>;
     attachments?: { name: string; contentType: string; dataUrl: string }[];
   }): Promise<SendEmailResult> {
     const email = params.to?.trim().toLowerCase();
@@ -323,33 +323,15 @@ export class NotificationsService {
       return { ok: true, mock: true };
     }
 
-    let result: Awaited<ReturnType<SesEmailService['sendHtml']>>;
-    if (params.templateName && params.templateData && !attachmentBuffers.length) {
-      result = await this.ses.sendTemplated({
-        from,
-        to: email,
-        templateName: params.templateName,
-        templateData: { ...params.templateData, logoUrl },
-      });
-    } else if (attachmentBuffers.length) {
-      const raw = this.ses.buildMimeMessage({
-        from,
-        to: email,
-        subject: params.subject,
-        html,
-        text: params.text,
-        attachments: attachmentBuffers,
-      });
-      result = await this.ses.sendRaw({ from, to: email, raw });
-    } else {
-      result = await this.ses.sendHtml({
-        from,
-        to: email,
-        subject: params.subject,
-        html,
-        text: params.text,
-      });
-    }
+    const result = await this.brevo.sendHtml({
+      from,
+      to: email,
+      subject: params.subject,
+      html,
+      text: params.text,
+      tags: [params.category, params.event],
+      attachments: attachmentBuffers.length ? attachmentBuffers : undefined,
+    });
 
     if (!result.ok) {
       await this.logSend({
@@ -369,7 +351,7 @@ export class NotificationsService {
     }
 
     this.logger.log(
-      `[email:ses] event=${params.event} To=${email} Subject=${params.subject}${result.providerId ? ` id=${result.providerId}` : ''}`,
+      `[email:brevo] event=${params.event} To=${email} Subject=${params.subject}${result.providerId ? ` id=${result.providerId}` : ''}`,
     );
     await this.logSend({
       category: params.category,
@@ -450,16 +432,6 @@ export class NotificationsService {
       subject: `Order confirmed · ${params.orderNumber}`,
       preheader,
       meta: { orderNumber: params.orderNumber },
-      templateName: SES_TEMPLATES.ORDER_CONFIRMED,
-      templateData: {
-        orderNumber: params.orderNumber,
-        totalInr,
-        ctaHref,
-        preheader,
-        metaHtml,
-        itemsHtml,
-        shipToHtml,
-      },
       html: `
         ${emailH1(ORDER_EMAIL_COPY.confirmedH1)}
         ${emailLead(ORDER_EMAIL_COPY.confirmedLead)}
@@ -489,13 +461,6 @@ export class NotificationsService {
       subject: `Cancelled · ${params.orderNumber}`,
       preheader,
       meta: { orderNumber: params.orderNumber },
-      templateName: SES_TEMPLATES.ORDER_CANCELLED,
-      templateData: {
-        orderNumber: params.orderNumber,
-        ctaHref,
-        preheader,
-        metaHtml,
-      },
       html: `
         ${emailH1(ORDER_EMAIL_COPY.cancelledH1)}
         ${emailLead(ORDER_EMAIL_COPY.cancelledLead)}
@@ -532,14 +497,6 @@ export class NotificationsService {
       meta: {
         orderNumber: params.orderNumber,
         trackingNumber: params.trackingNumber,
-      },
-      templateName: SES_TEMPLATES.ORDER_SHIPPED,
-      templateData: {
-        orderNumber: params.orderNumber,
-        awb,
-        ctaHref,
-        preheader,
-        metaHtml,
       },
       html: `
         ${emailH1(ORDER_EMAIL_COPY.shippedH1)}
@@ -582,17 +539,6 @@ export class NotificationsService {
       subject,
       preheader: copy.preheader,
       meta: { orderNumber: params.orderNumber, kind },
-      templateName: SES_TEMPLATES.ORDER_PACK_FAILED,
-      templateData: {
-        orderNumber: params.orderNumber,
-        ctaHref,
-        subject,
-        headline,
-        lead,
-        preheader: copy.preheader,
-        metaHtml,
-        itemsHtml,
-      },
       html: `
         ${emailH1(headline)}
         ${emailLead(lead)}
@@ -631,17 +577,6 @@ export class NotificationsService {
       preheader,
       meta: { ticketNumber: params.ticketNumber, orderNumber: params.orderNumber },
       attachments: params.attachments,
-      templateName: SES_TEMPLATES.SUPPORT_REPLY,
-      templateData: {
-        ticketNumber: params.ticketNumber,
-        orderNumber: params.orderNumber,
-        body: escapeEmailText(params.body),
-        ctaHref,
-        preheader,
-        metaHtml,
-        quoteHtml,
-        attNoteHtml,
-      },
       html: `
         ${emailH1('A reply on your ticket')}
         ${metaHtml}
@@ -705,20 +640,6 @@ export class NotificationsService {
       subject,
       preheader,
       meta: { ticketNumber: params.ticketNumber, orderNumber: params.orderNumber },
-      templateName: SES_TEMPLATES.SUPPORT_STATUS,
-      templateData: {
-        ticketNumber: params.ticketNumber,
-        orderNumber: params.orderNumber,
-        summary: escapeEmailText(params.summary),
-        ctaHref,
-        subject,
-        headline,
-        lead,
-        preheader,
-        metaHtml,
-        detailHtml,
-        ctaLabel: copy.ctaLabel,
-      },
       html: `
         ${emailH1(headline)}
         ${emailLead(lead)}
@@ -742,8 +663,6 @@ export class NotificationsService {
       subject: 'Your YYEKAH code',
       preheader: 'Expires in 10 minutes.',
       forceLight: true,
-      templateName: SES_TEMPLATES.EMAIL_OTP,
-      templateData: { code: params.code, codeDisplay },
       html: emailOtpBody(escapeEmailText(codeDisplay)),
       text: `Your YYEKAH code is ${params.code}. Expires in 10 minutes. If you did not request this code, ignore this email.`,
     });
@@ -804,15 +723,6 @@ export class NotificationsService {
       subject: `YYEKAH replied · ${params.productName}`,
       preheader,
       meta: { href },
-      templateName: SES_TEMPLATES.PRODUCT_QUESTION_ANSWERED,
-      templateData: {
-        productName: params.productName,
-        questionBody: escapeEmailText(params.questionBody),
-        answerBody: escapeEmailText(params.answerBody),
-        href,
-        preheader,
-        quoteHtml,
-      },
       html: `
         ${emailH1('Your question has an answer')}
         ${emailLead(escapeEmailText(params.productName))}
@@ -842,14 +752,6 @@ export class NotificationsService {
       event: 'PRODUCT_QUESTION_REJECTED',
       subject: `We could not publish your question · ${params.productName}`,
       preheader,
-      templateName: SES_TEMPLATES.PRODUCT_QUESTION_REJECTED,
-      templateData: {
-        productName: params.productName,
-        questionBody: escapeEmailText(params.questionBody),
-        ctaHref,
-        preheader,
-        quoteHtml,
-      },
       html: `
         ${emailH1(ORDER_EMAIL_COPY.questionRejectedH1)}
         ${emailLead(ORDER_EMAIL_COPY.questionRejectedLead)}

@@ -5,6 +5,7 @@ import type { OrderViewId } from "@/lib/orders-views";
 export const ROUTES = {
   home: "/",
   login: "/login",
+  inbox: "/inbox",
   settingsGeneral: "/settings/general",
   settingsStorefront: "/settings/storefront",
   settingsContent: "/settings/content",

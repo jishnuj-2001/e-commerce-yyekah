@@ -101,7 +101,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         return next.slice(-3);
       });
       if (!sticky) {
-        const ms = tone === "error" ? 4200 : tone === "info" ? 3600 : 2800;
+        const ms = tone === "error" ? 5600 : tone === "info" ? 3600 : 2800;
         const timer = window.setTimeout(() => dismiss(id), ms);
         timers.current.set(id, timer);
       }

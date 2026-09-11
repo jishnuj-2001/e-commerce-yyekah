@@ -8,7 +8,6 @@ import { framesFromSection } from "@/components/magazine-portrait-collage";
 import { MagazinePhoneMarquee } from "@/components/magazine-phone-marquee";
 import type { CollectionSection } from "@/lib/collections-api";
 import {
-  itemReveal,
   mediaHref,
   productCaption,
   type MagazineLinkProduct,
@@ -31,13 +30,24 @@ export function CollectionStoriesBand({
 }) {
   void heading;
   const body = String(lede || section.body || "").trim();
+  const ids = Array.isArray(section.productIds) ? section.productIds : [];
   const frames = framesFromSection(section)
     .slice(0, maxFrames && maxFrames > 0 ? maxFrames : 8)
     .map((f, i) => ({
       imageUrl: f.imageUrl,
       videoUrl: undefined as string | undefined,
-      href: mediaHref(products, i, f.productId, shopHref),
-      caption: productCaption(products, i, f.productId, f.caption),
+      href: mediaHref(
+        products,
+        i,
+        f.productId || ids[i],
+        shopHref,
+      ),
+      caption: productCaption(
+        products,
+        i,
+        f.productId || ids[i],
+        f.caption,
+      ),
     }));
   if (!frames.length && !body) return null;
 
@@ -73,17 +83,10 @@ export function CollectionStoriesBand({
                 key={`${f.imageUrl}-${i}`}
                 className="magazine-phone-marquee__frame w-[58vw] min-w-[58vw] max-w-[16rem] shrink-0 sm:w-auto sm:min-w-0 sm:max-w-none"
               >
-                <SectionReveal
-                  item
-                  variant={itemReveal(i)}
-                  delay={i * 80}
-                  className="block w-full"
-                >
-                  <LookStill
-                    frame={f}
-                    sizes="(max-width: 639px) 58vw, 30vw"
-                  />
-                </SectionReveal>
+                <LookStill
+                  frame={f}
+                  sizes="(max-width: 639px) 58vw, 30vw"
+                />
               </div>
             ))}
           </MagazinePhoneMarquee>

@@ -8,7 +8,6 @@ import { BrandLogo } from "@/components/brand-logo";
 import { BrandLoader } from "@/components/loader";
 import { useConfirm } from "@/components/confirm-dialog";
 import {
-  IconBell,
   IconCatalog,
   IconCollapse,
   IconCustomers,
@@ -19,11 +18,10 @@ import {
   IconSearch,
   IconSettings,
 } from "@/components/icons";
+import { InboxBell } from "@/components/inbox/inbox-bell";
+import { useLiveProduction } from "@/lib/runtime-env";
 import { canPermission, canSeeSettings, displayStaffRole, logoutConsoleSession } from "@/lib/auth";
-import { consoleApi } from "@/lib/api";
 import { ROUTES } from "@/lib/routes";
-import { Tooltip } from "@/components/tooltip";
-import { useToast } from "@/components/toast";
 import { useNavLoading } from "@/components/navigation-loading";
 import { Spinner } from "@/components/loader";
 import { SETTINGS_SECTIONS } from "@/app/settings/settings-config";
@@ -362,6 +360,7 @@ function pageTitle(pathname: string, searchParams: URLSearchParams, items: NavIt
   if (pathname.startsWith("/badges")) return "Badges";
   if (pathname.startsWith("/demand")) return "Demand";
   if (pathname.startsWith("/reviews")) return "Reviews";
+  if (pathname === ROUTES.inbox) return "Inbox";
   return "Console";
 }
 
@@ -371,7 +370,7 @@ function filterItem(user: NonNullable<ReturnType<typeof useAuth>["user"]>, item:
 }
 
 function ConsoleShellInner({ children }: { children: React.ReactNode }) {
-  const { user, ready, logout, authMode } = useAuth();
+  const { user, ready, logout } = useAuth();
   const confirm = useConfirm();
   const router = useRouter();
   const pathname = usePathname();
@@ -385,23 +384,9 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   );
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [notifyOpen, setNotifyOpen] = useState(false);
   const [navQuery, setNavQuery] = useState("");
-  const toast = useToast();
-  const isProdEnv = process.env.NODE_ENV === "production";
-  const [alerts, setAlerts] = useState<
-    {
-      id: string;
-      href: string;
-      label: string;
-      detail: string;
-      readAt?: string | null;
-    }[]
-  >([]);
-  const seenAlertIds = useRef<Set<string>>(new Set());
-  const firstPoll = useRef(true);
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const notifyRef = useRef<HTMLDivElement>(null);
+  const isLiveProd = useLiveProduction();
 
   useEffect(() => {
     try {
@@ -420,7 +405,6 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMobileOpen(false);
     setUserMenuOpen(false);
-    setNotifyOpen(false);
     setNavQuery("");
     setManualGroupId(undefined);
   }, [pathname]);
@@ -435,100 +419,6 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
   }, [userMenuOpen]);
-
-  useEffect(() => {
-    if (!notifyOpen) return;
-    function onDoc(e: MouseEvent) {
-      if (!notifyRef.current?.contains(e.target as Node)) {
-        setNotifyOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [notifyOpen]);
-
-  useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-
-    async function refreshAlerts() {
-      try {
-        const [dash, counts, feed] = await Promise.all([
-          consoleApi.dashboard().catch(() => null),
-          consoleApi.orderCounts().catch(() => null),
-          consoleApi.listAlerts().catch(() => null),
-        ]);
-        if (cancelled) return;
-        const next: {
-          id: string;
-          href: string;
-          label: string;
-          detail: string;
-          readAt?: string | null;
-        }[] = [];
-        if (dash?.toPack) {
-          next.push({
-            id: "live-to-pack",
-            href: ROUTES.pickPack,
-            label: `${dash.toPack} orders to pack`,
-            detail: "Paid + confirmed waiting on the desk",
-          });
-        }
-        if (dash?.lowStock) {
-          next.push({
-            id: "live-low-stock",
-            href: "/inventory",
-            label: `${dash.lowStock} low SKUs`,
-            detail: "On-hand at or below threshold",
-          });
-        }
-        if (typeof dash?.openReturns === "number" && dash.openReturns > 0) {
-          next.push({
-            id: "live-returns",
-            href: ROUTES.support,
-            label: `${dash.openReturns} open returns`,
-            detail: "Support queue needs action",
-          });
-        }
-        if (
-          counts &&
-          typeof counts.pendingStuck === "number" &&
-          counts.pendingStuck > 0
-        ) {
-          next.push({
-            id: "live-stuck",
-            href: `${ROUTES.orders}?view=payment`,
-            label: `${counts.pendingStuck} stuck payments`,
-            detail: "PENDING_PAYMENT longer than 30 minutes",
-          });
-        }
-        for (const a of feed?.items || []) {
-          next.push({
-            id: a.id,
-            href: a.href || "/",
-            label: a.title,
-            detail: a.type,
-            readAt: a.readAt,
-          });
-          if (!a.readAt && !seenAlertIds.current.has(a.id)) {
-            seenAlertIds.current.add(a.id);
-            if (!firstPoll.current) toast.info(a.title);
-          }
-        }
-        setAlerts(next);
-        firstPoll.current = false;
-      } catch {
-        /* ignore poll errors */
-      }
-    }
-
-    void refreshAlerts();
-    const timer = window.setInterval(() => void refreshAlerts(), 30000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [user, toast]);
 
   function toggleCollapsed() {
     setCollapsed((prev) => {
@@ -940,68 +830,17 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <span className="glass-chip hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-ink-soft sm:inline-flex">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  isProdEnv ? "bg-olive" : "bg-gold"
-                }`}
-              />
-              {isProdEnv ? "Production" : "Development"}
-              {authMode === "cognito" ? (
-                <span className="text-muted">· Cognito</span>
-              ) : (
-                <span className="text-muted">· Mock</span>
-              )}
-            </span>
+            {isLiveProd ? (
+              <span className="glass-chip hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-ink-soft sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-olive" />
+                Production
+              </span>
+            ) : null}
 
-            <div className="relative" ref={notifyRef}>
-              <Tooltip content="Notifications">
-                <button
-                  type="button"
-                  className="interactive pressable relative inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-line bg-surface-solid text-ink-soft hover:bg-paper-deep hover:text-ink"
-                  aria-label="Notifications"
-                  aria-expanded={notifyOpen}
-                  onClick={() => {
-                    setNotifyOpen((v) => !v);
-                    setUserMenuOpen(false);
-                  }}
-                >
-                  <IconBell className="!h-4 !w-4" />
-                  {alerts.some((a) =>
-                    !a.id.startsWith("live-") ? !a.readAt : true,
-                  ) ? (
-                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--danger)]" />
-                  ) : null}
-                </button>
-              </Tooltip>
-              {notifyOpen ? (
-                <div className="user-menu !min-w-[18rem]" role="menu">
-                  <p className="px-2.5 py-2 text-[11px] font-medium uppercase tracking-wider text-muted">
-                    Needs attention
-                  </p>
-                  {alerts.length === 0 ? (
-                    <p className="px-2.5 pb-3 text-xs text-muted">
-                      No operational alerts right now.
-                    </p>
-                  ) : (
-                    alerts.map((a) => (
-                      <Link
-                        key={a.id}
-                        href={a.href}
-                        role="menuitem"
-                        onClick={() => setNotifyOpen(false)}
-                        className="!items-start !flex-col !gap-0.5"
-                      >
-                        <span className="font-medium text-ink">{a.label}</span>
-                        <span className="text-[11px] font-normal text-muted">
-                          {a.detail}
-                        </span>
-                      </Link>
-                    ))
-                  )}
-                </div>
-              ) : null}
-            </div>
+            <InboxBell
+              suppress={userMenuOpen}
+              onOpen={() => setUserMenuOpen(false)}
+            />
 
             <div className="relative" ref={userMenuRef}>
               <button
@@ -1009,7 +848,6 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
                 className="interactive pressable inline-flex h-9 items-center gap-2 rounded-[8px] border border-line bg-surface-solid pl-1.5 pr-2.5 text-left hover:bg-paper-deep"
                 onClick={() => {
                   setUserMenuOpen((v) => !v);
-                  setNotifyOpen(false);
                 }}
                 aria-expanded={userMenuOpen}
                 aria-haspopup="menu"

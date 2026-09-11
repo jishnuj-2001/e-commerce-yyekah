@@ -27,6 +27,7 @@ export interface ApiStackProps extends cdk.StackProps {
   /** us-east-1 ACM cert for CloudFront custom domain. */
   certificate?: acm.ICertificate;
   apiDomainName?: string;
+  brevoSecret: secretsmanager.ISecret;
 }
 
 /**
@@ -86,10 +87,6 @@ export class ApiStack extends cdk.Stack {
 
     const apiServiceName = `yyekah-api-${props.envName}`;
     const isProd = props.envName === 'prod';
-    const sesSandboxFrom = isProd
-      ? undefined
-      : (this.node.tryGetContext('sesSandboxFrom') as string | undefined)?.trim() ||
-        'scenariolyf@gmail.com';
     const delhiveryEnv: Record<string, string> = isProd
       ? {
           SHIPPING_PROVIDER: 'delhivery',
@@ -110,13 +107,6 @@ export class ApiStack extends cdk.Stack {
 
     const emailLogoUrl =
       'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png';
-
-    const emailEnv: Record<string, string> = sesSandboxFrom
-      ? {
-          EMAIL_SANDBOX_FROM: sesSandboxFrom,
-          SES_REPLY_TO_SUPPORT: sesSandboxFrom,
-        }
-      : {};
 
     this.repository = new ecr.Repository(this, 'ApiRepository', {
       repositoryName: `yyekah-api-${props.envName}`,
@@ -154,6 +144,7 @@ export class ApiStack extends cdk.Stack {
     razorpaySecret.grantRead(taskRole);
     delhiverySecret.grantRead(taskRole);
     neonMgmtSecret.grantRead(taskRole);
+    props.brevoSecret.grantRead(taskRole);
     taskRole.addToPolicy(
       new iam.PolicyStatement({
         actions: ['cloudwatch:GetMetricData', 'cloudwatch:GetMetricStatistics'],
@@ -171,18 +162,6 @@ export class ApiStack extends cdk.Stack {
         resources: [props.staffUserPool.userPoolArn],
       }),
     );
-    taskRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: [
-          'ses:SendEmail',
-          'ses:SendRawEmail',
-          'ses:SendTemplatedEmail',
-          'ses:GetSendQuota',
-          'ses:GetSendStatistics',
-        ],
-        resources: ['*'],
-      }),
-    );
 
     const executionRole = new iam.Role(this, 'ApiExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -197,6 +176,7 @@ export class ApiStack extends cdk.Stack {
     razorpaySecret.grantRead(executionRole);
     delhiverySecret.grantRead(executionRole);
     neonMgmtSecret.grantRead(executionRole);
+    props.brevoSecret.grantRead(executionRole);
 
     const logGroup = new logs.LogGroup(this, 'ApiLogs', {
       logGroupName: `/yyekah/${props.envName}/api`,
@@ -247,17 +227,17 @@ export class ApiStack extends cdk.Stack {
         CUSTOMER_JWT_REFRESH_TTL: '14d',
         // Custom domains are same-site (www/api.yyekah.com). Use COOKIE_SAMESITE=none only for raw CloudFront hosts.
         COOKIE_SAMESITE: 'lax',
-        EMAIL_TRANSPORT: 'ses',
+        EMAIL_TRANSPORT: 'brevo',
         EMAIL_FROM_AUTH: 'hello@yyekah.com',
-        EMAIL_FROM_ORDERS: 'orders@yyekah.com',
+        EMAIL_FROM_ORDERS: 'hello@yyekah.com',
         EMAIL_FROM_SUPPORT: 'hello@yyekah.com',
         EMAIL_FROM_ANNOUNCEMENTS: 'hello@yyekah.com',
         EMAIL_FROM_CATALOG: 'hello@yyekah.com',
-        SES_REPLY_TO_SUPPORT: 'hello@yyekah.com',
+        EMAIL_REPLY_TO: 'hello@yyekah.com',
         EMAIL_OTP_MAX_PER_HOUR: '3',
         EMAIL_OTP_MAX_PER_DAY: '10',
         EMAIL_LOGO_URL: emailLogoUrl,
-        // Mock OTP is local-only (.env). Deployed envs use Cognito shopper OTP.
+        // Shop login: Cognito CUSTOM_AUTH + Brevo OTP (not mock 123456).
         STOREFRONT_TEST_AUTH: 'false',
         ECS_CLUSTER: `yyekah-api-${props.envName}`,
         ECS_SERVICE: apiServiceName,
@@ -268,7 +248,6 @@ export class ApiStack extends cdk.Stack {
         NEON_STORAGE_LIMIT_GB: '0.5',
         NEON_TRANSFER_LIMIT_GB: '5',
         ...delhiveryEnv,
-        ...emailEnv,
       },
       secrets: {
         DATABASE_URL: ecs.Secret.fromSecretsManager(neonSecret),
@@ -296,6 +275,10 @@ export class ApiStack extends cdk.Stack {
         NEON_PROJECT_ID: ecs.Secret.fromSecretsManager(
           neonMgmtSecret,
           'NEON_PROJECT_ID',
+        ),
+        BREVO_API_KEY: ecs.Secret.fromSecretsManager(
+          props.brevoSecret,
+          'apiKey',
         ),
       },
       healthCheck: {
@@ -390,6 +373,9 @@ export class ApiStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'DelhiverySecretName', {
       value: delhiverySecret.secretName,
+    });
+    new cdk.CfnOutput(this, 'BrevoSecretName', {
+      value: props.brevoSecret.secretName,
     });
     new cdk.CfnOutput(this, 'ApiEcrRepositoryUri', {
       value: this.repository.repositoryUri,

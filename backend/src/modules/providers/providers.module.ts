@@ -6,13 +6,13 @@ import { AwsUsageService } from './aws-usage.service';
 import { NeonUsageService } from './neon-usage.service';
 import { ProvidersJobsService } from './providers-jobs.service';
 import { ProvidersService } from './providers.service';
-import { SesUsageService } from './ses-usage.service';
+import { BrevoUsageService } from './brevo-usage.service';
 
 @Module({
   imports: [NotificationsModule],
   controllers: [AdminProvidersController],
   providers: [
-    SesUsageService,
+    BrevoUsageService,
     NeonUsageService,
     AwsCapacityService,
     AwsUsageService,

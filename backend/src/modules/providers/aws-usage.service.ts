@@ -4,12 +4,15 @@ import {
   CloudWatchClient,
   GetMetricDataCommand,
 } from '@aws-sdk/client-cloudwatch';
+import {
+  ListObjectsV2Command,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   AwsCapacityService,
   FargateUsageMetrics,
 } from './aws-capacity.service';
-import { SesUsageService, SesUsageMetrics } from './ses-usage.service';
 import { ProviderSeverity, maxSeverity } from './provider-severity.util';
 
 export type AlbUsageMetrics = {
@@ -45,7 +48,6 @@ export type CloudFrontUsageMetrics = {
 };
 
 export type AwsUsageBundle = {
-  ses: SesUsageMetrics & { severity: ProviderSeverity };
   ecs: FargateUsageMetrics & { severity: ProviderSeverity };
   alb: AlbUsageMetrics & { severity: ProviderSeverity };
   s3: S3UsageMetrics & { severity: ProviderSeverity };
@@ -58,23 +60,34 @@ export type AwsUsageBundle = {
 export class AwsUsageService {
   private readonly logger = new Logger(AwsUsageService.name);
   private client: CloudWatchClient | null = null;
+  private s3Client: S3Client | null = null;
 
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
-    private readonly ses: SesUsageService,
     private readonly ecs: AwsCapacityService,
   ) {}
 
+  private region(): string {
+    return (
+      this.config.get<string>('AWS_REGION') ||
+      this.config.get<string>('COGNITO_REGION') ||
+      'ap-south-1'
+    );
+  }
+
   private getClient(): CloudWatchClient {
     if (!this.client) {
-      const region =
-        this.config.get<string>('AWS_REGION') ||
-        this.config.get<string>('COGNITO_REGION') ||
-        'ap-south-1';
-      this.client = new CloudWatchClient({ region });
+      this.client = new CloudWatchClient({ region: this.region() });
     }
     return this.client;
+  }
+
+  private getS3(): S3Client {
+    if (!this.s3Client) {
+      this.s3Client = new S3Client({ region: this.region() });
+    }
+    return this.s3Client;
   }
 
   private avg(vals: number[]): number | undefined {
@@ -84,6 +97,9 @@ export class AwsUsageService {
   }
   private sum(vals: number[]): number | undefined {
     return vals.length ? vals.reduce((a, b) => a + b, 0) : undefined;
+  }
+  private last(vals: number[]): number | undefined {
+    return vals.length ? vals[vals.length - 1] : undefined;
   }
   private max(vals: number[]): number | undefined {
     return vals.length ? Math.max(...vals) : undefined;
@@ -177,28 +193,36 @@ export class AwsUsageService {
       return { metrics: { configured: false }, severity: 'info' };
     }
     const end = new Date();
-    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+    const start = new Date(end.getTime() - 3 * 24 * 60 * 60 * 1000);
+    const storageTypes = [
+      'StandardStorage',
+      'IntelligentTieringFAStorage',
+      'IntelligentTieringIAStorage',
+      'StandardIAStorage',
+      'OneZoneIAStorage',
+      'GlacierInstantRetrievalStorage',
+    ];
     try {
       const out = await this.getClient().send(
         new GetMetricDataCommand({
           StartTime: start,
           EndTime: end,
           MetricDataQueries: [
-            {
-              Id: 'size',
+            ...storageTypes.map((storageType, i) => ({
+              Id: `size${i}`,
               MetricStat: {
                 Metric: {
                   Namespace: 'AWS/S3',
                   MetricName: 'BucketSizeBytes',
                   Dimensions: [
                     { Name: 'BucketName', Value: bucket },
-                    { Name: 'StorageType', Value: 'StandardStorage' },
+                    { Name: 'StorageType', Value: storageType },
                   ],
                 },
                 Period: 86400,
                 Stat: 'Average',
               },
-            },
+            })),
             {
               Id: 'objects',
               MetricStat: {
@@ -235,21 +259,78 @@ export class AwsUsageService {
       const byId = new Map(
         (out.MetricDataResults ?? []).map((r) => [r.Id, r.Values ?? []]),
       );
-      const sizeBytes = this.avg(byId.get('size') ?? []);
-      const objectCount = this.avg(byId.get('objects') ?? []);
-      const metrics: S3UsageMetrics = {
+      let sizeBytes = 0;
+      let hasSize = false;
+      for (let i = 0; i < storageTypes.length; i++) {
+        const v = this.last(byId.get(`size${i}`) ?? []);
+        if (v != null) {
+          sizeBytes += v;
+          hasSize = true;
+        }
+      }
+      const objectCount = this.last(byId.get('objects') ?? []);
+      let metrics: S3UsageMetrics = {
         bucket,
         configured: true,
-        sizeBytes: sizeBytes != null ? Math.round(sizeBytes) : undefined,
+        sizeBytes: hasSize ? Math.round(sizeBytes) : undefined,
         objectCount:
           objectCount != null ? Math.round(objectCount) : undefined,
         requests24h: this.sum(byId.get('req') ?? []),
       };
+      if (metrics.sizeBytes == null || metrics.objectCount == null) {
+        const listed = await this.listBucketUsage(bucket);
+        metrics = {
+          ...metrics,
+          sizeBytes: metrics.sizeBytes ?? listed.sizeBytes,
+          objectCount: metrics.objectCount ?? listed.objectCount,
+        };
+      }
       return { metrics, severity: 'info' };
     } catch (e) {
       this.logger.warn(`S3 poll failed: ${(e as Error).message}`);
-      return { metrics: { bucket, configured: true }, severity: 'info' };
+      try {
+        const listed = await this.listBucketUsage(bucket);
+        return {
+          metrics: {
+            bucket,
+            configured: true,
+            sizeBytes: listed.sizeBytes,
+            objectCount: listed.objectCount,
+          },
+          severity: 'info',
+        };
+      } catch (listErr) {
+        this.logger.warn(
+          `S3 list usage failed: ${(listErr as Error).message}`,
+        );
+        return { metrics: { bucket, configured: true }, severity: 'info' };
+      }
     }
+  }
+
+  private async listBucketUsage(bucket: string): Promise<{
+    sizeBytes: number;
+    objectCount: number;
+  }> {
+    let token: string | undefined;
+    let sizeBytes = 0;
+    let objectCount = 0;
+    let pages = 0;
+    do {
+      const res = await this.getS3().send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          ContinuationToken: token,
+        }),
+      );
+      for (const obj of res.Contents ?? []) {
+        sizeBytes += obj.Size ?? 0;
+        if (obj.Key && !obj.Key.endsWith('/')) objectCount += 1;
+      }
+      token = res.IsTruncated ? res.NextContinuationToken : undefined;
+      pages += 1;
+    } while (token && pages < 80);
+    return { sizeBytes, objectCount };
   }
 
   async pollCognito(): Promise<{
@@ -436,8 +517,7 @@ export class AwsUsageService {
   }
 
   async poll(): Promise<AwsUsageBundle> {
-    const [sesR, ecsR, albR, s3R, cognitoR] = await Promise.all([
-      this.ses.poll(),
+    const [ecsR, albR, s3R, cognitoR] = await Promise.all([
       this.ecs.poll(),
       this.pollAlb(),
       this.pollS3(),
@@ -459,7 +539,6 @@ export class AwsUsageService {
     }));
 
     const severity = maxSeverity([
-      sesR.severity,
       ecsR.severity,
       albR.severity,
       s3R.severity,
@@ -468,7 +547,6 @@ export class AwsUsageService {
     ]);
 
     return {
-      ses: { ...sesR.metrics, severity: sesR.severity },
       ecs: { ...ecsR.metrics, severity: ecsR.severity },
       alb: { ...albR.metrics, severity: albR.severity },
       s3: { ...s3R.metrics, severity: s3R.severity },

@@ -32,12 +32,12 @@ Backend env: `COGNITO_STAFF_USER_POOL_ID`, `COGNITO_CUSTOMER_USER_POOL_ID`, `COG
 
 **Storefront auth modes** (`STOREFRONT_TEST_AUTH`):
 
-- `true` — mock OTP `123456` via API (local default).
-- `false` — Cognito customer pool **CUSTOM_AUTH** + SES branded **4-digit** OTP (`yyekah-auth-otp`) → `POST /auth/cognito/complete` → HttpOnly cookies.
+- `false` (default) — Cognito customer pool **CUSTOM_AUTH** + Brevo branded **6-digit** OTP → `POST /auth/cognito/complete` → HttpOnly cookies.
+- `true` — API OTP path; Nest still emails a **random** 6-digit via Brevo (never `123456`). CI storefront builds may keep the public flag true with `EMAIL_TRANSPORT=mock`.
 
-**Transactional email** (orders, support, OTP) uses **SES** from **`hello@yyekah.com`**. See [ses.md](./ses.md).
+**Transactional email** (orders, support, OTP) uses **Brevo** from **`hello@yyekah.com`**. See [brevo.md](./brevo.md).
 
-Shopper OTP is sent by CreateAuthChallenge Lambda (not managed Cognito `EMAIL_OTP`). SES domain must be Verified (sandbox: verified recipients only until production access).
+Shopper OTP is sent by CreateAuthChallenge Lambda (not managed Cognito `EMAIL_OTP`).
 
 **SMS / DLT (deferred):** enable `smsOtp` on customer pool only after India DLT entity + template IDs via Cognito **EUMS** path (`InEntityId`, `InTemplateId`). Staff MFA SMS uses the same DLT registration when enabled.
 

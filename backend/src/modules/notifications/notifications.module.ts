@@ -5,7 +5,7 @@ import { AdminMessagesController } from './admin-messages.controller';
 import { EmailAdminService } from './email-admin.service';
 import { EmailRateLimitService } from './email-rate-limit.service';
 import { NotificationsService } from './notifications.service';
-import { SesEmailService } from './ses-email.service';
+import { BrevoEmailService } from './brevo-email.service';
 import { SnsSmsService } from './sns-sms.service';
 
 @Module({
@@ -14,14 +14,14 @@ import { SnsSmsService } from './sns-sms.service';
   providers: [
     NotificationsService,
     EmailAdminService,
-    SesEmailService,
+    BrevoEmailService,
     EmailRateLimitService,
     SnsSmsService,
   ],
   exports: [
     NotificationsService,
     EmailAdminService,
-    SesEmailService,
+    BrevoEmailService,
     EmailRateLimitService,
     SnsSmsService,
   ],

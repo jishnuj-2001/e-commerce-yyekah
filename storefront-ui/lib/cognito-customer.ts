@@ -21,7 +21,7 @@ function cognitoConfig() {
   return { region, userPoolId, clientId };
 }
 
-/** Shopper Cognito custom-auth OTP (SES branded) — 6 digits. */
+/** Shopper Cognito custom-auth OTP (Brevo, 6 digits). */
 export const COGNITO_EMAIL_OTP_LEN = 6;
 export const TEST_OTP_LEN = 6;
 

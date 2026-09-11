@@ -1846,7 +1846,7 @@ export const consoleApi = {
           events: { key: string; label: string }[];
         }[];
       };
-      transport: "mock" | "ses";
+      transport: "mock" | "brevo";
       testOtpMode: boolean;
       resolvedFromByCategory?: Record<string, string>;
       updatedAt: string;
@@ -1870,7 +1870,7 @@ export const consoleApi = {
           events: { key: string; label: string }[];
         }[];
       };
-      transport: "mock" | "ses";
+      transport: "mock" | "brevo";
       testOtpMode: boolean;
       resolvedFromByCategory?: Record<string, string>;
       updatedAt: string;
@@ -1969,15 +1969,6 @@ export const consoleApi = {
     return api<{
       polledAt: string;
       aws: {
-        ses: {
-          max24HourSend?: number;
-          sentLast24h?: number;
-          bounces24h?: number;
-          complaints24h?: number;
-          transport: "mock" | "ses";
-          configured: boolean;
-          severity: string;
-        };
         ecs: {
           cpuPct?: number;
           memoryPct?: number;
@@ -2033,6 +2024,26 @@ export const consoleApi = {
         cycleStart?: string;
         dbLatencyMs?: number;
         configured: boolean;
+        severity: string;
+      };
+      brevo: {
+        transport: "mock" | "brevo";
+        configured: boolean;
+        planType?: string;
+        creditsRemaining?: number;
+        relayEnabled?: boolean;
+        sentLast24h?: number;
+        delivered24h?: number;
+        bounces24h?: number;
+        complaints24h?: number;
+        blocked24h?: number;
+        sentLast30d?: number;
+        domainAuthenticated?: boolean;
+        domainVerified?: boolean;
+        helloSenderActive?: boolean;
+        keyKind?: "api" | "smtp" | "missing" | "unknown";
+        lastPolledAt?: string;
+        error?: string;
         severity: string;
       };
       emailAnalytics: Awaited<ReturnType<typeof consoleApi.getMessageAnalytics>>;
@@ -2875,19 +2886,20 @@ export const consoleApi = {
       json: {},
     }),
 
-  listAlerts: () =>
-    api<{
-      items: {
-        id: string;
-        type: string;
-        severity: string;
-        title: string;
-        href: string | null;
-        readAt: string | null;
-        createdAt: string;
-      }[];
-      unreadCount: number;
-    }>("/admin/alerts"),
+  listAlerts: (params?: {
+    cursor?: string;
+    take?: number;
+    unread?: boolean;
+    category?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.cursor) qs.set("cursor", params.cursor);
+    if (params?.take) qs.set("take", String(params.take));
+    if (params?.unread) qs.set("unread", "1");
+    if (params?.category) qs.set("category", params.category);
+    const q = qs.toString();
+    return api<OpsAlertListResponse>(`/admin/alerts${q ? `?${q}` : ""}`);
+  },
   markAlertRead: (id: string) =>
     api(`/admin/alerts/${id}/read`, { method: "POST", json: {} }),
   markAllAlertsRead: () =>
@@ -3751,4 +3763,21 @@ export type FinanceExpense = {
   approvedAt: string | null;
   rejectedAt: string | null;
   createdAt: string;
+};
+
+export type OpsAlertItem = {
+  id: string;
+  type: string;
+  severity: string;
+  title: string;
+  href: string | null;
+  readAt: string | null;
+  createdAt: string;
+  category: string;
+};
+
+export type OpsAlertListResponse = {
+  items: OpsAlertItem[];
+  unreadCount: number;
+  nextCursor: string | null;
 };

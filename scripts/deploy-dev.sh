@@ -16,9 +16,9 @@
 #   SEED_MARKETS          true|false — run npm run seed:markets after schema sync (default: false)
 #   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET
 #                         if set, updates Secrets Manager razorpay JSON
+#   BREVO_API_KEY         if set, updates Secrets Manager yyekah/{env}/brevo JSON {apiKey}
 #   ROOT_DOMAIN           default: yyekah.com — CDK custom domain root (-c rootDomain=…)
 #                         set empty to keep CloudFront default hostnames only
-#   RESEND_API_KEY        deprecated — email uses SES on ECS
 #   DELHIVERY_API_TOKEN   if set, updates Secrets Manager delhivery JSON
 set -euo pipefail
 
@@ -32,11 +32,7 @@ RUN_CDK="${RUN_CDK:-false}"
 DEPLOY_API="${DEPLOY_API:-true}"
 DEPLOY_WEB="${DEPLOY_WEB:-true}"
 SEED_MARKETS="${SEED_MARKETS:-false}"
-STOREFRONT_TEST_AUTH="${STOREFRONT_TEST_AUTH:-true}"
-# Dev stays on mock OTP 123456 (no Cognito shop email OTP).
-if [[ "$ENV_NAME" == "dev" ]]; then
-  STOREFRONT_TEST_AUTH="true"
-fi
+STOREFRONT_TEST_AUTH="${STOREFRONT_TEST_AUTH:-false}"
 # Custom domain root for CloudFront aliases (Hostinger DNS). Empty = CF defaults only.
 ROOT_DOMAIN="${ROOT_DOMAIN-yyekah.com}"
 
@@ -70,7 +66,7 @@ if [[ "$RUN_CDK" == "true" ]]; then
   if [[ ! -d node_modules ]]; then npm ci; fi
   export CDK_DEFAULT_ACCOUNT="${AWS_ACCOUNT_ID}"
   export CDK_DEFAULT_REGION="${AWS_REGION}"
-  # Customer OTP lambdas need @aws-sdk/client-ses in the asset bundle.
+  # Customer OTP lambdas need Secrets Manager SDK in the asset bundle.
   if [[ -f lambda/customer-otp/package.json ]]; then
     echo "==> npm ci infrastructure/lambda/customer-otp"
     (cd lambda/customer-otp && npm ci --omit=dev)
@@ -89,11 +85,7 @@ if [[ "$RUN_CDK" == "true" ]]; then
   put_neon_secret
 fi
 
-echo "==> SES templates upsert"
-cd "$ROOT/backend"
-if [[ ! -d node_modules ]]; then npm ci; fi
-npx ts-node --transpile-only scripts/deploy-ses-templates.ts
-cd "$ROOT"
+echo "==> Skip SES template upsert (email is Brevo HTML)"
 
 if [[ -n "${RAZORPAY_KEY_ID:-}" && -n "${RAZORPAY_KEY_SECRET:-}" && -n "${RAZORPAY_WEBHOOK_SECRET:-}" ]]; then
   echo "==> Update Razorpay secret"
@@ -113,8 +105,18 @@ PY
     echo "WARN: could not update yyekah/${ENV_NAME}/razorpay (create stacks / secret first)"
 fi
 
-if [[ -n "${RESEND_API_KEY:-}" && "${RESEND_API_KEY}" != "replace-me" ]]; then
-  echo "Resend is deprecated — skipping yyekah/${ENV_NAME}/resend (SES is used for email)."
+if [[ -n "${BREVO_API_KEY:-}" && "${BREVO_API_KEY}" != "replace-me" ]]; then
+  echo "==> Update Brevo secret"
+  BREVO_JSON=$(python3 - <<'PY'
+import json, os
+print(json.dumps({"apiKey": os.environ["BREVO_API_KEY"]}))
+PY
+)
+  aws secretsmanager put-secret-value \
+    --secret-id "yyekah/${ENV_NAME}/brevo" \
+    --secret-string "$BREVO_JSON" \
+    --region "$AWS_REGION" >/dev/null || \
+    echo "WARN: could not update yyekah/${ENV_NAME}/brevo (create stacks / secret first)"
 fi
 
 if [[ -n "${DELHIVERY_API_TOKEN:-}" && "${DELHIVERY_API_TOKEN}" != "replace-me" ]]; then
@@ -221,13 +223,10 @@ sync_api_storefront_test_auth() {
     return 0
   fi
   local service_name="${service_arn##*/}"
-  local otp_code="123456"
-  if [[ "$STOREFRONT_TEST_AUTH" != "true" ]]; then
-    otp_code=""
-  fi
+  local otp_code=""
   local storefront_public="${SF_URL:-}"
   storefront_public="${storefront_public%/}"
-  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} OTP_DEV_CODE=${otp_code:-<cleared>} STOREFRONT_PUBLIC_URL=${storefront_public:-<unset>}"
+  echo "==> ECS STOREFRONT_TEST_AUTH=${STOREFRONT_TEST_AUTH} STOREFRONT_PUBLIC_URL=${storefront_public:-<unset>}"
   python3 - <<'PY' "$cluster" "$service_name" "$AWS_REGION" "$STOREFRONT_TEST_AUTH" "$otp_code" "$storefront_public"
 import json, subprocess, sys
 
@@ -272,7 +271,8 @@ def upsert_env(env, name, value):
 for container in td.get("containerDefinitions", []):
     env = list(container.get("environment") or [])
     env = upsert_env(env, "STOREFRONT_TEST_AUTH", auth_value)
-    env = upsert_env(env, "OTP_DEV_CODE", otp_code)
+    env = upsert_env(env, "OTP_DEV_CODE", "")
+    env = upsert_env(env, "EMAIL_TRANSPORT", "brevo")
     env = upsert_env(env, "STOREFRONT_PUBLIC_URL", storefront_public)
     cookie_samesite = (
         "none"
@@ -296,7 +296,7 @@ print(f"Registered {new_arn}")
 PY
 }
 
-# Always sync mock-OTP flags onto the running task (no image rebuild required).
+# Always sync shop-auth flags onto the running task (no image rebuild required).
 sync_api_storefront_test_auth
 
 if [[ "$DEPLOY_API" == "true" ]]; then
@@ -407,9 +407,9 @@ echo "Console HTTP $CO_CODE ($smoke_co)"
 echo ""
 echo "Done."
 if [[ "$STOREFRONT_TEST_AUTH" == "true" ]]; then
-  echo "  Storefront: $SF_URL  (mock OTP 123456 — test shop login)"
+  echo "  Storefront: $SF_URL  (API OTP path — random 6-digit via Brevo)"
 else
-  echo "  Storefront: $SF_URL  (Cognito custom auth · 4-digit SES OTP)"
+  echo "  Storefront: $SF_URL  (Cognito custom auth · 6-digit Brevo OTP)"
 fi
 echo "  Console:    $CO_URL  (Cognito staff login · pool $POOL_ID)"
 echo "  API:        $API_PUBLIC"

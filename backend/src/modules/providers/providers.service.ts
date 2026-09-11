@@ -4,17 +4,21 @@ import { EmailAdminService } from '../notifications/email-admin.service';
 import { EmailRateLimitService } from '../notifications/email-rate-limit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AwsUsageBundle, AwsUsageService } from './aws-usage.service';
+import {
+  BrevoUsageMetrics,
+  BrevoUsageService,
+} from './brevo-usage.service';
 import { NeonUsageService, NeonUsageMetrics } from './neon-usage.service';
 import {
   ProviderSeverity,
   severityToAlertSeverity,
   maxSeverity,
 } from './provider-severity.util';
-import { SesUsageService } from './ses-usage.service';
 
 export type ProvidersStatusResponse = {
   polledAt: string;
   aws: AwsUsageBundle;
+  brevo: BrevoUsageMetrics & { severity: ProviderSeverity };
   neon: NeonUsageMetrics & { severity: ProviderSeverity };
   emailAnalytics: Awaited<ReturnType<EmailAdminService['analytics']>>;
   outboundPaused: boolean;
@@ -30,7 +34,7 @@ export class ProvidersService {
 
   constructor(
     private readonly aws: AwsUsageService,
-    private readonly ses: SesUsageService,
+    private readonly brevo: BrevoUsageService,
     private readonly neon: NeonUsageService,
     private readonly emailAdmin: EmailAdminService,
     private readonly emailRateLimit: EmailRateLimitService,
@@ -47,26 +51,33 @@ export class ProvidersService {
   }
 
   async refreshAll(range = '7d'): Promise<ProvidersStatusResponse> {
-    const [awsBundle, neonR, emailAnalytics, otpSendsLast24h] = await Promise.all([
-      this.aws.poll(),
-      this.neon.poll(),
-      this.emailAdmin.analytics({ range }),
-      this.emailRateLimit.countOtpLast24h(),
-    ]);
+    const [awsBundle, brevoR, neonR, emailAnalytics, otpSendsLast24h] =
+      await Promise.all([
+        this.aws.poll(),
+        this.brevo.poll(),
+        this.neon.poll(),
+        this.emailAdmin.analytics({ range }),
+        this.emailRateLimit.countOtpLast24h(),
+      ]);
 
     await Promise.all([
-      this.ses.persistSnapshot(awsBundle.ses, awsBundle.ses.severity),
+      this.brevo.persistSnapshot(brevoR.metrics, brevoR.severity),
       this.aws.persistSnapshots(awsBundle),
       this.neon.persistSnapshot(neonR.metrics, neonR.severity),
     ]);
 
-    await this.maybeEmitAlerts({ aws: awsBundle, neon: neonR });
+    await this.maybeEmitAlerts({
+      aws: awsBundle,
+      brevo: { ...brevoR.metrics, severity: brevoR.severity },
+      neon: neonR,
+    });
 
     const settings = await this.notifications.getOrCreateSettings();
 
     const status: ProvidersStatusResponse = {
       polledAt: new Date().toISOString(),
       aws: awsBundle,
+      brevo: { ...brevoR.metrics, severity: brevoR.severity },
       neon: { ...neonR.metrics, severity: neonR.severity },
       emailAnalytics,
       outboundPaused: settings.outboundPaused,
@@ -89,10 +100,12 @@ export class ProvidersService {
 
   private async maybeEmitAlerts(input: {
     aws: AwsUsageBundle;
+    brevo: BrevoUsageMetrics & { severity: ProviderSeverity };
     neon: { metrics: NeonUsageMetrics; severity: ProviderSeverity };
   }) {
     const overall = maxSeverity([
       input.aws.severity,
+      input.brevo.severity,
       input.neon.severity,
     ]);
     if (overall === 'info') return;
@@ -105,16 +118,42 @@ export class ProvidersService {
     }> = [];
 
     if (
-      input.aws.ses.severity === 'warning' ||
-      input.aws.ses.severity === 'high' ||
-      input.aws.ses.severity === 'critical'
+      input.brevo.relayEnabled === false ||
+      input.brevo.severity === 'critical'
     ) {
-      alerts.push({
-        type: 'infra.ses_quota',
-        severity: input.aws.ses.severity,
-        title: `SES 24h send ${input.aws.ses.sentLast24h ?? '?'}/${input.aws.ses.max24HourSend ?? '?'}`,
-        href: '/providers',
-      });
+      if (input.brevo.relayEnabled === false) {
+        alerts.push({
+          type: 'infra.brevo_relay',
+          severity: 'critical',
+          title: 'Brevo transactional relay is off',
+          href: '/settings/infrastructure',
+        });
+      }
+      if (input.brevo.domainAuthenticated === false) {
+        alerts.push({
+          type: 'infra.brevo_domain',
+          severity: 'critical',
+          title: 'yyekah.com is not authenticated on Brevo',
+          href: '/settings/infrastructure',
+        });
+      }
+    }
+    if (
+      input.brevo.severity === 'warning' ||
+      input.brevo.severity === 'high' ||
+      input.brevo.severity === 'critical'
+    ) {
+      if (
+        input.brevo.creditsRemaining != null &&
+        input.brevo.creditsRemaining < 50
+      ) {
+        alerts.push({
+          type: 'infra.brevo_credits',
+          severity: input.brevo.severity,
+          title: `Brevo credits remaining ${input.brevo.creditsRemaining}`,
+          href: '/settings/infrastructure',
+        });
+      }
     }
     if (
       input.aws.ecs.severity === 'warning' ||

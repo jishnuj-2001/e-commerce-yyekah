@@ -1,7 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
-import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 import * as path from 'path';
 
@@ -9,7 +9,7 @@ export interface AuthStackProps extends cdk.StackProps {
   envName: string;
   storefrontCallbackUrls: string[];
   consoleCallbackUrls: string[];
-  /** SES-verified From for customer pool OTP email (sandbox: personal Gmail). */
+  /** From address for shopper OTP via Brevo. */
   customerPoolEmailFrom?: string;
 }
 
@@ -18,6 +18,7 @@ export class AuthStack extends cdk.Stack {
   readonly customerUserPool: cognito.UserPool;
   readonly consoleClient: cognito.UserPoolClient;
   readonly storefrontClient: cognito.UserPoolClient;
+  readonly brevoSecret: secretsmanager.Secret;
 
   constructor(scope: Construct, id: string, props: AuthStackProps) {
     super(scope, id, props);
@@ -85,6 +86,14 @@ export class AuthStack extends cdk.Stack {
     const customerEmailFrom =
       props.customerPoolEmailFrom?.trim() || 'hello@yyekah.com';
 
+    this.brevoSecret = new secretsmanager.Secret(this, 'BrevoConfig', {
+      secretName: `yyekah/${props.envName}/brevo`,
+      description: 'JSON: apiKey (Brevo REST API key, xkeysib-; not SMTP xsmtpsib-)',
+      secretObjectValue: {
+        apiKey: cdk.SecretValue.unsafePlainText('replace-me'),
+      },
+    });
+
     const customerPreSignUp = new lambda.Function(this, 'CustomerPreSignUp', {
       functionName: `yyekah-customer-pre-signup-${props.envName}`,
       runtime: lambda.Runtime.NODEJS_22_X,
@@ -105,8 +114,8 @@ export class AuthStack extends cdk.Stack {
     );
     const otpEnv = {
       FROM_EMAIL: customerEmailFrom,
-      OTP_TEMPLATE: 'yyekah-auth-otp',
       LOGO_URL: 'https://d3dkk5ij56181z.cloudfront.net/brand/logo-ink.png',
+      BREVO_SECRET_ARN: this.brevoSecret.secretArn,
     };
 
     const defineAuthChallenge = new lambda.Function(
@@ -132,15 +141,10 @@ export class AuthStack extends cdk.Stack {
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(15),
         environment: otpEnv,
-        description: 'Generate 6-digit OTP and send via SES',
+        description: 'Generate 6-digit OTP and send via Brevo',
       },
     );
-    createAuthChallenge.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['ses:SendEmail', 'ses:SendTemplatedEmail'],
-        resources: ['*'],
-      }),
-    );
+    this.brevoSecret.grantRead(createAuthChallenge);
 
     const verifyAuthChallenge = new lambda.Function(
       this,
@@ -173,18 +177,13 @@ export class AuthStack extends cdk.Stack {
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       featurePlan: cognito.FeaturePlan.ESSENTIALS,
-      // Passwordless shop login uses CUSTOM_AUTH + SES templates (6-digit).
-      // Managed EMAIL_OTP stays available as fallback factor.
+      // Passwordless shop login uses CUSTOM_AUTH + Brevo only.
+      // Do not enable Cognito emailOtp — that sends via SES.
       signInPolicy: {
         allowedFirstAuthFactors: {
           password: true,
-          emailOtp: true,
         },
       },
-      email: cognito.UserPoolEmail.withSES({
-        fromEmail: customerEmailFrom,
-        fromName: 'YYEKAH',
-      }),
       lambdaTriggers: {
         preSignUp: customerPreSignUp,
         defineAuthChallenge,

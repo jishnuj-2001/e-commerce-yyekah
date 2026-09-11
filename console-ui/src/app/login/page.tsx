@@ -8,6 +8,7 @@ import { useNavLoading } from "@/components/navigation-loading";
 import { Button, FieldLabel } from "@/components/ui-kit";
 import { StaffRole } from "@/lib/auth";
 import { ROUTES } from "@/lib/routes";
+import { useLiveProduction } from "@/lib/runtime-env";
 
 const ROLES: { role: StaffRole; blurb: string }[] = [
   { role: "OWNER", blurb: "Full access" },
@@ -36,7 +37,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const isProdEnv = process.env.NODE_ENV === "production";
+  const isLiveProd = useLiveProduction();
 
   useEffect(() => {
     if (user) {
@@ -351,9 +352,11 @@ export default function LoginPage() {
         ) : null}
 
         <p className="mt-4 text-center text-[11px] text-muted">
-          {authMode === "cognito" ? "Cognito auth" : "Dev · mock roles"}
-          {" · "}
-          {isProdEnv ? "Production" : "Development"}
+          {isLiveProd
+            ? "Production"
+            : authMode === "cognito"
+              ? "Cognito auth"
+              : "Dev · mock roles"}
         </p>
       </form>
     </div>

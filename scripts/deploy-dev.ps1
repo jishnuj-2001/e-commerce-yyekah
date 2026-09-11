@@ -6,12 +6,12 @@ param(
   [string]$Account = "103731055251",
   [string]$RootDomain = "yyekah.com",
   [switch]$SkipCdk,
-  [bool]$StorefrontTestAuth = $true
+  [bool]$StorefrontTestAuth = $false
 )
 
 $Root = Split-Path -Parent $PSScriptRoot
-$StorefrontTestAuthValue = if ($EnvName -eq "dev") { "true" } elseif ($StorefrontTestAuth) { "true" } else { "false" }
-Write-Host "Storefront test auth (mock OTP): $StorefrontTestAuthValue"
+$StorefrontTestAuthValue = if ($StorefrontTestAuth) { "true" } else { "false" }
+Write-Host "Storefront test auth (API OTP path): $StorefrontTestAuthValue"
 Write-Host "Custom domain root: $(if ($RootDomain) { $RootDomain } else { '<none>' })"
 
 function Read-DotEnvValue {
@@ -72,11 +72,7 @@ if ($RootDomain) {
 if ($LASTEXITCODE -ne 0) { throw "cdk deploy failed" }
 }
 
-Write-Host "==> SES templates upsert"
-Set-Location (Join-Path $Root "backend")
-if (-not (Test-Path "node_modules")) { npm ci }
-npx ts-node --transpile-only scripts/deploy-ses-templates.ts
-if ($LASTEXITCODE -ne 0) { throw "SES template upsert failed" }
+Write-Host "==> Skip SES template upsert (email is Brevo HTML)"
 Set-Location $Root
 
 aws secretsmanager put-secret-value `
@@ -106,6 +102,23 @@ if ($DelhiveryToken -and $DelhiveryToken -ne "replace-me") {
 }
 
 # MSG91 secret removed from CDK stack — SMS deferred until India DLT
+
+$BrevoKey = $env:BREVO_API_KEY
+if (-not $BrevoKey) { $BrevoKey = Read-DotEnvValue $BackendEnv "BREVO_API_KEY" }
+if ($BrevoKey -and $BrevoKey -ne "replace-me") {
+  $BrevoJson = (@{ apiKey = $BrevoKey } | ConvertTo-Json -Compress)
+  aws secretsmanager put-secret-value `
+    --secret-id "yyekah/$EnvName/brevo" `
+    --secret-string $BrevoJson `
+    --region $Region 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not update yyekah/$EnvName/brevo (create stacks / secret first)."
+  } else {
+    Write-Host "==> Updated Brevo secret"
+  }
+} else {
+  Write-Warning "BREVO_API_KEY missing — OTP and order mail fail until secret yyekah/$EnvName/brevo is set."
+}
 
 Write-Host "==> Prisma db push (Neon schema sync)"
 Set-Location (Join-Path $Root "backend")
@@ -400,9 +413,9 @@ try {
 Write-Host ""
 Write-Host "Done."
 if ($StorefrontTestAuthValue -eq "true") {
-  Write-Host "  Storefront: $SfUrl  (mock OTP 123456 — test shop login)"
+  Write-Host "  Storefront: $SfUrl  (API OTP path — random 6-digit via Brevo)"
 } else {
-  Write-Host "  Storefront: $SfUrl  (Cognito custom auth · 4-digit SES OTP)"
+  Write-Host "  Storefront: $SfUrl  (Cognito custom auth · 6-digit Brevo OTP)"
 }
 Write-Host "  Console:    $CoUrl  (staff pool $PoolId)"
 Write-Host "  API:        $ApiPublic"

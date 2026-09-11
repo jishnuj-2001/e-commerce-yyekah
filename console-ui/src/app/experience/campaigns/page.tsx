@@ -12,7 +12,7 @@ function CampaignsPageInner() {
       <PageHeader
         eyebrow="Experience"
         title="Email campaigns"
-        description="SES announcement emails to opted-in shoppers with verified profile email. Not the storefront ticker — that is Announcements. Checkout discounts live under Offers."
+        description="Announcement emails to opted-in shoppers with verified profile email. Not the storefront ticker — that is Announcements. Checkout discounts live under Offers."
         actions={
           <>
             <Link href="/experience/offers">

@@ -65,17 +65,3 @@ export declare function wrapBrandedEmail(params: {
     /** OTP and all contemporary templates stay ink-on-white. */
     forceLight?: boolean;
 }): string;
-/** SES Handlebars shell — logoUrl is a template variable. */
-export declare function sesBrandShell(bodyHtml: string, opts?: {
-    preheader?: string;
-    forceLight?: boolean;
-    footerNote?: string;
-}): string;
-export type SesTemplateSpec = {
-    id: string;
-    name: string;
-    subject: string;
-    html: string;
-    text: string;
-};
-export declare const SES_TEMPLATE_SPECS: SesTemplateSpec[];

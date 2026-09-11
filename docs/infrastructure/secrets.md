@@ -28,27 +28,28 @@ CDK sets **non-secret** flags per environment (`envName`). Secrets (keys, tokens
 
 | Variable | Local `.env.example` | ECS `envName != prod` |
 |----------|----------------------|------------------------|
-| `TEST_OTP` | `true` | `true` |
-| `OTP_DEV_CODE` | `123456` | `123456` |
+| `STOREFRONT_TEST_AUTH` | `false` | `false` |
 | `PAYMENTS_DISABLED` | `false` (+ `rzp_test_*`) | `false` |
 | `DELHIVERY_SIM_PICKUP` | `true` | `true` |
 | `DELHIVERY_SIM_AFTER_PICKUP` | `true` | `true` |
 | `DELHIVERY_BASE_URL` | staging | staging |
 
-Prod CDK: `TEST_OTP=false`, Delhivery sim flags `false`, live Delhivery base URL.
+Prod CDK: `STOREFRONT_TEST_AUTH=false`, Delhivery sim flags `false`, live Delhivery base URL.
 
 ## Phase 2 env (backend)
 
 | Variable | Purpose |
 |----------|---------|
-| `TEST_OTP=true` | Fixed `OTP_DEV_CODE`; no Resend/MSG91 on shopper OTP |
-| `OTP_DEV_CODE` | Dev OTP when `TEST_OTP=true` (required in that mode) |
+| `STOREFRONT_TEST_AUTH=true` | API OTP path; still emails a random 6-digit via Brevo |
+| `BREVO_API_KEY` | Transactional email via Brevo (fail if unset except `EMAIL_TRANSPORT=mock`) |
+| `EMAIL_FROM_*` | From mailboxes (must match Brevo senders) |
+| `EMAIL_REPLY_TO` | Reply-To (hello@) |
 | `PAYMENTS_DISABLED=true` | Skip Razorpay; checkout marks orders `PAID` immediately |
 | `PAYMENTS_DISABLED=false` + `rzp_test_*` | Razorpay **Test Mode** (test cards, no live money) |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Razorpay keys |
 | `RAZORPAY_WEBHOOK_SECRET` | Verify `POST /api/webhooks/razorpay` |
-| `RESEND_API_KEY` | Transactional email via Resend (mock log if unset / `replace-me`) |
-| `EMAIL_FROM` | Resend from address (verified domain) |
+| `RESEND_API_KEY` | Deprecated — do not use |
+| `EMAIL_FROM` | Legacy alias; prefer `EMAIL_FROM_*` |
 | `EMAIL_LOGO_URL` | Logo URL in transactional emails |
 | `MSG91_AUTH_KEY` | SMS OTP (ignored when `TEST_OTP=true`) |
 | `MSG91_OTP_TEMPLATE_ID` | Server OTP API (recommended) |
@@ -70,21 +71,20 @@ Prod CDK: `TEST_OTP=false`, Delhivery sim flags `false`, live Delhivery base URL
 - Setup: paste keys into GitHub Environment `dev` or `.\scripts\put-razorpay-secret.ps1` → redeploy ECS
 - Webhook URL: `{ApiPublicUrl}/webhooks/razorpay` (dev: `https://api.dev.yyekah.com/api/webhooks/razorpay`). Deploy · Dev syncs this from Secrets Manager keys so it is not left on the old CloudFront host.
 
-### Resend (AWS)
-
-- Secret name: `yyekah/{env}/resend` (JSON key `RESEND_API_KEY`)
-- Task env: `EMAIL_FROM=YYEKAH <onboarding@resend.dev>` (CDK)
-- Free tier: **3,000/mo**, hard cap **100/day** — fine for Pilot; upgrade to Pro when tight
-- Setup: Resend dashboard → verify domain → paste `re_…` into Secrets Manager → redeploy ECS
-- Health: `GET /api/health` → `checks.email` is `resend` or `mock`
-- OTP SMS stays MSG91 (not Resend) when `TEST_OTP=false`
-
 ### MSG91 (AWS)
 
 - Secret name: `yyekah/{env}/msg91` (JSON: `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`, `MSG91_WIDGET_ID`)
-- Task env: `TEST_OTP=true` + `OTP_DEV_CODE=123456` on non-prod (fixed dev OTP)
+- Shopper login OTP is **Brevo email**, not MSG91.
 - Setup: GitHub Environment secrets or `.\scripts\put-msg91-secret.ps1` → CDK deploy once (creates secret) + ECS restart
-- When `TEST_OTP=false`, set `MSG91_OTP_TEMPLATE_ID` (recommended) or `MSG91_WIDGET_ID`
+
+### Brevo (AWS)
+
+- Secret name: `yyekah/{env}/brevo` (JSON key `apiKey`)
+- Task env: `EMAIL_TRANSPORT=brevo`, `EMAIL_FROM_*=hello@yyekah.com` / `orders@`
+- Setup: Brevo dashboard → verify `yyekah.com` + `send.yyekah.com` → paste API key into Secrets Manager or GitHub Environment `BREVO_API_KEY` → Deploy · Dev with `run_cdk=true`
+- Health: `GET /api/health/details` → `checks.email` is `brevo`, `brevo-smtp-key`, `brevo-unconfigured`, or `mock`
+- Use an **API key** (`xkeysib-`), not an SMTP key (`xsmtpsib-`). Leave Brevo Authorized IPs unlocked (ECS IPs change).
+- Docs: [brevo.md](./brevo.md)
 
 ### Neon management API (usage polling)
 

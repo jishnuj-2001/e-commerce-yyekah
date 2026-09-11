@@ -1,54 +1,58 @@
 # Custom domain email (`hello@yyekah.com`)
 
-YYEKAH sends transactional mail via **Amazon SES** from **`hello@yyekah.com`** (orders, support, OTP, announcements). Receiving mail is separate (Google Workspace / Hostinger mailbox / forwarder).
+YYEKAH sends transactional mail via **Brevo** from **`hello@yyekah.com`** (orders, support, OTP, announcements). Receiving mail is separate (Google Workspace / Hostinger mailbox / forwarder). Click-tracking uses branded host **`send.yyekah.com`**.
 
 ## What you get
 
 | Direction | How |
 | --- | --- |
-| **Outbound** (orders, support, OTP) | SES From: `hello@yyekah.com` after domain verify |
+| **Outbound** (orders, support, OTP) | Brevo From: `hello@yyekah.com` after domain verify |
+| **Click/open wrappers** | `send.yyekah.com` (Brevo branded subdomain CNAMEs) |
 | **Inbound** (customers emailing hello@) | Google MX / mailbox you already set up |
 
-## 1. Verify `yyekah.com` in SES (send)
+## 1. Verify `yyekah.com` in Brevo (send)
 
-Deploy CDK with `-c rootDomain=yyekah.com` (Deploy · Dev `run_cdk=true`). Stack **YyekahSes-dev** creates a domain identity and outputs three **DKIM** CNAME pairs.
+In the Brevo dashboard, add and authenticate **yyekah.com**. Then in **Hostinger → DNS**:
 
-In **Hostinger → DNS** for `yyekah.com`, add:
-
-1. The **3 DKIM CNAMEs** from SES / stack outputs.
-2. **SPF** (one TXT on `@`) — include Google + SES:
+1. **Brevo DKIM CNAME(s)** — copy from the Brevo domain screen (not SES).
+2. **Branded subdomain** prefix `send` → add the CNAMEs Brevo shows for `send.yyekah.com`. Do not point `send` at CloudFront.
+3. **SPF** (one TXT on `@`) — include Google + Brevo:
 
    ```text
-   v=spf1 include:_spf.google.com include:amazonses.com ~all
+   v=spf1 include:_spf.google.com include:spf.brevo.com ~all
    ```
 
-3. **DMARC** (TXT on `_dmarc`):
+   Use Brevo’s exact `include:` if the dashboard differs. Remove `include:amazonses.com`.
+4. **DMARC** (TXT on `_dmarc`):
 
    ```text
    v=DMARC1; p=none; rua=mailto:hello@yyekah.com
    ```
 
-Wait until SES identity is **Verified**. Request [production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) before real customers (sandbox only delivers to verified recipients).
+Remove the three Amazon SES DKIM CNAMEs after Brevo is authenticated.
 
 ## 2. Inbox for `hello@yyekah.com`
 
-You already use Google for `hello@` (MX → `SMTP.GOOGLE.COM`). Keep that for inbound; SES only sends.
+You already use Google for `hello@` (MX → `SMTP.GOOGLE.COM`). Keep that for inbound; Brevo only sends.
 
 ## 3. App config
 
 API env (CDK):
 
-- `EMAIL_FROM_*=hello@yyekah.com`
-- `SES_REPLY_TO_SUPPORT=hello@yyekah.com`
-- Templates + toggles: [ses.md](./ses.md)
+- `EMAIL_TRANSPORT=brevo`
+- `EMAIL_FROM_*=hello@yyekah.com` (orders included)
+- `EMAIL_REPLY_TO=hello@yyekah.com`
+- Secret `yyekah/{env}/brevo` → `BREVO_API_KEY`
+
+Templates + toggles: [brevo.md](./brevo.md)
 
 ## Checklist
 
-1. [ ] CDK deploy with `rootDomain=yyekah.com`
-2. [ ] 3× SES DKIM CNAMEs on Hostinger
-3. [ ] SPF includes Google + `amazonses.com`
+1. [ ] Brevo account, sender `hello@yyekah.com`, domain `yyekah.com` authenticated
+2. [ ] Hostinger: Brevo DKIM + `send.yyekah.com` CNAMEs
+3. [ ] SPF includes Google + `spf.brevo.com` (no `amazonses.com`)
 4. [ ] DMARC TXT
-5. [ ] SES identity **Verified**
-6. [ ] SES production access
+5. [ ] **API key** (`xkeysib-`, not SMTP `xsmtpsib-`) in `backend/.env` and secret `yyekah/dev/brevo`
+6. [ ] Brevo Authorized IPs left unlocked (do not block unknown IPs)
 7. [ ] Traffic CNAMEs for `dev` / `console.dev` / `api.dev` → CloudFront ([custom-domain-dev.md](./custom-domain-dev.md))
-8. [ ] Test order confirmation + 4-digit login OTP
+8. [ ] Test order confirmation + 6-digit login OTP to an unverified Gmail

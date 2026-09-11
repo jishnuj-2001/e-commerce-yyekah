@@ -4,6 +4,8 @@ import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   DEFAULT_EMAIL_LOGO_URL,
+  DEFAULT_FROM_MAILBOX,
+  canonicalFromMailbox,
   defaultCategoryEnabled,
   defaultEventEnabled,
   defaultFromAddresses,
@@ -17,7 +19,7 @@ import {
   sandboxFromAddress,
 } from './email.constants';
 import { NotificationsService } from './notifications.service';
-import { SesEmailService } from './ses-email.service';
+import { BrevoEmailService } from './brevo-email.service';
 import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
 
 function maskDestination(to: string, channel: string): string {
@@ -78,17 +80,20 @@ export class EmailAdminService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
-    private readonly ses: SesEmailService,
+    private readonly brevo: BrevoEmailService,
   ) {}
 
   async getSettings() {
     const row = await this.notifications.getOrCreateSettings();
-    const fromAddresses = {
+    const merged = {
       ...defaultFromAddresses(),
       ...(typeof row.fromAddresses === 'object' && row.fromAddresses
         ? (row.fromAddresses as Record<string, string>)
         : {}),
     };
+    const fromAddresses = Object.fromEntries(
+      Object.entries(merged).map(([k, v]) => [k, canonicalFromMailbox(v)]),
+    );
     const resolvedFromByCategory = Object.fromEntries(
       EMAIL_CATEGORIES.map((c) => [
         c,
@@ -99,10 +104,11 @@ export class EmailAdminService {
       row.logoUrl?.trim() ||
       (this.config.get<string>('EMAIL_LOGO_URL') || '').trim() ||
       DEFAULT_EMAIL_LOGO_URL;
-    const primaryFrom =
+    const primaryFrom = canonicalFromMailbox(
       row.fromAddress?.trim() ||
-      String(fromAddresses.AUTH || fromAddresses.ORDERS || '').trim() ||
-      'hello@yyekah.com';
+        String(fromAddresses.AUTH || fromAddresses.ORDERS || '').trim() ||
+        DEFAULT_FROM_MAILBOX,
+    );
 
     const catEnabled = {
       ...defaultCategoryEnabled(),
@@ -339,7 +345,7 @@ export class EmailAdminService {
         );
       }
       await this.assertVerifiedMailbox(mailbox);
-      next[cat] = mailbox;
+      next[cat] = canonicalFromMailbox(mailbox);
     }
     return next;
   }
@@ -350,19 +356,21 @@ export class EmailAdminService {
       throw new BadRequestException('From address must be user@domain');
     }
     if (sandboxFromAddress(this.config)) return;
-    if (this.ses.resolveTransport() !== 'ses') return;
-    const verified = await this.ses.listVerifiedIdentities();
-    if (!verified.length) return;
+    if (this.brevo.resolveTransport() !== 'brevo') return;
+    const senders = await this.brevo.listActiveSenders();
+    const domains = await this.brevo.listDomains();
+    if (!senders.length && !domains.length) return;
     const domain = mailbox.split('@')[1];
-    const ok = verified.some(
-      (id) =>
-        id.toLowerCase() === mailbox ||
-        id.toLowerCase() === domain ||
-        id.toLowerCase() === `*.${domain}`,
-    );
+    const ok =
+      senders.some((s) => s.active && s.email === mailbox) ||
+      domains.some(
+        (d) =>
+          (d.authenticated || d.verified) &&
+          (d.domainName === domain || d.domainName === `*.${domain}`),
+      );
     if (!ok) {
       throw new BadRequestException(
-        `${mailbox} is not a verified SES identity on this account`,
+        `${mailbox} is not an active Brevo sender on this account`,
       );
     }
   }

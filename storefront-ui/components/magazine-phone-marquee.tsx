@@ -11,7 +11,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { usePlayAfterReveal } from "@/lib/play-after-reveal";
 
 /** Slow drift — subpixel transform keeps this at ~60fps. */
 const PX_PER_SEC = 26;
@@ -43,9 +42,6 @@ export function MagazinePhoneMarquee({
   const raf = useRef(0);
   const [reduce, setReduce] = useState(false);
   const [narrow, setNarrow] = useState(false);
-  const play = usePlayAfterReveal(viewportRef);
-  const playRef = useRef(play);
-  playRef.current = play;
 
   useLayoutEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -95,7 +91,7 @@ export function MagazinePhoneMarquee({
       const w = loopW.current;
       const canLoop = w > viewport.clientWidth + 8;
       const dir = reverse ? -1 : 1;
-      if (!paused.current && !dragging.current && canLoop && playRef.current) {
+      if (!paused.current && !dragging.current && canLoop) {
         offset.current += dir * (PX_PER_SEC * dt) / 1000;
         apply();
       }

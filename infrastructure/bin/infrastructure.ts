@@ -4,7 +4,6 @@ import { AuthStack } from '../lib/auth-stack';
 import { StorageStack } from '../lib/storage-stack';
 import { ApiStack } from '../lib/api-stack';
 import { WebStack } from '../lib/web-stack';
-import { SesStack } from '../lib/ses-stack';
 import { EdgeCertStack } from '../lib/edge-cert-stack';
 import { hostsForEnv } from '../lib/domain-hosts';
 
@@ -19,11 +18,7 @@ const rootDomain = (
 
 const customerPoolEmailFrom =
   (app.node.tryGetContext('customerPoolEmailFrom') as string | undefined)?.trim() ||
-  (envName === 'prod' ? 'hello@yyekah.com' : 'scenariolyf@gmail.com');
-
-const sesSandboxFrom =
-  (app.node.tryGetContext('sesSandboxFrom') as string | undefined)?.trim() ||
-  (envName === 'prod' ? undefined : 'scenariolyf@gmail.com');
+  'hello@yyekah.com';
 
 const env = { account, region };
 
@@ -90,13 +85,6 @@ const storage = new StorageStack(app, `YyekahStorage-${envName}`, {
   assetsDomainName: hosts?.assets,
 });
 
-new SesStack(app, `YyekahSes-${envName}`, {
-  env,
-  envName,
-  sandboxEmailIdentity: sesSandboxFrom,
-  rootDomain: rootDomain || undefined,
-});
-
 new ApiStack(app, `YyekahApi-${envName}`, {
   env,
   crossRegionReferences: !!edgeCert,
@@ -111,4 +99,5 @@ new ApiStack(app, `YyekahApi-${envName}`, {
   extraCorsOrigins: corsOrigins,
   certificate: edgeCert?.certificate,
   apiDomainName: hosts?.api,
+  brevoSecret: auth.brevoSecret,
 });

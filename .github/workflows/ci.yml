@@ -86,7 +86,7 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: https://example.invalid/api
           NEXT_PUBLIC_USE_API_CATALOG: "true"
-          # CI uses mock shop auth (OTP 123456); deploy-dev toggles per environment
+          # CI storefront UI uses the API OTP path; backend EMAIL_TRANSPORT=mock in real deploys only via CI env
           NEXT_PUBLIC_STOREFRONT_TEST_AUTH: "true"
 
   console:
