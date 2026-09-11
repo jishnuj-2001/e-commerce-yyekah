@@ -8,6 +8,7 @@ import {
 } from "@/components/magazine-portrait-collage";
 import type { CollectionSection } from "@/lib/collections-api";
 import { mediaHref } from "@/lib/magazine-shop-links";
+import { magazineStillCaption } from "@/lib/magazine-band-copy";
 
 export const FRAMES_MAX = 4;
 
@@ -27,8 +28,9 @@ function resolveFrame(
   const href =
     (product ? `/product/${product.id}` : "") ||
     mediaHref(products, index, explicit, shopHref);
-  const caption =
-    String(frame.caption || "").trim() || String(product?.name || "").trim();
+  const caption = magazineStillCaption(
+    String(frame.caption || "").trim() || String(product?.name || "").trim(),
+  );
   return { ...frame, href, caption, productId: product?.id || explicit };
 }
 

@@ -9,9 +9,12 @@ import { MagazinePhoneMarquee } from "@/components/magazine-phone-marquee";
 import type { CollectionSection } from "@/lib/collections-api";
 import {
   mediaHref,
-  productCaption,
   type MagazineLinkProduct,
 } from "@/lib/magazine-shop-links";
+import {
+  magazineBandHeading,
+  magazineStillCaption,
+} from "@/lib/magazine-band-copy";
 
 export function CollectionStoriesBand({
   section,
@@ -28,7 +31,7 @@ export function CollectionStoriesBand({
   products?: MagazineLinkProduct[];
   shopHref?: string;
 }) {
-  void heading;
+  const title = magazineBandHeading(heading || section.title);
   const body = String(lede || section.body || "").trim();
   const ids = Array.isArray(section.productIds) ? section.productIds : [];
   const frames = framesFromSection(section)
@@ -42,20 +45,26 @@ export function CollectionStoriesBand({
         f.productId || ids[i],
         shopHref,
       ),
-      caption: productCaption(
-        products,
-        i,
-        f.productId || ids[i],
-        f.caption,
-      ),
+      caption: magazineStillCaption(f.caption),
     }));
-  if (!frames.length && !body) return null;
+  if (!frames.length && !body && !title) return null;
 
   return (
     <section className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8">
-      {body ? (
+      {title || body ? (
         <SectionReveal item variant="fade-up" className="mx-auto mb-5 max-w-[42rem]">
-          <p className="text-[14px] leading-[1.75] text-ink/60 sm:text-[15px]">{body}</p>
+          {title ? (
+            <h2 className="font-serif text-[clamp(1.5rem,3.5vw,2.5rem)] font-normal leading-[1.1] tracking-tight text-ink">
+              {title}
+            </h2>
+          ) : null}
+          {body ? (
+            <p
+              className={`${title ? "mt-4" : ""} text-[14px] leading-[1.75] text-ink/60 sm:text-[15px]`}
+            >
+              {body}
+            </p>
+          ) : null}
         </SectionReveal>
       ) : null}
       {frames.length === 1 ? (

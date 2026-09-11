@@ -18,49 +18,81 @@ import { useToast } from "@/components/toast";
 import { consoleApi } from "@/lib/api";
 import { ROUTES } from "@/lib/routes";
 import Link from "next/link";
+import {
+  DEFAULT_ABOUT_SECTIONS,
+  parseAboutSections,
+  type AboutSection,
+} from "@/lib/about-sections";
 
 const STOREFRONT_URL =
   process.env.NEXT_PUBLIC_STOREFRONT_URL || "http://localhost:3000";
 
-const POLICIES: {
+const PAGES: {
   key: string;
   label: string;
+  group: "Copy" | "Policies";
   preview?: string;
   helper?: string;
 }[] = [
   {
+    key: "home_hero_title",
+    label: "Footer tagline",
+    group: "Copy",
+    helper: "Short line under the logo in the storefront footer.",
+  },
+  {
+    key: "home_hero_body",
+    label: "Footer body",
+    group: "Copy",
+    helper: "Supporting sentence under the footer tagline.",
+  },
+  {
+    key: "collections_intro",
+    label: "Collections intro",
+    group: "Copy",
+    preview: `${STOREFRONT_URL}/collections`,
+    helper: "Lede under the Collections heading.",
+  },
+  {
     key: "policy_pdp_summary",
     label: "PDP trust line",
+    group: "Policies",
     helper: "Short checkout trust line on product pages.",
   },
   {
     key: "policy_returns",
     label: "Returns",
+    group: "Policies",
     preview: `${STOREFRONT_URL}/policies/returns`,
   },
   {
     key: "policy_refunds",
     label: "Refunds",
+    group: "Policies",
     preview: `${STOREFRONT_URL}/policies/refunds`,
   },
   {
     key: "policy_shipping",
     label: "Shipping",
+    group: "Policies",
     preview: `${STOREFRONT_URL}/policies/shipping`,
   },
   {
     key: "policy_privacy",
     label: "Privacy",
+    group: "Policies",
     preview: `${STOREFRONT_URL}/policies/privacy`,
   },
   {
     key: "policy_terms",
     label: "Terms of use",
+    group: "Policies",
     preview: `${STOREFRONT_URL}/policies/terms`,
   },
   {
     key: "policy_grievance",
     label: "Grievance redressal",
+    group: "Policies",
     preview: `${STOREFRONT_URL}/policies/grievance`,
   },
 ];
@@ -71,7 +103,12 @@ export default function SettingsContentPage() {
   const [baseline, setBaseline] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
-  const [selected, setSelected] = useState(POLICIES[0].key);
+  const [selected, setSelected] = useState(PAGES[0].key);
+  const [about, setAbout] = useState<AboutSection[]>(DEFAULT_ABOUT_SECTIONS);
+  const [aboutBaseline, setAboutBaseline] = useState<AboutSection[]>(
+    DEFAULT_ABOUT_SECTIONS,
+  );
+  const [aboutPending, setAboutPending] = useState(false);
 
   useEffect(() => {
     consoleApi
@@ -81,17 +118,21 @@ export default function SettingsContentPage() {
         for (const r of rows) next[r.key] = r.value;
         setMap(next);
         setBaseline(next);
+        const parsed = parseAboutSections(next.about_sections);
+        setAbout(parsed);
+        setAboutBaseline(parsed.map((s) => ({ ...s })));
       })
       .catch((e) => toast.error((e as Error).message))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const current = POLICIES.find((p) => p.key === selected) ?? POLICIES[0];
+  const current = PAGES.find((p) => p.key === selected) ?? PAGES[0];
   const draft = map[current.key] || "";
   const saved = baseline[current.key] || "";
   const dirty = draft !== saved;
-  const filled = POLICIES.filter((p) => (map[p.key] || "").trim()).length;
+  const filled = PAGES.filter((p) => (map[p.key] || "").trim()).length;
+  const aboutDirty = JSON.stringify(about) !== JSON.stringify(aboutBaseline);
 
   const wordCount = useMemo(() => {
     const t = draft.trim();
@@ -111,6 +152,27 @@ export default function SettingsContentPage() {
     }
   }
 
+  async function saveAbout() {
+    const payload = about
+      .map((s) => ({
+        title: s.title.trim(),
+        body: s.body.trim(),
+        image: s.image.trim(),
+      }))
+      .filter((s) => s.title && s.body && s.image);
+    setAboutPending(true);
+    try {
+      await consoleApi.upsertContent("about_sections", JSON.stringify(payload));
+      setAboutBaseline(payload.map((s) => ({ ...s })));
+      setMap((m) => ({ ...m, about_sections: JSON.stringify(payload) }));
+      toast.success("About sections saved");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setAboutPending(false);
+    }
+  }
+
   if (loading) {
     return (
       <RequireRole permission="settings.store">
@@ -124,7 +186,7 @@ export default function SettingsContentPage() {
       <PageHeader
         eyebrow="Settings"
         title="Content"
-        description="Legal copy for /policies/*. Homepage hero is Collections; about intro is General."
+        description="Footer copy, collections intro, About sections, and legal pages. Homepage magazine is Collections."
         actions={
           <Link href={ROUTES.settingsPolicies}>
             <Button size="sm" variant="secondary">
@@ -135,11 +197,11 @@ export default function SettingsContentPage() {
       />
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <StatTile label="Pages" value={String(POLICIES.length)} />
+        <StatTile label="Pages" value={String(PAGES.length)} />
         <StatTile
           label="Filled"
-          value={`${filled}/${POLICIES.length}`}
-          tone={filled === POLICIES.length ? "success" : "warning"}
+          value={`${filled}/${PAGES.length}`}
+          tone={filled === PAGES.length ? "success" : "warning"}
         />
         <StatTile
           label="Selected"
@@ -149,10 +211,10 @@ export default function SettingsContentPage() {
       </div>
 
       <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-[minmax(0,16rem)_1fr]">
-        <DataPanel title="Policy pages">
-          {POLICIES.length === 0 ? (
+        <DataPanel title="Store copy">
+          {PAGES.length === 0 ? (
             <div className="p-4">
-              <EmptyState title="No policy pages" />
+              <EmptyState title="No pages" />
             </div>
           ) : (
             <table className="console-table">
@@ -163,7 +225,7 @@ export default function SettingsContentPage() {
                 </tr>
               </thead>
               <tbody>
-                {POLICIES.map((p) => {
+                {PAGES.map((p) => {
                   const chars = (map[p.key] || "").trim().length;
                   const active = p.key === selected;
                   return (
@@ -174,6 +236,7 @@ export default function SettingsContentPage() {
                     >
                       <td>
                         <p className="font-medium text-ink">{p.label}</p>
+                        <p className="text-[11px] text-muted">{p.group}</p>
                         <SoftBadge tone={chars ? "olive" : "gold"}>
                           {chars ? "Drafted" : "Empty"}
                         </SoftBadge>
@@ -229,6 +292,93 @@ export default function SettingsContentPage() {
           </label>
         </Panel>
       </div>
+
+      <Panel className="mt-4">
+        <PanelHeader
+          title="About sections"
+          description="Story blocks on /about. Images: /editorial/… or a YYEKAH media CDN URL. Intro paragraph is Settings → General."
+          actions={
+            <Button
+              size="sm"
+              loading={aboutPending}
+              disabled={!aboutDirty}
+              onClick={() => void saveAbout()}
+            >
+              Save sections
+            </Button>
+          }
+        />
+        <div className="space-y-4">
+          {about.map((section, i) => (
+            <div
+              key={i}
+              className="grid gap-2 border-t border-ink/10 pt-4 first:border-t-0 first:pt-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <FieldLabel>Section {i + 1}</FieldLabel>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setAbout(about.filter((_, idx) => idx !== i))}
+                >
+                  Remove
+                </Button>
+              </div>
+              <input
+                className="field"
+                placeholder="Title"
+                value={section.title}
+                onChange={(e) =>
+                  setAbout(
+                    about.map((s, idx) =>
+                      idx === i ? { ...s, title: e.target.value } : s,
+                    ),
+                  )
+                }
+              />
+              <input
+                className="field"
+                placeholder="Image path or CDN URL"
+                value={section.image}
+                onChange={(e) =>
+                  setAbout(
+                    about.map((s, idx) =>
+                      idx === i ? { ...s, image: e.target.value } : s,
+                    ),
+                  )
+                }
+              />
+              <textarea
+                className="field field-textarea"
+                rows={3}
+                placeholder="Body"
+                value={section.body}
+                onChange={(e) =>
+                  setAbout(
+                    about.map((s, idx) =>
+                      idx === i ? { ...s, body: e.target.value } : s,
+                    ),
+                  )
+                }
+              />
+            </div>
+          ))}
+          {about.length < 12 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                setAbout([
+                  ...about,
+                  { title: "", body: "", image: "/editorial/hero-lookbook.png" },
+                ])
+              }
+            >
+              Add section
+            </Button>
+          ) : null}
+        </div>
+      </Panel>
     </RequireRole>
   );
 }

@@ -7,26 +7,16 @@ import { FooterSkeleton } from "@/components/skeletons";
 import SectionReveal from "@/components/section-reveal";
 import MarketSelector from "@/components/market-selector";
 import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
+import {
+  DEFAULT_LEGAL_NAV,
+  DEFAULT_PRIMARY_NAV,
+  parseStoreNav,
+  type StoreNavLink,
+} from "@/lib/store-nav";
 
 const FALLBACK_TAGLINE = "Made once. Worn often.";
 const FALLBACK_BODY =
   "Handloom, plant dyes, and measured embroidery — limited editions, never restocked.";
-
-const EXPLORE = [
-  { href: "/", label: "Latest" },
-  { href: "/collections", label: "Collections" },
-  { href: "/shop", label: "Shop" },
-  { href: "/about", label: "About" },
-] as const;
-
-const LEGAL = [
-  { href: "/policies/shipping", label: "Shipping" },
-  { href: "/policies/returns", label: "Returns" },
-  { href: "/policies/refunds", label: "Refunds" },
-  { href: "/policies/privacy", label: "Privacy" },
-  { href: "/policies/terms", label: "Terms" },
-  { href: "/policies/grievance", label: "Grievance" },
-] as const;
 
 function FooterLink({
   href,
@@ -53,6 +43,8 @@ export default function Footer() {
   const [grievancePhone, setGrievancePhone] = useState<string | null>(null);
   const [tagline, setTagline] = useState<string | null>(null);
   const [body, setBody] = useState<string | null>(null);
+  const [explore, setExplore] = useState<StoreNavLink[]>(DEFAULT_PRIMARY_NAV);
+  const [legal, setLegal] = useState<StoreNavLink[]>(DEFAULT_LEGAL_NAV);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -65,6 +57,9 @@ export default function Footer() {
         setGrievancePhone(boot?.grievanceOfficerPhone?.trim() || null);
         setTagline(content.home_hero_title?.trim() || FALLBACK_TAGLINE);
         setBody(content.home_hero_body?.trim() || FALLBACK_BODY);
+        const nav = parseStoreNav(boot?.navJson);
+        setExplore(nav.primary);
+        setLegal(nav.legal);
       })
       .catch(() => {
         setSupportEmail("hello@yyekah.com");
@@ -96,8 +91,8 @@ export default function Footer() {
             Explore
           </p>
           <ul className="mt-4 space-y-3">
-            {EXPLORE.map((l) => (
-              <li key={l.href}>
+            {explore.map((l) => (
+              <li key={`${l.href}-${l.label}`}>
                 <FooterLink href={l.href}>{l.label}</FooterLink>
               </li>
             ))}
@@ -111,8 +106,8 @@ export default function Footer() {
             Help
           </p>
           <ul className="mt-4 space-y-3">
-            {LEGAL.map((l) => (
-              <li key={l.href}>
+            {legal.map((l) => (
+              <li key={`${l.href}-${l.label}`}>
                 <FooterLink href={l.href}>{l.label}</FooterLink>
               </li>
             ))}

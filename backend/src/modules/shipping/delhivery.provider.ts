@@ -13,7 +13,10 @@ import type {
 } from './shipping.provider';
 import { DelhiveryApiService } from './delhivery-api.service';
 import { resolveReturnAddress } from './delhivery.util';
-import { buildDelhiveryStyleLabelHtml } from './waybill-label';
+import {
+  buildDelhiveryStyleLabelHtml,
+  shipmentLabelExtras,
+} from './waybill-label';
 
 type DelhiveryCreateResponse = {
   success?: boolean | number | string;
@@ -440,10 +443,22 @@ export class DelhiveryProvider implements ShippingProvider {
       this.strField(pkg, 'address') ||
       [ship.line1, ship.line2].filter(Boolean).join(', ');
     const cityLine = [ship.city, ship.state, destPin].filter(Boolean).join(', ');
+    const returnTo =
+      wh.returnSameAsPickup === false
+        ? {
+            line1: wh.returnLine1 || wh.line1,
+            line2: wh.line2,
+            city: wh.returnCity || wh.city,
+            state: wh.returnState || wh.state,
+            pincode: wh.returnPincode || wh.pincode,
+          }
+        : wh;
     const returnAddr = [
-      wh.line1,
-      wh.line2,
-      `${wh.city} ${wh.pincode}`,
+      returnTo.line1,
+      returnTo.line2,
+      [returnTo.city, returnTo.state, returnTo.pincode]
+        .filter(Boolean)
+        .join(', '),
     ]
       .filter(Boolean)
       .join(', ');
@@ -469,6 +484,7 @@ export class DelhiveryProvider implements ShippingProvider {
       returnAddr,
       weight: weight || undefined,
       products,
+      ...shipmentLabelExtras(input),
     });
   }
 

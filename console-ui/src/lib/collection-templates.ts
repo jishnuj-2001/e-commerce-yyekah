@@ -173,6 +173,20 @@ export function getTemplate(id?: string | null): CollectionTemplate {
   return TEMPLATE_DEFAULT;
 }
 
+/** Inspector labels that must not print on the live magazine. */
+export function magazineBandHeading(raw?: string | null): string {
+  const t = String(raw || "").trim();
+  if (!t) return "";
+  if (
+    /^(looks?|frames?|lookbook|overview|stories|on camera|the season|hero|craft|close)$/i.test(
+      t,
+    )
+  ) {
+    return "";
+  }
+  return t;
+}
+
 export function defaultShopHref(periodCode: string): string {
   const code = periodCode.trim();
   if (code) return `/shop?collection=${encodeURIComponent(code)}`;
@@ -267,11 +281,11 @@ export function buildDefaultSections(
     if (def.key === "stories") {
       return {
         ...base,
-        title: "Looks",
+        title: "",
         cards: [
-          { title: "Look 01", body: "", imageUrl: "" },
-          { title: "Look 02", body: "", imageUrl: "" },
-          { title: "Look 03", body: "", imageUrl: "" },
+          { title: "", body: "", imageUrl: "" },
+          { title: "", body: "", imageUrl: "" },
+          { title: "", body: "", imageUrl: "" },
         ],
       };
     }

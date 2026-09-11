@@ -36,6 +36,18 @@ export type CreateShipmentInput = {
   heightCm?: number;
   totalAmountInr?: number;
   productDescription?: string;
+  packIndex?: number;
+  packCount?: number;
+  itemCount?: number;
+  deliveryNo?: string;
+  merchant?: {
+    brand?: string;
+    fromName?: string;
+    legalName?: string;
+    registeredAddress?: string;
+    gstin?: string;
+    supportEmail?: string;
+  };
 };
 
 export type ProviderShipmentResult = {

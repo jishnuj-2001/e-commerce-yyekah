@@ -27,9 +27,9 @@ on:
         type: boolean
         default: true
       seed_markets:
-        description: "After schema sync — upsert India + intl market seed (idempotent)"
+        description: "First-time / empty env — create missing India + intl markets (does not overwrite console edits)"
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: yyekah-deploy-dev

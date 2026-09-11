@@ -6,41 +6,18 @@ import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
 import { AboutPageSkeleton } from "@/components/skeletons";
 import { FadeImage } from "@/components/fade-image";
 import SectionReveal from "@/components/section-reveal";
+import {
+  DEFAULT_ABOUT_SECTIONS,
+  parseAboutSections,
+  type AboutSection,
+} from "@/lib/about-sections";
 
 const FALLBACK =
   "YYEKAH releases limited seasonal editions — handloom and natural dye, made slowly. When a piece sells through, it is gone.";
 
-/** Local editorial stills only — avoid broken remote seed URLs on this page. */
-const SECTIONS = [
-  {
-    title: "Soil & seed",
-    body: "We start with fibre that can return to the earth. Regenerative choices over endless restock — cotton, linen, and plant dyes chosen for breath and longevity.",
-    image: "/editorial/values-cotton.png",
-  },
-  {
-    title: "Dyeing",
-    body: "Indigo and mineral baths set by hand. Colour that ages with you, not plastics that wash out in a season.",
-    image: "/editorial/craft-dyeing.png",
-  },
-  {
-    title: "Handloom",
-    body: "Cloth woven once per edition with weaving communities. No mill overruns. Each yard is counted into a limited cut.",
-    image: "/editorial/hero-lookbook.png",
-  },
-  {
-    title: "Community",
-    body: "Fair-paced work, living wages where we can influence them, and pieces made with people who know the loom — not anonymous factory lines.",
-    image: "/editorial/values-cotton.png",
-  },
-  {
-    title: "Wear longer",
-    body: "When a size sells through, it stays gone. We would rather you repair and restyle than chase the next drop of the same SKU.",
-    image: "/editorial/craft-dyeing.png",
-  },
-] as const;
-
 export default function AboutPage() {
   const [body, setBody] = useState<string | null>(null);
+  const [sections, setSections] = useState<AboutSection[]>(DEFAULT_ABOUT_SECTIONS);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -49,6 +26,7 @@ export default function AboutPage() {
         const fromSettings = boot?.aboutBody?.trim();
         const fromContent = content.about_body?.trim();
         setBody(fromSettings || fromContent || FALLBACK);
+        setSections(parseAboutSections(content.about_sections));
       })
       .catch(() => setBody(FALLBACK))
       .finally(() => setReady(true));
@@ -86,10 +64,10 @@ export default function AboutPage() {
         </p>
       </SectionReveal>
 
-      {SECTIONS.map((s, i) => (
+      {sections.map((s, i) => (
         <SectionReveal
           as="section"
-          key={s.title}
+          key={`${s.title}-${i}`}
           delay={40}
           className={i % 2 === 0 ? "bg-paper" : "bg-[#fafafa]"}
         >

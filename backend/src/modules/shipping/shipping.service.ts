@@ -198,6 +198,9 @@ export class ShippingService {
       this.provider.name === 'delhivery'
         ? this.resolveDelhiveryPickupName(wh)
         : wh.shiprocketPickupName?.trim() || wh.code || wh.name;
+    const packCount = Math.max(1, packs.length || 1);
+    const packIndex = pack?.sequence ?? 1;
+    const itemCount = packItems.reduce((n, i) => n + i.quantity, 0) || 1;
 
     const result = await this.provider.createShipment({
       orderId: order.id,
@@ -231,6 +234,23 @@ export class ShippingService {
       lengthCm: parcel?.lengthCm,
       widthCm: parcel?.widthCm,
       heightCm: parcel?.heightCm,
+      packIndex,
+      packCount,
+      itemCount,
+      deliveryNo: pack
+        ? `YYK${String(pack.sequence).padStart(2, '0')}${pack.id.slice(-8).toUpperCase()}`
+        : order.orderNumber,
+      merchant: {
+        brand: storeBits.storeName?.trim() || 'YYEKAH',
+        fromName:
+          storeBits.legalEntityName?.trim() ||
+          wh.registeredName?.trim() ||
+          'YYEKAH',
+        legalName: storeBits.legalEntityName?.trim() || undefined,
+        registeredAddress: storeBits.registeredAddress?.trim() || undefined,
+        gstin: storeBits.gstin?.trim() || undefined,
+        supportEmail: storeBits.supportEmail?.trim() || 'hello@yyekah.com',
+      },
     });
 
     const shipment = await this.prisma.$transaction(async (tx) => {
@@ -614,21 +634,32 @@ export class ShippingService {
 
     const order = await this.prisma.order.findUnique({
       where: { id: shipment.orderId },
-      include: { fulfillmentWarehouse: true },
+      include: { fulfillmentWarehouse: true, items: true },
     });
     const packWhId = packId || shipment.fulfillmentPackId;
     const pack = packWhId
       ? await this.prisma.fulfillmentPack.findUnique({
           where: { id: packWhId },
-          include: { warehouse: true },
+          include: { warehouse: true, lines: { include: { orderItem: true } } },
         })
       : null;
+    const packCount = pack
+      ? await this.prisma.fulfillmentPack.count({
+          where: { orderId: shipment.orderId },
+        })
+      : 1;
+    const store = await this.settings.get();
     const wh = pack?.warehouse ?? order?.fulfillmentWarehouse ?? null;
     const awb = shipment.awbCode || 'waybill';
     const orderNumber = order?.orderNumber || 'order';
     const filename = waybillFilename(orderNumber, awb);
     const title = waybillTitle(orderNumber, awb);
 
+    const packItems = pack?.lines.length
+      ? pack.lines.map((l) => l.orderItem)
+      : order?.items ?? [];
+    const itemCount =
+      packItems.reduce((n, i) => n + (i.quantity ?? 0), 0) || 1;
     const labelInput =
       order && wh
         ? {
@@ -645,6 +676,23 @@ export class ShippingService {
               state: order.shippingState || '',
               pincode: order.shippingPincode || '',
               phone: order.phone,
+            },
+            packIndex: pack?.sequence ?? 1,
+            packCount: Math.max(1, packCount),
+            itemCount,
+            deliveryNo: pack
+              ? `YYK${String(pack.sequence).padStart(2, '0')}${pack.id.slice(-8).toUpperCase()}`
+              : order.orderNumber,
+            merchant: {
+              brand: store.storeName?.trim() || 'YYEKAH',
+              fromName:
+                store.legalEntityName?.trim() ||
+                wh.registeredName?.trim() ||
+                'YYEKAH',
+              legalName: store.legalEntityName?.trim() || undefined,
+              registeredAddress: store.registeredAddress?.trim() || undefined,
+              gstin: store.gstin?.trim() || undefined,
+              supportEmail: store.supportEmail?.trim() || 'hello@yyekah.com',
             },
           }
         : null;

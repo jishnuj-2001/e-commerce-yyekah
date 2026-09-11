@@ -14,7 +14,35 @@ const DEFAULT_CONTENT: Record<string, string> = {
   originals_intro: '',
   handpicked_intro:
     'Selects - pieces we pick for lasting value. Timeless clothing, not trend-driven fashion.',
-  collections_intro: '',
+  collections_intro:
+    'Handloom, dye & embroidery — every season stays open. Shop in stock or show interest on sold-through pieces.',
+  about_sections: JSON.stringify([
+    {
+      title: 'Soil & seed',
+      body: 'We start with fibre that can return to the earth. Regenerative choices over endless restock — cotton, linen, and plant dyes chosen for breath and longevity.',
+      image: '/editorial/values-cotton.png',
+    },
+    {
+      title: 'Dyeing',
+      body: 'Indigo and mineral baths set by hand. Colour that ages with you, not plastics that wash out in a season.',
+      image: '/editorial/craft-dyeing.png',
+    },
+    {
+      title: 'Handloom',
+      body: 'Cloth woven once per edition with weaving communities. No mill overruns. Each yard is counted into a limited cut.',
+      image: '/editorial/hero-lookbook.png',
+    },
+    {
+      title: 'Community',
+      body: 'Fair-paced work, living wages where we can influence them, and pieces made with people who know the loom — not anonymous factory lines.',
+      image: '/editorial/values-cotton.png',
+    },
+    {
+      title: 'Wear longer',
+      body: 'When a size sells through, it stays gone. We would rather you repair and restyle than chase the next drop of the same SKU.',
+      image: '/editorial/craft-dyeing.png',
+    },
+  ]),
   home_featured_title: '',
   home_handpicked_title: '',
   policy_returns:

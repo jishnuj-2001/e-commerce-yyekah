@@ -1,6 +1,40 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../alerts/alerts.service';
+import { safeStorefrontHref } from '../../common/http/safe-href';
+
+type NavLink = { href: string; label: string };
+
+function sanitizeNavLinks(raw: unknown, max = 12): NavLink[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NavLink[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const label = String((item as { label?: unknown }).label ?? '')
+      .trim()
+      .slice(0, 40);
+    const href = safeStorefrontHref(
+      String((item as { href?: unknown }).href ?? ''),
+      '',
+    );
+    if (!label || !href || href.startsWith('http')) continue;
+    if (!href.startsWith('/') || href.startsWith('//')) continue;
+    out.push({ href, label });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function sanitizeNavJson(raw: unknown): { primary: NavLink[]; legal: NavLink[] } {
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as { primary?: unknown; explore?: unknown; legal?: unknown })
+      : {};
+  return {
+    primary: sanitizeNavLinks(obj.primary ?? obj.explore),
+    legal: sanitizeNavLinks(obj.legal),
+  };
+}
 
 @Injectable()
 export class SettingsService implements OnModuleInit {
@@ -117,7 +151,11 @@ export class SettingsService implements OnModuleInit {
           ? { aboutBody: aboutBody?.trim() || null }
           : {}),
         ...(navJson !== undefined
-          ? { navJson: navJson as import('@prisma/client').Prisma.InputJsonValue }
+          ? {
+              navJson: sanitizeNavJson(
+                navJson,
+              ) as import('@prisma/client').Prisma.InputJsonValue,
+            }
           : {}),
         ...(paymentMethods !== undefined
           ? {

@@ -5,7 +5,10 @@ import type {
   ProviderShipmentResult,
   ShippingProvider,
 } from './shipping.provider';
-import { buildDelhiveryStyleLabelHtml } from './waybill-label';
+import {
+  buildDelhiveryStyleLabelHtml,
+  shipmentLabelExtras,
+} from './waybill-label';
 
 @Injectable()
 export class ShiprocketSimulator implements ShippingProvider {
@@ -69,6 +72,7 @@ export class ShiprocketSimulator implements ShippingProvider {
         .filter(Boolean)
         .join(', '),
       products: input.productDescription || 'Return',
+      brand: 'YYEKAH',
     });
     return {
       externalShipmentId: `SIM-RVP-${input.orderNumber}-${rand}`,
@@ -96,6 +100,7 @@ export class ShiprocketSimulator implements ShippingProvider {
       returnAddr: [wh.line1, wh.city, wh.pincode].filter(Boolean).join(', '),
       weight: input.weightKg != null ? String(input.weightKg) : undefined,
       products: input.productDescription || 'Merchandise',
+      ...shipmentLabelExtras(input),
     });
   }
 }

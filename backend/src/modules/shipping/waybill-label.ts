@@ -31,11 +31,75 @@ export type DelhiveryStyleLabelInput = {
   returnAddr: string;
   weight?: string;
   products?: string;
+  /** Merchant packing-slip extras (Nykaa/PACKit-style). */
+  brand?: string;
+  service?: string;
+  fromName?: string;
+  boxIndex?: number;
+  boxCount?: number;
+  itemCount?: number;
+  deliveryNo?: string;
+  collectAmountInr?: number;
+  legalName?: string;
+  registeredAddress?: string;
+  gstin?: string;
+  supportEmail?: string;
 };
 
+function isCod(payType: string): boolean {
+  return /cod|cash/i.test(payType);
+}
+
+/** Pack + merchant extras shared by Delhivery fallback and simulator labels. */
+export function shipmentLabelExtras(input: {
+  packIndex?: number;
+  packCount?: number;
+  itemCount?: number;
+  deliveryNo?: string;
+  totalAmountInr?: number;
+  merchant?: {
+    brand?: string;
+    fromName?: string;
+    legalName?: string;
+    registeredAddress?: string;
+    gstin?: string;
+    supportEmail?: string;
+  };
+}): Pick<
+  DelhiveryStyleLabelInput,
+  | 'brand'
+  | 'fromName'
+  | 'boxIndex'
+  | 'boxCount'
+  | 'itemCount'
+  | 'deliveryNo'
+  | 'collectAmountInr'
+  | 'legalName'
+  | 'registeredAddress'
+  | 'gstin'
+  | 'supportEmail'
+> {
+  const m = input.merchant;
+  return {
+    brand: m?.brand,
+    fromName: m?.fromName,
+    boxIndex: input.packIndex,
+    boxCount: input.packCount,
+    itemCount: input.itemCount,
+    deliveryNo: input.deliveryNo,
+    collectAmountInr: input.totalAmountInr,
+    legalName: m?.legalName,
+    registeredAddress: m?.registeredAddress,
+    gstin: m?.gstin,
+    supportEmail: m?.supportEmail,
+  };
+}
+
 /**
- * Delhivery packing-slip layout when pdf=true is unavailable.
- * Spec: pdf=false JSON is rendered with encoding 128 (CODE128), 4R (4×6).
+ * Merchant packing slip (4R) when Delhivery pdf=true is unavailable.
+ * Layout follows the India D2C sticker: brand, ship-to, AWB barcode,
+ * prepaid/COD, order + delivery barcodes, return warehouse, legal footer.
+ * Official Delhivery PDF still wins when the packing_slip API returns one.
  */
 export function buildDelhiveryStyleLabelHtml(
   input: DelhiveryStyleLabelInput,
@@ -44,82 +108,145 @@ export function buildDelhiveryStyleLabelHtml(
   const oid = input.orderNumber.trim() || awb;
   const payType = input.payType?.trim() || 'Pre-paid';
   const sort = input.sortCode?.trim() || '';
-  const products = (input.products || 'Merchandise').slice(0, 48);
+  const brand = (input.brand || 'YYEKAH').trim();
+  const service = (input.service || 'Delhivery Surface').trim();
+  const fromName = (input.fromName || input.pickupName || brand).trim();
+  const boxIndex = Math.max(1, input.boxIndex ?? 1);
+  const boxCount = Math.max(boxIndex, input.boxCount ?? 1);
+  const itemCount = Math.max(1, input.itemCount ?? 1);
+  const deliveryNo = (input.deliveryNo || oid).trim();
+  const weight = (input.weight || '').trim();
+  const boxType = weight ? `${weight}/Apparel` : 'Apparel';
+  const prepaid = !isCod(payType);
+  const amount = prepaid
+    ? 'NIL'
+    : input.collectAmountInr != null
+      ? `₹${input.collectAmountInr}`
+      : 'COD';
+  const support = (input.supportEmail || 'hello@yyekah.com').trim();
+  const legalName = (input.legalName || fromName).trim();
+  const registered = (input.registeredAddress || '').trim();
+  const gstin = (input.gstin || '').trim();
   const title = waybillTitle(oid, awb);
   const e = esc;
+  const qrPayload = `https://www.delhivery.com/track-v2/package/${encodeURIComponent(awb)}`;
 
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/><title>${e(title)}</title>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <style>
   @page{size:4in 6in;margin:0}
   *{box-sizing:border-box}
-  body{margin:0;padding:8px;font-family:Calibri,Arial,sans-serif;color:#111;background:#fff}
-  .label{width:4in;min-height:5.6in;border:2px solid #111;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
-  .row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
-  .brand{font-size:14px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
-  .pt{font-size:12px;font-weight:700;border:1.5px solid #111;padding:2px 8px}
-  .sort{font-size:28px;font-weight:800;letter-spacing:.04em;line-height:1.1;text-align:center;padding:4px 0;border-top:1px solid #111;border-bottom:1px solid #111}
-  .awb-num{font-size:16px;font-weight:700;letter-spacing:.05em;text-align:center}
-  .bc{text-align:center} .bc svg{max-width:100%;height:auto}
-  .sec{font-size:11px;line-height:1.35}
-  .sec strong{display:block;font-size:9px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:2px}
-  .muted{color:#444;font-size:10px}
-  .hr{border:0;border-top:1px dashed #111;margin:2px 0}
-  @media print{body{padding:0} .label{border-width:1.5px}}
+  body{margin:0;padding:6px;font-family:Arial,Helvetica,sans-serif;color:#111;background:#fff}
+  .slip{width:4in;min-height:5.75in;border:1px solid #111;padding:8px 9px 6px;display:flex;flex-direction:column;gap:5px}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+  .brand{font-size:18px;font-weight:800;letter-spacing:.04em;line-height:1}
+  .meta{text-align:right;font-size:10px;line-height:1.35;font-weight:700}
+  .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:8px}
+  .k{font-size:8px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;margin-bottom:1px}
+  .v{font-size:11px;line-height:1.3}
+  .name{font-size:13px;font-weight:800;text-transform:uppercase}
+  .awb{font-size:13px;font-weight:800;letter-spacing:.04em;word-break:break-all}
+  .bc{line-height:0} .bc svg{max-width:100%;height:auto}
+  .pay{font-size:11px;font-weight:800;line-height:1.25;text-transform:uppercase}
+  .amt{font-size:12px;font-weight:800;margin-top:2px}
+  .ids .k{display:inline;margin-right:4px}
+  .ids .v{display:inline;font-weight:700}
+  .mid{display:grid;grid-template-columns:1fr 72px;gap:8px;align-items:end}
+  .qr{width:72px;height:72px} .qr svg{width:72px;height:72px}
+  .ret{font-size:10px;line-height:1.3}
+  .decl{font-size:7px;line-height:1.25;color:#333;border-top:1px solid #111;padding-top:4px}
+  .legal{font-size:7.5px;line-height:1.3;text-align:center;border-top:1px solid #111;padding-top:4px;margin-top:auto}
+  .foot{display:flex;justify-content:space-between;font-size:8px;font-weight:700}
+  hr{border:0;border-top:1px solid #111;margin:2px 0}
+  @media print{body{padding:0}}
 </style></head><body>
-<div class="label">
-  <div class="row">
-    <div class="brand">Delhivery</div>
-    <div class="pt">${e(payType)}</div>
+<div class="slip">
+  <div class="top">
+    <div class="brand">${e(brand)}</div>
+    <div class="meta">
+      ${e(service)}<br/>
+      ${sort ? `${e(sort)}<br/>` : ''}
+      Box No : ${boxIndex} / ${boxCount}<br/>
+      Box Type : ${e(boxType)}
+    </div>
   </div>
-  ${sort ? `<div class="sort">${e(sort)}</div>` : ''}
-  <div class="bc"><svg id="bc-awb"></svg></div>
-  <div class="awb-num">${e(awb)}</div>
-  <hr class="hr"/>
-  <div class="sec">
-    <strong>Ship to</strong>
-    ${e(input.consignee)}<br/>
-    ${e(input.addrLine)}<br/>
-    ${e(input.cityLine)}<br/>
-    Ph ${e(input.phone)}
-  </div>
-  <hr class="hr"/>
-  <div class="sec muted">
-    <strong>Return / pickup</strong>
-    ${e(input.pickupName)}<br/>
-    ${e(input.returnAddr)}
-  </div>
-  <hr class="hr"/>
-  <div class="row sec">
+  <div class="grid">
     <div>
-      <strong>Order</strong>
-      ${e(oid)}
+      <div class="k">From</div>
+      <div class="v">${e(fromName)}</div>
+      <div class="k" style="margin-top:6px">Ship to</div>
+      <div class="name">${e(input.consignee)}</div>
+      <div class="v">${e(input.addrLine)}<br/>${e(input.cityLine)}${
+        input.phone ? `<br/>${e(input.phone)}` : ''
+      }</div>
     </div>
-    <div class="muted" style="text-align:right">
-      ${input.weight ? `Wt ${e(input.weight)} kg<br/>` : ''}
-      ${e(products)}
+    <div>
+      <div class="k">Tracking#</div>
+      <div class="awb">${e(awb)}</div>
     </div>
+  </div>
+  <div class="bc"><svg id="bc-awb"></svg></div>
+  <div class="grid">
+    <div></div>
+    <div>
+      <div class="pay">${prepaid ? 'Prepaid shipment<br/>Do not collect cash' : 'Cash on delivery<br/>Collect cash'}</div>
+      <div class="amt">AMOUNT : ${e(amount)}</div>
+    </div>
+  </div>
+  <div class="ids v">
+    <div><span class="k">Order# :</span> ${e(oid)}</div>
+    <div><span class="k">Delivery# :</span> ${e(deliveryNo)}</div>
   </div>
   <div class="bc"><svg id="bc-oid"></svg></div>
+  <div class="mid">
+    <div class="v"><strong>Item(s) in the Box:</strong> ${itemCount}</div>
+    <div class="qr" id="qr"></div>
+  </div>
+  <hr/>
+  <div class="ret">
+    <div class="k">Return if undelivered to</div>
+    <strong>${e(input.pickupName || fromName)}</strong><br/>
+    ${e(input.returnAddr)}
+  </div>
+  <div class="decl">CUSTOMER SELF DECLARATION: I hereby confirm that the content of this package are being purchased for my internal and personal purpose and not for resale. I further understand and agree to ${e(brand)} Terms and Conditions.</div>
+  <div class="legal">
+    ${legalName ? `Registered Address for ${e(legalName)}` : ''}${
+      registered ? `<br/>${e(registered)}` : ''
+    }${gstin ? `<br/>GSTIN ${e(gstin)}` : ''}
+    <br/>For more information on your order or to return an item write to ${e(support)}
+    <div class="foot"><span></span><span>${boxIndex} / ${boxCount}</span></div>
+  </div>
 </div>
 <script>
 (function(){
   var awb=${JSON.stringify(awb)};
-  var oid=${JSON.stringify(oid)};
-  function draw(){
+  var delivery=${JSON.stringify(deliveryNo)};
+  var qrPayload=${JSON.stringify(qrPayload)};
+  function barcodes(){
     if(!window.JsBarcode) return;
     try{
-      JsBarcode("#bc-awb", awb, {format:"CODE128", width:1.6, height:52, displayValue:false, margin:0});
-      JsBarcode("#bc-oid", oid, {format:"CODE128", width:1.2, height:36, displayValue:true, fontSize:11, margin:0, textMargin:2});
+      JsBarcode("#bc-awb", awb, {format:"CODE128", width:1.45, height:44, displayValue:false, margin:0});
+      JsBarcode("#bc-oid", delivery, {format:"CODE128", width:1.15, height:32, displayValue:false, margin:0});
     }catch(e){}
   }
-  if(window.JsBarcode){ draw(); }
+  function qr(){
+    if(typeof qrcode!=="function") return;
+    try{
+      var q=qrcode(0,"M");
+      q.addData(qrPayload);
+      q.make();
+      document.getElementById("qr").innerHTML=q.createSvgTag({cellSize:2,margin:0,scalable:true});
+    }catch(e){}
+  }
+  function draw(){ barcodes(); qr(); }
+  if(window.JsBarcode && typeof qrcode==="function"){ draw(); }
   else {
     var t=setInterval(function(){
-      if(window.JsBarcode){ clearInterval(t); draw(); }
-    }, 50);
-    setTimeout(function(){ clearInterval(t); }, 2500);
+      if(window.JsBarcode && typeof qrcode==="function"){ clearInterval(t); draw(); }
+    },50);
+    setTimeout(function(){ clearInterval(t); draw(); },2500);
   }
 })();
 </script>

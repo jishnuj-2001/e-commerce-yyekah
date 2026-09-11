@@ -14,23 +14,92 @@ import {
   SoftBadge,
   StatTile,
 } from "@/components/ui-kit";
+import { useToast } from "@/components/toast";
 import { consoleApi, type ApiMarket } from "@/lib/api";
 import { gstinFormatOk } from "@/lib/india-gst";
 import { ROUTES } from "@/lib/routes";
+import {
+  DEFAULT_LEGAL_NAV,
+  DEFAULT_PRIMARY_NAV,
+  isSafeStoreNavHref,
+  parseStoreNav,
+  type StoreNavLink,
+} from "@/lib/store-nav";
 import { useStoreSettings } from "../use-store-settings";
+
+function NavLinkEditor({
+  rows,
+  onChange,
+}: {
+  rows: StoreNavLink[];
+  onChange: (next: StoreNavLink[]) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {rows.map((row, i) => (
+        <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+          <input
+            className="field"
+            value={row.label}
+            placeholder="Label"
+            onChange={(e) => {
+              const next = rows.map((r, idx) =>
+                idx === i ? { ...r, label: e.target.value } : r,
+              );
+              onChange(next);
+            }}
+          />
+          <input
+            className="field"
+            value={row.href}
+            placeholder="/path"
+            onChange={(e) => {
+              const next = rows.map((r, idx) =>
+                idx === i ? { ...r, href: e.target.value } : r,
+              );
+              onChange(next);
+            }}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => onChange(rows.filter((_, idx) => idx !== i))}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      {rows.length < 12 ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onChange([...rows, { href: "/", label: "" }])}
+        >
+          Add link
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 export default function SettingsGeneralPage() {
   const {
     form,
     set,
+    raw,
     backupMarket,
     loading,
     pending,
     dirty,
     saveFields,
     saveToggle,
+    reload,
   } = useStoreSettings();
   const [markets, setMarkets] = useState<ApiMarket[]>([]);
+  const [primary, setPrimary] = useState<StoreNavLink[]>(DEFAULT_PRIMARY_NAV);
+  const [legal, setLegal] = useState<StoreNavLink[]>(DEFAULT_LEGAL_NAV);
+  const [navPending, setNavPending] = useState(false);
+  const toast = useToast();
 
   useEffect(() => {
     consoleApi
@@ -38,6 +107,42 @@ export default function SettingsGeneralPage() {
       .then(setMarkets)
       .catch(() => setMarkets([]));
   }, []);
+
+  useEffect(() => {
+    const parsed = parseStoreNav(raw?.navJson);
+    setPrimary(parsed.primary);
+    setLegal(parsed.legal);
+  }, [raw]);
+
+  const savedNav = parseStoreNav(raw?.navJson);
+  const navDirty =
+    JSON.stringify(primary) !== JSON.stringify(savedNav.primary) ||
+    JSON.stringify(legal) !== JSON.stringify(savedNav.legal);
+
+  async function saveNav() {
+    const nextPrimary = primary.filter(
+      (r) => r.label.trim() && isSafeStoreNavHref(r.href),
+    );
+    const nextLegal = legal.filter(
+      (r) => r.label.trim() && isSafeStoreNavHref(r.href),
+    );
+    if (!nextPrimary.length) {
+      toast.error("Keep at least one header link with a /path href.");
+      return;
+    }
+    setNavPending(true);
+    try {
+      await consoleApi.updateSettings({
+        navJson: { primary: nextPrimary, legal: nextLegal },
+      });
+      toast.success("Navigation saved");
+      await reload();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setNavPending(false);
+    }
+  }
 
   const checks = useMemo(() => {
     const india =
@@ -311,7 +416,7 @@ export default function SettingsGeneralPage() {
         <Panel>
           <PanelHeader
             title="Brand"
-            description="About page body and storefront colors."
+            description="About intro and storefront colors (paper background and sage accent)."
             actions={
               <Button
                 size="sm"
@@ -362,6 +467,37 @@ export default function SettingsGeneralPage() {
           </div>
         </Panel>
       </div>
+
+      <Panel className="mt-4">
+        <PanelHeader
+          title="Storefront navigation"
+          description="Header and footer Explore links. Footer Help uses the legal list. Relative /paths only."
+          actions={
+            <Button
+              size="sm"
+              loading={navPending}
+              disabled={!navDirty}
+              onClick={() => void saveNav()}
+            >
+              Save nav
+            </Button>
+          }
+        />
+        <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+          <div>
+            <FieldLabel>Header / Explore</FieldLabel>
+            <div className="mt-2">
+              <NavLinkEditor rows={primary} onChange={setPrimary} />
+            </div>
+          </div>
+          <div>
+            <FieldLabel>Footer Help (legal)</FieldLabel>
+            <div className="mt-2">
+              <NavLinkEditor rows={legal} onChange={setLegal} />
+            </div>
+          </div>
+        </div>
+      </Panel>
 
       <DataPanel
         className="mt-4"

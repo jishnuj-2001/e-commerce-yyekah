@@ -117,6 +117,38 @@ export function CollectionSectionInspector({
               <Hint>Season tag comes from the collection season identifier.</Hint>
             </label>
             <label className="block">
+              <FieldLabel>Panel copy</FieldLabel>
+              <textarea
+                className="field mt-1 min-h-[4.5rem]"
+                value={String(section.body || "")}
+                onChange={(e) => patch({ body: e.target.value })}
+                placeholder="Plant indigo, madder, and bandhani on Indian cotton."
+              />
+              <Hint>
+                Shown on the film, under the name. Empty falls back to the
+                collection subtitle.
+              </Hint>
+            </label>
+            <label className="block">
+              <FieldLabel>Panel position</FieldLabel>
+              <ListSelect
+                className="mt-1 w-full"
+                value={String(section.contentPosition || "bottom-left")}
+                onChange={(contentPosition) => patch({ contentPosition })}
+                options={[
+                  { value: "bottom-left", label: "Bottom left" },
+                  { value: "bottom-center", label: "Bottom center" },
+                  { value: "bottom-right", label: "Bottom right" },
+                  { value: "left", label: "Middle left" },
+                  { value: "center", label: "Center" },
+                  { value: "right", label: "Middle right" },
+                  { value: "top-left", label: "Top left" },
+                  { value: "top-center", label: "Top center" },
+                  { value: "top-right", label: "Top right" },
+                ]}
+              />
+            </label>
+            <label className="block">
               <FieldLabel>Explore button label</FieldLabel>
               <input
                 className="field mt-1"
@@ -134,6 +166,58 @@ export function CollectionSectionInspector({
                 placeholder="/shop?collection=AW26"
               />
             </label>
+            {(Array.isArray(section.buttons) ? section.buttons : []).map(
+              (b, i) => (
+                <div key={i} className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    className="field"
+                    placeholder="Extra button"
+                    value={String(b.label || "")}
+                    onChange={(e) => {
+                      const buttons = [
+                        ...(Array.isArray(section.buttons)
+                          ? section.buttons
+                          : []),
+                      ];
+                      buttons[i] = { ...b, label: e.target.value };
+                      patch({ buttons });
+                    }}
+                  />
+                  <input
+                    className="field font-mono text-sm"
+                    placeholder="/shop"
+                    value={String(b.href || "")}
+                    onChange={(e) => {
+                      const buttons = [
+                        ...(Array.isArray(section.buttons)
+                          ? section.buttons
+                          : []),
+                      ];
+                      buttons[i] = { ...b, href: e.target.value };
+                      patch({ buttons });
+                    }}
+                  />
+                </div>
+              ),
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                patch({
+                  buttons: [
+                    ...(Array.isArray(section.buttons) ? section.buttons : []),
+                    { label: "", href: "" },
+                  ],
+                })
+              }
+            >
+              Add extra button
+            </Button>
+            <Hint>
+              Extra links sit beside Explore on the hero. They print on the live
+              magazine.
+            </Hint>
           </InspectorGroup>
           <InspectorGroup title="Media">
             <S3VideoField
@@ -177,8 +261,12 @@ export function CollectionSectionInspector({
                 className="field mt-1"
                 value={String(section.title || "")}
                 onChange={(e) => patch({ title: e.target.value })}
-                placeholder="The season"
+                placeholder="Leave empty to skip"
               />
+              <Hint>
+                Do not repeat the collection name — the hero already has it.
+                “The season” and “Overview” are hidden on the live page.
+              </Hint>
             </label>
             <label className="block">
               <FieldLabel>Body</FieldLabel>
@@ -235,23 +323,28 @@ export function CollectionSectionInspector({
         <>
           <InspectorGroup title="Content">
             <label className="block">
-              <FieldLabel>Title</FieldLabel>
+              <FieldLabel>Optional heading</FieldLabel>
               <input
                 className="field mt-1"
                 value={String(section.title || "")}
                 onChange={(e) => patch({ title: e.target.value })}
+                placeholder="Leave empty"
               />
+              <Hint>
+                The magazine does not print “Looks”. Only a custom heading
+                shows above the stills.
+              </Hint>
             </label>
             <label className="block">
-              <FieldLabel>Essay</FieldLabel>
+              <FieldLabel>Optional essay</FieldLabel>
               <textarea
                 className="field mt-1 min-h-[5rem]"
                 value={String(section.body || "")}
                 onChange={(e) => patch({ body: e.target.value })}
               />
               <Hint>
-                Optional essay beside the looks carousel. Leave empty so this
-                band stays a label plus slideshow — it will not copy the hero.
+                Leave empty so this band is stills only. Do not paste the hero
+                copy here.
               </Hint>
             </label>
           </InspectorGroup>
@@ -275,7 +368,7 @@ export function CollectionSectionInspector({
                 />
                 <input
                   className="field"
-                  placeholder="Caption"
+                  placeholder="Optional caption (not Look 01)"
                   value={String(card.title || "")}
                   onChange={(e) => {
                     const next = [...cards];

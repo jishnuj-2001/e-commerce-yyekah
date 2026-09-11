@@ -16,6 +16,7 @@ import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
 import MaintenanceGate from "@/components/maintenance-gate";
 import CookieBanner from "@/components/cookie-banner";
+import BrandTheme from "@/components/brand-theme";
 import { marketDeepLinkInlineScript } from "@/lib/market-deep-link-script";
 
 const display = Cormorant_Garamond({
@@ -104,6 +105,7 @@ export default function RootLayout({
         <AuthProvider>
           <MarketProvider>
           <ChunkRecovery />
+          <BrandTheme />
           <MarketSwitchOverlay />
           <ToastHost />
           <div className="flex min-h-screen min-w-0 flex-col bg-paper">

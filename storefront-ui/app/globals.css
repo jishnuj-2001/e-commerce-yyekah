@@ -1742,6 +1742,16 @@ body {
   margin-top: 0;
 }
 
+.magazine-hero {
+  isolation: isolate;
+}
+.magazine-hero-wash {
+  z-index: 1;
+}
+.magazine-hero-copy {
+  z-index: 2;
+}
+
 .magazine-template-default .magazine-hero-copy {
   padding-top: calc(var(--storefront-chrome-h, 5.25rem) + 1.25rem);
   padding-bottom: 2.5rem;

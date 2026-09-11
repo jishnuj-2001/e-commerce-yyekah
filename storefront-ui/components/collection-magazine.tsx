@@ -1053,6 +1053,7 @@ export default function CollectionMagazine({
         <CollectionStoriesBand
           key={key}
           section={section}
+          heading={String(section.title || "").trim()}
           lede={storiesBody}
           products={linkProducts}
           shopHref={href}

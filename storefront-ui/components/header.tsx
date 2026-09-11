@@ -25,13 +25,12 @@ import {
 } from "@/lib/sticky-chrome-lock";
 import { IconAccount, IconBag, IconSearch } from "@/components/icons";
 import MarketSelector from "@/components/market-selector";
-
-const NAV = [
-  { href: "/", label: "Latest" },
-  { href: "/collections", label: "Collections" },
-  { href: "/shop", label: "Shop" },
-  { href: "/about", label: "About" },
-] as const;
+import { fetchBootstrap } from "@/lib/customer-api";
+import {
+  DEFAULT_PRIMARY_NAV,
+  parseStoreNav,
+  type StoreNavLink,
+} from "@/lib/store-nav";
 
 function displayFirstName(user: {
   name?: string | null;
@@ -89,11 +88,27 @@ export default function Header() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileNavVisible, setMobileNavVisible] = useState(false);
   const [mobileNavLeaving, setMobileNavLeaving] = useState(false);
+  const [nav, setNav] = useState<StoreNavLink[]>(DEFAULT_PRIMARY_NAV);
   const loggedIn = isLoggedIn();
   const accountLabel = loggedIn && user ? displayFirstName(user) : "Sign in";
   const [announcement, setAnnouncement] = useState<string | null>(
     bootAnnouncement,
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchBootstrap()
+      .then((boot) => {
+        if (cancelled) return;
+        setNav(parseStoreNav(boot?.navJson).primary);
+      })
+      .catch(() => {
+        /* keep default nav */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (taxonomyLoading) return;
@@ -226,11 +241,11 @@ export default function Header() {
             </div>
 
             <nav className="hidden items-center gap-8 lg:flex">
-              {NAV.map((item) => {
+              {nav.map((item) => {
                 const active = isActive(item.href);
                 return (
                   <Link
-                    key={item.href}
+                    key={`${item.href}-${item.label}`}
                     href={item.href}
                     className={`whitespace-nowrap ${
                       active ? "cta-link" : "cta-link-muted"
@@ -346,11 +361,11 @@ export default function Header() {
               </IconBtn>
             </div>
             <div className="flex-1 overflow-y-auto px-2 py-2">
-              {NAV.map((item) => {
+              {nav.map((item) => {
                 const active = isActive(item.href);
                 return (
                   <Link
-                    key={item.href}
+                    key={`${item.href}-${item.label}`}
                     href={item.href}
                     onClick={() => setMobileNav(false)}
                     className="flex min-h-11 items-center border-b border-ink/10 px-3 py-3.5"

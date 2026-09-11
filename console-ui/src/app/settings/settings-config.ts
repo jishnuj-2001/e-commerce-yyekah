@@ -12,7 +12,7 @@ export const SETTINGS_SECTIONS = [
   {
     id: "content",
     title: "Content",
-    description: "Policy page copy for /policies/* (homepage uses Collections).",
+    description: "Policy pages, footer copy, collections intro, and About sections.",
   },
   {
     id: "markets",
@@ -180,6 +180,7 @@ export type StoreSettingsApi = {
   aboutBody?: string | null;
   brandAccent?: string | null;
   brandBackground?: string | null;
+  navJson?: unknown;
   backupMarketId?: string | null;
   backupMarket?: { id: string; handle: string; name: string } | null;
   invoiceNextSeq?: number;

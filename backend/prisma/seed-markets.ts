@@ -17,6 +17,9 @@
  *
  * India stays live Delhivery quotes. Intl markets stay INACTIVE until activated.
  *
+ * Create-missing-only: existing markets keep console status, pricing, tax, and
+ * shipping. India is always forced ACTIVE + primary.
+ *
  * Run: npm run seed:markets
  */
 import {
@@ -295,11 +298,12 @@ const MARKETS: MarketSeed[] = [
   },
 ];
 
-async function seedShipping(
+async function seedShippingIfMissing(
   marketId: string,
   shipping: NonNullable<MarketSeed['shipping']>,
 ) {
-  await prisma.shippingProfile.deleteMany({ where: { marketId } });
+  const existing = await prisma.shippingProfile.count({ where: { marketId } });
+  if (existing > 0) return false;
 
   const profile = await prisma.shippingProfile.create({
     data: {
@@ -326,19 +330,14 @@ async function seedShipping(
       },
     });
   }
+  return true;
 }
 
 async function main() {
   for (const m of MARKETS) {
-    const market = await prisma.market.upsert({
+    const created = await prisma.market.upsert({
       where: { handle: m.handle },
-      update: {
-        name: m.name,
-        status: m.status,
-        isPrimary: m.isPrimary,
-        countryCodes: [...m.countryCodes],
-        currencyCode: m.currencyCode,
-      },
+      update: {},
       create: {
         name: m.name,
         handle: m.handle,
@@ -350,25 +349,31 @@ async function main() {
     });
 
     await prisma.marketPricingSettings.upsert({
-      where: { marketId: market.id },
-      update: { ...m.pricing },
-      create: { marketId: market.id, ...m.pricing },
+      where: { marketId: created.id },
+      update: {},
+      create: { marketId: created.id, ...m.pricing },
     });
 
     await prisma.marketTaxSettings.upsert({
-      where: { marketId: market.id },
-      update: { ...m.tax },
-      create: { marketId: market.id, ...m.tax },
+      where: { marketId: created.id },
+      update: {},
+      create: { marketId: created.id, ...m.tax },
     });
 
     if (m.shipping) {
-      await seedShipping(market.id, m.shipping);
-      console.log(`  ${m.name} [${m.shipping.carrierNote}]`);
-      console.log(
-        `    → ${m.shipping.rates
-          .map((r) => `${r.name}=${(r.priceMinor / 100).toFixed(2)} ${m.currencyCode}`)
-          .join(' · ')}`,
-      );
+      const seeded = await seedShippingIfMissing(created.id, m.shipping);
+      if (seeded) {
+        console.log(`  ${m.name} [${m.shipping.carrierNote}]`);
+        console.log(
+          `    → ${m.shipping.rates
+            .map((r) => `${r.name}=${(r.priceMinor / 100).toFixed(2)} ${m.currencyCode}`)
+            .join(' · ')}`,
+        );
+      } else {
+        console.log(`  ${m.name} (kept existing shipping)`);
+      }
+    } else {
+      console.log(`  ${m.name} (no seed shipping)`);
     }
   }
 
@@ -390,7 +395,7 @@ async function main() {
   }
 
   console.log(
-    `\nSeeded ${MARKETS.length} markets from Kerala Delhivery quotes (India ACTIVE; intl INACTIVE).`,
+    `\nEnsured ${MARKETS.length} markets (create-missing-only; India ACTIVE + primary).`,
   );
 }
 

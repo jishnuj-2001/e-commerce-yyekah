@@ -4,15 +4,20 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { listCollectionsClient, type PublicCollection } from "@/lib/collections-api";
+import { fetchContentMap } from "@/lib/customer-api";
 import SectionReveal from "@/components/section-reveal";
 import { ProductGridSkeleton } from "@/components/skeletons";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
 
+const FALLBACK_INTRO =
+  "Handloom, dye & embroidery — every season stays open. Shop in stock or show interest on sold-through pieces.";
+
 export default function CollectionsIndexPage() {
   const [collections, setCollections] = useState<PublicCollection[] | null>(
     null,
   );
+  const [intro, setIntro] = useState(FALLBACK_INTRO);
   const [loading, setLoading] = useState(true);
   const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
@@ -40,6 +45,22 @@ export default function CollectionsIndexPage() {
     };
   }, [marketReady, marketHandle]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetchContentMap()
+      .then((content) => {
+        if (cancelled) return;
+        const next = content.collections_intro?.trim();
+        if (next) setIntro(next);
+      })
+      .catch(() => {
+        /* keep fallback */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <main className="bg-paper pb-20 md:pb-24">
       <header className="animate-panel-in px-4 pb-4 pt-12 text-center sm:px-6 md:pb-6 md:pt-24">
@@ -50,8 +71,7 @@ export default function CollectionsIndexPage() {
           Collections
         </h1>
         <p className="mx-auto mt-4 max-w-sm text-[13px] leading-relaxed text-ink/45 sm:max-w-lg sm:text-sm">
-          Handloom, dye & embroidery — every season stays open. Shop in stock or
-          show interest on sold-through pieces.
+          {intro}
         </p>
       </header>
 

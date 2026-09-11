@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { CollectionSection } from "@/lib/api";
+import { magazineBandHeading } from "@/lib/collection-templates";
 
 type PreviewMode = "desktop" | "tablet" | "mobile";
 
@@ -132,6 +133,9 @@ export function CollectionMagazinePreview({
     const heroTitle = String(section.title || title || "").trim();
     const heroSub = String(section.body || subtitle || "").trim();
     const sectionCta = String(section.ctaLabel || ctaLabel || "Shop the edit").trim();
+    const extraButtons = (Array.isArray(section.buttons) ? section.buttons : [])
+      .map((b) => String(b?.label || "").trim())
+      .filter((label) => label && label.toLowerCase() !== sectionCta.toLowerCase());
     const titleMode = String(section.titleMode || "text");
     const aspect = String(section.aspect || "21/9");
 
@@ -176,9 +180,19 @@ export function CollectionMagazinePreview({
               {heroSub}
             </p>
           ) : null}
-          <DeadLink className="magazine-hero-cta mt-4 inline-block border border-white/80 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-white">
-            {sectionCta}
-          </DeadLink>
+          <div className="mt-4 flex flex-wrap items-center gap-4">
+            <DeadLink className="magazine-hero-cta inline-block border border-white/80 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-white">
+              {sectionCta}
+            </DeadLink>
+            {extraButtons.map((label, i) => (
+              <DeadLink
+                key={`${label}-${i}`}
+                className="text-[11px] font-medium uppercase tracking-wide text-white/80"
+              >
+                {label}
+              </DeadLink>
+            ))}
+          </div>
         </div>
       </header>
     );
@@ -337,38 +351,96 @@ export function CollectionMagazinePreview({
     );
   }
 
-  function renderStories(section: CollectionSection, key: string) {
+  function renderOverview(section: CollectionSection, key: string) {
+    const rawTitle = magazineBandHeading(section.title);
+    const shownTitle =
+      rawTitle && rawTitle.toLowerCase() !== title.trim().toLowerCase()
+        ? rawTitle
+        : "";
+    const rawBody = String(section.body || "").trim();
+    const shownBody =
+      rawBody && rawBody.toLowerCase() !== subtitle.trim().toLowerCase()
+        ? rawBody
+        : "";
     const srcs = collageSrcs(section).slice(0, 3);
-    const t = String(section.title || "").trim() || "Looks";
-    const body = String(section.body || "").trim();
+    const hasCopy = Boolean(shownTitle || shownBody);
     return (
       <section
         key={key}
         className={`magazine-section border-b border-line px-4 py-8 ${revealClass(section.reveal)}`}
       >
-        <div className="grid grid-cols-12 items-center gap-6">
-          <div className="col-span-5">
-            <p className="text-[10px] uppercase tracking-[0.32em] text-ink/40">
-              {t}
-            </p>
-            {body ? (
-              <p className="mt-4 line-clamp-6 text-[13px] leading-relaxed text-ink/60">
-                {body}
-              </p>
-            ) : (
-              <p className="mt-3 text-[11px] text-muted">Essay beside 4:5 looks</p>
-            )}
-          </div>
-          <div className="col-span-7">
-            <div className="mx-auto aspect-[4/5] w-[58%] overflow-hidden bg-[var(--paper-deep)]">
+        <div className="grid items-center gap-6 md:grid-cols-12">
+          {hasCopy ? (
+            <div className="md:col-span-5">
+              {shownTitle ? (
+                <h2 className="font-serif text-2xl tracking-tight text-ink">
+                  {shownTitle}
+                </h2>
+              ) : null}
+              {shownBody ? (
+                <p
+                  className={`${shownTitle ? "mt-3" : ""} text-[13px] leading-relaxed text-ink/60`}
+                >
+                  {shownBody}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className={hasCopy ? "md:col-span-7" : "md:col-span-12"}>
+            <div className="aspect-[16/10] overflow-hidden bg-[var(--paper-deep)]">
               {srcs[0] ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={srcs[0]} alt="" className="h-full w-full object-cover" />
               ) : (
-                <Placeholder label="4:5 look" />
+                <Placeholder label="Overview stills" />
               )}
             </div>
           </div>
+        </div>
+      </section>
+    );
+  }
+
+  function renderStories(section: CollectionSection, key: string) {
+    const srcs = collageSrcs(section).slice(0, 4);
+    const heading = magazineBandHeading(section.title);
+    const body = String(section.body || "").trim();
+    const slots = srcs.length ? srcs : ["", "", ""];
+    return (
+      <section
+        key={key}
+        className={`magazine-section border-b border-line px-4 py-8 ${revealClass(section.reveal)}`}
+      >
+        {heading || body ? (
+          <div className="mb-5 max-w-xl">
+            {heading ? (
+              <h2 className="font-serif text-2xl tracking-tight text-ink">
+                {heading}
+              </h2>
+            ) : null}
+            {body ? (
+              <p
+                className={`${heading ? "mt-3" : ""} text-[13px] leading-relaxed text-ink/60`}
+              >
+                {body}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="flex gap-2 overflow-hidden">
+          {slots.map((src, i) => (
+            <div
+              key={`${src}-${i}`}
+              className="aspect-[4/5] w-[32%] min-w-[5.5rem] overflow-hidden bg-[var(--paper-deep)]"
+            >
+              {src ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={src} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <Placeholder label="4:5 look" />
+              )}
+            </div>
+          ))}
         </div>
       </section>
     );
@@ -564,7 +636,8 @@ export function CollectionMagazinePreview({
     flushCraft();
     const key = `sec-${index}-${type}`;
     if (type === "hero") blocks.push(renderHero(section, key));
-    else if (type === "editorial" || type === "overview" || type === "craft_notes")
+    else if (type === "overview") blocks.push(renderOverview(section, key));
+    else if (type === "editorial" || type === "craft_notes")
       blocks.push(renderEditorial(section, key));
     else if (type === "reels" || type === "video")
       blocks.push(renderReels(section, key));

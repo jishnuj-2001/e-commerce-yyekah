@@ -103,8 +103,8 @@ function HeroVideo({
   return (
     <video
       ref={videoRef}
-      className={`magazine-loop-video pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${
-        ready ? "z-[2] opacity-100" : "z-0 opacity-0"
+      className={`magazine-loop-video pointer-events-none absolute inset-0 z-[1] h-full w-full object-cover transition-opacity duration-700 ${
+        ready ? "opacity-100" : "opacity-0"
       } ${className || ""}`}
       src={src}
       muted
@@ -156,6 +156,12 @@ export function CollectionHero({
   const cta =
     String(section.ctaLabel || "").trim() || "Explore Collection";
   const href = String(section.ctaHref || "").trim() || shopHref;
+  const extraButtons = (Array.isArray(section.buttons) ? section.buttons : [])
+    .map((b) => ({
+      label: String(b?.label || "").trim(),
+      href: String(b?.href || "").trim() || href,
+    }))
+    .filter((b) => b.label && b.label.toLowerCase() !== cta.toLowerCase());
   const align = normalizePanelPos(section.contentPosition);
   const sides = section.gradientSides || {
     top: true,
@@ -194,14 +200,14 @@ export function CollectionHero({
   }
 
   return (
-    <header className={`magazine-hero overflow-hidden bg-ink ${fullScreenHeroCls}`}>
-      <div className="absolute inset-0 overflow-hidden">
+    <header className={`magazine-hero isolate overflow-hidden bg-ink ${fullScreenHeroCls}`}>
+      <div className="absolute inset-0 z-0 isolate overflow-hidden">
         {desktopStill ? (
           <div
             className={
               mobileStill && mobileStill !== desktopStill
-                ? "pointer-events-none absolute inset-0 z-[1] hidden sm:block"
-                : "pointer-events-none absolute inset-0 z-[1]"
+                ? "pointer-events-none absolute inset-0 z-0 hidden sm:block"
+                : "pointer-events-none absolute inset-0 z-0"
             }
           >
             <FadeImage
@@ -217,7 +223,7 @@ export function CollectionHero({
           </div>
         ) : null}
         {mobileStill && mobileStill !== desktopStill ? (
-          <div className="pointer-events-none absolute inset-0 z-[1] sm:hidden">
+          <div className="pointer-events-none absolute inset-0 z-0 sm:hidden">
             <FadeImage
               src={mobileStill}
               alt=""
@@ -244,11 +250,11 @@ export function CollectionHero({
         ) : null}
       </div>
       <div
-        className="magazine-hero-wash pointer-events-none absolute inset-0"
+        className="magazine-hero-wash pointer-events-none absolute inset-0 z-[1]"
         style={{ backgroundImage: gradients.join(", ") }}
       />
       <div
-        className={`magazine-hero-copy absolute inset-0 flex px-5 pb-10 pt-[calc(var(--storefront-chrome-h,5.25rem)+1.25rem)] sm:px-10 sm:pb-14 lg:px-16 ${panelJustify(align)}`}
+        className={`magazine-hero-copy absolute inset-0 z-[2] flex px-5 pb-10 pt-[calc(var(--storefront-chrome-h,5.25rem)+1.25rem)] sm:px-10 sm:pb-14 lg:px-16 ${panelJustify(align)}`}
       >
         <div
           className={`magazine-hero-copy-text pointer-events-auto max-w-md ${
@@ -273,12 +279,29 @@ export function CollectionHero({
             </p>
           ) : null}
           {cta ? (
-            <Link
-              href={href}
-              className="magazine-hero-line cta-link-on-dark mt-7 inline-block"
+            <div
+              className={`magazine-hero-line ${
+                extraButtons.length
+                  ? "mt-7 flex flex-wrap items-center gap-x-6 gap-y-3"
+                  : ""
+              }`}
             >
-              {cta}
-            </Link>
+              <Link
+                href={href}
+                className={`${extraButtons.length ? "" : "mt-7 "}cta-link-on-dark inline-block`}
+              >
+                {cta}
+              </Link>
+              {extraButtons.map((b, i) => (
+                <Link
+                  key={`${b.href}-${i}`}
+                  href={b.href}
+                  className="cta-link-on-dark inline-block opacity-80"
+                >
+                  {b.label}
+                </Link>
+              ))}
+            </div>
           ) : null}
         </div>
       </div>
