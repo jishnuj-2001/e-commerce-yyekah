@@ -12,10 +12,23 @@ export type SectionKey =
   | "stories"
   | "overview"
   | "reels"
-  | "lookbook"
   | "shop"
-  | "craft"
-  | "close";
+  | "editions";
+
+export const LOOKS_MAX = 3;
+export const OVERVIEW_MAX = 5;
+export const FRAMES_MAX = 3;
+export const SHOP_MAX = 6;
+/** Shop band name in the editor rail and storefront heading. */
+export const SHOP_BAND_LABEL = "Designer's Picks";
+
+export function shopBandTitle(title?: string | null): string {
+  const t = String(title || "").trim();
+  if (!t || /^the pieces$/i.test(t) || /^this pieces$/i.test(t)) {
+    return SHOP_BAND_LABEL;
+  }
+  return t;
+}
 
 export type TemplateSectionDef = {
   key: SectionKey;
@@ -40,7 +53,7 @@ export const CRAFT_BODY_MAX = 280;
 export const TEMPLATE_DEFAULT: CollectionTemplate = {
   id: "default",
   name: "Atelier magazine",
-  tagline: "Hero, looks, overview, frames, lookbook, shop, craft, close",
+  tagline: "Hero, looks, overview, frames, shop, other collections",
     aesthetic:
     "One magazine layout. Edit copy, stills, video, and product links — layout stays the same.",
   sections: [
@@ -99,19 +112,7 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       type: "reels",
       label: "Frames",
       description:
-        "Full-bleed collage like the hero: 16:9, two 9:16 flush beside each other, 16:9. No gaps. Each frame can open a product.",
-      defaultVisible: true,
-      layout: {
-        reveal: "fade-up",
-        revealText: "fade-up",
-        revealMedia: "fade",
-      },
-    },
-    {
-      key: "lookbook",
-      type: "lookbook",
-      label: "Lookbook",
-      description: "Instant-camera stills — abstract polaroids, pictures only.",
+        "Up to three vertical 9:16 reels. Each still or film can open a product.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -122,8 +123,8 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
     {
       key: "shop",
       type: "product_rail",
-      label: "Shop",
-      description: "Shoppable product rail from this collection.",
+      label: SHOP_BAND_LABEL,
+      description: "Up to six shoppable tiles from this collection.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -132,27 +133,15 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       },
     },
     {
-      key: "craft",
-      type: "craft_notes",
-      label: "Craft",
-      description: "Card carousel of craft stills beside rotating notes.",
+      key: "editions",
+      type: "other_collections",
+      label: "Other collections",
+      description:
+        "Shown automatically when another edition is live — name, description, and season. Hidden until then.",
       defaultVisible: true,
       layout: {
-        craftMode: "auto",
         reveal: "fade-up",
         revealText: "fade",
-        revealMedia: "fade",
-      },
-    },
-    {
-      key: "close",
-      type: "cta_band",
-      label: "Close",
-      description: "Pull-quote and rectangular CTA to shop.",
-      defaultVisible: true,
-      layout: {
-        reveal: "fade-up",
-        revealText: "fade-up",
         revealMedia: "fade",
       },
     },
@@ -178,7 +167,7 @@ export function magazineBandHeading(raw?: string | null): string {
   const t = String(raw || "").trim();
   if (!t) return "";
   if (
-    /^(looks?|frames?|lookbook|overview|stories|on camera|the season|hero|craft|close)$/i.test(
+    /^(looks?|frames?|lookbook|overview|stories|on camera|the season|hero|craft|close|the pieces|other collections)$/i.test(
       t,
     )
   ) {
@@ -306,47 +295,22 @@ export function buildDefaultSections(
           { imageUrl: "", videoUrl: "" },
           { imageUrl: "", videoUrl: "" },
           { imageUrl: "", videoUrl: "" },
-          { imageUrl: "", videoUrl: "" },
         ],
-      };
-    }
-    if (def.key === "lookbook") {
-      return {
-        ...base,
-        title: "Lookbook",
-        galleryUrls: [],
       };
     }
     if (def.key === "shop") {
       return {
         ...base,
-        title: "The drop",
+        title: SHOP_BAND_LABEL,
         ctaLabel: "Shop the collection",
         ctaHref: shop,
       };
     }
-    if (def.key === "craft") {
+    if (def.key === "editions") {
       return {
         ...base,
-        title: "Made once",
-        body: "When a size sells through, it stays gone. We produce once per season.",
-        craftMode: "auto",
-        cards: [
-          {
-            imageUrl: "",
-            title: "Handloom",
-            body: "Cloth from loom and dye vat — paced for the people who make each piece.",
-          },
-        ],
-      };
-    }
-    if (def.key === "close") {
-      return {
-        ...base,
-        title: "Buy less. Choose better. Wear longer.",
-        body: opts.subtitle || "",
-        ctaLabel: "Shop the collection",
-        ctaHref: shop,
+        title: "",
+        body: "",
       };
     }
     return base;
@@ -360,25 +324,25 @@ function keyFromLegacy(s: CollectionSection): SectionKey | null {
     k === "stories" ||
     k === "overview" ||
     k === "reels" ||
-    k === "lookbook" ||
     k === "shop" ||
-    k === "craft" ||
-    k === "close"
+    k === "editions"
   ) {
     return k;
   }
-  if (k === "photoshoot") return "lookbook";
+  if (k === "craft") return "editions";
   const t = String(s.type || "");
   if (t === "hero") return "hero";
   if (t === "stories") return "stories";
   if (t === "overview") return "overview";
   if (t === "reels" || t === "video") return "reels";
-  if (t === "lookbook" || t === "lookbook_grid" || t === "photoshoot") {
-    return "lookbook";
-  }
   if (t === "product_rail") return "shop";
-  if (t === "craft_notes" || t === "craft_story") return "craft";
-  if (t === "cta_band" || t === "quote") return "close";
+  if (
+    t === "other_collections" ||
+    t === "craft_notes" ||
+    t === "craft_story"
+  ) {
+    return "editions";
+  }
   return null;
 }
 
@@ -430,6 +394,7 @@ export function normalizeSectionsToTemplate(
       ...existing,
       key: def.key,
       type: def.type,
+      title: def.key === "shop" ? shopBandTitle(existing.title) : existing.title,
       contentPosition: mapPanelAlign(existing.contentPosition),
       galleryUrls,
       cards,

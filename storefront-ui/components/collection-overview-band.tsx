@@ -42,7 +42,7 @@ export function CollectionOverviewBand({
 }) {
   const ids = Array.isArray(section.productIds) ? section.productIds : [];
   const images = overviewImages(section, fallbackImages)
-    .slice(0, 6)
+    .slice(0, 5)
     .map((imageUrl, i) => ({
       imageUrl,
       href: mediaHref(products, i, ids[i], shopHref),
@@ -64,16 +64,16 @@ export function CollectionOverviewBand({
   const hasCopy = Boolean(title || body);
 
   return (
-    <section className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8">
+    <SectionReveal
+      as="section"
+      variant="fade-up"
+      className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8"
+    >
       <div
         className={`mx-auto grid max-w-[1400px] items-center gap-6 lg:grid-cols-12 lg:gap-10`}
       >
         {hasCopy ? (
-          <SectionReveal
-            item
-            variant="fade-left"
-            className="lg:col-span-5"
-          >
+          <div className="magazine-reveal-text lg:col-span-5">
             {title ? (
               <h2 className="font-serif text-[clamp(1.5rem,3.5vw,2.5rem)] font-normal leading-[1.1] tracking-tight text-ink">
                 {title}
@@ -86,14 +86,11 @@ export function CollectionOverviewBand({
                 {body}
               </p>
             ) : null}
-          </SectionReveal>
+          </div>
         ) : null}
         {images.length ? (
-          <SectionReveal
-            item
-            variant="fade-up"
-            delay={120}
-            className={hasCopy ? "lg:col-span-7" : "lg:col-span-12"}
+          <div
+            className={`magazine-reveal-media ${hasCopy ? "lg:col-span-7" : "lg:col-span-12"}`}
           >
             <MagazineStillCarousel
               images={images}
@@ -101,9 +98,9 @@ export function CollectionOverviewBand({
               frameClassName="aspect-[4/5] md:aspect-[16/10]"
               sizes="(max-width: 768px) 100vw, 75vw"
             />
-          </SectionReveal>
+          </div>
         ) : null}
       </div>
-    </section>
+    </SectionReveal>
   );
 }

@@ -260,7 +260,9 @@ export function ListSelect({
           aria-controls={listId}
           onClick={() => setOpen((v) => !v)}
           onKeyDown={onTriggerKey}
-          className={`select-trigger w-full max-w-none ${open ? "is-open" : ""}`}
+          className={`select-trigger w-full max-w-none ${open ? "is-open" : ""} ${
+            selected && "imageUrl" in selected ? "!h-10" : ""
+          }`}
           title={
             selected
               ? selected.detail
@@ -269,6 +271,13 @@ export function ListSelect({
               : undefined
           }
         >
+          {selected && "imageUrl" in selected ? (
+            <Thumb
+              src={selected.imageUrl}
+              alt=""
+              className="!h-8 !w-6"
+            />
+          ) : null}
           <span className="min-w-0 flex-1 truncate text-left">
             {selected?.label ?? placeholder}
           </span>
@@ -338,11 +347,11 @@ export function ListSelect({
                           setOpen(false);
                         }}
                       >
-                        {o.imageUrl ? (
+                        {"imageUrl" in o ? (
                           <Thumb
                             src={o.imageUrl}
                             alt=""
-                            className="!h-8 !w-7"
+                            className="!h-10 !w-8"
                           />
                         ) : null}
                         <span className="min-w-0 flex-1 text-left">
@@ -570,11 +579,11 @@ export function ListMultiSelect({
                         className={`select-option ${active ? "is-active" : ""}`}
                         onClick={() => toggle(o.value)}
                       >
-                        {o.imageUrl ? (
+                        {"imageUrl" in o ? (
                           <Thumb
                             src={o.imageUrl}
                             alt=""
-                            className="!h-8 !w-7"
+                            className="!h-10 !w-8"
                           />
                         ) : null}
                         <span className="min-w-0 flex-1 text-left">

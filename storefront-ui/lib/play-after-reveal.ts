@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type RefObject } from "react";
 
-const REVEAL_SETTLE_MS = 900;
+const REVEAL_SETTLE_MS = 1150;
 const FAILSAFE_MS = 2200;
 
 function firstCopy(root: HTMLElement) {
@@ -39,10 +39,12 @@ export function usePlayAfterReveal(rootRef: RefObject<HTMLElement | null>) {
     let settle = 0;
     let failsafe = 0;
     let armed = false;
-    const target = watchTarget(root);
+
+    const revealedEl = () => watchTarget(root);
 
     const check = () => {
       if (armed) return;
+      const target = revealedEl();
       if (!target || target.classList.contains("is-in")) {
         armed = true;
         settle = window.setTimeout(
@@ -65,15 +67,16 @@ export function usePlayAfterReveal(rootRef: RefObject<HTMLElement | null>) {
       },
       { threshold: 0.02 },
     );
-    io.observe(root);
+    const ioTarget = revealedEl() || root;
+    io.observe(ioTarget);
 
-    const rect = root.getBoundingClientRect();
+    const rect = ioTarget.getBoundingClientRect();
     const vh = window.innerHeight || 800;
     if (rect.top < vh && rect.bottom > 0) onVisible();
 
     check();
     const mo = new MutationObserver(check);
-    mo.observe(target || root, {
+    mo.observe(ioTarget, {
       attributes: true,
       attributeFilter: ["class"],
     });

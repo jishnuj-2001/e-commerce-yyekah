@@ -170,6 +170,14 @@ function isLinkCta(el: HTMLElement) {
   );
 }
 
+function findLinkCta(el: HTMLElement): HTMLElement | null {
+  if (isLinkCta(el)) return el;
+  const nested = el.querySelector(
+    ":scope .cta-link, :scope .cta-link-muted, :scope .cta-link-on-dark",
+  );
+  return nested instanceof HTMLElement ? nested : null;
+}
+
 function spinnerToneForElement(el: HTMLElement): "light" | "dark" {
   if (
     el.classList.contains("cta-link-on-dark") ||
@@ -229,17 +237,19 @@ export function clearRouteBusyTarget() {
 }
 
 export function setRouteBusyTarget(el: HTMLElement) {
+  const cta = findLinkCta(el);
+  const target = cta ?? el;
   clearRouteBusyTarget();
-  routeBusyTarget = el;
-  el.setAttribute("data-route-busy", "true");
-  el.setAttribute("aria-busy", "true");
-  el.classList.add("route-busy-active");
+  routeBusyTarget = target;
+  target.setAttribute("data-route-busy", "true");
+  target.setAttribute("aria-busy", "true");
+  target.classList.add("route-busy-active");
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(ROUTE_BUSY_START_EVENT));
   }
 
-  if (isLinkCta(el)) return;
+  if (cta) return;
 
   const isButton =
     el.classList.contains("btn-primary") ||

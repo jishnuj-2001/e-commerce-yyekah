@@ -90,6 +90,18 @@ export type PublicCollection = {
     stock?: Record<string, number>;
     badges: { slug: string; label: string; iconUrl: string | null }[];
   }[];
+  otherCollections?: PublicCollectionSibling[];
+};
+
+export type PublicCollectionSibling = {
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  periodCode: string | null;
+  navLabel?: string | null;
+  coverImageUrl: string | null;
+  heroImageUrl: string | null;
+  productCount?: number | null;
 };
 
 async function getJson<T>(path: string): Promise<T> {

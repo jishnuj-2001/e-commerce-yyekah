@@ -11,8 +11,10 @@ import {
 } from "@/components/collection-inspector-groups";
 import type { CollectionSection } from "@/lib/api";
 import {
-  CRAFT_BODY_MAX,
-  CRAFT_HEADING_MAX,
+  FRAMES_MAX,
+  LOOKS_MAX,
+  OVERVIEW_MAX,
+  SHOP_MAX,
   getTemplate,
 } from "@/lib/collection-templates";
 
@@ -48,14 +50,21 @@ function OpensProductSelect({
         className="mt-1 w-full"
         value={value}
         onChange={onChange}
+        searchable
         options={[
           {
             value: "",
             label: fallback
               ? `Default · ${fallback.name}`
               : "Default · collection member",
+            imageUrl: fallback?.imageUrl ?? null,
           },
-          ...members.map((m) => ({ value: m.id, label: m.name })),
+          ...members.map((m) => ({
+            value: m.id,
+            label: m.name,
+            detail: m.status,
+            imageUrl: m.imageUrl ?? null,
+          })),
         ]}
       />
     </label>
@@ -283,7 +292,7 @@ export function CollectionSectionInspector({
               Staggered still grid. Empty falls back to product images on the
               storefront.
             </Hint>
-            {gallery.map((url, i) => (
+            {gallery.slice(0, OVERVIEW_MAX).map((url, i) => (
               <div key={`${url}-${i}`} className="rounded-[8px] border border-line p-2">
                 <S3ImageField
                   label={`Image ${i + 1}`}
@@ -308,13 +317,15 @@ export function CollectionSectionInspector({
                 </Button>
               </div>
             ))}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => patch({ galleryUrls: [...gallery, ""] })}
-            >
-              Add image
-            </Button>
+            {gallery.length < OVERVIEW_MAX ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => patch({ galleryUrls: [...gallery, ""] })}
+              >
+                Add image
+              </Button>
+            ) : null}
           </InspectorGroup>
         </>
       ) : null}
@@ -353,7 +364,7 @@ export function CollectionSectionInspector({
               Portrait stills on a marquee. Tap opens the product. Empty uses
               collection members in order.
             </Hint>
-            {cards.slice(0, 8).map((card, i) => (
+            {cards.slice(0, LOOKS_MAX).map((card, i) => (
               <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
                 <S3ImageField
                   label={`Look ${i + 1} still`}
@@ -399,7 +410,7 @@ export function CollectionSectionInspector({
                 </Button>
               </div>
             ))}
-            {cards.length < 8 ? (
+            {cards.length < LOOKS_MAX ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -485,34 +496,24 @@ export function CollectionSectionInspector({
           </InspectorGroup>
           <InspectorGroup title="Media">
             <Hint>
-              Full-bleed collage, edge to edge like the hero: landscape 16:9,
-              two portrait 9:16 flush beside each other, landscape 16:9. No
-              gaps. Empty uses members 1–4 in order.
+              Up to three vertical 9:16 reels. Image or video. Each can open a
+              product. Empty slots are omitted on the storefront.
             </Hint>
-            {[0, 1, 2, 3].map((i) => {
-              const filled = Array.from({ length: 4 }, (_, j) => ({
+            {Array.from({ length: FRAMES_MAX }, (_, i) => {
+              const filled = Array.from({ length: FRAMES_MAX }, (_, j) => ({
                 imageUrl: "",
                 videoUrl: "",
                 productId: "",
                 ...(cards[j] || {}),
               }));
               const card = filled[i];
-              const landscape = i === 0 || i === 3;
-              const slot =
-                i === 0
-                  ? "Top · 16:9"
-                  : i === 1
-                    ? "Middle left · 9:16"
-                    : i === 2
-                      ? "Middle right · 9:16"
-                      : "Bottom · 16:9";
               return (
                 <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
                   <S3ImageField
-                    label={`${slot} poster`}
+                    label={`Reel ${i + 1} still · 9:16`}
                     value={String(card.imageUrl || "")}
                     folder={mediaFolder}
-                    cropRatio={landscape ? [16, 9] : [9, 16]}
+                    cropRatio={[9, 16]}
                     onChange={(imageUrl) => {
                       const next = [...filled];
                       next[i] = { ...next[i], imageUrl };
@@ -520,9 +521,9 @@ export function CollectionSectionInspector({
                     }}
                   />
                   <S3VideoField
-                    label={`${slot} video`}
+                    label={`Reel ${i + 1} video`}
                     folder={mediaFolder}
-                    kind={landscape ? "desktop" : "mobile"}
+                    kind="mobile"
                     value={String(card.videoUrl || "")}
                     onChange={(videoUrl) => {
                       const next = [...filled];
@@ -552,200 +553,16 @@ export function CollectionSectionInspector({
         </>
       ) : null}
 
-      {type === "craft_notes" ? (
-        <>
-          <InspectorGroup title="Content">
-            <label className="block">
-              <FieldLabel>Essay title</FieldLabel>
-              <input
-                className="field mt-1"
-                value={String(section.title || "")}
-                onChange={(e) => patch({ title: e.target.value })}
-              />
-            </label>
-            <label className="block">
-              <FieldLabel>Essay</FieldLabel>
-              <textarea
-                className="field mt-1 min-h-[5rem]"
-                value={String(section.body || "")}
-                onChange={(e) => patch({ body: e.target.value })}
-              />
-            </label>
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-              Text carousel
-            </p>
-            <Hint>
-              Sits beside the cards. Max {CRAFT_HEADING_MAX} / {CRAFT_BODY_MAX}{" "}
-              chars.
-            </Hint>
-            {(Array.isArray(section.textSlides) ? section.textSlides : []).map(
-              (slide, i) => (
-                <div
-                  key={i}
-                  className="space-y-2 rounded-[8px] border border-line p-2"
-                >
-                  <label className="block">
-                    <FieldLabel>
-                      Heading ({String(slide.heading || "").length}/
-                      {CRAFT_HEADING_MAX})
-                    </FieldLabel>
-                    <input
-                      className="field mt-1"
-                      maxLength={CRAFT_HEADING_MAX}
-                      value={String(slide.heading || "")}
-                      onChange={(e) => {
-                        const next = [
-                          ...(Array.isArray(section.textSlides)
-                            ? section.textSlides
-                            : []),
-                        ];
-                        next[i] = { ...next[i], heading: e.target.value };
-                        patch({ textSlides: next });
-                      }}
-                    />
-                  </label>
-                  <label className="block">
-                    <FieldLabel>
-                      Body ({String(slide.body || "").length}/{CRAFT_BODY_MAX})
-                    </FieldLabel>
-                    <textarea
-                      className="field mt-1 min-h-[72px]"
-                      maxLength={CRAFT_BODY_MAX}
-                      value={String(slide.body || "")}
-                      onChange={(e) => {
-                        const next = [
-                          ...(Array.isArray(section.textSlides)
-                            ? section.textSlides
-                            : []),
-                        ];
-                        next[i] = { ...next[i], body: e.target.value };
-                        patch({ textSlides: next });
-                      }}
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      patch({
-                        textSlides: (
-                          Array.isArray(section.textSlides)
-                            ? section.textSlides
-                            : []
-                        ).filter((_, j) => j !== i),
-                      })
-                    }
-                  >
-                    Remove slide
-                  </Button>
-                </div>
-              ),
-            )}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() =>
-                patch({
-                  textSlides: [
-                    ...(Array.isArray(section.textSlides)
-                      ? section.textSlides
-                      : []),
-                    { heading: "", body: "" },
-                  ],
-                })
-              }
-            >
-              Add text slide
-            </Button>
-          </InspectorGroup>
-          <InspectorGroup title="Media">
-            <S3ImageField
-              label="Craft still (4:5)"
-              value={String(section.imageUrl || "")}
-              folder={mediaFolder}
-              cropRatio={[4, 5]}
-              onChange={(url) => patch({ imageUrl: url })}
-            />
-            <S3VideoField
-              label="Craft loop (optional)"
-              folder={mediaFolder}
-              kind="desktop"
-              value={String(section.videoUrl || "")}
-              onChange={(url) => patch({ videoUrl: url })}
-            />
-            <Hint>
-              Square crop on upload. Title and description sit on the image.
-            </Hint>
-            {cards.map((card, i) => (
-              <div key={i} className="space-y-2 rounded-[8px] border border-line p-2">
-                <S3ImageField
-                  label={`Card ${i + 1} image`}
-                  value={String(card.imageUrl || "")}
-                  folder={mediaFolder}
-                  cropRatio={[1, 1]}
-                  hint="1:1 crop applied on upload."
-                  onChange={(imageUrl) => {
-                    const next = [...cards];
-                    next[i] = { ...next[i], imageUrl };
-                    patch({ cards: next });
-                  }}
-                />
-                <label className="block">
-                  <FieldLabel>
-                    Title on card ({String(card.title || "").length}/
-                    {CRAFT_HEADING_MAX})
-                  </FieldLabel>
-                  <input
-                    className="field mt-1"
-                    maxLength={CRAFT_HEADING_MAX}
-                    value={String(card.title || "")}
-                    onChange={(e) => {
-                      const next = [...cards];
-                      next[i] = { ...next[i], title: e.target.value };
-                      patch({ cards: next });
-                    }}
-                  />
-                </label>
-                <label className="block">
-                  <FieldLabel>
-                    Description on card ({String(card.body || "").length}/
-                    {CRAFT_BODY_MAX})
-                  </FieldLabel>
-                  <textarea
-                    className="field mt-1 min-h-[64px]"
-                    maxLength={CRAFT_BODY_MAX}
-                    value={String(card.body || "")}
-                    onChange={(e) => {
-                      const next = [...cards];
-                      next[i] = { ...next[i], body: e.target.value };
-                      patch({ cards: next });
-                    }}
-                  />
-                </label>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    patch({ cards: cards.filter((_, j) => j !== i) })
-                  }
-                >
-                  Remove card
-                </Button>
-              </div>
-            ))}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() =>
-                patch({
-                  cards: [...cards, { imageUrl: "", title: "", body: "" }],
-                })
-              }
-            >
-              Add card
-            </Button>
-          </InspectorGroup>
-        </>
+      {type === "other_collections" ||
+      type === "craft_notes" ||
+      key === "editions" ? (
+        <InspectorGroup title="Content">
+          <Hint>
+            Other live editions fill this band automatically — name,
+            description, and season. Hidden until another collection is live.
+            Use the visibility toggle only if you want to hide it.
+          </Hint>
+        </InspectorGroup>
       ) : null}
 
       {type === "product_rail" || type === "cta_band" ? (
@@ -787,11 +604,15 @@ export function CollectionSectionInspector({
               mode="members"
               members={members}
               productIds={
-                Array.isArray(section.productIds) ? section.productIds : []
+                Array.isArray(section.productIds)
+                  ? section.productIds.slice(0, SHOP_MAX)
+                  : []
               }
-              onChange={(productIds) => patch({ productIds })}
+              onChange={(productIds) =>
+                patch({ productIds: productIds.slice(0, SHOP_MAX) })
+              }
               label="Products"
-              hint="Empty uses remaining members, excluding Looks."
+              hint={`Up to ${SHOP_MAX} tiles. Empty uses remaining members.`}
             />
           ) : null}
         </InspectorGroup>

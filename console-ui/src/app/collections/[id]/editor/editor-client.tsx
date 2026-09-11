@@ -130,6 +130,9 @@ function CollectionEditorInner({ id }: { id: string }) {
   const confirm = useConfirm();
   const [form, setForm] = useState<EditorForm>(emptyEditorForm());
   const [liveStatus, setLiveStatus] = useState<string>("DRAFT");
+  const [currentHomeTitle, setCurrentHomeTitle] = useState<string | null>(
+    null,
+  );
   const [slugLocked, setSlugLocked] = useState(false);
   const [hasPendingDraft, setHasPendingDraft] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -184,6 +187,18 @@ function CollectionEditorInner({ id }: { id: string }) {
       setLastSavedSnapshot(collectionEditorSnapshot(hydrated));
       setSaveFailed(false);
       setLiveStatus(c.status);
+      try {
+        const all = await consoleApi.listCollections();
+        const home = all.find(
+          (row) =>
+            row.status === "LIVE" &&
+            row.featuredOnHome &&
+            row.id !== id,
+        );
+        setCurrentHomeTitle(home?.title || null);
+      } catch {
+        setCurrentHomeTitle(null);
+      }
       setSlugLocked(
         c.status === "LIVE" ||
           c.status === "SCHEDULED" ||
@@ -347,9 +362,27 @@ function CollectionEditorInner({ id }: { id: string }) {
     const noHeroImage = !String(
       hero?.imageUrl || form.heroImageUrl || "",
     ).trim();
+    const ist =
+      opts.status === "SCHEDULED" && nextForm.publishAt
+        ? new Date(fromIstDatetimeLocal(nextForm.publishAt) || nextForm.publishAt).toLocaleString(
+            "en-IN",
+            { timeZone: "Asia/Kolkata" },
+          )
+        : "";
+    const timing =
+      opts.status === "LIVE"
+        ? "Shoppers see this magazine on the site immediately."
+        : opts.status === "SCHEDULED"
+          ? `Shoppers see this magazine at ${ist || "the scheduled time"}.`
+          : "";
+    const replaceNote = nextForm.featuredOnHome
+      ? currentHomeTitle
+        ? ` It replaces “${currentHomeTitle}” on home.`
+        : " It becomes the home magazine."
+      : "";
     const featureNote =
-      opts.status === "SCHEDULED" && nextForm.featuredOnHome
-        ? " It will be featured on the home screen when it goes live."
+      opts.status === "LIVE" || opts.status === "SCHEDULED"
+        ? `${timing}${replaceNote}`
         : "";
     const ok = await confirm({
       title:
@@ -360,7 +393,7 @@ function CollectionEditorInner({ id }: { id: string }) {
             : "Publish now?",
       description:
         opts.status === "LIVE" || opts.status === "SCHEDULED"
-          ? `${draftCount} draft product(s) will go live with this collection.${featureNote}${
+          ? `${featureNote} ${draftCount} draft product(s) will go live with this collection.${
               noHeroImage
                 ? " Warning: hero has no image — live magazine may look empty."
                 : ""
@@ -474,6 +507,8 @@ function CollectionEditorInner({ id }: { id: string }) {
         saveFailed={saveFailed}
         busy={busy}
         publishAt={form.publishAt}
+        featuredOnHome={form.featuredOnHome}
+        currentHomeTitle={currentHomeTitle}
         onTitleChange={(title) => setForm((f) => ({ ...f, title }))}
         onPublishAtChange={(publishAt) =>
           setForm((f) => ({ ...f, publishAt }))
@@ -530,7 +565,7 @@ function CollectionEditorInner({ id }: { id: string }) {
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto grid max-w-[88rem] gap-4 p-4 lg:p-6 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] xl:items-start">
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-4">
                 <Panel>
                   <PanelHeader
                     title="Content"
@@ -552,7 +587,7 @@ function CollectionEditorInner({ id }: { id: string }) {
                 </Panel>
               </div>
 
-              <div className="min-w-0 space-y-4 xl:sticky xl:top-4">
+              <div className="min-w-0 space-y-4">
                 <Panel>
                   <PanelHeader
                     title="Products"
@@ -635,9 +670,9 @@ function CollectionEditorInner({ id }: { id: string }) {
                   </div>
                 </Panel>
               </div>
-
-              <div className="min-w-0 xl:col-span-2">
-                <Panel>
+            </div>
+            <div className="mx-auto max-w-[88rem] px-4 pb-4 lg:px-6 lg:pb-6">
+              <Panel>
                   <PanelHeader
                     title="Collection"
                     description="Identity, cover, home placement, and schedule."
@@ -722,8 +757,13 @@ function CollectionEditorInner({ id }: { id: string }) {
                       <span>
                         Feature on home
                         <FieldHint>
-                          Publish or schedule to take effect on the live store.
-                          Scheduling can also set this automatically.
+                          {liveStatus === "LIVE" && form.featuredOnHome
+                            ? "This magazine is on the storefront home. Uncheck and publish to fall back to the latest live edition (or an empty home if none)."
+                            : form.featuredOnHome && currentHomeTitle
+                              ? `Will replace “${currentHomeTitle}” on home when this edition goes live.`
+                              : form.featuredOnHome
+                                ? "Becomes the home magazine when this edition goes live."
+                                : "Publish or schedule with this checked to put the magazine on home."}
                         </FieldHint>
                       </span>
                     </label>
@@ -797,8 +837,7 @@ function CollectionEditorInner({ id }: { id: string }) {
                       />
                     </label>
                   </SettingsBlock>
-                </Panel>
-              </div>
+              </Panel>
             </div>
           </div>
         </main>

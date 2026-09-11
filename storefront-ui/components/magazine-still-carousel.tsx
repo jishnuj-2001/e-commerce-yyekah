@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import Link from "next/link";
 import { MagazineMedia } from "@/components/magazine-media";
+import { ROUTE_PROGRESS_BAR_ONLY_ATTR } from "@/components/loader";
 import { usePlayAfterReveal } from "@/lib/play-after-reveal";
 
 export type StillSlide = {
@@ -115,10 +116,11 @@ export function MagazineStillCarousel({
               <Link
                 key={`${s.imageUrl}-${i}`}
                 href={s.href}
-                className={`${cls} block`}
+                className={`${cls} magazine-still-hit block`}
                 aria-hidden={i !== index}
                 tabIndex={i === index ? 0 : -1}
                 aria-label={s.caption || "View piece"}
+                {...{ [ROUTE_PROGRESS_BAR_ONLY_ATTR]: "" }}
                 onClick={(e) => {
                   if (dragged.current) e.preventDefault();
                 }}

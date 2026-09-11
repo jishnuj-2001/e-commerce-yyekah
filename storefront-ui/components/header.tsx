@@ -17,6 +17,7 @@ import AnnouncementBar from "@/components/announcement-bar";
 import AccountDrawer from "@/components/account-drawer";
 import MarketGeoHint from "@/components/market-geo-hint";
 import RouteProgress from "@/components/route-progress";
+import { ROUTE_COMMITTED_EVENT } from "@/components/loader";
 import {
   lockStickyChromeScroll,
   PANEL_EXIT_MS,
@@ -32,14 +33,8 @@ import {
   type StoreNavLink,
 } from "@/lib/store-nav";
 
-function displayFirstName(user: {
-  name?: string | null;
-  email?: string | null;
-  phone?: string | null;
-}) {
+function displayFirstName(user: { name?: string | null }) {
   if (user.name?.trim()) return user.name.trim().split(/\s+/)[0];
-  if (user.email) return user.email.split("@")[0];
-  if (user.phone) return user.phone.replace(/^\+91/, "");
   return "Account";
 }
 
@@ -148,13 +143,19 @@ export default function Header() {
   }, [announcement, taxonomyLoading]);
 
   useEffect(() => {
-    setMobileNav(false);
     setAccountOpen(false);
-    setMobileNavVisible(false);
-    setMobileNavLeaving(false);
     closeSearch();
     resetStaleStickyChromeDom();
-  }, [pathname, setMobileNav, closeSearch]);
+  }, [pathname, closeSearch]);
+
+  useEffect(() => {
+    if (!mobileNav) return;
+    const closeOnLoad = () => setMobileNav(false);
+    window.addEventListener(ROUTE_COMMITTED_EVENT, closeOnLoad);
+    return () => {
+      window.removeEventListener(ROUTE_COMMITTED_EVENT, closeOnLoad);
+    };
+  }, [mobileNav, setMobileNav]);
 
   useEffect(() => {
     if (mobileNav) {
@@ -367,7 +368,6 @@ export default function Header() {
                   <Link
                     key={`${item.href}-${item.label}`}
                     href={item.href}
-                    onClick={() => setMobileNav(false)}
                     className="flex min-h-11 items-center border-b border-ink/10 px-3 py-3.5"
                   >
                     <span className={active ? "cta-link" : "cta-link-muted"}>
