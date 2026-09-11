@@ -3,7 +3,7 @@ export function magazineBandHeading(raw?: string | null): string {
   const t = String(raw || "").trim();
   if (!t) return "";
   if (
-    /^(looks?|frames?|lookbook|overview|stories|on camera|the season|hero|craft|close)$/i.test(
+    /^(lookbook|stories|on camera|the season|hero|craft|close)$/i.test(
       t,
     )
   ) {

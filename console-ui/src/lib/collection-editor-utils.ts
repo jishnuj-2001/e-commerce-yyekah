@@ -227,6 +227,7 @@ export function normalizeSectionsForSave(
       : [],
     cards: Array.isArray(s.cards) ? s.cards : [],
     textSlides: Array.isArray(s.textSlides) ? s.textSlides : [],
+    copyMode: s.copyMode === "perImage" ? "perImage" : "single",
     productIds: Array.isArray(s.productIds)
       ? s.productIds.filter((id): id is string => typeof id === "string")
       : [],

@@ -3462,6 +3462,7 @@ export type CollectionSection = {
   gradientSides?: CollectionGradientSides;
   cards?: CollectionCraftCard[];
   textSlides?: CollectionTextSlide[];
+  copyMode?: "single" | "perImage" | string;
   craftMode?: "auto" | "manual" | string;
   titleMode?: "text" | "image" | "none";
   titleImageUrl?: string;

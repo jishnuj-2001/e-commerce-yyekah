@@ -8,6 +8,7 @@ import {
   type ElementType,
   type ReactNode,
 } from "react";
+import { waitForContent } from "@/lib/content-ready";
 
 export type RevealVariant =
   | "rise"
@@ -33,10 +34,13 @@ type Props = {
   /** Item starts hidden and animates on its own, not with the parent band. */
   item?: boolean;
   style?: CSSProperties;
+  /** Shown until media in this band has loaded, then the enter runs. */
+  skeleton?: ReactNode;
 };
 
 /**
- * Android-emphasized section enter when scrolled into view.
+ * Media starts loading on mount. Scroll only gates the reveal.
+ * If the band is on screen before media is ready, the skeleton stays up.
  */
 export default function SectionReveal({
   children,
@@ -47,8 +51,12 @@ export default function SectionReveal({
   variant = "rise",
   item = false,
   style,
+  skeleton,
 }: Props) {
   const ref = useRef<HTMLElement | null>(null);
+  const seenRef = useRef(false);
+  const readyRef = useRef(!skeleton);
+  const [mediaReady, setMediaReady] = useState(!skeleton);
   const [inView, setInView] = useState(false);
 
   useEffect(() => {
@@ -59,30 +67,40 @@ export default function SectionReveal({
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
+      readyRef.current = true;
+      seenRef.current = true;
+      setMediaReady(true);
       setInView(true);
       return;
     }
 
-    // Anything already on screen stays put. Sliding a full-bleed hero
-    // (or first-fold tile) after load fights the user's first scroll.
-    const rect = el.getBoundingClientRect();
-    const vh = window.innerHeight || 800;
-    if (rect.top < vh * 0.98 && rect.bottom > 0) {
-      setInView(true);
-      if (once) return;
-    }
+    let cancelled = false;
+    const tryReveal = () => {
+      if (cancelled) return;
+      if (seenRef.current && readyRef.current) setInView(true);
+    };
 
-    // Tiles inside the phone marquee live in overflow + a translating
-    // track, so observing the tile itself never intersects. Watch the
-    // marquee viewport instead.
+    void waitForContent(el).then(() => {
+      if (cancelled) return;
+      readyRef.current = true;
+      setMediaReady(true);
+      tryReveal();
+    });
+
+    const markSeen = () => {
+      seenRef.current = true;
+      tryReveal();
+    };
+
     const marquee = item ? el.closest(".magazine-phone-marquee") : null;
     const ioTarget = marquee || el;
     const io = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
-          setInView(true);
+          markSeen();
           if (once) io.disconnect();
         } else if (!once) {
+          seenRef.current = false;
           setInView(false);
         }
       },
@@ -91,20 +109,35 @@ export default function SectionReveal({
         : { rootMargin: "18% 0px 22% 0px", threshold: 0.01 },
     );
     io.observe(ioTarget);
-    return () => io.disconnect();
-  }, [once, item]);
+
+    const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    if (rect.top < vh * 0.98 && rect.bottom > 0) markSeen();
+
+    return () => {
+      cancelled = true;
+      io.disconnect();
+    };
+  }, [once, item, skeleton]);
+
+  const showSkel = Boolean(skeleton) && !mediaReady;
 
   return (
     <Tag
       ref={ref as never}
       className={`section-reveal section-reveal--${variant}${
         item ? " section-reveal-item" : ""
-      } ${inView ? "is-in" : ""} ${className}`}
+      }${skeleton ? " has-skel" : ""} ${inView ? "is-in" : ""} ${className}`}
       style={{
         ...style,
         transitionDelay: inView && delay ? `${delay}ms` : undefined,
       }}
     >
+      {showSkel ? (
+        <div className="magazine-band-skel" aria-hidden>
+          {skeleton}
+        </div>
+      ) : null}
       {children}
     </Tag>
   );

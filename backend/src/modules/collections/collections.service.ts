@@ -12,6 +12,45 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { MarketResolutionService } from '../markets/market-resolution.service';
 
+function firstUrl(...values: unknown[]): string {
+  for (const value of values) {
+    if (Array.isArray(value)) {
+      const nested = firstUrl(...value);
+      if (nested) return nested;
+      continue;
+    }
+    if (value && typeof value === 'object' && 'imageUrl' in value) {
+      const nested = firstUrl((value as { imageUrl?: unknown }).imageUrl);
+      if (nested) return nested;
+      continue;
+    }
+    const text = String(value || '').trim();
+    if (text) return text;
+  }
+  return '';
+}
+
+/** 4:5 magazine still — Looks, Overview, Frames — not the wide hero. */
+function siblingStill(sectionsJson: unknown): string {
+  const sections = Array.isArray(sectionsJson) ? sectionsJson : [];
+  const pick = (section: Record<string, unknown>) =>
+    firstUrl(
+      section.galleryUrls,
+      section.cards,
+      section.imageUrl,
+    );
+  const preferred = new Set(['stories', 'overview', 'reels', 'lookbook']);
+  for (const section of sections) {
+    if (!section || typeof section !== 'object') continue;
+    const row = section as Record<string, unknown>;
+    const type = String(row.type || row.key || '');
+    if (!preferred.has(type)) continue;
+    const url = pick(row);
+    if (url) return url;
+  }
+  return '';
+}
+
 export type CollectionDraftPayload = {
   title?: string;
   subtitle?: string | null;
@@ -1072,6 +1111,8 @@ export class CollectionsService {
         navLabel: true,
         coverImageUrl: true,
         heroImageUrl: true,
+        mobileHeroImageUrl: true,
+        sectionsJson: true,
         _count: { select: { products: true } },
       },
     });
@@ -1099,6 +1140,8 @@ export class CollectionsService {
         navLabel: s.navLabel,
         coverImageUrl: s.coverImageUrl || s.heroImageUrl,
         heroImageUrl: s.heroImageUrl,
+        mobileHeroImageUrl: s.mobileHeroImageUrl,
+        stillImageUrl: siblingStill(s.sectionsJson),
         productCount: s._count.products,
       })),
       products: products.map((p) => {

@@ -49,6 +49,7 @@ export type CollectionSection = {
     productId?: string;
   }[];
   textSlides?: { heading?: string; body?: string }[];
+  copyMode?: "single" | "perImage" | string;
   craftMode?: string;
   [key: string]: unknown;
 };
@@ -101,6 +102,8 @@ export type PublicCollectionSibling = {
   navLabel?: string | null;
   coverImageUrl: string | null;
   heroImageUrl: string | null;
+  mobileHeroImageUrl?: string | null;
+  stillImageUrl?: string | null;
   productCount?: number | null;
 };
 

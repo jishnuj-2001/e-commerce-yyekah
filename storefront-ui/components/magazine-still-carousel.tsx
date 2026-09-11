@@ -21,6 +21,7 @@ export function MagazineStillCarousel({
   sizes = "(max-width: 768px) 88vw, 420px",
   intervalMs = 4200,
   preferVideo = false,
+  onIndexChange,
 }: {
   images: StillSlide[];
   videoUrl?: string;
@@ -29,6 +30,7 @@ export function MagazineStillCarousel({
   sizes?: string;
   intervalMs?: number;
   preferVideo?: boolean;
+  onIndexChange?: (index: number) => void;
 }) {
   const slides = images.filter((s) => s.imageUrl || s.videoUrl).slice(0, 8);
   const [index, setIndex] = useState(0);
@@ -49,6 +51,10 @@ export function MagazineStillCarousel({
     },
     [slides.length],
   );
+
+  useEffect(() => {
+    onIndexChange?.(index);
+  }, [index, onIndexChange]);
 
   useEffect(() => {
     if (reduce || slides.length < 2 || !play) return;

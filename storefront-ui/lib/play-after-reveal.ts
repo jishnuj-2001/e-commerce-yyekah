@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type RefObject } from "react";
+import { waitForContent } from "@/lib/content-ready";
 
 const REVEAL_SETTLE_MS = 1150;
 const FAILSAFE_MS = 2200;
@@ -47,10 +48,9 @@ export function usePlayAfterReveal(rootRef: RefObject<HTMLElement | null>) {
       const target = revealedEl();
       if (!target || target.classList.contains("is-in")) {
         armed = true;
-        settle = window.setTimeout(
-          () => setPlay(true),
-          target ? REVEAL_SETTLE_MS : 0,
-        );
+        settle = window.setTimeout(() => {
+          void waitForContent(root).then(() => setPlay(true));
+        }, target ? REVEAL_SETTLE_MS : 0);
       }
     };
 

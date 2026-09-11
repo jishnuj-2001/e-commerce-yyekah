@@ -9,7 +9,10 @@ import { getCollectionBySlugClient } from "@/lib/collections-api";
 import { FadeImage } from "@/components/fade-image";
 import EditorialProductLink from "@/components/editorial-product-link";
 import SectionReveal from "@/components/section-reveal";
-import { CollectionMagazineSkeleton } from "@/components/skeletons";
+import {
+  CollectionMagazineSkeleton,
+  MagazineShopSkeleton,
+} from "@/components/skeletons";
 import { CollectionHero } from "@/components/collection-hero";
 import { CollectionOverviewBand } from "@/components/collection-overview-band";
 import { CollectionStoriesBand } from "@/components/collection-stories-band";
@@ -421,11 +424,14 @@ export default function CollectionMagazine({
         as="section"
         variant={variant || "fade-up"}
         className="magazine-section magazine-spread magazine-inset py-5 sm:py-6 lg:py-8"
+        skeleton={<MagazineShopSkeleton />}
       >
         {title || body ? (
-          <div className="magazine-reveal-text mx-auto mb-6 max-w-[1400px] sm:mb-10">
-            <MagazineSectionHeader eyebrow={title} body={body} />
-          </div>
+          <MagazineSectionHeader
+            eyebrow={title}
+            body={body}
+            className="magazine-reveal-text mx-auto mb-6 max-w-[1400px] sm:mb-10"
+          />
         ) : null}
         <div className="mx-auto grid w-full max-w-[1400px] gap-4 sm:gap-5 lg:grid-cols-2 lg:items-end lg:gap-x-8 lg:gap-y-8">
           {renderProductTiles(shown)}

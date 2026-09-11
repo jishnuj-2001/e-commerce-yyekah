@@ -87,7 +87,8 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       key: "stories",
       type: "stories",
       label: "Looks",
-      description: "Portrait looks on a slow marquee. Each still can open a product.",
+      description:
+        "Up to three 4:5 stills on a turning prism. Each can open a product.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
@@ -99,12 +100,13 @@ export const TEMPLATE_DEFAULT: CollectionTemplate = {
       key: "overview",
       type: "overview",
       label: "Overview",
-      description: "Typographic masthead plus staggered still grid with captions.",
+      description: "Stills on the left, copy on the right.",
       defaultVisible: true,
       layout: {
         reveal: "fade-up",
         revealText: "fade-up",
         revealMedia: "fade",
+        contentPosition: "right",
       },
     },
     {
@@ -401,6 +403,7 @@ export function normalizeSectionsToTemplate(
       textSlides: Array.isArray(existing.textSlides)
         ? existing.textSlides
         : fallback.textSlides,
+      copyMode: existing.copyMode === "perImage" ? "perImage" : "single",
       craftMode: existing.craftMode === "manual" ? "manual" : "auto",
       visible:
         existing.visible === undefined
@@ -425,6 +428,7 @@ export function normalizeSectionsToTemplate(
         buttons: merged.buttons,
         cards: merged.cards,
         textSlides: merged.textSlides,
+        copyMode: merged.copyMode,
         craftMode: merged.craftMode,
         gradientSides: merged.gradientSides ?? def.layout.gradientSides,
         contentPosition: mapPanelAlign(

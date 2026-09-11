@@ -265,7 +265,33 @@ export function CollectionSectionInspector({
         <>
           <InspectorGroup title="Content">
             <label className="block">
-              <FieldLabel>Title</FieldLabel>
+              <FieldLabel>Copy</FieldLabel>
+              <ListSelect
+                className="mt-1 w-full"
+                value={section.copyMode === "perImage" ? "perImage" : "single"}
+                onChange={(copyMode) => patch({ copyMode })}
+                options={[
+                  {
+                    value: "single",
+                    label: "One text for every image",
+                  },
+                  {
+                    value: "perImage",
+                    label: "Text changes with each image",
+                  },
+                ]}
+              />
+              <Hint>
+                Single keeps the same title and body. Per image updates the
+                copy as the stills change.
+              </Hint>
+            </label>
+            <label className="block">
+              <FieldLabel>
+                {section.copyMode === "perImage"
+                  ? "Default title"
+                  : "Title"}
+              </FieldLabel>
               <input
                 className="field mt-1"
                 value={String(section.title || "")}
@@ -273,12 +299,15 @@ export function CollectionSectionInspector({
                 placeholder="Leave empty to skip"
               />
               <Hint>
-                Do not repeat the collection name — the hero already has it.
-                “The season” and “Overview” are hidden on the live page.
+                {section.copyMode === "perImage"
+                  ? "Used when an image has no title of its own."
+                  : "Do not repeat the collection name — the hero already has it. “The season” and “Overview” are hidden on the live page."}
               </Hint>
             </label>
             <label className="block">
-              <FieldLabel>Body</FieldLabel>
+              <FieldLabel>
+                {section.copyMode === "perImage" ? "Default body" : "Body"}
+              </FieldLabel>
               <textarea
                 className="field mt-1 min-h-[4.5rem]"
                 value={String(section.body || "")}
@@ -293,7 +322,7 @@ export function CollectionSectionInspector({
               storefront.
             </Hint>
             {gallery.slice(0, OVERVIEW_MAX).map((url, i) => (
-              <div key={`${url}-${i}`} className="rounded-[8px] border border-line p-2">
+              <div key={`${url}-${i}`} className="space-y-2 rounded-[8px] border border-line p-2">
                 <S3ImageField
                   label={`Image ${i + 1}`}
                   value={url}
@@ -306,11 +335,63 @@ export function CollectionSectionInspector({
                     patch({ galleryUrls: g.filter(Boolean) });
                   }}
                 />
+                {section.copyMode === "perImage" ? (
+                  <>
+                    <input
+                      className="field"
+                      placeholder="Title for this image"
+                      value={String(
+                        (Array.isArray(section.textSlides)
+                          ? section.textSlides[i]?.heading
+                          : "") || "",
+                      )}
+                      onChange={(e) => {
+                        const slides = gallery.map((_, j) => ({
+                          heading: String(
+                            section.textSlides?.[j]?.heading || "",
+                          ),
+                          body: String(section.textSlides?.[j]?.body || ""),
+                        }));
+                        slides[i] = {
+                          ...slides[i],
+                          heading: e.target.value,
+                        };
+                        patch({ textSlides: slides });
+                      }}
+                    />
+                    <textarea
+                      className="field min-h-[3.5rem]"
+                      placeholder="Body for this image"
+                      value={String(
+                        (Array.isArray(section.textSlides)
+                          ? section.textSlides[i]?.body
+                          : "") || "",
+                      )}
+                      onChange={(e) => {
+                        const slides = gallery.map((_, j) => ({
+                          heading: String(
+                            section.textSlides?.[j]?.heading || "",
+                          ),
+                          body: String(section.textSlides?.[j]?.body || ""),
+                        }));
+                        slides[i] = { ...slides[i], body: e.target.value };
+                        patch({ textSlides: slides });
+                      }}
+                    />
+                  </>
+                ) : null}
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() =>
-                    patch({ galleryUrls: gallery.filter((_, j) => j !== i) })
+                    patch({
+                      galleryUrls: gallery.filter((_, j) => j !== i),
+                      textSlides: (
+                        Array.isArray(section.textSlides)
+                          ? section.textSlides
+                          : []
+                      ).filter((_, j) => j !== i),
+                    })
                   }
                 >
                   Remove

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { FadeImage } from "@/components/fade-image";
 import { MagazineSectionHeader } from "@/components/magazine-section-header";
 import SectionReveal from "@/components/section-reveal";
+import { MagazineEditionsSkeleton } from "@/components/skeletons";
 import { ROUTE_PROGRESS_BAR_ONLY_ATTR } from "@/components/loader";
 import {
   collectionDisplayName,
@@ -29,6 +30,7 @@ type EditionSlide = {
   slug: string;
   href: string;
   imageUrl: string;
+  wideUrl: string;
   heading: string;
   body: string;
   season: string;
@@ -36,6 +38,22 @@ type EditionSlide = {
   viewAll?: boolean;
   covers?: string[];
 };
+
+function portraitUrl(c: PublicCollectionSibling) {
+  return String(
+    c.stillImageUrl ||
+      c.mobileHeroImageUrl ||
+      c.coverImageUrl ||
+      c.heroImageUrl ||
+      "",
+  ).trim();
+}
+
+function landscapeUrl(c: PublicCollectionSibling) {
+  return String(
+    c.heroImageUrl || c.coverImageUrl || c.stillImageUrl || "",
+  ).trim();
+}
 
 export function CollectionOtherEditions({
   editions,
@@ -46,7 +64,8 @@ export function CollectionOtherEditions({
     .map((c) => ({
       slug: c.slug,
       href: `/collections/${encodeURIComponent(c.slug)}`,
-      imageUrl: String(c.coverImageUrl || c.heroImageUrl || "").trim(),
+      imageUrl: portraitUrl(c),
+      wideUrl: landscapeUrl(c),
       heading: collectionDisplayName(c.title, c.periodCode),
       body: String(c.subtitle || "").trim(),
       season: collectionSeasonTag(c.periodCode),
@@ -66,6 +85,7 @@ export function CollectionOtherEditions({
               slug: "view-all",
               href: "/collections",
               imageUrl: covers[0] || "",
+              wideUrl: covers[0] || "",
               heading: "View all collections",
               body: "Every season and edition, in one place.",
               season: "",
@@ -155,16 +175,21 @@ export function CollectionOtherEditions({
       as="section"
       variant="fade-up"
       className="magazine-section magazine-band magazine-editions magazine-spread magazine-inset mx-auto w-full py-5 sm:py-6 lg:py-8"
+      skeleton={<MagazineEditionsSkeleton />}
     >
       <div
         ref={rootRef}
-        className="mx-auto w-full max-w-[1100px]"
+        className="mx-auto w-full max-w-[1400px]"
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
         onPointerCancel={() => {
           dragX.current = null;
         }}
       >
+        <MagazineSectionHeader
+          eyebrow="Other collections"
+          className="mb-6 sm:mb-8"
+        />
         <div
           className={`magazine-editions-card ${
             hasImage ? "magazine-editions-card--media" : ""
@@ -197,16 +222,29 @@ export function CollectionOtherEditions({
                           </div>
                         ))}
                       </div>
-                    ) : s.imageUrl ? (
-                      <FadeImage
-                        src={s.imageUrl}
-                        alt=""
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 1024px) 92vw, 55vw"
-                        showSkeleton={i === 0}
-                        settle={false}
-                      />
+                    ) : s.imageUrl || s.wideUrl ? (
+                      <>
+                        <FadeImage
+                          src={s.imageUrl || s.wideUrl}
+                          alt=""
+                          fill
+                          loading="eager"
+                          className="object-cover object-center lg:hidden"
+                          sizes="92vw"
+                          showSkeleton={i === 0}
+                          settle={false}
+                        />
+                        <FadeImage
+                          src={s.wideUrl || s.imageUrl}
+                          alt=""
+                          fill
+                          loading="eager"
+                          className="hidden object-cover object-[center_32%] lg:block"
+                          sizes="55vw"
+                          showSkeleton={false}
+                          settle={false}
+                        />
+                      </>
                     ) : null}
                   </div>
                 );
@@ -223,7 +261,6 @@ export function CollectionOtherEditions({
             </div>
           ) : null}
           <div className="magazine-reveal-text magazine-editions-card-copy">
-            <MagazineSectionHeader eyebrow="Other collections" />
             <div className="magazine-editions-card-slides">
               {slides.map((s, i) => (
                 <div

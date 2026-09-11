@@ -907,6 +907,85 @@ export function FooterSkeleton() {
   );
 }
 
+function MagazineKickerSkeleton() {
+  return <Skeleton className="h-2.5 w-[7.5rem] rounded-none" />;
+}
+
+export function MagazineLooksSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-[1400px]">
+      <MagazineKickerSkeleton />
+      <Skeleton className="mt-6 aspect-[4/5] w-full rounded-none lg:hidden" />
+      <div className="mt-6 hidden grid-cols-3 gap-5 lg:grid">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="aspect-[4/5] w-full rounded-none" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MagazineOverviewSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-[1400px]">
+      <MagazineKickerSkeleton />
+      <div className="mt-6 grid items-center gap-6 md:grid-cols-12 md:gap-8">
+        <Skeleton className="aspect-[4/5] w-full rounded-none md:col-span-7 md:aspect-[16/10]" />
+        <div className="space-y-3 md:col-span-5">
+          <Skeleton className="h-3.5 w-full rounded-none" />
+          <Skeleton className="h-3.5 w-[92%] rounded-none" />
+          <Skeleton className="h-3.5 w-[74%] rounded-none" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function MagazineFramesSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-[1400px]">
+      <MagazineKickerSkeleton />
+      <Skeleton className="mt-6 aspect-[9/11] w-full rounded-none lg:hidden" />
+      <div className="mt-6 hidden grid-cols-3 gap-4 lg:grid">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="aspect-[9/16] w-full rounded-none" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MagazineShopSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-[1400px]">
+      <MagazineKickerSkeleton />
+      <div className="mt-6 grid gap-4 sm:gap-5 lg:grid-cols-2">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="aspect-[4/5] w-full rounded-none" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MagazineEditionsSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-[1400px]">
+      <MagazineKickerSkeleton />
+      <Skeleton className="mt-6 aspect-[4/5] w-full !rounded-none lg:hidden" />
+      <div className="mt-6 hidden lg:grid lg:grid-cols-[minmax(0,7fr)_minmax(20rem,5fr)] lg:items-center lg:gap-10">
+        <Skeleton className="aspect-[16/10] w-full !rounded-none" />
+        <div className="space-y-3">
+          <Skeleton className="h-2.5 w-14 !rounded-none" />
+          <Skeleton className="h-7 w-52 max-w-full !rounded-none" />
+          <Skeleton className="h-3.5 w-full !rounded-none" />
+          <Skeleton className="h-3.5 w-[78%] !rounded-none" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function CollectionMagazineSkeleton() {
   return (
     <main className="bg-paper pb-24" aria-busy="true" aria-label="Loading collection">
@@ -914,42 +993,12 @@ export function CollectionMagazineSkeleton() {
         tone="dark"
         className="magazine-hero--below-nav h-[100svh] min-h-[100svh] w-full rounded-none"
       />
-      <div className="overflow-hidden px-4 py-10 sm:hidden">
-        <div className="flex gap-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton
-              key={i}
-              className="aspect-[4/5] w-[42vw] shrink-0 rounded-none"
-            />
-          ))}
-        </div>
-      </div>
-      <div className="mx-auto hidden max-w-[1400px] px-8 py-16 sm:block">
-        <div className="grid items-center gap-10 lg:grid-cols-12">
-          <div className="lg:col-span-5 space-y-3">
-            <Skeleton className="h-2.5 w-20" />
-            <Skeleton className="h-9 w-64 max-w-full" />
-            <Skeleton className="h-3.5 w-full" />
-            <Skeleton className="h-3.5 w-[85%]" />
-          </div>
-          <Skeleton className="aspect-[4/5] w-full rounded-none lg:col-span-7" />
-        </div>
-        <div className="mt-16 grid grid-cols-3 gap-6">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="aspect-[3/4] w-full rounded-none" />
-          ))}
-        </div>
-        <div className="mt-16 grid items-center gap-10 lg:grid-cols-12">
-          <Skeleton className="aspect-[4/5] w-full rounded-none lg:col-span-6" />
-          <div className="lg:col-span-6 space-y-3">
-            <Skeleton className="h-8 w-48" />
-            <Skeleton className="h-3.5 w-full" />
-            <Skeleton className="h-3.5 w-[80%]" />
-          </div>
-        </div>
-      </div>
-      <div className="mx-auto mt-8 max-w-[1400px] px-4 md:mt-12 md:px-8">
-        <ProductSectionSkeleton count={4} align="center" />
+      <div className="magazine-inset mx-auto w-full max-w-none space-y-8 py-5 sm:space-y-10 sm:py-6 lg:py-8">
+        <MagazineLooksSkeleton />
+        <MagazineOverviewSkeleton />
+        <MagazineFramesSkeleton />
+        <MagazineShopSkeleton />
+        <MagazineEditionsSkeleton />
       </div>
     </main>
   );
