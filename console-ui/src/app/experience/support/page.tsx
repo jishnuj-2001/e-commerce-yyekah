@@ -879,8 +879,8 @@ function SupportPageInner() {
                       {detail.messages.map((m, idx) => (
                         <div key={m.id} className="text-sm">
                           <p className="text-[10px] uppercase tracking-wide text-muted">
-                            {m.authorKind} ┬╖ {formatDate(m.createdAt)}
-                            {m.emailedAt ? " ┬╖ emailed" : ""}
+                            {m.authorKind} · {formatDate(m.createdAt)}
+                            {m.emailedAt ? " · emailed" : ""}
                           </p>
                           <p className="mt-0.5 whitespace-pre-wrap text-ink">
                             {m.body}

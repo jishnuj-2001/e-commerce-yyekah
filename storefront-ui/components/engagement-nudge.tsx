@@ -108,57 +108,94 @@ export default function EngagementNudge() {
     if (sessionUsed()) return;
 
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        if (cancelled || overlayOpen() || sessionUsed()) return;
-        const now = Date.now();
-        const store = readStore();
-        const loggedIn = useAuthStore.getState().isLoggedIn();
-        const bootstrap = await fetchBootstrap().catch(() => null);
-        if (cancelled || overlayOpen()) return;
+    let timer = 0;
 
-        if (loggedIn && kindReady("review", now, store) && bootstrap?.reviewsEnabled !== false) {
-          const hints = await fetchEngagementHints().catch(() => ({ review: null }));
-          const review = hints.review;
-          if (
-            review &&
-            !hasOrderAction(review.orderNumber, "review_submitted", review.productId)
-          ) {
-            if (cancelled || overlayOpen()) return;
-            record("review");
-            toast(`Leave a review for ${review.productName}`, {
-              href: `/account/orders/${encodeURIComponent(review.orderNumber)}`,
-              label: "Review",
-            });
+    async function runNudge() {
+      if (cancelled || sessionUsed()) return;
+      const now = Date.now();
+      const store = readStore();
+      const loggedIn = useAuthStore.getState().isLoggedIn();
+      const bootstrap = await fetchBootstrap().catch(() => null);
+      if (cancelled || sessionUsed()) return;
+      if (overlayOpen()) {
+        scheduleWhenClear();
+        return;
+      }
+
+      if (loggedIn && kindReady("review", now, store) && bootstrap?.reviewsEnabled !== false) {
+        const hints = await fetchEngagementHints().catch(() => ({ review: null }));
+        const review = hints.review;
+        if (
+          review &&
+          !hasOrderAction(review.orderNumber, "review_submitted", review.productId)
+        ) {
+          if (cancelled || sessionUsed()) return;
+          if (overlayOpen()) {
+            scheduleWhenClear();
             return;
           }
+          record("review");
+          toast(`Leave a review for ${review.productName}`, {
+            href: `/account/orders/${encodeURIComponent(review.orderNumber)}`,
+            label: "Review",
+          });
+          return;
         }
+      }
 
-        if (kindReady("bag", now, store)) {
-          const count = useCartStore.getState().items.length;
-          if (count > 0) {
-            if (cancelled || overlayOpen()) return;
-            record("bag");
-            toast("Still in your bag", {
-              label: "Open",
-              onAction: () => useUiStore.getState().openBag(),
-            });
+      if (kindReady("bag", now, store)) {
+        const count = useCartStore.getState().items.length;
+        if (count > 0) {
+          if (cancelled || sessionUsed()) return;
+          if (overlayOpen()) {
+            scheduleWhenClear();
             return;
           }
+          record("bag");
+          toast("Still in your bag", {
+            label: "Open",
+            onAction: () => useUiStore.getState().openBag(),
+          });
+          return;
         }
+      }
 
-        if (loggedIn && kindReady("offer", now, store)) {
-          const marketId = useMarketStore.getState().market?.id;
-          const offers = await fetchOffers(
-            marketId ? { marketId } : undefined,
-          ).catch(() => []);
-          if (cancelled || overlayOpen()) return;
-          if (offers.length > 0) {
-            record("offer");
-            toast("A shop offer is on", { href: "/offers", label: "See" });
-          }
+      if (loggedIn && kindReady("offer", now, store)) {
+        const marketId = useMarketStore.getState().market?.id;
+        const offers = await fetchOffers(
+          marketId ? { marketId } : undefined,
+        ).catch(() => []);
+        if (cancelled || sessionUsed()) return;
+        if (overlayOpen()) {
+          scheduleWhenClear();
+          return;
         }
-      })();
+        if (offers.length > 0) {
+          record("offer");
+          toast("A shop offer is on", { href: "/offers", label: "See" });
+        }
+      }
+    }
+
+    function scheduleWhenClear() {
+      if (cancelled || sessionUsed()) return;
+      timer = window.setTimeout(() => {
+        if (cancelled || sessionUsed()) return;
+        if (overlayOpen()) {
+          scheduleWhenClear();
+          return;
+        }
+        void runNudge();
+      }, 800);
+    }
+
+    timer = window.setTimeout(() => {
+      if (cancelled || sessionUsed()) return;
+      if (overlayOpen()) {
+        scheduleWhenClear();
+        return;
+      }
+      void runNudge();
     }, WAIT_MS);
 
     return () => {

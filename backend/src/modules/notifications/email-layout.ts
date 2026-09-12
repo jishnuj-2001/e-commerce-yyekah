@@ -80,7 +80,7 @@ export function orderAccountUrl(orderNumber: string): string {
 
 /** @deprecated Public courier URLs are not used in customer mail. */
 export function delhiveryTrackUrl(awb: string): string {
-  return `https://www.delhivery.com/track/package/${encodeURIComponent(awb.trim())}`;
+  return `https://www.delhivery.com/track-v2/package/${encodeURIComponent(awb.trim())}`;
 }
 
 export function formatInrPaise(paise: number): string {
@@ -238,21 +238,26 @@ export type CouldntShipKind = 'pack_fail' | 'short_pick';
 export const ORDER_EMAIL_COPY = {
   confirmedH1: 'Thank you — we have your order',
   confirmedLead:
-    'We will pack it at the warehouse and email you when it ships. The courier may also send an SMS to the delivery number.',
+    'We will pack it at the warehouse and email you when it ships and when it is delivered. The courier may also send an SMS to the delivery number.',
   confirmedNote: 'The invoice is available on your order page.',
   cancelledH1: 'This order is cancelled',
   cancelledLead:
-    'If you paid, a refund has been started. We will email you when it is paid to your original payment method.',
+    'If you paid, a refund has been started to your original payment method. Follow status on your order page.',
   shippedH1: 'Your order is on the way',
   shippedLead:
     'Your parcel has been collected by the courier. You can follow delivery on your order page.',
   shippedCta: 'Track your order',
   shippedPreheaderFallback: 'Track delivery on your order page.',
+  deliveredH1: 'Your order was delivered',
+  deliveredLead:
+    'If something does not look right, start a return from your order page within the return window.',
+  deliveredCta: 'View order',
+  deliveredPreheaderFallback: 'Your order was delivered.',
   questionRejectedH1: 'We could not publish this',
   questionRejectedLead:
     'Product questions are for fit, fabric, and care. For an order you have already placed, use Account → Orders.',
   rtoLead:
-    'This parcel was returned to us. A refund to your original payment method is underway. We will email you when it is paid.',
+    'This parcel was returned to us. A refund to your original payment method is underway. Follow status on your order page.',
 } as const;
 
 export function couldntShipCopy(kind: CouldntShipKind): {
@@ -264,16 +269,16 @@ export function couldntShipCopy(kind: CouldntShipKind): {
   if (kind === 'short_pick') {
     return {
       headline: 'Some items could not be included',
-      lead: 'The missing pieces will be refunded. The rest of your order is still shipping. We will email you when the refund is paid to your original payment method.',
+      lead: 'The missing pieces will be refunded to your original payment method. The rest of your order is still shipping. Follow refund status on your order page.',
       subjectPrefix: 'Some items could not be included',
       preheader: 'A refund has been started for the missing pieces.',
     };
   }
   return {
     headline: 'This parcel could not be shipped',
-    lead: 'This pack will not leave the warehouse. A refund to your original payment method is underway. We will email you when it is paid.',
+    lead: 'This pack will not leave the warehouse. A refund to your original payment method is underway. Follow status on your order page.',
     subjectPrefix: 'We could not ship',
-    preheader: 'A refund has been started. We will email you when it is paid.',
+    preheader: 'A refund has been started. Follow status on your order page.',
   };
 }
 
@@ -303,7 +308,7 @@ export const SUPPORT_STATUS_COPY: Record<
   },
   SUPPORT_REFUND_PENDING: {
     headline: 'Your refund is in progress',
-    lead: 'It will be paid to your original payment method. We will email you when it is complete.',
+    lead: 'It will be paid to your original payment method. Follow status on your order page.',
     ctaLabel: 'View order',
   },
   SUPPORT_REFUND_PAID: {
@@ -327,6 +332,41 @@ export const SUPPORT_STATUS_COPY: Record<
     ctaLabel: 'View order',
   },
 };
+
+export function unsubscribeLandingHtml(params: {
+  ok: boolean;
+  logoUrl?: string | null;
+}): string {
+  const title = params.ok
+    ? 'Unsubscribed from YYEKAH offers'
+    : 'Unsubscribe link invalid';
+  const body = params.ok
+    ? 'You will no longer receive YYEKAH offers and collection emails. Order, support, and sign-in codes are unchanged.'
+    : 'This unsubscribe link is invalid or expired.';
+  const home = storefrontPublicUrl();
+  const logo = params.logoUrl?.trim();
+  const logoBlock = logo
+    ? `<a href="${escapeHtml(home)}" style="text-decoration:none"><img src="${escapeHtml(logo)}" alt="YYEKAH" width="112" height="54" style="display:block;max-width:112px;height:auto;border:0;outline:none" /></a>`
+    : `<p style="margin:0;font-family:${FONT};font-size:13px;font-weight:500;color:${BRAND.ink}">YYEKAH</p>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+</head>
+<body style="margin:0;padding:0;background:${BRAND.page};color:${BRAND.ink}">
+  <main style="max-width:32rem;margin:4rem auto;padding:0 1.5rem;font-family:${FONT}">
+    ${logoBlock}
+    <h1 style="margin:28px 0 12px;font-size:1.5rem;font-weight:500;line-height:1.25">${escapeHtml(title)}</h1>
+    <p style="margin:0;line-height:1.5;color:${BRAND.muted}">${escapeHtml(body)}</p>
+    <p style="margin:28px 0 0;font-size:14px;line-height:1.5">
+      <a href="${escapeHtml(home)}" style="color:${BRAND.ink};text-decoration:none">Back to yyekah.com</a>
+    </p>
+  </main>
+</body>
+</html>`;
+}
 
 function defaultFooter(extraNote?: string): string {
   const home = storefrontPublicUrl();

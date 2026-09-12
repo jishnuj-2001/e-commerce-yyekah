@@ -24,24 +24,24 @@ type SimStep = {
 /** Happy-path Delhivery-shaped scans (~5 min total after pickup). */
 const SIM_STEPS: SimStep[] = [
   {
-    status: 'Manifested',
+    status: 'Not Picked',
     statusType: 'UD',
     location: 'Origin hub',
-    instructions: 'Shipment manifested',
+    instructions: 'Pickup booked — awaiting field executive',
     delayMs: 0,
+  },
+  {
+    status: 'Picked Up',
+    statusType: 'UD',
+    location: 'Origin hub',
+    instructions: 'Collected from pickup location',
+    delayMs: 60_000,
   },
   {
     status: 'In Transit',
     statusType: 'UD',
     location: 'Origin hub',
     instructions: 'Departed facility',
-    delayMs: 60_000,
-  },
-  {
-    status: 'Pending',
-    statusType: 'UD',
-    location: 'Destination hub',
-    instructions: 'Arrived at destination hub',
     delayMs: 150_000,
   },
   {

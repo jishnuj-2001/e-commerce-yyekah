@@ -5,6 +5,7 @@ import { FinanceModule } from '../finance/finance.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ShippingModule } from '../shipping/shipping.module';
+import { PromotionsModule } from '../promotions/promotions.module';
 import { AdminSupportController } from './admin-support.controller';
 import { MeSupportController } from './me-support.controller';
 import { SupportService } from './support.service';
@@ -17,6 +18,7 @@ import { CancelWorkflowService } from './cancel-workflow.service';
     PaymentsModule,
     InventoryModule,
     NotificationsModule,
+    PromotionsModule,
     forwardRef(() => FinanceModule),
     forwardRef(() => ShippingModule),
   ],

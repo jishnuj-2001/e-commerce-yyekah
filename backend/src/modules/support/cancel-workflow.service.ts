@@ -21,6 +21,7 @@ import { AlertsService } from '../alerts/alerts.service';
 import { EligibilityService } from './eligibility.service';
 import { packLineShippableQty } from '../orders/pack-line.util';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
+import { PromotionsService } from '../promotions/promotions.service';
 
 /** Restock / release lines grouped by pack warehouse (multi-WH safe). */
 export async function stockLinesByPackWarehouse(
@@ -94,6 +95,7 @@ export class CancelWorkflowService {
     private readonly alerts: AlertsService,
     private readonly eligibility: EligibilityService,
     private readonly notifications: NotificationsService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   private profileEmail(
@@ -371,6 +373,10 @@ export class CancelWorkflowService {
         where: { id: order.id },
         data: {
           status: OrderStatus.CANCELLED,
+          notes: order.notes
+            ? order.notes.replace(/\n?\[coupon-use-restored\]/g, '').trim() ||
+              null
+            : null,
           ...(openRefund
             ? {
                 refundStatus: RefundStatus.PENDING,
@@ -445,7 +451,11 @@ export class CancelWorkflowService {
       });
 
       return refundTicket;
-    });
+    }, { timeout: 15000 });
+
+    void this.promotions
+      .restoreUsageForUnfulfilledPaidOrder(order)
+      .catch(() => undefined);
 
     void this.alerts
       .emit({

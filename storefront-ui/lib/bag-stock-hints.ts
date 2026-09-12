@@ -4,11 +4,11 @@ export function lineStockHint(
   quantity: number,
 ): string | null {
   if (!Number.isFinite(available)) return null;
-  if (available <= 0) return "Sold out — remove to continue";
+  if (available <= 0) return "Sold out — removed from this order";
   if (quantity > available) {
     return available === 1
-      ? "Only 1 left — lower quantity to continue"
-      : `Only ${available} left — lower quantity to continue`;
+      ? "Only 1 left — quantity will update"
+      : `Only ${available} left — quantity will update`;
   }
   if (available <= 3) {
     return available === 1 ? "Only 1 left" : `Only ${available} left`;

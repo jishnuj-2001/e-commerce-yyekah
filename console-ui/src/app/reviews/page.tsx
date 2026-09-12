@@ -15,6 +15,7 @@ import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { consoleApi } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
+import { Thumb } from "@/components/thumb";
 
 type ReviewRow = {
   id: string;
@@ -24,7 +25,12 @@ type ReviewRow = {
   body: string;
   hidden: boolean;
   createdAt: string;
-  product: { id: string; name: string; slug: string };
+  product: {
+    id: string;
+    name: string;
+    slug: string;
+    images?: { url: string; alt?: string | null }[];
+  };
   images?: { id?: string; url: string; alt?: string | null }[];
 };
 
@@ -113,6 +119,11 @@ export default function ReviewsPage() {
                 key={row.id}
                 className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between"
               >
+                <Thumb
+                  src={row.product.images?.[0]?.url}
+                  alt=""
+                  className="h-14 w-11"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="font-medium text-ink">{row.product.name}</p>

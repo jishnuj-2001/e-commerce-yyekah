@@ -122,7 +122,9 @@ export class EmailAdminService {
 
     return {
       categoryEnabled: catEnabled,
-      eventEnabled: evEnabled,
+      eventEnabled: Object.fromEntries(
+        Object.entries(evEnabled).filter(([k]) => !k.startsWith('__')),
+      ),
       outboundPaused: row.outboundPaused,
       fromName: row.fromName || 'YYEKAH',
       fromAddress: primaryFrom,
@@ -164,7 +166,7 @@ export class EmailAdminService {
     otpMaxPerHour?: number | null;
     otpMaxPerDay?: number | null;
   }) {
-    await this.notifications.getOrCreateSettings();
+    const current = await this.notifications.getOrCreateSettings();
     const data: Prisma.EmailSettingsUpdateInput = {};
     if (typeof body.outboundPaused === 'boolean') {
       data.outboundPaused = body.outboundPaused;
@@ -176,7 +178,10 @@ export class EmailAdminService {
       data.categoryEnabled = body.categoryEnabled as Prisma.InputJsonValue;
     }
     if (body.eventEnabled !== undefined) {
-      data.eventEnabled = body.eventEnabled as Prisma.InputJsonValue;
+      data.eventEnabled = {
+        ...jsonBoolMap(current.eventEnabled),
+        ...body.eventEnabled,
+      } as Prisma.InputJsonValue;
     }
     if (body.fromName !== undefined) {
       data.fromName = body.fromName?.trim() || null;

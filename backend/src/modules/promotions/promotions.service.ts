@@ -1174,6 +1174,45 @@ export class PromotionsService {
     await this.incrementUsage(tx, coupon.id);
   }
 
+  /**
+   * Give back one use after an unfulfilled paid order.
+   * Does not change expiry, limit, or any other coupon config — only usedCount.
+   */
+  async restoreUsageByCode(
+    tx: Prisma.TransactionClient,
+    code: string | null | undefined,
+  ): Promise<boolean> {
+    if (!code?.trim()) return false;
+    const coupon = await tx.coupon.findUnique({
+      where: { code: code.trim().toUpperCase() },
+      select: { id: true, usedCount: true },
+    });
+    if (!coupon || coupon.usedCount < 1) return false;
+    const bumped = await tx.coupon.updateMany({
+      where: { id: coupon.id, usedCount: { gt: 0 } },
+      data: { usedCount: { decrement: 1 } },
+    });
+    return bumped.count > 0;
+  }
+
+  async restoreUsageForUnfulfilledPaidOrder(
+    order: {
+      couponCode?: string | null;
+      paidAt?: Date | null;
+    },
+    packs?: { status: string }[],
+  ): Promise<boolean> {
+    if (!order.couponCode?.trim() || !order.paidAt) return false;
+    if (
+      packs?.some((p) => p.status === 'SHIPPED' || p.status === 'DELIVERED')
+    ) {
+      return false;
+    }
+    return this.prisma.$transaction((tx) =>
+      this.restoreUsageByCode(tx, order.couponCode),
+    );
+  }
+
   // —— Sale windows ——
 
   listSales() {

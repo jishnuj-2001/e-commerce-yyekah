@@ -129,7 +129,9 @@ function PickPackInner() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [session, setSession] = useState<ApiFulfillmentSession | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [invoicePaperBusy, setInvoicePaperBusy] = useState<
+    "a4" | "thermal" | null
+  >(null);
   const [manualAwb, setManualAwb] = useState("");
   const [manualCourier, setManualCourier] = useState("Delhivery");
   const [reassignWhId, setReassignWhId] = useState("");
@@ -1209,7 +1211,6 @@ function PickPackInner() {
   async function readyPickup() {
     if (!selected) return;
     setBusy("pickup");
-    beginLaneAdvance("Pickup scheduled — opening In transit…", "out");
     try {
       const res = await consoleApi.readyForPickup(selected.id, {
         packId: selectedPack?.id,
@@ -1217,26 +1218,15 @@ function PickPackInner() {
       const o = await consoleApi.getOrder(selected.id);
       setOrder(o);
       if (res.simulation?.started) {
-        toast.success("Pickup simulated — scans run for ~5 minutes");
+        toast.success("Pickup booked — waiting for courier collect");
       } else {
         toast.success(
           res.pickupExternalId
-            ? `Pickup scheduled · ${res.pickupExternalId}`
-            : "Pickup scheduled",
+            ? `Pickup booked · ${res.pickupExternalId}`
+            : "Pickup booked — waiting on Handoff",
         );
-      }
-      if (selectedPack?.id) {
-        advanceToLane(
-          "out",
-          selectedPack.id,
-          selected.id,
-          "Pickup scheduled — opening In transit…",
-        );
-      } else {
-        clearLaneAdvance();
       }
     } catch (e) {
-      clearLaneAdvance();
       toast.error((e as Error).message);
     } finally {
       setBusy(null);
@@ -1328,7 +1318,7 @@ function PickPackInner() {
 
   async function printInvoice(paper: "a4" | "thermal") {
     if (!selected) return;
-    setInvoiceBusy(true);
+    setInvoicePaperBusy(paper);
     try {
       await consoleApi.printOrderInvoice(selected.id, {
         orderNumber: selected.orderNumber,
@@ -1342,7 +1332,7 @@ function PickPackInner() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setInvoiceBusy(false);
+      setInvoicePaperBusy(null);
     }
   }
 
@@ -1675,7 +1665,7 @@ function PickPackInner() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        loading={invoiceBusy}
+                        loading={invoicePaperBusy === "a4"}
                         onClick={() => void printInvoice("a4")}
                       >
                         Print invoice (A4)
@@ -1683,7 +1673,7 @@ function PickPackInner() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        loading={invoiceBusy}
+                        loading={invoicePaperBusy === "thermal"}
                         onClick={() => void printInvoice("thermal")}
                       >
                         Print invoice (thermal)

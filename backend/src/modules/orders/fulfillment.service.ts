@@ -26,6 +26,7 @@ import {
 } from './pack-refund.util';
 import { packLineShippableQty } from './pack-line.util';
 import { remainingRefundablePaise } from './refund-remaining.util';
+import { PromotionsService } from '../promotions/promotions.service';
 
 type DeskStage = 'to_pick' | 'packing' | 'waybill' | 'ready' | 'out' | 'failed';
 
@@ -37,10 +38,31 @@ export class FulfillmentService {
     private readonly prisma: PrismaService,
     private readonly inventory: InventoryService,
     private readonly notifications: NotificationsService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   private packLabel(sequence: number) {
     return `Pack ${String.fromCharCode(64 + sequence)}`;
+  }
+
+  private restoreCouponIfOrderUnfulfilled(
+    order: {
+      couponCode?: string | null;
+      paidAt?: Date | null;
+    },
+    packs: { status: string }[],
+    orderStatus: OrderStatus,
+  ) {
+    if (orderStatus !== OrderStatus.CANCELLED) return;
+    void this.promotions
+      .restoreUsageForUnfulfilledPaidOrder(order, packs)
+      .catch((e) =>
+        this.logger.warn(
+          `Coupon restore skipped for ${order.couponCode}: ${
+            e instanceof Error ? e.message : e
+          }`,
+        ),
+      );
   }
 
   private async loadOrder(idOrNumber: string) {
@@ -965,6 +987,8 @@ export class FulfillmentService {
       };
     });
 
+    this.restoreCouponIfOrderUnfulfilled(order, [], result.orderStatus);
+
     if (order.email) {
       void this.notifications
         .sendOrderCouldntShip({
@@ -1254,6 +1278,8 @@ export class FulfillmentService {
         restockSummary,
       };
     });
+
+    this.restoreCouponIfOrderUnfulfilled(order, [], result.orderStatus);
 
     if (order.email) {
       void this.notifications

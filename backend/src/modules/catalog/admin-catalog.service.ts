@@ -1996,7 +1996,18 @@ export class AdminCatalogService {
       this.prisma.productReview.findMany({
         where,
         include: {
-          product: { select: { id: true, name: true, slug: true } },
+          product: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              images: {
+                orderBy: { sortOrder: 'asc' },
+                take: 1,
+                select: { url: true, alt: true },
+              },
+            },
+          },
           images: { orderBy: { sortOrder: 'asc' }, take: 3 },
         },
         orderBy: { createdAt: 'desc' },

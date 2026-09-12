@@ -68,9 +68,13 @@ export function workingDayEddLabel(days: number) {
   }).format(d);
 }
 
+export function shippableQty(line: { quantity: number; failedQty?: number }) {
+  return Math.max(0, line.quantity - (line.failedQty ?? 0));
+}
+
 export function lineQtyLabel(line: { quantity: number; failedQty?: number }) {
   const failed = line.failedQty ?? 0;
-  const shippable = Math.max(0, line.quantity - failed);
+  const shippable = shippableQty(line);
   if (failed < 1) return `×${line.quantity}`;
   if (shippable < 1) return `×${line.quantity} unavailable`;
   return `×${shippable} shipping · ×${failed} unavailable`;

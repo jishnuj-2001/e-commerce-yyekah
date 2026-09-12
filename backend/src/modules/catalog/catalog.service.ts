@@ -1290,6 +1290,14 @@ export class CatalogService {
     };
   }
 
+  async listReviewedProductIds(userId: string): Promise<{ productIds: string[] }> {
+    const rows = await this.prisma.productReview.findMany({
+      where: { userId },
+      select: { productId: true },
+    });
+    return { productIds: rows.map((r) => r.productId) };
+  }
+
   async createCustomerReview(
     userId: string,
     productId: string,
@@ -1365,6 +1373,14 @@ export class CatalogService {
       verified = true;
     }
 
+    const already = await this.prisma.productReview.findFirst({
+      where: { userId, productId: product.id },
+      select: { id: true },
+    });
+    if (already) {
+      throw new BadRequestException('You already reviewed this piece');
+    }
+
     const rawImages = (input.images ?? []).slice(0, CUSTOMER_IMAGE_MAX_COUNT);
     const images: { url: string; alt: string | null; sortOrder: number }[] = [];
     for (let i = 0; i < rawImages.length; i++) {
@@ -1377,26 +1393,38 @@ export class CatalogService {
       });
     }
 
-    const review = await this.prisma.productReview.create({
-      data: {
-        productId: product.id,
-        authorName,
-        rating,
-        title,
-        body,
-        verified,
-        images: images.length
-          ? {
-              create: images.map((img) => ({
-                url: img.url,
-                alt: img.alt,
-                sortOrder: img.sortOrder,
-              })),
-            }
-          : undefined,
-      },
-      include: { images: { orderBy: { sortOrder: 'asc' } } },
-    });
+    let review;
+    try {
+      review = await this.prisma.productReview.create({
+        data: {
+          productId: product.id,
+          userId,
+          authorName,
+          rating,
+          title,
+          body,
+          verified,
+          images: images.length
+            ? {
+                create: images.map((img) => ({
+                  url: img.url,
+                  alt: img.alt,
+                  sortOrder: img.sortOrder,
+                })),
+              }
+            : undefined,
+        },
+        include: { images: { orderBy: { sortOrder: 'asc' } } },
+      });
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        throw new BadRequestException('You already reviewed this piece');
+      }
+      throw e;
+    }
 
     await this.recomputeProductRating(product.id);
 

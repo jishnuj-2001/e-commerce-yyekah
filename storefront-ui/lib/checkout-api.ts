@@ -49,7 +49,7 @@ export async function downloadOrderInvoice(
   const href = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = href;
-  a.download = `invoice-${orderNumber}.pdf`;
+  a.download = `YYEKAH-${orderNumber}-Invoice.pdf`;
   a.rel = "noopener";
   document.body.appendChild(a);
   a.click();

@@ -196,7 +196,7 @@ export default function SettingsInfrastructurePage() {
       <PageHeader
         eyebrow="Settings"
         title="Infrastructure"
-        description="From addresses, live email events, outbound pause, sign-in caps, and plan-based alert thresholds."
+        description="From addresses, live email events, outbound pause, sign-in caps, and plan-based alert thresholds. Order events go to the checkout email. Support and refund reject go to a verified profile email, else checkout."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link
@@ -532,7 +532,7 @@ export default function SettingsInfrastructurePage() {
 
           <DataPanel
             title="Categories"
-            description="Turn off a category or a single event."
+            description="Turn off a category or a single event. Orders use the checkout address. Refund reject uses the verified profile, then checkout."
           >
             <table className="console-table">
               <thead>

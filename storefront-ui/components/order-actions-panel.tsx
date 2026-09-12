@@ -14,6 +14,7 @@ import {
   cancelReturnTicket,
   createOrderSupportTicket,
   createProductReview,
+  fetchReviewedProductIds,
   fetchBootstrap,
   fetchOrderEligibility,
   fetchOrderSupportTickets,
@@ -41,8 +42,11 @@ import {
 import Modal from "@/components/modal";
 import { useAuthStore } from "@/store/auth";
 import {
+  CANCEL_CONFIRM_PAID,
+  CANCEL_CONFIRM_UNPAID,
   CANCEL_RETURN_CONFIRM,
   customerCanCancelReturn,
+  returnConfirmLines,
   ticketKindLabel,
   ticketStatusLabel,
 } from "@/lib/support-labels";
@@ -58,6 +62,10 @@ import {
   customerImageMaxLabel,
   isAllowedCustomerImage,
 } from "@/lib/customer-upload";
+import {
+  deliveredActionLines,
+  failedMerchandise,
+} from "@/lib/money-back";
 
 /** Stages where a customer might still look for cancel. */
 const CANCEL_EXPECT_STATUSES = new Set([
@@ -181,44 +189,6 @@ type ActionLine = {
   quantity: number;
 };
 
-/** Return / review only items that actually arrived — never failed packs. */
-function deliveredActionLines(order: CustomerOrder): ActionLine[] {
-  const packs = order.packs ?? [];
-  if (packs.length) {
-    const byId = new Map<string, ActionLine>();
-    for (const pack of packs) {
-      if (pack.status !== "DELIVERED") continue;
-      for (const line of pack.items) {
-        if (!line.id) continue;
-        const prev = byId.get(line.id);
-        if (prev) {
-          prev.quantity += line.quantity;
-          continue;
-        }
-        byId.set(line.id, {
-          id: line.id,
-          productId: line.productId,
-          productName: line.productName,
-          imageUrl: line.imageUrl,
-          size: line.size,
-          quantity: line.quantity,
-        });
-      }
-    }
-    return [...byId.values()];
-  }
-  return order.items
-    .filter((i): i is (typeof i) & { id: string } => Boolean(i.id))
-    .map((i) => ({
-      id: i.id,
-      productId: i.productId,
-      productName: i.productName,
-      imageUrl: i.imageUrl,
-      size: i.size,
-      quantity: i.quantity,
-    }));
-}
-
 function uniqueProducts(lines: ActionLine[]): ActionLine[] {
   const seen = new Set<string>();
   const out: ActionLine[] = [];
@@ -338,6 +308,8 @@ export default function OrderActionsPanel({
   const [modal, setModal] = useState<null | "cancel" | "return" | "review">(
     null,
   );
+  const [formStep, setFormStep] = useState<1 | 2>(1);
+  const [reviewedIds, setReviewedIds] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [returnReason, setReturnReason] = useState<ReturnReason>("SIZE_FIT");
   const [selectedItems, setSelectedItems] = useState<Record<string, number>>(
@@ -400,6 +372,16 @@ export default function OrderActionsPanel({
   }, [loadTickets]);
 
   useEffect(() => {
+    if (!modal) setFormStep(1);
+  }, [modal]);
+
+  useEffect(() => {
+    void fetchReviewedProductIds()
+      .then(setReviewedIds)
+      .catch(() => {});
+  }, [order.orderNumber]);
+
+  useEffect(() => {
     if (reviewsEnabledProp !== undefined) return;
     void fetchBootstrap()
       .then((boot) => {
@@ -436,15 +418,14 @@ export default function OrderActionsPanel({
 
   // Enabled primary CTAs — never both cancel and return together.
   const actionLines = deliveredActionLines(order);
+  const failedLines = failedMerchandise(order);
   const reviewProducts = uniqueProducts(actionLines);
-  const pendingReviewProducts = reviewProducts.filter(
-    (p) =>
-      !hasOrderAction(
-        order.orderNumber,
-        "review_submitted",
-        p.productId ?? undefined,
-      ),
-  );
+  const pendingReviewProducts = reviewProducts.filter((p) => {
+    const id = p.productId ?? undefined;
+    if (!id) return false;
+    if (reviewedIds.includes(id)) return false;
+    return !hasOrderAction(order.orderNumber, "review_submitted", id);
+  });
   const allReviewsDone =
     reviewProducts.length > 0 && pendingReviewProducts.length === 0;
 
@@ -666,15 +647,16 @@ export default function OrderActionsPanel({
         rating,
         note: text || undefined,
       });
-      refreshLocal();
-      const remaining = uniqueProducts(actionLines).filter(
-        (p) =>
-          !hasOrderAction(
-            order.orderNumber,
-            "review_submitted",
-            p.productId ?? undefined,
-          ),
+      setReviewedIds((ids) =>
+        ids.includes(productId) ? ids : [...ids, productId],
       );
+      refreshLocal();
+      const nextReviewed = new Set([...reviewedIds, productId]);
+      const remaining = uniqueProducts(actionLines).filter((p) => {
+        const id = p.productId ?? undefined;
+        if (!id || nextReviewed.has(id)) return false;
+        return !hasOrderAction(order.orderNumber, "review_submitted", id);
+      });
       setNote("");
       resetPhotoPicker();
       setRating(5);
@@ -718,7 +700,33 @@ export default function OrderActionsPanel({
     setReturnReason("SIZE_FIT");
     setNote("");
     resetPhotoPicker();
+    setFormStep(1);
     setModal("return");
+  }
+
+  function openCancel() {
+    setNote("");
+    setFormStep(1);
+    setModal("cancel");
+  }
+
+  function validateReturnForm(): boolean {
+    if (!guardEmail()) return false;
+    if (!Object.values(selectedItems).some((q) => q > 0)) {
+      toast("Select at least one item to return", "error");
+      return false;
+    }
+    if (!note.trim() || note.trim().length < 3) {
+      toast("Please add a short note", "error");
+      return false;
+    }
+    const photosRequired =
+      returnReason === "DEFECT" || returnReason === "WRONG_ITEM";
+    if (photosRequired && pickedFiles.length < 1) {
+      toast("Add at least one photo for defect or wrong item", "error");
+      return false;
+    }
+    return true;
   }
 
   function openReview() {
@@ -744,7 +752,7 @@ export default function OrderActionsPanel({
           <p className="mt-1 text-xs text-muted">
             Cancel before packing
             {cancelRequiresSupport
-              ? " — Support confirms, then we refund"
+              ? " — we confirm it hasn’t left, then refund"
               : ""}
             . Raise a return within{" "}
             {eligibility?.returnWindowDays != null
@@ -752,11 +760,11 @@ export default function OrderActionsPanel({
               : "the return window"}{" "}
             of delivery
             {returnByLabel ? ` (by ${returnByLabel})` : ""}. Unused, tags on,
-            packed as delivered, ready at the delivery address.
+            packed as delivered.
             {reverseMode === "SELF_SHIP"
-              ? " After approval, ship to the warehouse and submit tracking (at least 5 characters)."
+              ? " After we approve, ship it back and add tracking from your account."
               : reverseMode === "RVP"
-                ? " After approval, we arrange reverse pickup. Please keep the parcel ready by the ship-by date. The courier may check that it is unused and tagged."
+                ? " After we approve, we collect from the delivery address."
                 : ""}{" "}
             We refund — we do not exchange.
           </p>
@@ -766,8 +774,8 @@ export default function OrderActionsPanel({
       {!hasVerifiedEmail(authUser) ? (
         <div className="mb-4 border border-ink/25 bg-ink/[0.04] p-3">
           <p className="text-xs leading-relaxed text-ink/80">
-            Support and returns need a verified email on your account. Status
-            updates are emailed there (not the checkout email).
+            Returns and cancellations need a verified email on your account.
+            Status updates are emailed there (not the checkout email).
           </p>
           <Link
             href={profileAddEmailHref({
@@ -827,7 +835,7 @@ export default function OrderActionsPanel({
           <button
             type="button"
             className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
-            onClick={() => setModal("cancel")}
+            onClick={openCancel}
           >
             {cancelRequiresSupport ? "Request cancellation" : "Cancel order"}
           </button>
@@ -905,7 +913,7 @@ export default function OrderActionsPanel({
             ? " to ship back"
             : " — we arrange reverse pickup"}
           {tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb
-            ? ` (AWB ${tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb})`
+            ? ` (tracking ${tickets.find((t) => t.status === "AWAITING_SHIPMENT")?.returnLabelAwb})`
             : ""}
           . Ready by{" "}
           {fmtDate(
@@ -926,7 +934,7 @@ export default function OrderActionsPanel({
               value={selfShipTracking}
               onChange={(e) => setSelfShipTracking(e.target.value)}
               disabled={selfShipPending || pending}
-              placeholder="e.g. courier AWB"
+              placeholder="e.g. tracking number"
               className="mt-2 w-full border border-line bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-ink disabled:opacity-60"
             />
           </label>
@@ -977,13 +985,17 @@ export default function OrderActionsPanel({
               </h2>
               <p className="mt-1 text-[11px] uppercase tracking-[0.16em] text-ink/40">
                 {modal === "cancel"
-                  ? order.status === "PENDING_PAYMENT"
-                    ? "Cancels immediately"
-                    : "Support confirms · then we refund"
+                  ? formStep === 2
+                    ? "Confirm"
+                    : order.status === "PENDING_PAYMENT"
+                      ? "Cancels immediately"
+                      : "We confirm it hasn’t left"
                     : modal === "return"
-                    ? returnByLabel
-                      ? `By ${returnByLabel}`
-                      : "Delivered pieces only"
+                    ? formStep === 2
+                      ? "Confirm"
+                      : returnByLabel
+                        ? `By ${returnByLabel}`
+                        : "Delivered pieces only"
                     : pendingReviewProducts.length > 1
                       ? `Piece ${Math.max(1, pendingReviewProducts.findIndex((p) => p.productId === productId) + 1)} of ${pendingReviewProducts.length}`
                       : "This piece"}
@@ -1003,44 +1015,94 @@ export default function OrderActionsPanel({
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {modal === "cancel" ? (
               <div className="space-y-5 px-5 py-6">
-                <p className="text-sm leading-relaxed text-ink/60">
-                  {order.status === "PENDING_PAYMENT"
-                    ? "This will cancel the unpaid order immediately."
-                    : "Support will confirm the cancellation, then we refund to your original payment method."}
-                </p>
-                <label className="block">
-                  <span className="field-label">
-                    Reason for cancellation (optional)
-                  </span>
-                  <textarea
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    rows={4}
-                    className="input-field mt-2 min-h-[6rem] resize-y"
-                  />
-                </label>
+                <div>
+                  <p className="text-[11px] text-ink/45">
+                    {formStep} of 2
+                  </p>
+                  <ol className="mt-2 flex gap-1.5" aria-label="Cancel progress">
+                    {[1, 2].map((i) => (
+                      <li
+                        key={i}
+                        aria-current={i === formStep ? "step" : undefined}
+                        className={`h-1 flex-1 ${
+                          i < formStep
+                            ? "bg-[color:var(--sage)]"
+                            : i === formStep
+                              ? "bg-ink"
+                              : "bg-ink/15"
+                        }`}
+                      />
+                    ))}
+                  </ol>
+                </div>
+                {formStep === 1 ? (
+                  <label className="block">
+                    <span className="field-label">
+                      Reason for cancellation (optional)
+                    </span>
+                    <textarea
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      rows={4}
+                      className="input-field mt-2 min-h-[6rem] resize-y"
+                    />
+                  </label>
+                ) : (
+                  <ul className="space-y-3 text-sm leading-relaxed text-ink/70">
+                    {order.status === "PENDING_PAYMENT" ? (
+                      <li>{CANCEL_CONFIRM_UNPAID}</li>
+                    ) : (
+                      CANCEL_CONFIRM_PAID.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))
+                    )}
+                  </ul>
+                )}
               </div>
             ) : null}
 
             {modal === "return" ? (
               <>
                 <div className="space-y-4 px-5 py-5">
-                  <p className="text-sm leading-relaxed text-ink/55">
-                    {[
-                      "Unused, tags on, not washed, worn, or altered. Pack as delivered and keep it ready at the delivery address — pickup uses the order address.",
-                      reverseMode === "SELF_SHIP"
-                        ? `After approval, ship to the warehouse within ${eligibility?.returnShipBackDays ?? 7} days, then submit tracking (at least 5 characters) from your account.`
-                        : reverseMode === "RVP"
-                          ? `After approval, we arrange reverse pickup. Please keep the parcel ready by the ship-by date. The courier may check that it is unused and tagged.`
-                          : "",
-                      "We refund — we do not exchange. You can buy a different piece as a new order.",
-                      returnFeeLabel
-                        ? `Reverse pickup fee of ${returnFeeLabel} applies for this reason.`
-                        : "No reverse pickup fee for size/fit, defect, or wrong item.",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  </p>
+                  <div>
+                    <p className="text-[11px] text-ink/45">
+                      {formStep} of 2
+                    </p>
+                    <ol className="mt-2 flex gap-1.5" aria-label="Return progress">
+                      {[1, 2].map((i) => (
+                        <li
+                          key={i}
+                          aria-current={i === formStep ? "step" : undefined}
+                          className={`h-1 flex-1 ${
+                            i < formStep
+                              ? "bg-[color:var(--sage)]"
+                              : i === formStep
+                                ? "bg-ink"
+                                : "bg-ink/15"
+                          }`}
+                        />
+                      ))}
+                    </ol>
+                  </div>
+                  {formStep === 2 ? (
+                    <ul className="space-y-3 text-sm leading-relaxed text-ink/70">
+                      {returnConfirmLines({
+                        reverseMode,
+                        returnShipBackDays: eligibility?.returnShipBackDays,
+                        returnFeeLabel,
+                      }).map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {formStep === 1 && failedLines.length > 0 ? (
+                    <p className="text-sm leading-relaxed text-ink/55">
+                      {failedLines.length === 1
+                        ? `${failedLines[0].productName} wasn’t available to ship — it’s refunded separately.`
+                        : `${failedLines.map((l) => l.productName).join(", ")} weren’t available to ship — they’re refunded separately.`}
+                    </p>
+                  ) : null}
+                  {formStep === 1 ? (
                   <div>
                     <p className="field-label mb-2">Reason</p>
                     <div className="flex flex-wrap gap-1.5">
@@ -1069,7 +1131,9 @@ export default function OrderActionsPanel({
                       </p>
                     ) : null}
                   </div>
+                  ) : null}
                 </div>
+                {formStep === 1 ? (
                 <ul className="divide-y divide-line border-y border-line">
                   {actionLines.map((item) => {
                     const qty = selectedItems[item.id] ?? 0;
@@ -1139,6 +1203,8 @@ export default function OrderActionsPanel({
                     );
                   })}
                 </ul>
+                ) : null}
+                {formStep === 1 ? (
                 <div className="space-y-5 px-5 py-5">
                   <label className="block">
                     <span className="field-label">Notes</span>
@@ -1173,6 +1239,7 @@ export default function OrderActionsPanel({
                     />
                   </div>
                 </div>
+                ) : null}
               </>
             ) : null}
 
@@ -1310,29 +1377,61 @@ export default function OrderActionsPanel({
           </div>
 
           <div className="shrink-0 drawer-footer-glass px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
-            <div className="modal-footer-primary">
+            <div
+              className={`modal-footer-primary ${
+                (modal === "cancel" || modal === "return") && formStep === 2
+                  ? "w-full gap-2"
+                  : ""
+              }`}
+            >
+              {(modal === "cancel" || modal === "return") && formStep === 2 ? (
+                <button
+                  type="button"
+                  disabled={pending}
+                  className="btn-outline min-h-11 px-6 text-[11px] uppercase tracking-[0.16em]"
+                  onClick={() => setFormStep(1)}
+                >
+                  Back
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={
                   pending ||
                   (modal === "return" &&
+                    formStep === 1 &&
                     !Object.values(selectedItems).some((q) => q > 0)) ||
                   (modal === "cancel" && order.items.length < 1)
                 }
                 className="btn-modal-primary"
                 onClick={() => {
-                  if (modal === "cancel") void submitCancel();
-                  else if (modal === "return") void submitReturn();
-                  else void submitReview();
+                  if (modal === "cancel") {
+                    if (formStep === 1) setFormStep(2);
+                    else void submitCancel();
+                    return;
+                  }
+                  if (modal === "return") {
+                    if (formStep === 1) {
+                      if (validateReturnForm()) setFormStep(2);
+                    } else {
+                      void submitReturn();
+                    }
+                    return;
+                  }
+                  void submitReview();
                 }}
               >
                 <BusyContent busy={pending} tone="light">
                   {modal === "cancel"
-                    ? cancelRequiresSupport
-                      ? "Submit request"
-                      : "Confirm cancel"
+                    ? formStep === 1
+                      ? "Continue"
+                      : cancelRequiresSupport
+                        ? "Submit request"
+                        : "Confirm cancel"
                     : modal === "return"
-                      ? "Submit return"
+                      ? formStep === 1
+                        ? "Continue"
+                        : "Submit return"
                       : pendingReviewProducts.filter((p) => p.productId !== productId)
                             .length > 0
                         ? "Save & next"

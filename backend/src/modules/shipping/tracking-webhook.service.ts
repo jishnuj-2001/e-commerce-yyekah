@@ -63,6 +63,31 @@ export type DelhiveryScanPayload = {
   ShipmentData?: Array<{ Shipment?: DelhiveryShipmentBlock }>;
 };
 
+/** Real collect / move — not Manifested, Not Picked, or hub Pending. */
+function isCollectOrMoveScan(status: string, pickedUpAt?: string | null): boolean {
+  const lower = status.toLowerCase();
+  if (
+    lower.includes('not picked') ||
+    lower.includes('not-picked') ||
+    lower.includes('manifest')
+  ) {
+    return false;
+  }
+  if (lower === 'pending' || lower.includes('pending')) {
+    return false;
+  }
+  if (
+    /\bpicked up\b/.test(lower) ||
+    lower === 'pickedup' ||
+    lower.includes('in transit') ||
+    lower.includes('transit') ||
+    lower.includes('dispatched')
+  ) {
+    return true;
+  }
+  return Boolean(pickedUpAt?.trim());
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -465,14 +490,8 @@ export class TrackingWebhookService {
       statusType === 'DL' ||
       lower === 'delivered' ||
       lower.includes('delivered');
-    const isInTransit =
-      statusType === 'UD' ||
-      lower.includes('transit') ||
-      lower.includes('dispatched') ||
-      lower.includes('pending') ||
-      lower.includes('manifest') ||
-      lower.includes('picked') ||
-      lower.includes('in transit');
+    const pickedUpAt = ship?.PickUpDate?.trim() || null;
+    const isInTransit = isCollectOrMoveScan(status, pickedUpAt);
     const isRto =
       statusType === 'RT' ||
       lower.includes('rto') ||
@@ -523,6 +542,7 @@ export class TrackingWebhookService {
     );
 
     if (isDelivered) {
+      let markedDelivered = false;
       await this.prisma.$transaction(async (tx) => {
         await tx.shipment.update({
           where: { id: shipment.id },
@@ -547,6 +567,7 @@ export class TrackingWebhookService {
                 note: instructions || `Delivered · AWB ${awb}`,
               },
             });
+            markedDelivered = true;
           }
         } else if (someShipped) {
           await tx.order.update({
@@ -562,6 +583,30 @@ export class TrackingWebhookService {
           });
         }
       });
+      if (markedDelivered && order.email) {
+        void this.notifications
+          .sendOrderDelivered({
+            email: order.email,
+            orderNumber: order.orderNumber,
+            trackingNumber: order.trackingNumber || awb,
+            packLabel:
+              multi && shipment.fulfillmentPackId
+                ? (() => {
+                    const seq = packs.find(
+                      (p) => p.id === shipment.fulfillmentPackId,
+                    )?.sequence;
+                    return seq
+                      ? `Pack ${String.fromCharCode(64 + seq)}`
+                      : null;
+                  })()
+                : null,
+          })
+          .catch((e) =>
+            this.logger.warn(
+              `Delivered email failed for ${order.orderNumber}: ${(e as Error).message}`,
+            ),
+          );
+      }
     } else if (
       isInTransit &&
       (order.status === OrderStatus.PACKED ||

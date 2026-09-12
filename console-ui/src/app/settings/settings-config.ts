@@ -55,7 +55,7 @@ export const SETTINGS_SECTIONS = [
   {
     id: "infrastructure",
     title: "Infrastructure",
-    description: "From addresses, live email events, OTP caps, and provider alert thresholds.",
+    description: "From addresses, live email events, OTP caps, and provider alert thresholds. Order mail uses checkout email; refund reject uses profile then checkout.",
   },
 ] as const;
 

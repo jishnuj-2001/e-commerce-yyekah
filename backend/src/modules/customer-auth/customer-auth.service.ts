@@ -685,6 +685,11 @@ export class CustomerAuthService {
       for (const item of order.items) {
         const productId = item.productId || item.variant?.product?.id;
         if (!productId) continue;
+        const alreadyReviewed = await this.prisma.productReview.findFirst({
+          where: { productId, userId },
+          select: { id: true },
+        });
+        if (alreadyReviewed) continue;
         const productName =
           item.variant?.product?.name?.trim() || item.productName;
         const productSlug = item.variant?.product?.slug?.trim() || productId;
@@ -759,6 +764,8 @@ export class CustomerAuthService {
             id: true,
             ticketNumber: true,
             type: true,
+            category: true,
+            refundSource: true,
             status: true,
             refundAmountPaise: true,
             refundBreakupJson: true,
@@ -776,15 +783,21 @@ export class CustomerAuthService {
     });
 
     return orders.map((order) => {
-      const refundTickets = order.supportTickets.filter(
-        (t) => t.type === 'REFUND_REQUEST',
-      );
       const returnTickets = order.supportTickets.filter(
         (t) => t.type === 'RETURN',
+      );
+      const refundTickets = order.supportTickets.filter(
+        (t) =>
+          t.type === 'REFUND_REQUEST' ||
+          (t.type === 'RETURN' &&
+            (t.refundAmountPaise != null || t.refundBreakupJson != null)),
       );
       const refunds = refundTickets.map((t) => ({
         id: t.id,
         ticketNumber: t.ticketNumber,
+        type: t.type,
+        category: t.category,
+        refundSource: t.refundSource,
         status: t.status,
         refundAmountPaise: t.refundAmountPaise,
         breakup: t.refundBreakupJson ?? null,

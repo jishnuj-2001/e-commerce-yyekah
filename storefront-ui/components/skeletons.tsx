@@ -138,7 +138,7 @@ export function BagLinesSkeleton({
   );
 }
 
-/** Checkout page placeholder — stepper, items, forms, 28rem summary. */
+/** Checkout page placeholder — stepper, items, forms, full-width then wide summary. */
 export function CheckoutPageSkeleton() {
   return (
     <main
@@ -160,7 +160,7 @@ export function CheckoutPageSkeleton() {
       </div>
       <Skeleton className="h-10 w-40 rounded-none sm:h-12" />
       <Skeleton className="mt-2 mb-8 h-3.5 w-64 max-w-full rounded-none sm:mb-12" />
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-12 xl:gap-16">
+      <div className="grid w-full min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36rem)] lg:gap-12 xl:gap-16">
         <div className="space-y-10 sm:space-y-12">
           <section>
             <div className="mb-5 flex items-baseline justify-between gap-3">

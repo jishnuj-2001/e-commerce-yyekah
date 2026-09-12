@@ -30,6 +30,7 @@ import {
   renderInvoicePdf,
   renderInvoiceHtml,
   formatSequentialInvoice,
+  invoiceDownloadFilename,
 } from './invoice.util';
 import {
   DEFAULT_GST_BREAKUP_OPTS,
@@ -2383,7 +2384,7 @@ export class OrdersService {
       }
     }
 
-    return { pdf, filename: `invoice-${order.orderNumber}.pdf` };
+    return { pdf, filename: invoiceDownloadFilename(order.orderNumber) };
   }
 
   /**

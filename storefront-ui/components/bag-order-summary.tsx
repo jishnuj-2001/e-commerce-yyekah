@@ -295,8 +295,8 @@ export default function BagOrderSummary({
   const showItems = showLineItems;
 
   return (
-    <aside className="h-fit lg:sticky lg:top-[calc(6rem+0.5rem)]">
-      <div className="sf-card px-4 py-5 sm:px-5">
+    <aside className="h-fit w-full min-w-0 lg:sticky lg:top-[calc(6rem+0.5rem)]">
+      <div className="w-full min-w-0 border-t border-ink/10 pt-6 lg:border lg:border-ink/10 lg:bg-white lg:px-5 lg:py-5 lg:shadow-[0_1px_2px_rgba(10,10,10,0.04)]">
       <div className="flex items-baseline justify-between gap-3 pb-4">
         <div>
           <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/40">

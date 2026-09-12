@@ -50,7 +50,7 @@ export const EMAIL_EVENT_META: Record<
   SUPPORT_REPLY: { category: 'SUPPORT', label: 'Staff reply' },
   SUPPORT_APPROVED: { category: 'SUPPORT', label: 'Return approved' },
   SUPPORT_RETURN_LABEL: { category: 'SUPPORT', label: 'Return label' },
-  SUPPORT_REJECTED: { category: 'SUPPORT', label: 'Ticket rejected' },
+  SUPPORT_REJECTED: { category: 'SUPPORT', label: 'Refund / ticket rejected' },
   SUPPORT_RECEIVED: { category: 'SUPPORT', label: 'Return received' },
   SUPPORT_REFUND_PENDING: { category: 'SUPPORT', label: 'Refund pending finance' },
   SUPPORT_REFUND_PAID: { category: 'SUPPORT', label: 'Refund paid' },
@@ -79,11 +79,13 @@ export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
 
 /**
  * Events with a real Nest `sendEmail` caller. Console toggles hide the rest
- * (packed / delivered / SMS OTP have no sender; OTP is always on).
+ * (packed / SMS OTP have no sender; OTP is always on). Refund-paid mail is
+ * retired — payout status is on the order page.
  */
 export const LIVE_EMAIL_EVENTS: EmailEvent[] = [
   'ORDER_CONFIRMED',
   'ORDER_SHIPPED',
+  'ORDER_DELIVERED',
   'ORDER_CANCELLED',
   'ORDER_PACK_FAILED',
   'SUPPORT_TICKET_OPENED',
@@ -93,7 +95,6 @@ export const LIVE_EMAIL_EVENTS: EmailEvent[] = [
   'SUPPORT_REJECTED',
   'SUPPORT_RECEIVED',
   'SUPPORT_REFUND_PENDING',
-  'SUPPORT_REFUND_PAID',
   'SUPPORT_RESOLVED',
   'SUPPORT_CLOSED',
   'ANNOUNCEMENT_SEND',
@@ -139,11 +140,10 @@ export const DEFAULT_FROM_ADDRESSES: Record<EmailCategory, string> = {
 /** Events that always send even when outbound is paused. */
 export const ALWAYS_ENABLED_EVENTS: Set<EmailEvent> = new Set(['EMAIL_OTP']);
 
-/** Default event toggles — order best practice: confirmed / shipped / cancelled on. */
+/** Default event toggles — confirmed / shipped / delivered / cancelled on. */
 export function defaultEventEnabled(): Record<EmailEvent, boolean> {
   const off: EmailEvent[] = [
     'ORDER_PACKED',
-    'ORDER_DELIVERED',
     'SUPPORT_TICKET_OPENED',
   ];
   return Object.fromEntries(

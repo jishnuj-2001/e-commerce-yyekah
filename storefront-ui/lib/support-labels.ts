@@ -3,6 +3,38 @@ import type { SupportTicket } from "@/lib/customer-api";
 export const CANCEL_RETURN_CONFIRM =
   "You can cancel until pickup. After the courier collects the parcel, we inspect it and then process the refund.";
 
+export const CANCEL_CONFIRM_UNPAID =
+  "The unpaid order ends now. Nothing is charged.";
+
+export const CANCEL_CONFIRM_PAID = [
+  "We confirm the order has not left yet, then refund to your original payment method. This is not instant.",
+  "If it has already gone to the courier, this request may not go through — return after delivery.",
+] as const;
+
+export function returnConfirmLines(opts: {
+  reverseMode: string;
+  returnShipBackDays?: number;
+  returnFeeLabel?: string | null;
+}): string[] {
+  const collect = opts.reverseMode !== "SELF_SHIP";
+  return [
+    "Unused, tags on, not washed or altered. Pack as delivered.",
+    collect
+      ? "After we approve, we collect from the delivery address. Keep the parcel ready there."
+      : `After we approve, ship it back within ${opts.returnShipBackDays ?? 7} days and add tracking from your account.`,
+    ...(collect
+      ? [
+          "The courier may open it and check unused + tags before taking it. If they do not take it, there is no refund.",
+        ]
+      : []),
+    "Refund only after we receive and inspect, to the original payment method. No exchange.",
+    "If inspection does not pass: no refund. We do not send the piece back unless you email within 7 days and pay postage.",
+    opts.returnFeeLabel
+      ? `A return fee of ${opts.returnFeeLabel} applies for this reason.`
+      : "",
+  ].filter(Boolean);
+}
+
 export function ticketKindLabel(t: {
   type?: string | null;
   category?: string | null;
@@ -31,6 +63,63 @@ export function ticketStatusLabel(status: string): string {
     default:
       return status.replace(/_/g, " ");
   }
+}
+
+/** One-line refund stage for the order Money back card. */
+export function refundStageLabel(status: string): string {
+  switch (status) {
+    case "OPEN":
+    case "IN_PROGRESS":
+      return "Requested";
+    case "AWAITING_SHIPMENT":
+    case "RECEIVED":
+      return "Approved";
+    case "RESOLVED":
+    case "CLOSED":
+      return "Paid";
+    case "REJECTED":
+      return "Declined";
+    default:
+      return ticketStatusLabel(status);
+  }
+}
+
+export function customerTicketAuthor(kind: string): string {
+  if (kind === "CUSTOMER") return "You";
+  if (kind === "STAFF") return "YYEKAH";
+  return "Update";
+}
+
+/** Strip warehouse / finance jargon from customer-facing ticket threads. */
+export function customerTicketBody(kind: string, body: string): string {
+  const text = body.trim();
+  if (!text) return text;
+  const ops =
+    kind === "SYSTEM" ||
+    /awaiting finance|\bfinance\b|\binward\b|warehouse code|\bpaise\b|\brvp\b|\bawb\b/i.test(
+      text,
+    );
+  if (!ops) return text;
+  const s = text.toLowerCase();
+  if (s.includes("reject") || s.includes("declin")) {
+    return "We could not proceed with this request. See the note on your order.";
+  }
+  if (s.includes("refund") && (s.includes("paid") || s.includes("complete"))) {
+    return "A refund was paid to your original payment method.";
+  }
+  if (s.includes("refund")) {
+    return "Your refund is in progress. Follow status on your order page.";
+  }
+  if (s.includes("return") || s.includes("inward") || s.includes("inspect")) {
+    return "We have an update on your return. Follow progress on your order page.";
+  }
+  if (s.includes("awb") || s.includes("rvp") || s.includes("pickup")) {
+    return "Return shipping is arranged. Follow progress on your order page.";
+  }
+  if (kind === "SYSTEM") {
+    return "There is an update on your request. Follow status on your order page.";
+  }
+  return text;
 }
 
 export function customerCanCancelReturn(t: SupportTicket): boolean {

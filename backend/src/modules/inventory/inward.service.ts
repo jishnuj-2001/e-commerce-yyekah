@@ -76,7 +76,7 @@ export class InwardService {
         orderNumber: ticket.order.orderNumber,
         event: 'SUPPORT_REFUND_PENDING',
         subject: `Refund in progress · ${ticket.ticketNumber}`,
-        summary: `We're processing your refund for order ${ticket.order.orderNumber}. You'll get another email when payout is complete.`,
+        summary: `We're processing your refund for order ${ticket.order.orderNumber}. Follow status on your order page.`,
       })
       .catch(() => {});
   }

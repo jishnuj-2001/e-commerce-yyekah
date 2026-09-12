@@ -2,7 +2,7 @@
 
 export function courierTrackUrl(trackingNumber: string): string {
   const id = trackingNumber.trim();
-  return `https://www.delhivery.com/track/package/${encodeURIComponent(id)}`;
+  return `https://www.delhivery.com/track-v2/package/${encodeURIComponent(id)}`;
 }
 
 export const TRACK_COPY = {

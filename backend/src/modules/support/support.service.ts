@@ -127,7 +127,7 @@ export class SupportService {
     }
   }
 
-  /** Support mail goes to verified profile email only (not checkout email). */
+  /** Verified profile email, else checkout / order email. */
   private profileEmail(
     user: { email: string | null; emailVerifiedAt?: Date | null } | null,
   ): string | null {
@@ -137,12 +137,24 @@ export class SupportService {
     return null;
   }
 
+  private supportMailTo(
+    user: { email: string | null; emailVerifiedAt?: Date | null } | null,
+    orderEmail?: string | null,
+  ): string | null {
+    const profile = this.profileEmail(user);
+    if (profile) return profile;
+    const checkout = orderEmail?.trim().toLowerCase();
+    if (checkout && checkout.includes('@')) return checkout;
+    return null;
+  }
+
+  /** Returns true when a recipient existed and send was attempted. */
   private async mailTicketStatus(
     ticketId: string,
     event: Parameters<NotificationsService['sendSupportStatus']>[0]['event'],
     summary: string,
     subject?: string,
-  ) {
+  ): Promise<boolean> {
     const ticket = await this.prisma.supportTicket.findUnique({
       where: { id: ticketId },
       include: {
@@ -150,9 +162,9 @@ export class SupportService {
         order: { select: { email: true, orderNumber: true } },
       },
     });
-    if (!ticket) return;
-    const to = this.profileEmail(ticket.user);
-    if (!to) return;
+    if (!ticket) return false;
+    const to = this.supportMailTo(ticket.user, ticket.order.email);
+    if (!to) return false;
     await this.notifications
       .sendSupportStatus({
         to,
@@ -163,6 +175,7 @@ export class SupportService {
         subject,
       })
       .catch(() => {});
+    return true;
   }
 
   private ticketInclude = {
@@ -1357,13 +1370,14 @@ export class SupportService {
         },
       });
     });
-    void this.mailTicketStatus(
+    const mailed = await this.mailTicketStatus(
       ticketId,
       'SUPPORT_REJECTED',
       reason.trim() || 'Request declined',
       `Update · ticket rejected`,
     );
-    return this.getTicket(ticketId);
+    const next = await this.getTicket(ticketId);
+    return { ...next, mailed };
   }
 
   async markReceived(ticketId: string, staffUserId?: string) {
@@ -1682,17 +1696,6 @@ export class SupportService {
         retryable: true,
       });
     }
-
-    const paidLabel = this.formatPresentment(
-      amount,
-      ticket.order.presentmentCurrency,
-    );
-    void this.mailTicketStatus(
-      ticket.id,
-      'SUPPORT_REFUND_PAID',
-      `Refund of ${paidLabel} for order ${ticket.order.orderNumber} has been completed.`,
-      `Refund paid · ${ticket.ticketNumber}`,
-    );
 
     return this.getTicket(ticket.id);
   }

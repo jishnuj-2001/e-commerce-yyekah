@@ -42,6 +42,8 @@ import { useRequireAccount } from "@/lib/use-require-account";
 import {
   CANCEL_RETURN_CONFIRM,
   customerCanCancelReturn,
+  customerTicketAuthor,
+  customerTicketBody,
   ticketKindLabel,
   ticketStatusLabel,
 } from "@/lib/support-labels";
@@ -136,7 +138,7 @@ function OrderCard({
             </div>
             {order.status === "CANCEL_REQUESTED" ? (
               <p className="mt-1.5 text-[11px] text-ink/40">
-                Support will confirm, then we process the refund
+                We’re reviewing your cancellation — refund after we confirm it hasn’t left
               </p>
             ) : order.status.startsWith("RETURN_") ||
               order.status.startsWith("RVP_") ? (
@@ -1100,7 +1102,7 @@ function AccountContent() {
                               ? "Ship the parcel back yourself"
                               : "Keep parcel ready for reverse pickup"}
                             {selected.returnLabelAwb
-                              ? ` · AWB ${selected.returnLabelAwb}`
+                              ? ` · tracking ${selected.returnLabelAwb}`
                               : ""}{" "}
                             by{" "}
                             {new Date(selected.shipByAt).toLocaleDateString(
@@ -1128,7 +1130,7 @@ function AccountContent() {
                                   setSelfShipTracking(e.target.value)
                                 }
                                 disabled={selfShipPending}
-                                placeholder="e.g. courier AWB"
+                                placeholder="e.g. tracking number"
                                 className="mt-2 w-full border border-ink/15 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-ink disabled:opacity-60"
                               />
                             </label>
@@ -1230,7 +1232,7 @@ function AccountContent() {
                           {messagesFor(selected).map((m) => (
                             <div key={m.id} className="text-sm">
                               <p className="text-[10px] uppercase tracking-wide text-ink/40">
-                                {m.authorKind}
+                                {customerTicketAuthor(m.authorKind)}
                                 {"emailedAt" in m && m.emailedAt
                                   ? " · emailed"
                                   : ""}
@@ -1244,7 +1246,7 @@ function AccountContent() {
                                   : ""}
                               </p>
                               <p className="mt-1 whitespace-pre-wrap text-ink/80">
-                                {m.body}
+                                {customerTicketBody(m.authorKind, m.body)}
                               </p>
                               {"attachmentsJson" in m &&
                               Array.isArray(m.attachmentsJson)

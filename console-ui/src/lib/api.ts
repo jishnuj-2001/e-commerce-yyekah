@@ -75,6 +75,25 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 /** Print HTML once via a hidden iframe. Title is used for Save as PDF. */
+function escapePrintTitle(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function htmlWithPrintTitle(html: string, title: string): string {
+  const tag = `<title>${escapePrintTitle(title)}</title>`;
+  if (/<title\b[^>]*>[\s\S]*?<\/title>/i.test(html)) {
+    return html.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, tag);
+  }
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (open) => `${open}${tag}`);
+  }
+  return `<!DOCTYPE html><html><head>${tag}</head><body>${html}</body></html>`;
+}
+
 function printHtmlInFrame(html: string, title?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const iframe = document.createElement("iframe");
@@ -106,8 +125,9 @@ function printHtmlInFrame(html: string, title?: string): Promise<void> {
         return;
       }
 
+      const printHtml = title ? htmlWithPrintTitle(html, title) : html;
       doc.open();
-      doc.write(html);
+      doc.write(printHtml);
       doc.close();
       if (title) {
         try {
@@ -119,11 +139,27 @@ function printHtmlInFrame(html: string, title?: string): Promise<void> {
 
       const delayMs = /JsBarcode/i.test(html) ? 900 : 350;
       setTimeout(() => {
+        const prevTitle = document.title;
+        let restored = false;
+        const restoreTitle = () => {
+          if (restored) return;
+          restored = true;
+          if (title) document.title = prevTitle;
+          try {
+            win.removeEventListener("afterprint", restoreTitle);
+          } catch {
+            /* ignore */
+          }
+        };
         try {
+          if (title) document.title = title;
+          win.addEventListener("afterprint", restoreTitle);
           win.focus();
           win.print();
+          setTimeout(restoreTitle, 2500);
           finish();
         } catch (e) {
+          restoreTitle();
           finish(e instanceof Error ? e : new Error("Print failed"));
         }
       }, delayMs);
@@ -904,10 +940,13 @@ export const consoleApi = {
       if (refreshed) res = await doFetch();
     }
     if (!res.ok) await parseApiError(res);
-    const fallback =
-      opts?.orderNumber && opts?.awb
-        ? `YYEKAH-${opts.orderNumber.replace(/[^A-Za-z0-9._-]+/g, "-")}-${opts.awb.replace(/[^A-Za-z0-9._-]+/g, "-")}.pdf`
-        : "YYEKAH-waybill.pdf";
+    const safe = (s: string) =>
+      s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "order";
+    const thermal = opts?.paper === "4x6" ? "-Thermal" : "";
+    const awbPart = opts?.awb ? `-${safe(opts.awb)}` : "";
+    const fallback = opts?.orderNumber
+      ? `YYEKAH-${safe(opts.orderNumber)}-Label${thermal}${awbPart}.pdf`
+      : "YYEKAH-Label.pdf";
     const filename = filenameFromDisposition(
       res.headers.get("content-disposition"),
       fallback,
@@ -3236,7 +3275,11 @@ export const consoleApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `invoice-${orderId}.pdf`;
+    const fromHeader = filenameFromDisposition(
+      res.headers.get("content-disposition"),
+      "",
+    );
+    a.download = fromHeader || `YYEKAH-${orderId}-Invoice.pdf`;
     a.click();
     URL.revokeObjectURL(url);
   },
@@ -3264,12 +3307,12 @@ export const consoleApi = {
     if (!html.trim()) {
       throw new Error("Invoice was empty");
     }
-    await printHtmlInFrame(
-      html,
-      opts?.orderNumber
-        ? `YYEKAH-${opts.orderNumber}-invoice`
-        : "Tax invoice",
-    );
+    const invoiceName = opts?.orderNumber
+      ? `YYEKAH-${opts.orderNumber}-Invoice${opts?.paper === "thermal" ? "-Thermal" : ""}`
+      : opts?.paper === "thermal"
+        ? "YYEKAH-Invoice-Thermal"
+        : "YYEKAH-Invoice";
+    await printHtmlInFrame(html, invoiceName);
   },
 
   listMarketsAdmin: () => api<ApiMarket[]>("/admin/markets"),
@@ -3783,6 +3826,7 @@ export type SupportTicketAdmin = {
   market?: { id: string; name: string; handle: string } | null;
   createdAt: string;
   updatedAt: string;
+  mailed?: boolean;
   order: {
     id: string;
     orderNumber: string;

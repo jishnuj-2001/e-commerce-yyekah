@@ -40,6 +40,7 @@ import {
   orderSurface,
 } from "@/components/order-ui";
 import {
+  courierTrackUrl,
   customerPackExceptionMessage,
   friendlyCourierStatus,
   TRACK_COPY,
@@ -51,9 +52,18 @@ import {
 } from "@/components/pack-tracking-ui";
 import { toast } from "@/components/toast-host";
 import {
+  refundStageLabel,
   ticketKindLabel,
   ticketStatusLabel,
 } from "@/lib/support-labels";
+import {
+  failedMerchandise,
+  moneyBackDetail,
+  moneyBackKind,
+  moneyBackTitle,
+  piecesFromBreakup,
+  type MoneyBackPiece,
+} from "@/lib/money-back";
 
 const PAID = new Set([
   "PAID",
@@ -145,6 +155,7 @@ function PackCard({
   const visual = packVisual(pack.status);
   const failed = pack.status === "EXCEPTION" || pack.status === "CANCELLED";
   const days = pack.estimatedDays ?? estimatedDeliveryDays ?? null;
+  const [copied, setCopied] = useState(false);
   const trackingNo = pack.awbCode || pack.shipment?.awbCode || null;
   const scans = pack.shipment?.scans ?? [];
   const latestScan = scans.length ? scans[scans.length - 1] : null;
@@ -286,13 +297,24 @@ function PackCard({
               <button
                 type="button"
                 className="text-[11px] uppercase tracking-[0.12em] text-ink/45 hover:text-ink"
+                aria-label={TRACK_COPY.copyTrackingNumber}
                 onClick={() => {
                   void navigator.clipboard.writeText(trackingNo);
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1600);
                   toast(TRACK_COPY.trackingCopied, "success");
                 }}
               >
-                Copy
+                {copied ? "Copied" : "Copy"}
               </button>
+              <a
+                href={courierTrackUrl(trackingNo)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] uppercase tracking-[0.12em] text-ink/45 hover:text-ink"
+              >
+                {TRACK_COPY.openCarrierTracking}
+              </a>
             </div>
           ) : !failed ? (
             <p className="mt-2 text-[12px] text-ink/45">
@@ -307,6 +329,7 @@ function PackCard({
           <PackTimelineList
             events={timeline}
             defaultOpen={Boolean(trackingNo) || failed}
+            newestFirst
           />
         </div>
       ) : null}
@@ -377,6 +400,7 @@ export default function OrderView() {
   const packs = order.packs ?? [];
   const multiPack = packs.length > 1;
   const refundRows = order.refunds ?? [];
+  const failedPieces = failedMerchandise(order);
   const failedPacks = packs.filter(
     (p) => p.status === "EXCEPTION" || p.status === "CANCELLED",
   );
@@ -477,7 +501,7 @@ export default function OrderView() {
               {order.orderNumber}
             </p>
           </div>
-          <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-col items-start gap-2">
             {heroTone !== "alert" ? (
               <OrderStatusPill
                 label={copy.label}
@@ -601,24 +625,24 @@ export default function OrderView() {
           <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
             <OrderEyebrow>Cancellation</OrderEyebrow>
             <h2 className="mt-1 font-serif text-xl text-ink">
-              Waiting on Support
+              We’re reviewing your cancellation
             </h2>
             <ol className="mt-5 space-y-4">
               {[
                 {
                   done: true,
                   title: "Cancel requested",
-                  detail: "Your request is with Support.",
+                  detail: "We have your request.",
                 },
                 {
                   done: false,
-                  title: "Support confirms",
-                  detail: "We verify the order has not packed yet.",
+                  title: "We confirm it hasn’t left",
+                  detail: "We check the order has not packed yet.",
                 },
                 {
                   done: false,
                   title: "Refund issued",
-                  detail: "Refund to your original payment method after approval.",
+                  detail: "Refund to your original payment method after we confirm.",
                 },
               ].map((step) => (
                 <li key={step.title} className="flex gap-3">
@@ -645,17 +669,59 @@ export default function OrderView() {
         (order.refundStatus && order.refundStatus !== "NONE") ? (
           <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
             <OrderEyebrow>Money back</OrderEyebrow>
-            <h2 className="mt-1 font-serif text-xl text-ink">Refund</h2>
-            <p className="mt-1.5 text-[13px] text-ink/50">
-              {refundCopy?.tone === "done"
-                ? "Paid to your original payment method."
-                : "Refund in progress — we will email you when it is paid."}
-            </p>
+            {(() => {
+              const fromBreakup = piecesFromBreakup(refundRows[0]);
+              const sectionPieces: MoneyBackPiece[] =
+                fromBreakup.length > 0 ? fromBreakup : failedPieces;
+              const sectionKind = moneyBackKind(
+                refundRows[0],
+                sectionPieces,
+                failedPieces,
+              );
+              const sectionPaid = refundCopy?.tone === "done";
+              const allRejected =
+                refundRows.length > 0 &&
+                refundRows.every(
+                  (r) =>
+                    r.status === "REJECTED" ||
+                    r.status === "CLOSED" ||
+                    r.status === "RESOLVED",
+                ) &&
+                refundRows.some((r) => r.status === "REJECTED");
+              return (
+                <>
+                  <h2 className="mt-1 font-serif text-xl text-ink">
+                    {moneyBackTitle(
+                      refundRows.length <= 1 ? sectionKind : "refund",
+                    )}
+                  </h2>
+                  <p className="mt-1.5 text-[13px] text-ink/50">
+                    {allRejected
+                      ? "See the note on each request below."
+                      : refundRows.length <= 1
+                        ? moneyBackDetail(
+                            sectionKind,
+                            sectionPieces,
+                            sectionPaid,
+                          )
+                        : sectionPaid
+                          ? "Paid to your original payment method."
+                          : "Refund in progress — check this page for status."}
+                  </p>
+                </>
+              );
+            })()}
             {refundRows.length > 0 ? (
               <ul className="mt-4 space-y-3">
                 {refundRows.map((r) => {
                   const b = r.breakup;
                   const amt = r.refundAmountPaise ?? b?.totalPaise ?? null;
+                  const pieces =
+                    piecesFromBreakup(r).length > 0
+                      ? piecesFromBreakup(r)
+                      : failedPieces;
+                  const kind = moneyBackKind(r, pieces, failedPieces);
+                  const paid = ["RESOLVED", "CLOSED"].includes(r.status);
                   return (
                     <li
                       key={r.id}
@@ -663,16 +729,42 @@ export default function OrderView() {
                     >
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <p className="text-[11px] font-medium uppercase tracking-[0.12em]">
-                          {b?.packLabel && multiPack
-                            ? b.packLabel
-                            : r.ticketNumber}
+                          {moneyBackTitle(kind)}
                         </p>
                         <p className="text-[11px] uppercase tracking-wider text-ink/40">
-                          {r.status.replace(/_/g, " ")}
+                          {refundStageLabel(r.status)}
                         </p>
                       </div>
+                      {refundRows.length > 1 ? (
+                        <p className="mt-1 text-[12px] leading-relaxed text-ink/50">
+                          {moneyBackDetail(kind, pieces, paid)}
+                        </p>
+                      ) : null}
+                      {pieces.length > 0 ? (
+                        <ul className="mt-3 space-y-2">
+                          {pieces.map((p, i) => (
+                            <li
+                              key={`${p.productName}-${p.size}-${i}`}
+                              className="flex items-baseline justify-between gap-3 text-[13px]"
+                            >
+                              <span className="min-w-0 text-ink">
+                                {p.productName}
+                                {p.size ? (
+                                  <span className="text-ink/45">
+                                    {" "}
+                                    · {p.size}
+                                    {p.quantity != null
+                                      ? ` · ×${p.quantity}`
+                                      : ""}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
                       {b ? (
-                        <dl className="mt-2 space-y-1 text-[13px] tabular-nums text-ink/80">
+                        <dl className="mt-3 space-y-1 text-[13px] tabular-nums text-ink/80">
                           <div className="flex justify-between gap-4">
                             <dt>Items</dt>
                             <dd>
@@ -715,11 +807,36 @@ export default function OrderView() {
                   );
                 })}
               </ul>
-            ) : order.refundAmountPaise != null ? (
-              <p className="mt-3 font-serif text-2xl text-ink">
-                {formatINR(order.refundAmountPaise / 100)}
-              </p>
-            ) : null}
+            ) : (
+              <>
+                {failedPieces.length > 0 ? (
+                  <ul className="mt-4 space-y-2">
+                    {failedPieces.map((p, i) => (
+                      <li
+                        key={`${p.productName}-${p.size}-${i}`}
+                        className="flex items-baseline justify-between gap-3 text-[13px]"
+                      >
+                        <span className="min-w-0 text-ink">
+                          {p.productName}
+                          {p.size ? (
+                            <span className="text-ink/45">
+                              {" "}
+                              · {p.size}
+                              {p.quantity != null ? ` · ×${p.quantity}` : ""}
+                            </span>
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {order.refundAmountPaise != null ? (
+                  <p className="mt-3 font-serif text-2xl text-ink">
+                    {formatINR(order.refundAmountPaise / 100)}
+                  </p>
+                ) : null}
+              </>
+            )}
           </section>
         ) : null}
 

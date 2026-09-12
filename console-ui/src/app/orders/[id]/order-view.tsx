@@ -91,7 +91,9 @@ export default function OrderView() {
   const canWrite = canPermission(user, "orders.write");
   const [order, setOrder] = useState<ApiOrder | null>(null);
   const [loading, setLoading] = useState(true);
-  const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [invoiceBusy, setInvoiceBusy] = useState<
+    "pdf" | "a4" | "thermal" | null
+  >(null);
   const [slipBusy, setSlipBusy] = useState(false);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
@@ -448,14 +450,14 @@ export default function OrderView() {
                     <button
                       type="button"
                       className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
-                      disabled={invoiceBusy}
+                      disabled={invoiceBusy === "pdf"}
                       onClick={() => {
-                        setInvoiceBusy(true);
+                        setInvoiceBusy("pdf");
                         void consoleApi
                           .downloadOrderInvoice(order.id)
                           .catch((e) => toast.error((e as Error).message))
                           .finally(() => {
-                            setInvoiceBusy(false);
+                            setInvoiceBusy(null);
                             setPrintOpen(false);
                           });
                       }}
@@ -465,9 +467,9 @@ export default function OrderView() {
                     <button
                       type="button"
                       className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
-                      disabled={invoiceBusy}
+                      disabled={invoiceBusy === "a4"}
                       onClick={() => {
-                        setInvoiceBusy(true);
+                        setInvoiceBusy("a4");
                         void consoleApi
                           .printOrderInvoice(order.id, {
                             orderNumber: order.orderNumber,
@@ -475,7 +477,7 @@ export default function OrderView() {
                           })
                           .catch((e) => toast.error((e as Error).message))
                           .finally(() => {
-                            setInvoiceBusy(false);
+                            setInvoiceBusy(null);
                             setPrintOpen(false);
                           });
                       }}
@@ -485,9 +487,9 @@ export default function OrderView() {
                     <button
                       type="button"
                       className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
-                      disabled={invoiceBusy}
+                      disabled={invoiceBusy === "thermal"}
                       onClick={() => {
-                        setInvoiceBusy(true);
+                        setInvoiceBusy("thermal");
                         void consoleApi
                           .printOrderInvoice(order.id, {
                             orderNumber: order.orderNumber,
@@ -495,7 +497,7 @@ export default function OrderView() {
                           })
                           .catch((e) => toast.error((e as Error).message))
                           .finally(() => {
-                            setInvoiceBusy(false);
+                            setInvoiceBusy(null);
                             setPrintOpen(false);
                           });
                       }}

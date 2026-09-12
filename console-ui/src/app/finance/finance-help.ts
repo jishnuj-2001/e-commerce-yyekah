@@ -60,7 +60,7 @@ export const FINANCE_REFUND_BREAKUP_INFO =
   "Amount Finance will pay if approved. Items + pack delivery − coupon share. Shown in the order presentment currency.";
 
 export const FINANCE_REFUND_ACTIONS_INFO =
-  "Approve triggers Razorpay refund (or mock_refund_* when payments are disabled) and closes the ticket. Reject notifies the customer.";
+  "Approve pays via Razorpay (or mock_refund_* when payments are disabled) and closes the ticket — no customer email. Reject emails the customer.";
 
 export const FINANCE_REFUND_FAILED_BANNER_INFO =
   "Last approve attempt failed. Check Razorpay dashboard and the ticket timeline. Retry approve when the issue is fixed — if Razorpay already paid, retry only completes books.";

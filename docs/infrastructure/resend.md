@@ -50,8 +50,8 @@ Resend has no `GET /account/usage`. The API returns `x-resend-daily-quota` and `
 
 | Category | Events |
 |----------|--------|
-| ORDERS | confirmed, packed, shipped, delivered, cancelled → **checkout / order email** |
-| SUPPORT | opened, status updates (+ optional staff note) → **verified profile email** only |
+| ORDERS | confirmed, shipped, delivered, cancelled, couldn’t-ship → **checkout / order email** |
+| SUPPORT | opened, status updates, refund pending, refund / ticket rejected (+ optional staff note) → **verified profile email, else checkout**. No refund-paid email. |
 | AUTH | email OTP → address being verified |
 | ANNOUNCEMENTS | campaign send → **verified profile email** only (opt-in) |
 
@@ -63,7 +63,7 @@ Tickets are case tracking. Console staff change status (and return/refund RMA ac
 
 Campaigns send only when **both** are true: `announceEmailOptIn` and a **verified profile email**. Console “Announcement emails on” uses that same gate. Checkout email is not used. Zero eligible recipients → send refused.
 
-Refund **paid** email only after Finance completes payout (Finance issue #9). Kill switch pauses all except OTP.
+Finance approve pays out without email. Reject emails the customer. Kill switch pauses all except OTP.
 
 ## Setup
 

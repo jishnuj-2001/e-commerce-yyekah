@@ -1,14 +1,27 @@
 import { brandLogoImgSrc } from './brand-print';
 import type { LabelPaper } from './brand-print';
 
-export function waybillFilename(orderNumber: string, awb: string): string {
-  const safe = (s: string) =>
-    s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'waybill';
-  return `YYEKAH-${safe(orderNumber)}-${safe(awb)}.pdf`;
+function safePrintToken(s: string, fallback = 'waybill'): string {
+  return s.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || fallback;
 }
 
-export function waybillTitle(orderNumber: string, awb: string): string {
-  return waybillFilename(orderNumber, awb).replace(/\.pdf$/i, '');
+/** YYEKAH-{order}-Label.pdf — Thermal / AWB only as suffix when needed. */
+export function waybillFilename(
+  orderNumber: string,
+  awb?: string,
+  paper?: LabelPaper,
+): string {
+  const thermal = paper === '4x6' ? '-Thermal' : '';
+  const awbPart = awb?.trim() ? `-${safePrintToken(awb)}` : '';
+  return `YYEKAH-${safePrintToken(orderNumber, 'order')}-Label${thermal}${awbPart}.pdf`;
+}
+
+export function waybillTitle(
+  orderNumber: string,
+  awb?: string,
+  paper?: LabelPaper,
+): string {
+  return waybillFilename(orderNumber, awb, paper).replace(/\.pdf$/i, '');
 }
 
 function esc(value: string): string {
@@ -110,10 +123,10 @@ export function shipmentLabelExtras(input: {
 
 function a4Css(): string {
   return `
-  @page{size:A4 portrait;margin:12mm}
+  @page{size:A4 portrait;margin:0}
   html,body{width:210mm;min-height:297mm;margin:0}
-  body{padding:0;font-family:Arial,Helvetica,sans-serif;color:#111;background:#fff}
-  .slip{width:186mm;min-height:273mm;margin:0 auto;border:1.5px solid #111;padding:14px 16px 12px;display:flex;flex-direction:column;gap:10px;box-sizing:border-box}
+  body{padding:12mm;font-family:Arial,Helvetica,sans-serif;color:#111;background:#fff}
+  .slip{width:186mm;min-height:273mm;margin:0 auto;border:1.5px solid #111;padding:16px;display:flex;flex-direction:column;gap:10px;box-sizing:border-box}
   .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
   .logo{height:48px;width:auto;max-width:220px;object-fit:contain;display:block}
   .brand{font-size:28px;font-weight:800;letter-spacing:.04em;line-height:1}
@@ -136,8 +149,9 @@ function a4Css(): string {
   .foot{display:flex;justify-content:space-between;font-size:11px;font-weight:700;margin-top:6px}
   hr{border:0;border-top:1px solid #111;margin:4px 0}
   @media print{
-    html,body{width:auto;min-height:0;padding:0;margin:0}
-    .slip{width:auto;min-height:0;page-break-after:avoid}
+    @page{margin:0}
+    html,body{width:auto;min-height:0;margin:0;padding:12mm}
+    .slip{width:auto;min-height:0;padding:16px;page-break-after:avoid}
     *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   }`;
 }
@@ -205,8 +219,8 @@ export function buildDelhiveryStyleLabelHtml(
   const legalName = (input.legalName || fromName).trim();
   const registered = (input.registeredAddress || '').trim();
   const gstin = (input.gstin || '').trim();
-  const title = waybillTitle(oid, awb);
   const paper: LabelPaper = input.paper === '4x6' ? '4x6' : 'a4';
+  const title = waybillTitle(oid, awb, paper);
   const logoSrc = input.logoSrc || brandLogoImgSrc();
   const qrPayload = (input.qrPayload || '').trim();
   const e = esc;

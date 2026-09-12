@@ -80,7 +80,24 @@ export class NotificationsService {
     const existing = await this.prisma.emailSettings.findUnique({
       where: { id: 'default' },
     });
-    if (existing) return existing;
+    if (existing) {
+      const stored = this.asBoolMap(existing.eventEnabled);
+      if (!stored.__promotedOrderDelivered) {
+        const next = {
+          ...defaultEventEnabled(),
+          ...stored,
+          ORDER_DELIVERED: true,
+          __promotedOrderDelivered: true,
+        };
+        const updated = await this.prisma.emailSettings.update({
+          where: { id: existing.id },
+          data: { eventEnabled: next as Prisma.InputJsonValue },
+        });
+        this.settingsCache = { at: Date.now(), row: updated };
+        return updated;
+      }
+      return existing;
+    }
     return this.prisma.emailSettings.create({
       data: {
         id: 'default',
@@ -88,7 +105,10 @@ export class NotificationsService {
         fromAddress: 'hello@yyekah.com',
         fromAddresses: fromAddressesFromEnv(this.config),
         categoryEnabled: defaultCategoryEnabled(),
-        eventEnabled: defaultEventEnabled(),
+        eventEnabled: {
+          ...defaultEventEnabled(),
+          __promotedOrderDelivered: true,
+        } as Prisma.InputJsonValue,
         logoUrl: DEFAULT_EMAIL_LOGO_URL,
       },
     });
@@ -518,6 +538,42 @@ export class NotificationsService {
     });
   }
 
+  async sendOrderDelivered(params: {
+    email: string;
+    orderNumber: string;
+    trackingNumber?: string | null;
+    packLabel?: string | null;
+  }): Promise<SendEmailResult> {
+    const awb = params.trackingNumber?.trim() || '';
+    const ctaHref = orderAccountUrl(params.orderNumber);
+    const preheader = awb
+      ? `${params.orderNumber} was delivered · AWB ${awb}.`
+      : ORDER_EMAIL_COPY.deliveredPreheaderFallback;
+    const metaHtml = emailMetaTable([
+      { label: 'Order', value: params.orderNumber },
+      { label: 'AWB', value: awb, mono: true },
+      { label: 'Pack', value: params.packLabel?.trim() || '' },
+    ]);
+    return this.sendEmail({
+      to: params.email,
+      category: 'ORDERS',
+      event: 'ORDER_DELIVERED',
+      subject: `Delivered · ${params.orderNumber}`,
+      preheader,
+      meta: {
+        orderNumber: params.orderNumber,
+        trackingNumber: params.trackingNumber,
+      },
+      html: `
+        ${emailH1(ORDER_EMAIL_COPY.deliveredH1)}
+        ${emailLead(ORDER_EMAIL_COPY.deliveredLead)}
+        ${metaHtml}
+        ${emailCta(ctaHref, ORDER_EMAIL_COPY.deliveredCta)}
+      `,
+      text: `Delivered ${params.orderNumber}.${awb ? ` AWB ${awb}.` : ''} View: ${ctaHref}`,
+    });
+  }
+
   async sendOrderCouldntShip(params: {
     email: string;
     orderNumber: string;
@@ -723,7 +779,7 @@ export class NotificationsService {
         'List-Unsubscribe': `<${unsubHref}>`,
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       },
-      footerNote: `Unsubscribe from YYEKAH offers. <a href="${unsubHref}" style="color:#737373">Unsubscribe from YYEKAH offers</a>`,
+      footerNote: `<a href="${unsubHref}" style="color:#737373;text-decoration:none">Unsubscribe from YYEKAH offers</a>`,
       html: `
         <div style="line-height:1.5;font-size:16px">${escapeEmailText(params.bodyText)}</div>
         ${ctaBlock}

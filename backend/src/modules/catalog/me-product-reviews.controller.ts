@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Param,
   Post,
   UseGuards,
@@ -69,6 +70,13 @@ class CreateProductReviewDto {
 @Controller('me/products')
 export class MeProductReviewsController {
   constructor(private readonly catalog: CatalogService) {}
+
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('reviewed-ids')
+  reviewedIds(@CurrentCustomer() customer: CustomerUser) {
+    return this.catalog.listReviewedProductIds(customer.userId);
+  }
 
   @Public()
   @UseGuards(CustomerAuthGuard)

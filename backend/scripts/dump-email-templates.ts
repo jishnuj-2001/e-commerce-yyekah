@@ -76,6 +76,18 @@ const samples: { name: string; preheader: string; forceLight?: boolean; footerNo
       ${emailCta(ctaHref, ORDER_EMAIL_COPY.shippedCta)}`,
   },
   {
+    name: 'order-delivered',
+    preheader: 'YYK-24001 was delivered · AWB 123456789012.',
+    body: `${emailH1(ORDER_EMAIL_COPY.deliveredH1)}
+      ${emailLead(ORDER_EMAIL_COPY.deliveredLead)}
+      ${emailMetaTable([
+        { label: 'Order', value: 'YYK-24001' },
+        { label: 'AWB', value: '123456789012', mono: true },
+        { label: 'Pack', value: 'Pack A' },
+      ])}
+      ${emailCta(ctaHref, ORDER_EMAIL_COPY.deliveredCta)}`,
+  },
+  {
     name: 'order-couldnt-ship-pack',
     preheader: couldntShipCopy('pack_fail').preheader,
     body: `${emailH1(couldntShipCopy('pack_fail').headline)}
@@ -161,7 +173,7 @@ const samples: { name: string; preheader: string; forceLight?: boolean; footerNo
     name: 'announcement',
     preheader: 'New season, dyed in the sun.',
     footerNote:
-      'You’re receiving this because announcement emails are on. <a href="https://www.yyekah.com/account?tab=profile" style="color:#737373">Manage email preferences</a>',
+      '<a href="https://www.yyekah.com/api/mail/unsubscribe?token=preview" style="color:#737373;text-decoration:none">Unsubscribe from YYEKAH offers</a>',
     body: `<div style="line-height:1.5;font-size:16px">Natural-dyed pieces are online. Quiet colour, cut to last.</div>
       ${emailCta('https://www.yyekah.com/collections/natural-dyed-indian', 'Shop the collection')}`,
   },

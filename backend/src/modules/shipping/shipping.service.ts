@@ -705,8 +705,8 @@ export class ShippingService {
     const wh = pack?.warehouse ?? order?.fulfillmentWarehouse ?? null;
     const awb = shipment.awbCode || 'waybill';
     const orderNumber = order?.orderNumber || 'order';
-    const filename = waybillFilename(orderNumber, awb);
-    const title = waybillTitle(orderNumber, awb);
+    const filename = waybillFilename(orderNumber, awb, paper);
+    const title = waybillTitle(orderNumber, awb, paper);
 
     const packItems = pack?.lines.length
       ? pack.lines.map((l) => l.orderItem)

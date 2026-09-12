@@ -87,6 +87,7 @@ function PackTrackBlock({
   estimatedDeliveryDays?: number | null;
   multi: boolean;
 }) {
+  const [copied, setCopied] = useState(false);
   const awb = packAwb(pack);
   const scans = scanEvents(pack);
   const latest = scans.length ? scans[scans.length - 1] : null;
@@ -134,12 +135,15 @@ function PackTrackBlock({
           <button
             type="button"
             className="text-[11px] uppercase tracking-[0.12em] text-ink/45 hover:text-ink"
+            aria-label={TRACK_COPY.copyTrackingNumber}
             onClick={() => {
               void navigator.clipboard.writeText(awb);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
               toast(TRACK_COPY.trackingCopied, "success");
             }}
           >
-            Copy
+            {copied ? "Copied" : "Copy"}
           </button>
         </div>
       ) : null}

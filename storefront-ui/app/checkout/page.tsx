@@ -53,6 +53,14 @@ import { lineStockHint } from "@/lib/bag-stock-hints";
 import { bagStockDetailMessage, notifyBagStockSync } from "@/lib/bag-stock-notify";
 import { revalidateBagStock } from "@/lib/revalidate-bag-stock";
 import { productAvailableFor } from "@/lib/product-stock";
+import {
+  adjustmentFromBagSync,
+  applyPlanStockLines,
+  hasStockAdjustment,
+  isStockUnavailableCode,
+  mergeStockAdjustments,
+  type StockAdjustment,
+} from "@/lib/apply-plan-stock";
 import Link from "next/link";
 
 const HANDOFF_MS = 280;
@@ -67,10 +75,6 @@ function razorpayBrandImage() {
   const origin = window.location.origin;
   if (!origin.startsWith("https://")) return undefined;
   return `${origin}/brand/logo-ink.png`;
-}
-
-function isStockUnavailableCode(code?: string) {
-  return code === "OOS" || code === "QTY_EXCEEDS_ATP";
 }
 
 function stockBlockReason(
@@ -88,11 +92,11 @@ function stockBlockReason(
   if (stock.length === 1) {
     const l = stock[0];
     if (l.code === "OOS") {
-      return `${l.productName} (size ${l.size}) sold out. Remove it to continue.`;
+      return `${l.productName} (size ${l.size}) sold out and was removed.`;
     }
-    return `${l.productName} (size ${l.size}): ${l.message}. Update quantity to continue.`;
+    return `${l.productName} (size ${l.size}): only ${l.available ?? "limited"} left — quantity updated.`;
   }
-  return `${stock.length} items sold out or low on stock — adjust your bag to continue.`;
+  return `${stock.length} items were sold out or low on stock — your bag was updated.`;
 }
 
 function stockMessageFromApi(err: unknown): string | null {
@@ -192,6 +196,10 @@ export default function CheckoutPage() {
   const stockSynced = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [stockDetail, setStockDetail] = useState<string | null>(null);
+  const [stockAdjustments, setStockAdjustments] =
+    useState<StockAdjustment | null>(null);
+  const [shopBusy, setShopBusy] = useState(false);
+  const appliedPlanStockKey = useRef("");
   const [discountPaise, setDiscountPaise] = useState(0);
   const [discountLabel, setDiscountLabel] = useState<string | null>(null);
   const [appliedCode, setAppliedCode] = useState<string | null>(null);
@@ -223,16 +231,14 @@ export default function CheckoutPage() {
     async function run(force: boolean) {
       const result = await revalidateBagStock({ force });
       if (cancelled || result.skipped) return;
-      if (result.removed) {
+      const adj = adjustmentFromBagSync(result);
+      if (adj) {
+        setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
         const msg =
           bagStockDetailMessage(result) ||
-          "Some items sold out and were removed from your bag";
-        setStockDetail(msg);
-        setError("stock");
-      } else if (result.clamped) {
-        const msg =
-          bagStockDetailMessage(result) ||
-          "Quantities updated to match available stock";
+          (result.removed
+            ? "Some items sold out and were removed from your bag"
+            : "Quantities updated to match available stock");
         setStockDetail(msg);
         setError("stock");
       }
@@ -262,16 +268,14 @@ export default function CheckoutPage() {
     if (!catalog.length && items.length) return;
     const result = syncStockFromProducts(catalog);
     stockSynced.current = true;
-    if (result.removed) {
+    const adj = adjustmentFromBagSync(result);
+    if (adj) {
+      setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
       const msg =
         bagStockDetailMessage(result) ||
-        "Some items sold out and were removed from your bag";
-      setStockDetail(msg);
-      setError("stock");
-    } else if (result.clamped) {
-      const msg =
-        bagStockDetailMessage(result) ||
-        "Quantities updated to match available stock";
+        (result.removed
+          ? "Some items sold out and were removed from your bag"
+          : "Quantities updated to match available stock");
       setStockDetail(msg);
       setError("stock");
     }
@@ -285,8 +289,10 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (!cartReady || paymentInFlightRef.current) return;
-    if (items.length === 0) router.replace("/cart");
-  }, [cartReady, items.length, router]);
+    if (items.length === 0 && !hasStockAdjustment(stockAdjustments)) {
+      router.replace("/cart");
+    }
+  }, [cartReady, items.length, router, stockAdjustments]);
 
   useEffect(() => {
     if (!ready) return;
@@ -433,6 +439,27 @@ export default function CheckoutPage() {
           market: market?.handle,
         });
         if (cancelled || planFetchPausedRef.current) return;
+        const stockKey = (plan.unavailable ?? [])
+          .filter((l) => isStockUnavailableCode(l.code))
+          .map((l) => `${l.productId}:${l.size}:${l.code}:${l.available ?? ""}`)
+          .join("|");
+        if (stockKey && stockKey !== appliedPlanStockKey.current) {
+          appliedPlanStockKey.current = stockKey;
+          const adj = applyPlanStockLines(plan.unavailable ?? []);
+          if (adj) {
+            setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
+            setStockDetail(
+              adj.removed.length
+                ? adj.removed.length === 1
+                  ? `${adj.removed[0].name} (size ${adj.removed[0].size}) sold out — removed from this order`
+                  : `${adj.removed.length} items sold out — removed from this order`
+                : adj.clamped.length === 1
+                  ? `${adj.clamped[0].name} (size ${adj.clamped[0].size}): only ${adj.clamped[0].available} left — quantity updated`
+                  : "Quantities updated to match available stock",
+            );
+            setError("stock");
+          }
+        }
         hasFulfillmentPlanRef.current = true;
         setFulfillmentPlan(plan);
         setPlanError(null);
@@ -556,7 +583,7 @@ export default function CheckoutPage() {
     return <CheckoutPageSkeleton />;
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && !hasStockAdjustment(stockAdjustments)) {
     // After payment we clear the bag before navigating — keep the handoff,
     // never flash an empty bag mid-checkout.
     if (paymentInFlightRef.current) {
@@ -613,6 +640,7 @@ export default function CheckoutPage() {
     !emailReady ||
     !address ||
     Boolean(planError) ||
+    items.length === 0 ||
     !fulfillmentPlan ||
     !fulfillmentPlan.canCheckout;
 
@@ -639,6 +667,8 @@ export default function CheckoutPage() {
       payBlockReason = "Checking delivery to your address…";
     } else if (planError) {
       payBlockReason = planError;
+    } else if (items.length === 0) {
+      payBlockReason = "Everything in this bag sold out.";
     } else if (fulfillmentPlan && !fulfillmentPlan.canCheckout) {
       payBlockReason = stockBlockReason(
         fulfillmentPlan.unavailable ?? [],
@@ -647,8 +677,6 @@ export default function CheckoutPage() {
     } else if (!fulfillmentPlan) {
       payBlockReason = "We can’t deliver to this address.";
     }
-  } else {
-    payBlockReason = "Confirming your order…";
   }
 
   function scrollToDelivery() {
@@ -744,7 +772,7 @@ export default function CheckoutPage() {
       }
 
       const postal = address.pincode.trim();
-      const freshPlan = await fetchFulfillmentPlan({
+      let freshPlan = await fetchFulfillmentPlan({
         items: useCartStore.getState().items.map((item) => ({
           productId: item.productId,
           size: item.size,
@@ -756,31 +784,74 @@ export default function CheckoutPage() {
       });
 
       if (!freshPlan.canCheckout) {
-        const msg = stockBlockReason(
-          freshPlan.unavailable ?? [],
-          freshPlan.message,
-        );
         const stockIssue = (freshPlan.unavailable ?? []).some((l) =>
           isStockUnavailableCode(l.code),
         );
-        setFulfillmentPlan((prev) =>
-          prev
-            ? {
-                ...prev,
-                canCheckout: false,
-                unavailable: freshPlan.unavailable,
-                message: freshPlan.message,
-              }
-            : freshPlan,
-        );
-        toast(msg, "error");
         if (stockIssue) {
-          setStockDetail(msg);
-          setError("stock");
+          const adj = applyPlanStockLines(freshPlan.unavailable ?? []);
+          if (adj) {
+            setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
+            notifyBagStockSync({
+              skipped: false,
+              removed: adj.removed.length > 0,
+              clamped: adj.clamped.length > 0,
+              priceChanged: false,
+              removedItems: adj.removed,
+              clampedItems: adj.clamped,
+            });
+          }
+          const remaining = useCartStore.getState().items;
+          if (!remaining.length) {
+            setStockDetail("Everything in this bag sold out.");
+            setError("stock");
+            return;
+          }
+          const retryPlan = await fetchFulfillmentPlan({
+            items: remaining.map((item) => ({
+              productId: item.productId,
+              size: item.size,
+              quantity: item.quantity,
+            })),
+            pincode: postal,
+            countryCode: deliveryCountry,
+            market: isMarketsEnabled() ? market?.handle : undefined,
+          });
+          if (retryPlan.canCheckout) {
+            hasFulfillmentPlanRef.current = true;
+            setFulfillmentPlan(retryPlan);
+            setPlanError(null);
+            setQuotedListShip(retryPlan.shippingListPaise);
+            setQuotedShip(retryPlan.shippingPaise);
+            freshPlan = retryPlan;
+          } else {
+            const msg = stockBlockReason(
+              retryPlan.unavailable ?? [],
+              retryPlan.message,
+            );
+            setFulfillmentPlan(retryPlan);
+            toast(msg, "error");
+            setError(msg);
+            return;
+          }
         } else {
+          const msg = stockBlockReason(
+            freshPlan.unavailable ?? [],
+            freshPlan.message,
+          );
+          setFulfillmentPlan((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  canCheckout: false,
+                  unavailable: freshPlan.unavailable,
+                  message: freshPlan.message,
+                }
+              : freshPlan,
+          );
+          toast(msg, "error");
           setError(msg);
+          return;
         }
-        return;
       }
 
       hasFulfillmentPlanRef.current = true;
@@ -949,6 +1020,15 @@ export default function CheckoutPage() {
         unavailable?: FulfillmentPlanUnavailable[];
       };
       if (Array.isArray(apiErr.unavailable) && apiErr.unavailable.length) {
+        const stockIssue = apiErr.unavailable.some((l) =>
+          isStockUnavailableCode(l.code),
+        );
+        if (stockIssue) {
+          const adj = applyPlanStockLines(apiErr.unavailable);
+          if (adj) {
+            setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
+          }
+        }
         const msg = stockBlockReason(apiErr.unavailable, raw);
         setFulfillmentPlan((prev) =>
           prev
@@ -959,9 +1039,6 @@ export default function CheckoutPage() {
                 message: msg,
               }
             : prev,
-        );
-        const stockIssue = apiErr.unavailable.some((l) =>
-          isStockUnavailableCode(l.code),
         );
         toast(msg, "error");
         if (stockIssue) {
@@ -1015,7 +1092,7 @@ export default function CheckoutPage() {
           taxes may apply on delivery in your country.
         </div>
       ) : null}
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-12 xl:gap-16">
+      <div className="grid w-full min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36rem)] lg:items-start lg:gap-12 xl:gap-16">
         <div className="space-y-10 sm:space-y-12">
           <section>
             <div className="mb-5 flex items-baseline justify-between gap-3">
@@ -1024,6 +1101,55 @@ export default function CheckoutPage() {
                 {itemCount} {itemCount === 1 ? "item" : "items"}
               </p>
             </div>
+            {hasStockAdjustment(stockAdjustments) ? (
+              <div className="mb-5 border border-ink/20 bg-ink/[0.03] px-4 py-3">
+                <p className="text-xs font-semibold text-ink">
+                  {items.length === 0
+                    ? "Everything in this bag sold out."
+                    : "This order was updated"}
+                </p>
+                {stockAdjustments?.removed.length ? (
+                  <ul className="mt-2 space-y-1">
+                    {stockAdjustments.removed.map((item) => (
+                      <li
+                        key={`rm-${item.name}-${item.size}`}
+                        className="text-[12px] text-ink/55 line-through"
+                      >
+                        Removed · {item.name} (size {item.size}) — sold out
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {stockAdjustments?.clamped.length ? (
+                  <ul className="mt-2 space-y-1">
+                    {stockAdjustments.clamped.map((item) => (
+                      <li
+                        key={`cl-${item.name}-${item.size}`}
+                        className="text-[12px] text-ink/70"
+                      >
+                        Quantity updated · {item.name} (size {item.size}) — only{" "}
+                        {item.available} left
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+            {items.length === 0 && hasStockAdjustment(stockAdjustments) ? (
+              <div className="py-6">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={shopBusy}
+                  onClick={() => {
+                    setShopBusy(true);
+                    router.push("/shop");
+                  }}
+                >
+                  <BusyContent busy={shopBusy}>Start shopping</BusyContent>
+                </button>
+              </div>
+            ) : null}
             <ul className="divide-y divide-ink/10">
               {items.map((item) => {
                 const available = productAvailableFor(item.product, item.size);
@@ -1038,7 +1164,7 @@ export default function CheckoutPage() {
                 );
                 const stockNote = planHit
                   ? planHit.code === "OOS"
-                    ? `${item.product.name} (size ${item.size}) sold out — remove to continue`
+                    ? `${item.product.name} (size ${item.size}) sold out — removed from this order`
                     : planHit.message
                   : hint;
                 const oosLine = available <= 0;
@@ -1383,11 +1509,7 @@ export default function CheckoutPage() {
                 </div>
               ) : error ? (
                 <p className="mb-4 text-[12px] text-ink/70">{error}</p>
-              ) : loading ? (
-                <p className="mb-4 text-[12px] text-ink/70" role="status">
-                  Confirming your order…
-                </p>
-              ) : payDisabled && payBlockReason ? (
+              ) : !loading && payDisabled && payBlockReason ? (
                 <p className="mb-4 text-[12px] text-ink/70" role="status">
                   {payBlockReason}
                 </p>
@@ -1418,16 +1540,12 @@ export default function CheckoutPage() {
           <p className="mb-2 line-clamp-3 text-[11px] text-ink/80">{stockDetail}</p>
         ) : error && error !== "stock" ? (
           <p className="mb-2 line-clamp-2 text-[11px] text-ink/65">{error}</p>
-        ) : loading ? (
-          <p className="mb-2 line-clamp-2 text-[11px] text-ink/65" role="status">
-            Confirming your order…
-          </p>
-        ) : payDisabled && payBlockReason ? (
+        ) : !loading && payDisabled && payBlockReason ? (
           <p className="mb-2 line-clamp-2 text-[11px] text-ink/65" role="status">
             {payBlockReason}
           </p>
         ) : null}
-        <div className="mx-auto flex max-w-lg items-center gap-3">
+        <div className="flex w-full items-center gap-3">
           <div className="min-w-0 flex-1">
             {discountPaise > 0 && offerScope ? (
               <p className="truncate text-[10px] uppercase tracking-[0.14em] text-ink/40">

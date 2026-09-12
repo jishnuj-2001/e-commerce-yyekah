@@ -749,12 +749,18 @@ function FinanceRefundsPageInner() {
                                   if (ok !== true) return;
                                   setBusyKey("reject");
                                   try {
-                                    await consoleApi.rejectSupportTicket(
-                                      ticket.id,
-                                      rejectNote.trim() ||
-                                        "Refund rejected by Finance",
-                                    );
+                                    const rejected =
+                                      await consoleApi.rejectSupportTicket(
+                                        ticket.id,
+                                        rejectNote.trim() ||
+                                          "Refund rejected by Finance",
+                                      );
                                     toast.success("Refund rejected");
+                                    if (rejected.mailed === false) {
+                                      toast.info(
+                                        "No customer email on file — they were not notified",
+                                      );
+                                    }
                                     const list = await fetchList();
                                     setSelectedId(list[0]?.id ?? null);
                                   } catch (err) {

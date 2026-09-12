@@ -171,12 +171,15 @@ export default function BagDrawer() {
               <button
                 type="button"
                 className="btn-modal-primary mt-8"
+                disabled={checkoutBusy}
                 onClick={(e) => {
+                  setCheckoutBusy(true);
                   setRouteBusyTarget(e.currentTarget);
+                  closeBag();
                   router.push("/shop");
                 }}
               >
-                Start shopping
+                <BusyContent busy={checkoutBusy}>Start shopping</BusyContent>
               </button>
             </div>
           ) : (

@@ -250,6 +250,25 @@ export function stateCode(state: string | null | undefined) {
   return STATE_CODES[state.trim().toLowerCase()] || '';
 }
 
+export function invoiceDownloadFilename(
+  orderNumber: string,
+  paper?: 'a4' | 'thermal',
+): string {
+  const safe =
+    orderNumber.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
+    'order';
+  return paper === 'thermal'
+    ? `YYEKAH-${safe}-Invoice-Thermal.pdf`
+    : `YYEKAH-${safe}-Invoice.pdf`;
+}
+
+export function invoicePrintTitle(
+  orderNumber: string,
+  paper?: 'a4' | 'thermal',
+): string {
+  return invoiceDownloadFilename(orderNumber, paper).replace(/\.pdf$/i, '');
+}
+
 /** Short FY-safe invoice no. (≤16 chars). Prefer allocated sequential when provided. */
 export function invoiceNumber(orderNumber: string, allocated?: string | null) {
   if (allocated?.trim()) return allocated.trim().slice(0, 16);
@@ -447,7 +466,7 @@ export function renderInvoiceHtml(
         </div>`
       : '';
     return `<!DOCTYPE html><html><head><meta charset="utf-8"/>
-<title>Tax Invoice ${escapeHtml(invoiceNo)}</title>
+<title>${escapeHtml(invoicePrintTitle(order.orderNumber, 'thermal'))}</title>
 <style>
   :root{--ink:${INK};--muted:${MUTED};--line:${LINE}}
   @page{size:80mm auto;margin:3mm}
@@ -529,14 +548,15 @@ export function renderInvoiceHtml(
     : '';
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8"/>
-<title>Tax Invoice ${escapeHtml(invoiceNo)}</title>
+<title>${escapeHtml(invoicePrintTitle(order.orderNumber, 'a4'))}</title>
 <style>
   :root{--ink:${INK};--terra:${TERRACOTTA};--muted:${MUTED};--line:${LINE};--cream:${CREAM}}
-  @page{size:A4 portrait;margin:12mm}
+  @page{size:A4 portrait;margin:0}
   html,body{width:210mm}
   body{font-family:"Segoe UI",system-ui,sans-serif;color:var(--ink);margin:0 auto;padding:12mm;background:#fff;max-width:210mm}
   @media print{
-    body{padding:0;max-width:none}
+    @page{margin:0}
+    body{padding:12mm;max-width:none}
     *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   }
   .brand{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid var(--ink);padding-bottom:16px;margin-bottom:20px}
@@ -621,7 +641,7 @@ export function renderInvoicePdf(
       size: 'A4',
       margin: 36,
       info: {
-        Title: `Tax Invoice ${invoiceNumber(order.orderNumber, order.taxInvoiceNumber)}`,
+        Title: invoicePrintTitle(order.orderNumber),
         Author: 'YYEKAH',
       },
     });

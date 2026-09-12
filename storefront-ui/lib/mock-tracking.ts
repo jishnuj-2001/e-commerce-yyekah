@@ -46,7 +46,7 @@ const STATUS_COPY: Record<
   CANCEL_REQUESTED: {
     label: "Cancel requested",
     headline:
-      "Cancellation requested. Support will confirm, then we will process the refund.",
+      "Cancellation requested. We confirm it hasn’t left, then we process the refund.",
   },
   PACKED: {
     label: "Packed",

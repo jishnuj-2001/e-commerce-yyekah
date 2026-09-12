@@ -77,6 +77,16 @@ export type CustomerOrder = {
   refunds?: {
     id: string;
     ticketNumber: string;
+    type?: "RETURN" | "REFUND_REQUEST" | "SUPPORT";
+    category?: string | null;
+    refundSource?:
+      | "CANCEL"
+      | "RETURN"
+      | "PACK_FAIL"
+      | "SHORT_PICK"
+      | "RTO"
+      | "OTHER"
+      | null;
     status: string;
     refundAmountPaise?: number | null;
     breakup?: {
@@ -459,6 +469,13 @@ export type ProductReviewCreated = {
   createdAt: string;
   images: { url: string; alt?: string | null }[];
 };
+
+export async function fetchReviewedProductIds(): Promise<string[]> {
+  const res = await authedFetch("/me/products/reviewed-ids");
+  if (!res.ok) await parseError(res);
+  const data = (await res.json()) as { productIds?: string[] };
+  return Array.isArray(data.productIds) ? data.productIds : [];
+}
 
 export async function createProductReview(
   productId: string,
