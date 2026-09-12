@@ -65,17 +65,20 @@ async function profileAfterLogin(
     name: string | null;
   },
 ): Promise<CustomerProfile> {
-  return fetchMe().catch(
-    () =>
-      ({
-        id: user.id,
-        email: user.email,
-        phone: user.phone,
-        name: user.name,
-        emailVerified: Boolean(user.email),
-        addresses: [],
-      }) satisfies CustomerProfile,
-  );
+  const fallback = {
+    id: user.id,
+    email: user.email,
+    phone: user.phone,
+    name: user.name,
+    emailVerified: Boolean(user.email),
+    addresses: [],
+  } satisfies CustomerProfile;
+  try {
+    return await fetchMe();
+  } catch {
+    await new Promise((r) => setTimeout(r, 80));
+    return fetchMe().catch(() => fallback);
+  }
 }
 
 export const useAuthStore = create<AuthStore>((set, get) => ({

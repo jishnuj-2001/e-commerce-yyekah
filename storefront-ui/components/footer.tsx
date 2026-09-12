@@ -7,8 +7,8 @@ import { FooterSkeleton } from "@/components/skeletons";
 import SectionReveal from "@/components/section-reveal";
 import MarketSelector from "@/components/market-selector";
 import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
+import { POLICY_NAV } from "@/lib/policy-nav";
 import {
-  DEFAULT_LEGAL_NAV,
   DEFAULT_PRIMARY_NAV,
   parseStoreNav,
   type StoreNavLink,
@@ -17,6 +17,30 @@ import {
 const FALLBACK_TAGLINE = "Made once. Worn often.";
 const FALLBACK_BODY =
   "Handloom, plant dyes, and measured embroidery — limited editions, never restocked.";
+
+const FOOTER_POLICY_ORDER = [
+  "shipping",
+  "returns",
+  "refunds",
+  "privacy",
+  "terms",
+  "grievance",
+] as const;
+
+const FOOTER_POLICY_DEK: Record<(typeof FOOTER_POLICY_ORDER)[number], string> = {
+  shipping: "Tracked after dispatch",
+  returns: "Unused, tags on",
+  refunds: "Original method",
+  privacy: "OTP, no password",
+  terms: "Fair checkout",
+  grievance: "Reply in 48 hours",
+};
+
+const FOOTER_POLICIES = FOOTER_POLICY_ORDER.map((slug) => {
+  const item = POLICY_NAV.find((p) => p.slug === slug);
+  if (!item) return null;
+  return { ...item, dek: FOOTER_POLICY_DEK[slug] };
+}).filter(Boolean) as Array<(typeof POLICY_NAV)[number] & { dek: string }>;
 
 function FooterLink({
   href,
@@ -44,7 +68,6 @@ export default function Footer() {
   const [tagline, setTagline] = useState<string | null>(null);
   const [body, setBody] = useState<string | null>(null);
   const [explore, setExplore] = useState<StoreNavLink[]>(DEFAULT_PRIMARY_NAV);
-  const [legal, setLegal] = useState<StoreNavLink[]>(DEFAULT_LEGAL_NAV);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -59,7 +82,6 @@ export default function Footer() {
         setBody(content.home_hero_body?.trim() || FALLBACK_BODY);
         const nav = parseStoreNav(boot?.navJson);
         setExplore(nav.primary);
-        setLegal(nav.legal);
       })
       .catch(() => {
         setSupportEmail("hello@yyekah.com");
@@ -75,8 +97,26 @@ export default function Footer() {
 
   return (
     <SectionReveal as="footer" className="bg-ink text-white">
-      <div className="container-site grid gap-12 border-t border-white/10 py-14 md:grid-cols-12 md:gap-10 md:py-16">
-        <div className="md:col-span-4">
+      <nav className="footer-policy-strip" aria-label="Policies">
+        {FOOTER_POLICIES.map((item) => (
+          <Link
+            key={item.slug}
+            href={`/policies/${item.slug}`}
+            className="footer-policy-item"
+          >
+            <span className="footer-policy-icon" aria-hidden>
+              <item.Icon className="h-5 w-5" />
+            </span>
+            <span className="min-w-0">
+              <span className="footer-policy-label">{item.tab}</span>
+              <span className="footer-policy-dek">{item.dek}</span>
+            </span>
+          </Link>
+        ))}
+      </nav>
+
+      <div className="container-site grid gap-12 py-14 md:grid-cols-12 md:gap-10 md:py-16">
+        <div className="md:col-span-5">
           <BrandLogo href="/" variant="footer" tone="white" />
           <p className="mt-6 max-w-sm font-serif text-xl leading-snug tracking-tight text-white">
             {tagline}
@@ -101,20 +141,7 @@ export default function Footer() {
 
         <MarketSelector variant="footer" className="md:col-span-2" />
 
-        <div className="md:col-span-2">
-          <p className="text-[10px] uppercase tracking-[0.2em] text-white/40">
-            Help
-          </p>
-          <ul className="mt-4 space-y-3">
-            {legal.map((l) => (
-              <li key={`${l.href}-${l.label}`}>
-                <FooterLink href={l.href}>{l.label}</FooterLink>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="md:col-span-2">
+        <div className="md:col-span-3">
           <p className="text-[10px] uppercase tracking-[0.2em] text-white/40">
             Contact
           </p>

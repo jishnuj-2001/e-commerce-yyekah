@@ -415,11 +415,6 @@ export default function LoginModal() {
                       : "Resend code"}
                   </button>
                 )}
-                {quota && quota.remaining > 0 && quota.hint ? (
-                  <p className="text-center text-[11px] text-muted">
-                    {quota.hint}
-                  </p>
-                ) : null}
                 <button
                   type="button"
                   className="cta-link-muted disabled:opacity-50"

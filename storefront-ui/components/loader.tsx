@@ -166,7 +166,8 @@ function isLinkCta(el: HTMLElement) {
   return (
     el.classList.contains("cta-link") ||
     el.classList.contains("cta-link-muted") ||
-    el.classList.contains("cta-link-on-dark")
+    el.classList.contains("cta-link-on-dark") ||
+    el.classList.contains("account-tab-link")
   );
 }
 

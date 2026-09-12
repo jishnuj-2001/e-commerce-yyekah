@@ -37,37 +37,21 @@ export type OtpEmailQuota = {
   hint: string | null;
 };
 
-export function formatOtpRetryAfter(sec: number | null): string {
-  if (sec == null || sec <= 0) return 'a little later';
-  if (sec < 90) return 'in a minute';
-  if (sec < 3600) {
-    const mins = Math.max(2, Math.ceil(sec / 60));
-    return `in about ${mins} minutes`;
-  }
-  const hours = Math.ceil(sec / 3600);
-  if (hours <= 1) return 'in about an hour';
-  return `in about ${hours} hours`;
-}
-
 export function otpQuotaCopy(q: Omit<OtpEmailQuota, 'message' | 'hint'>): {
   message: string | null;
   hint: string | null;
 } {
   if (q.remaining > 0) {
-    const hint =
-      q.remaining === 1
-        ? 'You can request 1 more sign-in code.'
-        : `You can request ${q.remaining} more sign-in codes.`;
-    return { message: null, hint };
+    return { message: null, hint: null };
   }
   if (q.limit === 'day') {
     return {
-      message: `You've reached today's limit of ${q.maxDay} sign-in codes for this email. Please try again tomorrow.`,
+      message: 'Too many sign-in codes. Try again in 24 hours.',
       hint: null,
     };
   }
   return {
-    message: `You've reached the limit of ${q.maxHour} sign-in codes this hour for this email. Please try again ${formatOtpRetryAfter(q.retryAfterSec)}.`,
+    message: 'Too many sign-in codes. Try again in an hour.',
     hint: null,
   };
 }

@@ -9,7 +9,6 @@ export const DEFAULT_PRIMARY_NAV: StoreNavLink[] = [
   { href: "/", label: "Latest" },
   { href: "/collections", label: "Collections" },
   { href: "/shop", label: "Shop" },
-  { href: "/about", label: "About" },
 ];
 
 export const DEFAULT_LEGAL_NAV: StoreNavLink[] = [
@@ -38,6 +37,7 @@ function parseLinks(raw: unknown, max: number): StoreNavLink[] {
       .trim()
       .slice(0, 40);
     if (!label || !isSafeStoreNavHref(href)) continue;
+    if (href === "/about" || label.toLowerCase() === "about") continue;
     out.push({ href, label });
     if (out.length >= max) break;
   }

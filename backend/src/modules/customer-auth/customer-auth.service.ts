@@ -450,50 +450,46 @@ export class CustomerAuthService {
       email,
     );
 
-    const refreshToken = input.refreshToken?.trim() || '';
-    return {
-      accessToken: input.idToken.trim(),
-      refreshToken,
-      isNewUser,
-      user: {
-        id: user.id,
-        email: user.email,
-        phone: user.phone,
-        name: user.name ?? null,
-      },
-    };
+    return { ...this.issueTokenPair(user), isNewUser };
   }
 
   async refreshSession(refreshToken: string) {
-    if (!this.isTestOtpMode()) {
-      const pair = await this.customerCognito.refreshSession(refreshToken);
-      return {
-        accessToken: pair.accessToken,
-        refreshToken: pair.refreshToken,
-      };
-    }
     if (!refreshToken?.trim()) {
       throw new UnauthorizedException('Refresh token required');
     }
-    let payload: { sub?: string; typ?: string };
+
     try {
-      payload = jwt.verify(refreshToken, this.jwtSecret()) as {
+      const payload = jwt.verify(refreshToken, this.jwtSecret()) as {
         sub?: string;
         typ?: string;
       };
-    } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      if (payload.typ === 'customer_refresh' && payload.sub) {
+        const user = await this.prisma.user.findUnique({
+          where: { id: payload.sub },
+        });
+        if (!user || user.role !== StaffRole.CUSTOMER) {
+          throw new UnauthorizedException('User not found');
+        }
+        return this.issueTokenPair(user);
+      }
+    } catch (e) {
+      if (e instanceof UnauthorizedException) throw e;
     }
-    if (payload.typ !== 'customer_refresh' || !payload.sub) {
-      throw new UnauthorizedException('Invalid refresh token');
+
+    if (!this.isTestOtpMode()) {
+      const pair = await this.customerCognito.refreshSession(refreshToken);
+      const idPayload = await this.customerCognito.verifyIdToken(
+        pair.accessToken,
+      );
+      const email = idPayload.email ? normalizeEmail(idPayload.email) : null;
+      const { user } = await this.resolveCustomerForCognitoLogin(
+        idPayload.sub,
+        email,
+      );
+      return this.issueTokenPair(user);
     }
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-    });
-    if (!user || user.role !== StaffRole.CUSTOMER) {
-      throw new UnauthorizedException('User not found');
-    }
-    return this.issueTokenPair(user);
+
+    throw new UnauthorizedException('Invalid or expired refresh token');
   }
 
   async getProfile(userId: string) {

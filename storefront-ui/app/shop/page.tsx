@@ -963,10 +963,6 @@ function ShopInner() {
             }}
             allLabel="All pieces"
           />
-          <p className="mt-3 text-[11px] leading-relaxed text-ink/45">
-            Store-wide and invited-customer offers apply at checkout, not in
-            this filter.
-          </p>
         </FilterAccordionSection>
       ) : null}
 

@@ -150,6 +150,24 @@ export function IconShield({ className = "" }: IconProps) {
   );
 }
 
+export function IconRefund({ className = "" }: IconProps) {
+  return (
+    <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <rect x="3.5" y="6" width="17" height="12" rx="1.5" />
+      <path d="M3.5 10h17M8 14h3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function IconGrievance({ className = "" }: IconProps) {
+  return (
+    <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M5 6.5h14v9H9.5L5 19v-3.5H5z" strokeLinejoin="round" />
+      <path d="M9 11h6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function IconReturns({ className = "" }: IconProps) {
   return (
     <svg className={`${base} ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">

@@ -356,16 +356,6 @@ export function FilterSectionSkeleton({ rows = 4 }: { rows?: number }) {
   );
 }
 
-export function AboutHeroSkeleton() {
-  return (
-    <div className="flex flex-col items-center gap-4 px-6" aria-busy="true">
-      <Skeleton tone="dark" className="h-10 w-48" />
-      <Skeleton tone="dark" className="h-4 w-full max-w-md" />
-      <Skeleton tone="dark" className="h-4 w-[80%] max-w-sm" />
-    </div>
-  );
-}
-
 export function AccountHeaderSkeleton() {
   return (
     <header className="mb-6 lg:mb-10">
@@ -877,8 +867,22 @@ export function CraftBandSkeleton() {
 export function FooterSkeleton() {
   return (
     <footer className="relative overflow-hidden bg-ink text-cream" aria-busy="true">
+      <div className="grid grid-cols-2 border-b border-white/10 lg:grid-cols-6">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div
+            key={i}
+            className="flex items-center gap-3 border-b border-r border-white/10 px-4 py-5 lg:flex-col lg:justify-center lg:border-b-0 lg:py-8"
+          >
+            <Skeleton tone="dark" className="h-10 w-10 shrink-0 rounded-full" />
+            <div className="w-full max-w-[6.5rem] space-y-1.5">
+              <Skeleton tone="dark" className="h-2.5 w-16" />
+              <Skeleton tone="dark" className="h-2.5 w-20" />
+            </div>
+          </div>
+        ))}
+      </div>
       <div className="container-site relative grid gap-8 py-9 md:grid-cols-2 md:gap-8 lg:grid-cols-12 lg:gap-8 lg:py-11">
-        <div className="md:col-span-2 lg:col-span-4">
+        <div className="md:col-span-2 lg:col-span-5">
           <Skeleton tone="dark" className="h-8 w-28" />
           <div className="mt-4 max-w-sm space-y-2">
             <Skeleton tone="dark" className="h-6 w-[90%]" />
@@ -886,7 +890,7 @@ export function FooterSkeleton() {
             <Skeleton tone="dark" className="h-3.5 w-[75%]" />
           </div>
         </div>
-        {[0, 1, 2, 3].map((col) => (
+        {[0, 1, 2].map((col) => (
           <div key={col} className="lg:col-span-2">
             <Skeleton tone="dark" className="mb-3.5 h-2.5 w-16" />
             <div className="space-y-2.5">
@@ -898,9 +902,8 @@ export function FooterSkeleton() {
         ))}
       </div>
       <div className="border-t border-white/[0.07]">
-        <div className="container-site flex flex-col gap-2 py-3.5 sm:flex-row sm:justify-between">
-          <Skeleton tone="dark" className="h-3 w-48" />
-          <Skeleton tone="dark" className="h-3 w-40" />
+        <div className="container-site py-3.5">
+          <Skeleton tone="dark" className="h-3 w-28" />
         </div>
       </div>
     </footer>
@@ -1097,91 +1100,16 @@ export function ReviewsSectionSkeleton({
   );
 }
 
-export function AboutPageSkeleton() {
-  return (
-    <main className="page-enter" aria-busy="true" aria-label="Loading">
-      <section className="relative h-[min(70vh,520px)] w-full overflow-hidden bg-ink">
-        <Skeleton tone="dark" className="absolute inset-0 rounded-none" />
-        <div className="relative flex h-full flex-col justify-end px-6 pb-12 sm:px-10 md:px-14">
-          <Skeleton tone="dark" className="h-2.5 w-16" />
-          <Skeleton tone="dark" className="mt-2 h-10 w-40 md:h-12" />
-          <div className="mt-3 max-w-xl space-y-2">
-            <Skeleton tone="dark" className="h-3.5 w-full" />
-            <Skeleton tone="dark" className="h-3.5 w-[80%]" />
-          </div>
-        </div>
-      </section>
-      <section className="container-site grid gap-6 py-14 md:grid-cols-2 md:gap-8 md:py-20">
-        {[0, 1].map((i) => (
-          <div key={i} className="border border-line bg-white p-6 md:p-8">
-            <Skeleton tone="surface" className="h-2.5 w-24" />
-            <Skeleton tone="surface" className="mt-2 h-7 w-32" />
-            <div className="mt-3 space-y-2">
-              <Skeleton tone="surface" className="h-3.5 w-full" />
-              <Skeleton tone="surface" className="h-3.5 w-[88%]" />
-            </div>
-            <Skeleton tone="surface" className="mt-6 h-3.5 w-28" />
-          </div>
-        ))}
-      </section>
-      <section className="container-site pb-16">
-        <Skeleton tone="paper" className="h-8 w-48" />
-        <Skeleton tone="paper" className="mt-2 h-3.5 w-72 max-w-full" />
-        <div className="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i}>
-              <Skeleton tone="paper" className="mb-4 aspect-[4/3] w-full rounded-none" />
-              <Skeleton tone="paper" className="h-6 w-40" />
-              <Skeleton tone="paper" className="mt-2 h-3.5 w-full" />
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="surface-soft py-16">
-        <div className="container-site grid gap-12 md:grid-cols-2">
-          <div className="space-y-3">
-            <Skeleton tone="soft" className="h-2.5 w-16" />
-            <Skeleton tone="soft" className="h-3.5 w-full" />
-            <Skeleton tone="soft" className="h-3.5 w-[90%]" />
-            <Skeleton tone="soft" className="mt-6 h-2.5 w-14" />
-            <Skeleton tone="soft" className="h-3.5 w-full" />
-          </div>
-          <div className="space-y-3">
-            <Skeleton tone="soft" className="h-2.5 w-16" />
-            {[1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} tone="soft" className="h-3.5 w-full" />
-            ))}
-          </div>
-        </div>
-      </section>
-    </main>
-  );
-}
-
 export function PolicyPageSkeleton() {
   return (
-    <main className="container-site page-enter py-12 md:py-16" aria-busy="true">
-      <div className="mx-auto grid max-w-4xl gap-10 md:grid-cols-[180px_1fr]">
-        <nav aria-hidden>
-          <Skeleton className="h-2.5 w-12" />
-          <div className="mt-3 space-y-2">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <Skeleton key={i} className="h-4 w-24" />
-            ))}
-          </div>
-        </nav>
-        <article>
-          <Skeleton className="h-9 w-48 md:h-10 md:w-56" />
-          <div className="mt-6 space-y-2">
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-[92%]" />
-            <Skeleton className="h-4 w-[80%]" />
-            <Skeleton className="h-4 w-[88%]" />
-            <Skeleton className="h-4 w-[70%]" />
-          </div>
-        </article>
-      </div>
-    </main>
+    <div className="account-glass-card space-y-3 p-5 sm:p-6 md:p-8" aria-busy="true">
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-[92%]" />
+      <Skeleton className="h-4 w-[80%]" />
+      <Skeleton className="h-4 w-[88%]" />
+      <Skeleton className="h-4 w-[70%]" />
+      <Skeleton className="h-4 w-[76%]" />
+    </div>
   );
 }
 

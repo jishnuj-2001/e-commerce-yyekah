@@ -24,6 +24,7 @@ import {
   type TrackingEvent,
 } from "@/lib/mock-tracking";
 import { OrderDetailSkeleton } from "@/components/skeletons";
+import { useMinHold } from "@/lib/await-at-least";
 import AuthGate from "@/components/auth-gate";
 import OrderActionsPanel from "@/components/order-actions-panel";
 import {
@@ -335,6 +336,9 @@ export default function OrderView() {
       .catch(() => setTickets([]));
   }, [id, ready, userId]);
 
+  const dataReady = Boolean(ready && userId && (order || error));
+  const holding = useMinHold(dataReady);
+
   if (ready && !userId) {
     return (
       <AuthGate
@@ -345,7 +349,7 @@ export default function OrderView() {
     );
   }
 
-  if (!ready || !userId || (!order && !error)) {
+  if (!dataReady || holding) {
     return <OrderDetailSkeleton />;
   }
 

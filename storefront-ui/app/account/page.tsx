@@ -46,7 +46,9 @@ import {
   ticketStatusLabel,
 } from "@/lib/support-labels";
 import { safeNextPath } from "@/lib/safe-href";
+import { awaitAtLeast } from "@/lib/await-at-least";
 import Presence from "@/components/presence";
+import TabHeading from "@/components/tab-heading";
 
 type Tab = "orders" | "profile" | "questions" | "support";
 const OTP_LEN = 6;
@@ -202,6 +204,9 @@ function AccountContent() {
   const needEmail = searchParams.get("need") === "email";
   const returnTo = safeNextPath(searchParams.get("next"));
   const emailSectionRef = useRef<HTMLDivElement>(null);
+  const firstOrdersFetch = useRef(true);
+  const firstQuestionsFetch = useRef(true);
+  const firstTicketsFetch = useRef(true);
   const { ready, user, refresh } = useAuthStore();
   const requireAccount = useRequireAccount();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
@@ -271,7 +276,12 @@ function AccountContent() {
     if (tab !== "orders") return;
     if (!user?.id) return;
     setLoadingOrders(true);
-    fetchMyOrders()
+    const ordersWork = fetchMyOrders();
+    const ordersReady = firstOrdersFetch.current
+      ? awaitAtLeast(ordersWork)
+      : ordersWork;
+    firstOrdersFetch.current = false;
+    void ordersReady
       .then(setOrders)
       .catch(() => toast("Could not load orders", "error"))
       .finally(() => setLoadingOrders(false));
@@ -281,7 +291,12 @@ function AccountContent() {
     if (tab !== "questions") return;
     if (!user?.id) return;
     setLoadingQuestions(true);
-    fetchMyQuestions()
+    const questionsWork = fetchMyQuestions();
+    const questionsReady = firstQuestionsFetch.current
+      ? awaitAtLeast(questionsWork)
+      : questionsWork;
+    firstQuestionsFetch.current = false;
+    void questionsReady
       .then(setQuestions)
       .catch(() => toast("Could not load questions", "error"))
       .finally(() => setLoadingQuestions(false));
@@ -291,7 +306,12 @@ function AccountContent() {
     if (tab !== "support") return;
     if (!user?.id) return;
     setLoadingTickets(true);
-    fetchMySupportTickets()
+    const ticketsWork = fetchMySupportTickets();
+    const ticketsReady = firstTicketsFetch.current
+      ? awaitAtLeast(ticketsWork)
+      : ticketsWork;
+    firstTicketsFetch.current = false;
+    void ticketsReady
       .then((rows) => {
         setTickets(rows);
         setSelectedTicketId((prev) => {
@@ -442,13 +462,8 @@ function AccountContent() {
   return (
     <>
     <div className="skeleton-swap-in">
+      <TabHeading childKey={tab} title={titles[tab] || titles.orders} />
       <Presence childKey={tab} variant="fade-up" mode="wait">
-      <header className="account-panel-heading">
-        <h1 className="font-serif text-[1.85rem] tracking-tight text-ink sm:text-3xl lg:text-4xl">
-          {titles[tab] || titles.orders}
-        </h1>
-      </header>
-
       {tab === "orders" && (
         <section key="orders" className="tab-panel">
           {loadingOrders ? (

@@ -500,8 +500,8 @@ export default function CollectionMagazine({
               gone. Cloth from loom and dye vat — never rushed into restock
               cycles. Fair paced work for the people who make each piece.
             </p>
-            <Link href="/about" className="cta-link mt-10">
-              Read more
+            <Link href="/shop" className="cta-link mt-10">
+              Shop the collection
             </Link>
           </div>
         </div>

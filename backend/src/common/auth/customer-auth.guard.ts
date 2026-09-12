@@ -34,13 +34,15 @@ export class CustomerAuthGuard implements CanActivate {
       throw new UnauthorizedException('Sign in required');
     }
 
+    if (this.tryCustomJwt(req, token)) return true;
     if (isStorefrontTestAuth(this.config)) {
-      return this.verifyCustomJwt(req, token);
+      throw new UnauthorizedException('Invalid or expired session');
     }
     return this.verifyCognitoJwt(req, token);
   }
 
-  private verifyCustomJwt(
+  /** Compact app JWT issued after OTP / Cognito complete. */
+  private tryCustomJwt(
     req: Request & { customer?: CustomerUser },
     token: string,
   ): boolean {
@@ -54,9 +56,7 @@ export class CustomerAuthGuard implements CanActivate {
         phone?: string;
         typ?: string;
       };
-      if (payload.typ && payload.typ !== 'customer') {
-        throw new UnauthorizedException('Invalid token type');
-      }
+      if (payload.typ !== 'customer' || !payload.sub) return false;
       req.customer = {
         userId: payload.sub,
         email: payload.email,
@@ -65,7 +65,7 @@ export class CustomerAuthGuard implements CanActivate {
       };
       return true;
     } catch {
-      throw new UnauthorizedException('Invalid or expired session');
+      return false;
     }
   }
 

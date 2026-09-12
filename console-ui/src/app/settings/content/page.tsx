@@ -57,43 +57,55 @@ const PAGES: {
     key: "policy_pdp_summary",
     label: "PDP trust line",
     group: "Policies",
-    helper: "Short checkout trust line on product pages.",
+    helper: "Short checkout trust line on product pages. Do not name vendors.",
   },
   {
     key: "policy_returns",
     label: "Returns",
     group: "Policies",
     preview: `${STOREFRONT_URL}/policies/returns`,
+    helper:
+      "One draft for all markets. Windows and pickup vs self-ship come from Markets. Tokens: {{return_window}} {{ship_back}} {{reverse_how}} {{support_email}}",
   },
   {
     key: "policy_refunds",
     label: "Refunds",
     group: "Policies",
     preview: `${STOREFRONT_URL}/policies/refunds`,
+    helper:
+      "Say original payment method — not the gateway. Token: {{support_email}}",
   },
   {
     key: "policy_shipping",
     label: "Shipping",
     group: "Policies",
     preview: `${STOREFRONT_URL}/policies/shipping`,
+    helper:
+      "Free-ship threshold follows the shopper’s market. Token: {{free_shipping}}. Do not name the courier.",
   },
   {
     key: "policy_privacy",
     label: "Privacy",
     group: "Policies",
     preview: `${STOREFRONT_URL}/policies/privacy`,
+    helper:
+      "Describe what you collect and why. Do not name Cognito, AWS, or the ESP. Token: {{support_email}}",
   },
   {
     key: "policy_terms",
     label: "Terms of use",
     group: "Policies",
     preview: `${STOREFRONT_URL}/policies/terms`,
+    helper:
+      "Seller and tender types fill from Taxes + checkout. Tokens: {{payments}} {{seller}} {{legal_entity}} {{gstin}}",
   },
   {
     key: "policy_grievance",
     label: "Grievance redressal",
     group: "Policies",
     preview: `${STOREFRONT_URL}/policies/grievance`,
+    helper:
+      "Process copy only. Officer name and email publish from Settings → Policies. Token: {{support_email}}",
   },
 ];
 
@@ -186,7 +198,7 @@ export default function SettingsContentPage() {
       <PageHeader
         eyebrow="Settings"
         title="Content"
-        description="Footer copy, collections intro, About sections, and legal pages. Homepage magazine is Collections."
+        description="Footer copy, collections intro, and legal pages. Policy numbers follow each market. Homepage magazine is Collections."
         actions={
           <Link href={ROUTES.settingsPolicies}>
             <Button size="sm" variant="secondary">

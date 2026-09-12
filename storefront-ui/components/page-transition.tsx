@@ -15,17 +15,26 @@ function scrollWindowToTop() {
   html.style.scrollBehavior = prev;
 }
 
+/** Same-shell tab routes (Account uses ?tab=; policies use /policies/[slug]). */
+function pageFamilyKey(pathname: string) {
+  if (pathname === "/policies" || pathname.startsWith("/policies/")) {
+    return "/policies";
+  }
+  return pathname;
+}
+
 function PageTransitionInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
+  const familyKey = pageFamilyKey(pathname);
   const [phase, setPhase] = useState<"enter" | "idle">("enter");
   const flushTop =
     pathname === "/" ||
     /^\/collections\/[^/]+$/.test(pathname) ||
     (pathname === "/shop" && Boolean(searchParams.get("collection")));
 
-  // Full page remount animation on pathname only (filters keep DOM, soft scroll)
+  // Remount + enter only when leaving a page family (not policy tab slugs)
   useEffect(() => {
     if ("scrollRestoration" in history) {
       history.scrollRestoration = "manual";
@@ -34,25 +43,26 @@ function PageTransitionInner({ children }: { children: React.ReactNode }) {
     setPhase("enter");
     const t = window.setTimeout(() => setPhase("idle"), 620);
     return () => window.clearTimeout(t);
-  }, [pathname]);
+  }, [familyKey]);
 
   useEffect(() => {
-    // Soft land at top when query changes (shop filters) without remount thrash
-    scrollWindowToTop();
+    if (familyKey !== "/policies") {
+      scrollWindowToTop();
+    }
     window.dispatchEvent(
       new CustomEvent(ROUTE_COMMITTED_EVENT, {
         detail: { path: pathname, search },
       }),
     );
-  }, [pathname, search]);
+  }, [pathname, search, familyKey]);
 
   return (
     <div
-      key={pathname}
+      key={familyKey}
       className={`page-shell page-enter min-w-0 ${
         flushTop ? "page-shell--flush-top" : ""
       } ${phase === "enter" ? "page-enter-active" : ""}`}
-      data-route={pathname}
+      data-route={familyKey}
     >
       {children}
     </div>

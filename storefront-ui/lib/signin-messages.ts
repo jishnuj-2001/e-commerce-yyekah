@@ -40,8 +40,8 @@ export function quotaBlockedMessage(quota: OtpEmailQuota): string {
   return (
     quota.message ||
     (quota.limit === "day"
-      ? `You've reached today's limit of ${quota.maxDay} sign-in codes for this email. Please try again tomorrow.`
-      : `You've reached the limit of ${quota.maxHour} sign-in codes this hour for this email. Please try again later.`)
+      ? "Too many sign-in codes. Try again in 24 hours."
+      : "Too many sign-in codes. Try again in an hour.")
   );
 }
 
