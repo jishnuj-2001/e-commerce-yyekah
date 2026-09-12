@@ -12,9 +12,9 @@ export const DEFAULT_PRIMARY_NAV: StoreNavLink[] = [
 ];
 
 export const DEFAULT_LEGAL_NAV: StoreNavLink[] = [
-  { href: "/policies/shipping", label: "Shipping" },
   { href: "/policies/returns", label: "Returns" },
   { href: "/policies/refunds", label: "Refunds" },
+  { href: "/policies/shipping", label: "Shipping" },
   { href: "/policies/privacy", label: "Privacy" },
   { href: "/policies/terms", label: "Terms" },
   { href: "/policies/grievance", label: "Grievance" },

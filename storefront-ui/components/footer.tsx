@@ -18,29 +18,19 @@ const FALLBACK_TAGLINE = "Made once. Worn often.";
 const FALLBACK_BODY =
   "Handloom, plant dyes, and measured embroidery — limited editions, never restocked.";
 
-const FOOTER_POLICY_ORDER = [
-  "shipping",
-  "returns",
-  "refunds",
-  "privacy",
-  "terms",
-  "grievance",
-] as const;
-
-const FOOTER_POLICY_DEK: Record<(typeof FOOTER_POLICY_ORDER)[number], string> = {
-  shipping: "Tracked after dispatch",
+const FOOTER_POLICY_DEK: Record<(typeof POLICY_NAV)[number]["slug"], string> = {
   returns: "Unused, tags on",
   refunds: "Original method",
+  shipping: "Tracked after dispatch",
   privacy: "OTP, no password",
   terms: "Fair checkout",
   grievance: "Reply in 48 hours",
 };
 
-const FOOTER_POLICIES = FOOTER_POLICY_ORDER.map((slug) => {
-  const item = POLICY_NAV.find((p) => p.slug === slug);
-  if (!item) return null;
-  return { ...item, dek: FOOTER_POLICY_DEK[slug] };
-}).filter(Boolean) as Array<(typeof POLICY_NAV)[number] & { dek: string }>;
+const FOOTER_POLICIES = POLICY_NAV.map((item) => ({
+  ...item,
+  dek: FOOTER_POLICY_DEK[item.slug],
+}));
 
 function FooterLink({
   href,
