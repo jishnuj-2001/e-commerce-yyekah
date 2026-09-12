@@ -94,13 +94,23 @@ export function customerTicketAuthor(kind: string): string {
 export function customerTicketBody(kind: string, body: string): string {
   const text = body.trim();
   if (!text) return text;
-  const ops =
-    kind === "SYSTEM" ||
+  const jargon =
     /awaiting finance|\bfinance\b|\binward\b|warehouse code|\bpaise\b|\brvp\b|\bawb\b/i.test(
       text,
     );
-  if (!ops) return text;
   const s = text.toLowerCase();
+  const qaFail =
+    s.includes("qa fail") ||
+    s.includes("could not approve") ||
+    s.includes("not approve") ||
+    s.includes("no refund");
+  if (qaFail) {
+    if (!jargon && s.includes("we could not approve")) return text;
+    return "We could not approve this return. There is no refund.";
+  }
+  if (kind === "SYSTEM" && !jargon) return text;
+  const ops = kind === "SYSTEM" || jargon;
+  if (!ops) return text;
   if (s.includes("reject") || s.includes("declin")) {
     return "We could not proceed with this request. See the note on your order.";
   }
@@ -120,6 +130,24 @@ export function customerTicketBody(kind: string, body: string): string {
     return "There is an update on your request. Follow status on your order page.";
   }
   return text;
+}
+
+export function isReturnNotApproved(t: SupportTicket): boolean {
+  if (t.type !== "RETURN") return false;
+  if (t.status === "REJECTED") return true;
+  const last = [...(t.messages ?? [])]
+    .reverse()
+    .find((m) => m.authorKind === "SYSTEM" || m.authorKind === "STAFF");
+  const body = (last?.body || t.message || "").toLowerCase();
+  return /could not approve|qa fail|no refund/.test(body);
+}
+
+export function returnNotApprovedNote(t: SupportTicket): string {
+  const last = [...(t.messages ?? [])]
+    .reverse()
+    .find((m) => m.authorKind === "SYSTEM" || m.authorKind === "STAFF");
+  if (last?.body) return customerTicketBody(last.authorKind, last.body);
+  return "We could not approve this return. There is no refund.";
 }
 
 export function customerCanCancelReturn(t: SupportTicket): boolean {

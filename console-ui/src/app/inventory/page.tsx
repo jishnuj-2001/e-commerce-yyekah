@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RequireRole } from "@/components/require-role";
 import {
@@ -30,7 +31,7 @@ import {
   type InventoryAdjustment,
 } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
-import { ROUTES } from "@/lib/routes";
+import { ROUTES, supportTicketHref } from "@/lib/routes";
 import { usePollingResource } from "@/hooks/use-polling-resource";
 
 const PAGE_SIZE = 25;
@@ -114,6 +115,7 @@ function InventoryPageInner() {
     null,
   );
   const [inwardBusy, setInwardBusy] = useState<string | null>(null);
+  const [qaFailReason, setQaFailReason] = useState("");
   const [showCreateInward, setShowCreateInward] = useState(false);
   const [createNote, setCreateNote] = useState("");
   const [createLines, setCreateLines] = useState<
@@ -189,6 +191,7 @@ function InventoryPageInner() {
     try {
       const row = await consoleApi.getInward(id);
       setInwardDetail(row);
+      setQaFailReason("");
     } catch (e) {
       toast.error((e as Error).message);
       setInwardDetail(null);
@@ -553,8 +556,9 @@ function InventoryPageInner() {
     try {
       const row = await action();
       setInwardDetail(row);
+      if (key === "qa-fail") setQaFailReason("");
       await loadInwards(inwardPage);
-      toast.success("Updated");
+      toast.success(key === "qa-fail" ? "Return not approved" : "Updated");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -1274,15 +1278,18 @@ function InventoryPageInner() {
               ) : (
                 <ul className="divide-y divide-line">
                   {inwards.map((row) => (
-                    <li key={row.id}>
+                    <li
+                      key={row.id}
+                      className={
+                        selectedInwardId === row.id
+                          ? "bg-[rgba(196,92,62,0.08)]"
+                          : "hover:bg-[rgba(148,163,184,0.08)]"
+                      }
+                    >
                       <button
                         type="button"
                         onClick={() => setSelectedInwardId(row.id)}
-                        className={`block w-full px-4 py-3 text-left transition ${
-                          selectedInwardId === row.id
-                            ? "bg-[rgba(196,92,62,0.08)]"
-                            : "hover:bg-[rgba(148,163,184,0.08)]"
-                        }`}
+                        className="block w-full px-4 py-3 text-left transition"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <p className="font-mono text-[11px] text-muted">
@@ -1309,14 +1316,24 @@ function InventoryPageInner() {
                         </p>
                         <p className="mt-0.5 text-[11px] text-muted">
                           {formatDate(row.createdAt)}
-                          {row.supportTicket?.ticketNumber
-                            ? ` · ${row.supportTicket.ticketNumber}`
-                            : ""}
                           {row.order?.orderNumber
                             ? ` · ${row.order.orderNumber}`
                             : ""}
                         </p>
                       </button>
+                      {row.supportTicket?.id ? (
+                        <div className="px-4 pb-3">
+                          <Link
+                            href={supportTicketHref({
+                              ticketId: row.supportTicket.id,
+                              type: row.supportTicket.type,
+                            })}
+                            className="text-[11px] font-medium text-terracotta underline-offset-2 hover:underline"
+                          >
+                            Open {row.supportTicket.ticketNumber}
+                          </Link>
+                        </div>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -1464,10 +1481,16 @@ function InventoryPageInner() {
                 {inwardDetail.note ? (
                   <p className="text-xs text-muted">{inwardDetail.note}</p>
                 ) : null}
-                {inwardDetail.supportTicket?.ticketNumber ? (
-                  <p className="text-xs text-muted">
-                    Ticket {inwardDetail.supportTicket.ticketNumber}
-                  </p>
+                {inwardDetail.supportTicket?.id ? (
+                  <Link
+                    href={supportTicketHref({
+                      ticketId: inwardDetail.supportTicket.id,
+                      type: inwardDetail.supportTicket.type,
+                    })}
+                    className="inline-block text-xs font-medium text-terracotta underline-offset-2 hover:underline"
+                  >
+                    Open {inwardDetail.supportTicket.ticketNumber}
+                  </Link>
                 ) : null}
 
                 <ul className="divide-y divide-line rounded-[8px] border border-line">
@@ -1516,7 +1539,20 @@ function InventoryPageInner() {
                     </Button>
                   ) : null}
                   {inwardDetail.status === "RECEIVED" ? (
-                    <>
+                    <div className="flex w-full flex-col gap-2">
+                      <label className="block">
+                        <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+                          QA fail reason (required to fail)
+                        </span>
+                        <textarea
+                          value={qaFailReason}
+                          onChange={(e) => setQaFailReason(e.target.value)}
+                          rows={3}
+                          placeholder="Customer-facing reason — emailed and written on the ticket"
+                          className="mt-1 w-full resize-y border border-line bg-[var(--paper)] px-2.5 py-2 text-sm text-ink"
+                        />
+                      </label>
+                      <div className="flex flex-wrap gap-2">
                       <Button
                         size="sm"
                         loading={inwardBusy === "qa-pass"}
@@ -1534,17 +1570,25 @@ function InventoryPageInner() {
                         size="sm"
                         variant="secondary"
                         loading={inwardBusy === "qa-fail"}
-                        onClick={() =>
+                        disabled={qaFailReason.trim().length < 3}
+                        onClick={() => {
+                          const reason = qaFailReason.trim();
+                          if (reason.length < 3) {
+                            toast.error("Add a reason for QA fail");
+                            return;
+                          }
                           void runInward("qa-fail", () =>
                             consoleApi.qaInward(inwardDetail.id, {
                               result: "FAIL",
+                              note: reason,
                             }),
-                          )
-                        }
+                          );
+                        }}
                       >
                         QA Fail
                       </Button>
-                    </>
+                      </div>
+                    </div>
                   ) : null}
                   {inwardDetail.status === "QA_PASSED" ? (
                     <Button

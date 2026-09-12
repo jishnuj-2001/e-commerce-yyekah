@@ -75,6 +75,29 @@ export function orderDetailPath(id: string): string {
   return `/orders/${id}`;
 }
 
+export function shippingHref(params?: { orderId?: string }): string {
+  if (!params?.orderId) return ROUTES.shipping;
+  return `${ROUTES.shipping}?orderId=${encodeURIComponent(params.orderId)}`;
+}
+
+export function inwardHref(id: string): string {
+  return `${ROUTES.inventory}?view=inward&inward=${encodeURIComponent(id)}`;
+}
+
+export function supportTicketHref(params: {
+  ticketId: string;
+  type?: string | null;
+  category?: string | null;
+}): string {
+  const qs = new URLSearchParams();
+  qs.set("ticket", params.ticketId);
+  if (params.category === "CANCEL_ORDER") qs.set("view", "cancels");
+  else if (params.type === "RETURN") qs.set("view", "returns");
+  else if (params.type === "SUPPORT") qs.set("view", "tickets");
+  else qs.set("view", "returns");
+  return `${ROUTES.support}?${qs.toString()}`;
+}
+
 export function ordersListHref(params: OrdersListQuery = {}): string {
   const qs = new URLSearchParams();
   if (params.view && params.view !== "all") qs.set("view", params.view);

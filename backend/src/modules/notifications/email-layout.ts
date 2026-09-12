@@ -78,6 +78,12 @@ export function orderAccountUrl(orderNumber: string): string {
   );
 }
 
+export function accountTicketUrl(ticketId: string): string {
+  return storefrontPath(
+    `/account?tab=support&ticket=${encodeURIComponent(ticketId)}`,
+  );
+}
+
 /** @deprecated Public courier URLs are not used in customer mail. */
 export function delhiveryTrackUrl(awb: string): string {
   return `https://www.delhivery.com/track-v2/package/${encodeURIComponent(awb.trim())}`;
@@ -318,7 +324,7 @@ export const SUPPORT_STATUS_COPY: Record<
   },
   SUPPORT_REJECTED: {
     headline: 'We could not proceed',
-    lead: 'Please see the note below. Full details remain on your order.',
+    lead: 'Please see the note below. Full details remain on your account.',
     ctaLabel: 'View order',
   },
   SUPPORT_RESOLVED: {

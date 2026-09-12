@@ -162,6 +162,14 @@ export class ShippingService {
       },
     });
     if (!order) throw new NotFoundException('Order not found');
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException('Order is cancelled');
+    }
+    if (order.status === OrderStatus.CANCEL_REQUESTED) {
+      throw new BadRequestException(
+        'Customer requested cancellation — do not pick, pack, or label. Leave this for Support to confirm.',
+      );
+    }
     if (
       order.status !== OrderStatus.PACKED &&
       order.status !== OrderStatus.CONFIRMED &&
@@ -390,6 +398,16 @@ export class ShippingService {
       include: { fulfillmentWarehouse: true },
     });
     if (!order) throw new NotFoundException('Order not found');
+    if (
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.CANCEL_REQUESTED
+    ) {
+      throw new BadRequestException(
+        order.status === OrderStatus.CANCELLED
+          ? 'Order is cancelled'
+          : 'Customer requested cancellation — do not pick, pack, or label. Leave this for Support to confirm.',
+      );
+    }
 
     const shipment = opts?.packId
       ? await this.prisma.shipment.findFirst({
@@ -856,6 +874,7 @@ export class ShippingService {
             id: true,
             orderNumber: true,
             shippingName: true,
+            email: true,
             shippingCity: true,
           },
         },
@@ -898,6 +917,7 @@ export class ShippingService {
           orderId: p.order.id,
           orderNumber: p.order.orderNumber,
           customerName: p.order.shippingName,
+          customerEmail: p.order.email,
           city: p.order.shippingCity,
           warehouseCode: p.warehouse.code,
           awbCode: p.awbCode || p.shipment?.awbCode,

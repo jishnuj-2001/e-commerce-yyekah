@@ -21,6 +21,7 @@ import { usePollingResource } from "@/hooks/use-polling-resource";
 import { formatDate, formatMoney } from "@/lib/mock-data";
 import { useAuth } from "@/components/auth-provider";
 import { canPermission } from "@/lib/auth";
+import { inwardHref } from "@/lib/routes";
 
 const QUEUES = [
   { id: "RETURN", label: "Returns", view: "returns" },
@@ -429,7 +430,7 @@ function SupportPageInner() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [searchParams.get("ticket")]);
 
   const loadList = useCallback((silent = false) => {
     if (!silent) setLoading(true);
@@ -618,15 +619,18 @@ function SupportPageInner() {
                 ) : (
                   <ul className="divide-y divide-line">
                     {list.map((t) => (
-                      <li key={t.id}>
+                      <li
+                        key={t.id}
+                        className={
+                          selectedId === t.id
+                            ? "bg-[rgba(196,92,62,0.08)]"
+                            : "hover:bg-[rgba(148,163,184,0.08)]"
+                        }
+                      >
                         <button
                           type="button"
                           onClick={() => setSelectedId(t.id)}
-                          className={`block w-full px-4 py-3.5 text-left transition ${
-                            selectedId === t.id
-                              ? "bg-[rgba(196,92,62,0.08)]"
-                              : "hover:bg-[rgba(148,163,184,0.08)]"
-                          }`}
+                          className="block w-full px-4 py-3.5 text-left transition"
                         >
                           <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">
@@ -655,6 +659,16 @@ function SupportPageInner() {
                             <SoftBadge>{ticketStatusLabel(t.status)}</SoftBadge>
                           </div>
                         </button>
+                        {t.inwardReceiptId ? (
+                          <div className="px-4 pb-3">
+                            <Link
+                              href={inwardHref(t.inwardReceiptId)}
+                              className="text-[11px] font-medium text-terracotta underline-offset-2 hover:underline"
+                            >
+                              Open inward
+                            </Link>
+                          </div>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -1095,9 +1109,9 @@ function SupportPageInner() {
                       <Link
                         href={
                           detail.inwardReceiptId || linkedInwardId
-                            ? `/inventory?view=inward&inward=${encodeURIComponent(
+                            ? inwardHref(
                                 detail.inwardReceiptId || linkedInwardId || "",
-                              )}`
+                              )
                             : "/inventory?view=inward"
                         }
                         className="mt-1 inline-block font-medium text-terracotta underline-offset-2 hover:underline"

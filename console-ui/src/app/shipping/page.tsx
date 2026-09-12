@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { RequireRole } from "@/components/require-role";
 import {
   EmptyState,
@@ -14,10 +14,53 @@ import {
   consoleApi,
   type ApiShippingBoardItem,
 } from "@/lib/api";
+import { CircleLoader } from "@/components/loader";
 import { formatDate } from "@/lib/mock-data";
-import { ROUTES } from "@/lib/routes";
+import { orderDetailPath, pickPackHref, ROUTES } from "@/lib/routes";
 import { usePollingResource } from "@/hooks/use-polling-resource";
 import { ShippingSimPanel } from "./shipping-sim-panel";
+
+function ShipmentTile({
+  row,
+  badge,
+  active,
+  onSelect,
+}: {
+  row: ApiShippingBoardItem;
+  badge: ReactNode;
+  active: boolean;
+  onSelect: (packId: string) => void;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(row.packId)}
+        className={`flex w-full flex-col items-start gap-0.5 px-1 py-2.5 text-left ${
+          active ? "bg-[var(--accent-soft)]" : ""
+        }`}
+      >
+        <span className="flex w-full items-center justify-between gap-2">
+          <span className="text-sm font-medium">{row.orderNumber}</span>
+          {badge}
+        </span>
+        <span className="text-[12px] text-ink">
+          {row.customerName || "Customer"}
+        </span>
+        {row.customerEmail ? (
+          <span className="w-full truncate text-[11px] text-muted">
+            {row.customerEmail}
+          </span>
+        ) : null}
+        <span className="text-[11px] text-muted">
+          {row.latestScan?.status || row.packStatus}
+          {row.latestScan?.location ? ` · ${row.latestScan.location}` : ""}
+        </span>
+        <span className="font-mono text-[11px] text-muted">{row.awbCode}</span>
+      </button>
+    </li>
+  );
+}
 
 export default function ShippingPage() {
   const toast = useToast();
@@ -27,6 +70,7 @@ export default function ShippingPage() {
   const [items, setItems] = useState<ApiShippingBoardItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [focusOrderId, setFocusOrderId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -85,6 +129,20 @@ export default function ShippingPage() {
   const showSim = simAfterPickup || provider === "simulator";
   const showLive = live || items.length > 0;
 
+  async function selectPack(packId: string) {
+    if (packId === selectedId && !detailLoading) return;
+    const row = items.find((i) => i.packId === packId);
+    setSelectedId(packId);
+    setDetailLoading(true);
+    try {
+      if (row) await consoleApi.getOrder(row.orderId);
+    } catch {
+      /* board row is enough if order fetch fails */
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
   return (
     <RequireRole permission="pick_pack">
       <PageHeader
@@ -122,36 +180,15 @@ export default function ShippingPage() {
               />
             ) : (
               <ul className="mt-2 divide-y divide-line">
-                {transitItems.map((row) => {
-                  const active = row.packId === selectedId;
-                  return (
-                    <li key={row.packId}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(row.packId)}
-                        className={`flex w-full flex-col items-start gap-0.5 px-1 py-2.5 text-left ${
-                          active ? "bg-[var(--accent-soft)]" : ""
-                        }`}
-                      >
-                        <span className="flex w-full items-center justify-between gap-2">
-                          <span className="text-sm font-medium">
-                            {row.orderNumber}
-                          </span>
-                          <SoftBadge>{row.packLabel}</SoftBadge>
-                        </span>
-                        <span className="text-[11px] text-muted">
-                          {row.latestScan?.status || row.packStatus}
-                          {row.latestScan?.location
-                            ? ` · ${row.latestScan.location}`
-                            : ""}
-                        </span>
-                        <span className="font-mono text-[11px] text-muted">
-                          {row.awbCode}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
+                {transitItems.map((row) => (
+                  <ShipmentTile
+                    key={row.packId}
+                    row={row}
+                    active={row.packId === selectedId}
+                    onSelect={(id) => void selectPack(id)}
+                    badge={<SoftBadge>{row.packLabel}</SoftBadge>}
+                  />
+                ))}
               </ul>
             )}
             {returnedItems.length > 0 ? (
@@ -160,41 +197,34 @@ export default function ShippingPage() {
                   Returned
                 </p>
                 <ul className="mt-2 divide-y divide-line">
-                  {returnedItems.map((row) => {
-                    const active = row.packId === selectedId;
-                    return (
-                      <li key={row.packId}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedId(row.packId)}
-                          className={`flex w-full flex-col items-start gap-0.5 px-1 py-2.5 text-left ${
-                            active ? "bg-[var(--accent-soft)]" : ""
-                          }`}
-                        >
-                          <span className="flex w-full items-center justify-between gap-2">
-                            <span className="text-sm font-medium">
-                              {row.orderNumber}
-                            </span>
-                            <SoftBadge tone="gold">RTO</SoftBadge>
-                          </span>
-                          <span className="text-[11px] text-muted">
-                            {row.exceptionNote ||
-                              row.latestScan?.status ||
-                              "Returned to origin"}
-                          </span>
-                          <span className="font-mono text-[11px] text-muted">
-                            {row.awbCode}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
+                  {returnedItems.map((row) => (
+                    <ShipmentTile
+                      key={row.packId}
+                      row={row}
+                      active={row.packId === selectedId}
+                      onSelect={(id) => void selectPack(id)}
+                      badge={<SoftBadge tone="gold">RTO</SoftBadge>}
+                    />
+                  ))}
                 </ul>
               </>
             ) : null}
           </Panel>
-          <Panel>
-            {selected ? (
+          <Panel className="relative min-h-[280px]">
+            {detailLoading ? (
+              <>
+                <p className="text-[10px] uppercase tracking-wider text-muted">
+                  Loading shipment
+                </p>
+                <h2 className="mt-1 text-sm font-semibold">
+                  {selected?.orderNumber || "…"}
+                  {selected?.packLabel ? ` · ${selected.packLabel}` : ""}
+                </h2>
+                <div className="flex min-h-[200px] items-center justify-center">
+                  <CircleLoader label="Loading shipment…" />
+                </div>
+              </>
+            ) : selected ? (
               <div>
                 <p className="text-[10px] font-medium uppercase tracking-wide text-muted">
                   {selected.warehouseCode} · {selected.city || "In transit"}
@@ -202,9 +232,16 @@ export default function ShippingPage() {
                 <h2 className="mt-1 text-sm font-semibold">
                   {selected.orderNumber} · {selected.packLabel}
                 </h2>
+                <p className="mt-1 text-xs text-ink">
+                  {selected.customerName || "Customer"}
+                </p>
+                {selected.customerEmail ? (
+                  <p className="mt-0.5 text-xs text-muted">
+                    {selected.customerEmail}
+                  </p>
+                ) : null}
                 <p className="mt-1 text-xs text-muted">
-                  {selected.customerName}
-                  {selected.courierName ? ` · ${selected.courierName}` : ""}
+                  {selected.courierName || "Courier"}
                 </p>
                 <p className="mt-2 font-mono text-sm">{selected.awbCode}</p>
                 <ol className="mt-4 space-y-2 text-[12px]">
@@ -229,12 +266,23 @@ export default function ShippingPage() {
                     </li>
                   )}
                 </ol>
-                <Link
-                  href={`/orders/${selected.orderId}`}
-                  className="mt-4 inline-block text-xs text-[var(--accent)] hover:underline"
-                >
-                  Order
-                </Link>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <Link
+                    href={orderDetailPath(selected.orderId)}
+                    className="text-xs text-[var(--accent)] hover:underline"
+                  >
+                    Order details
+                  </Link>
+                  <Link
+                    href={pickPackHref({
+                      order: selected.orderId,
+                      pack: selected.packId,
+                    })}
+                    className="text-xs text-muted hover:underline"
+                  >
+                    Pick & pack
+                  </Link>
+                </div>
               </div>
             ) : (
               <p className="text-sm text-muted">

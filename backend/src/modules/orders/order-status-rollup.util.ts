@@ -6,10 +6,19 @@ type PackStatusRow = { status: FulfillmentPackStatus };
  * Derive order status from pack statuses after a pack transition.
  * Packs move independently; order is a rollup for lists / shopper UI.
  */
+/** Care / money states pack pick-pack must not overwrite. */
+const PACK_ROLLUP_HOLD = new Set<OrderStatus>([
+  OrderStatus.CANCEL_REQUESTED,
+  OrderStatus.CANCELLED,
+  OrderStatus.PENDING_PAYMENT,
+  OrderStatus.FAILED_PAYMENT,
+]);
+
 export function rollupOrderStatusFromPacks(
   packs: PackStatusRow[],
   current: OrderStatus,
 ): OrderStatus {
+  if (PACK_ROLLUP_HOLD.has(current)) return current;
   if (packs.length === 0) return current;
 
   const terminalFail = (s: FulfillmentPackStatus) =>

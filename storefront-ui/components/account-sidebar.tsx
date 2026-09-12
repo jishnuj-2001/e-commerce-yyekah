@@ -14,6 +14,7 @@ export default function AccountSidebar() {
   const { user, isLoggedIn, ready } = useAuthStore();
 
   const onOrderDetail = pathname.includes("/account/orders/");
+  const unpinTabs = tab === "support" || Boolean(params.get("ticket"));
   const first = user?.name?.trim().split(/\s+/)[0] || "there";
 
   if (!ready) return <AccountSidebarSkeleton />;
@@ -36,7 +37,9 @@ export default function AccountSidebar() {
       </div>
 
       <nav
-        className="account-glass-tabs sticky top-16 z-30 -mx-4 mb-6 lg:static lg:mx-0 lg:mb-0 lg:overflow-hidden"
+        className={`account-glass-tabs -mx-4 mb-6 lg:static lg:mx-0 lg:mb-0 lg:overflow-hidden ${
+          unpinTabs ? "" : "sticky top-16 z-30"
+        }`}
         aria-label="Account"
       >
         <ul className="grid grid-cols-4 lg:flex lg:flex-col lg:gap-0.5 lg:p-1.5">

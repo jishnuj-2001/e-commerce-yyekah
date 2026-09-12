@@ -27,7 +27,7 @@ import {
   type ApiOrder,
   type ApiWarehouse,
 } from "@/lib/api";
-import { orderDetailPath, pickPackHref, ROUTES } from "@/lib/routes";
+import { orderDetailPath, pickPackHref, ROUTES, shippingHref } from "@/lib/routes";
 import { usePollingResource } from "@/hooks/use-polling-resource";
 import {
   DEFAULT_PACKAGE_TYPE,
@@ -70,6 +70,9 @@ const PIPELINE: { id: Queue; label: string; hint: string }[] = [
   { id: "out", label: "In transit", hint: "SHIPPED only" },
   { id: "failed", label: "Exceptions", hint: "Failed packs" },
 ];
+
+const CANCEL_HOLD_COPY =
+  "Customer requested cancellation — do not pick, pack, or label. Leave this for Support to confirm.";
 
 const QUEUE_SET = new Set<string>([
   "to_pick",
@@ -241,6 +244,9 @@ function PickPackInner() {
   }, [order, selectedPackId, selectedPack]);
 
   const selected = workingOrder;
+  const cancelHold =
+    selected?.status === "CANCEL_REQUESTED" ||
+    selected?.status === "CANCELLED";
 
   // Capture deep-link once
   useEffect(() => {
@@ -381,9 +387,16 @@ function PickPackInner() {
 
   usePollingResource(
     async () => {
+      const oid = order?.id;
       await Promise.all([
         loadList({ silent: true, forQueue: queue }),
         loadQueueCounts(),
+        oid
+          ? consoleApi
+              .getOrder(oid)
+              .then((o) => setOrder(o))
+              .catch(() => undefined)
+          : Promise.resolve(),
       ]);
     },
     { intervalMs: 12_000, immediate: false },
@@ -720,6 +733,10 @@ function PickPackInner() {
     if (!selected || !selectedPackId) return;
     const packId = selectedPackId;
     const gen = workGenRef.current;
+    if (selected.status === "CANCEL_REQUESTED") {
+      toast.error(CANCEL_HOLD_COPY);
+      return;
+    }
     if (selected.status === "PAID") {
       toast.info("Confirm the order first — one confirm for all packs");
       return;
@@ -819,6 +836,10 @@ function PickPackInner() {
 
   async function completePick() {
     if (!selected || !deskSession || !selectedPackId) return;
+    if (selected.status === "CANCEL_REQUESTED") {
+      toast.error(CANCEL_HOLD_COPY);
+      return;
+    }
     const packId = selectedPackId;
     const gen = workGenRef.current;
     const exceptionIds = new Set(
@@ -882,6 +903,10 @@ function PickPackInner() {
 
   async function startPack() {
     if (!selected || !selectedPackId) return;
+    if (selected.status === "CANCEL_REQUESTED") {
+      toast.error(CANCEL_HOLD_COPY);
+      return;
+    }
     const packId = selectedPackId;
     const gen = workGenRef.current;
     setBusy("start");
@@ -922,6 +947,10 @@ function PickPackInner() {
 
   async function completePack() {
     if (!selected || !deskSession || !selectedPackId) return;
+    if (selected.status === "CANCEL_REQUESTED") {
+      toast.error(CANCEL_HOLD_COPY);
+      return;
+    }
     const packId = selectedPackId;
     const gen = workGenRef.current;
     const exceptionIds = new Set(
@@ -1141,6 +1170,10 @@ function PickPackInner() {
 
   async function generateWaybill(packId?: string) {
     if (!selected) return;
+    if (selected.status === "CANCEL_REQUESTED") {
+      toast.error(CANCEL_HOLD_COPY);
+      return;
+    }
     const g = Number(weightG);
     const targetPackId = packId ?? selectedPackId ?? undefined;
     const packs = selected.packs ?? [];
@@ -1637,7 +1670,7 @@ function PickPackInner() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {selected.status === "PAID" ? (
+                    {selected.status === "PAID" && !cancelHold ? (
                       <Button
                         size="sm"
                         loading={confirmBusy}
@@ -1692,7 +1725,11 @@ function PickPackInner() {
                   </div>
                 </div>
 
-                {selected.status === "PAID" ? (
+                {cancelHold ? (
+                  <div className="mt-3 rounded-[8px] border border-amber-400/40 bg-amber-50 px-3 py-2 text-xs text-ink">
+                    {CANCEL_HOLD_COPY} Put the pieces back. This order will leave the pick queue.
+                  </div>
+                ) : selected.status === "PAID" ? (
                   <div className="mt-3 rounded-[8px] border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3 py-2 text-xs text-ink">
                     {(selected.packs?.length ?? 0) > 1
                       ? `Confirm this order once (covers every pack). Then start pick for ${selectedPack?.label || "this pack"} — packs pick independently.`
@@ -1874,13 +1911,16 @@ function PickPackInner() {
                   phase="PICKING"
                   busy={busy}
                   blocked={
+                    cancelHold ||
                     !selected.fulfillmentWarehouseId ||
                     (selected.status === "PAID" &&
                       (selectedPack?.status === "PLANNED" || !selectedPack) &&
                       deskSession?.phase !== "PICKING")
                   }
                   blockedReason={
-                    !selected.fulfillmentWarehouseId
+                    cancelHold
+                      ? CANCEL_HOLD_COPY
+                      : !selected.fulfillmentWarehouseId
                       ? "Select and confirm a fulfillment warehouse above, then start picking."
                       : `Confirm the order first — one confirm for all packs. Then start pick for ${selectedPack?.label || "this pack"}.`
                   }
@@ -1912,8 +1952,12 @@ function PickPackInner() {
                   }
                   phase="PACKING"
                   busy={busy}
-                  blocked={!selected.fulfillmentWarehouseId}
-                  blockedReason="Assign a fulfillment warehouse before packing."
+                  blocked={cancelHold || !selected.fulfillmentWarehouseId}
+                  blockedReason={
+                    cancelHold
+                      ? CANCEL_HOLD_COPY
+                      : "Assign a fulfillment warehouse before packing."
+                  }
                   onStart={() => void startPack()}
                   onLine={(id) => void packLine(id)}
                   onComplete={() => void completePack()}
@@ -1933,6 +1977,9 @@ function PickPackInner() {
               {deskStep === "waybill" ? (
                 <Panel>
                   <h2 className="text-sm font-semibold">Weigh & print label</h2>
+                  {cancelHold ? (
+                    <p className="mt-2 text-xs text-ink">{CANCEL_HOLD_COPY}</p>
+                  ) : null}
                   <p className="mt-1 text-xs text-muted">
                     Pick a flyer or carton (or Custom), weigh the packed parcel,
                     then generate the waybill. A4 is the default print; 4×6 is
@@ -2085,7 +2132,7 @@ function PickPackInner() {
                                 <Button
                                   size="sm"
                                   loading={busy === `waybill-${p.id}`}
-                                  disabled={!p.warehouse.id}
+                                  disabled={!p.warehouse.id || cancelHold}
                                   onClick={() => void generateWaybill(p.id)}
                                 >
                                   {p.awbCode
@@ -2230,7 +2277,7 @@ function PickPackInner() {
                       ) : null}
                       {displayAwb ? (
                         <Link
-                          href={`${ROUTES.shipping}?orderId=${selected.id}`}
+                          href={shippingHref({ orderId: selected.id })}
                           className="text-xs text-[var(--accent)] hover:underline"
                         >
                           Shipping status

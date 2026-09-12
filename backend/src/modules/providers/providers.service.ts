@@ -406,7 +406,7 @@ export class ProvidersService {
     return next;
   }
 
-  async getStatus(range = '7d'): Promise<ProvidersStatusResponse> {
+  async getStatus(range = '24h'): Promise<ProvidersStatusResponse> {
     const now = Date.now();
     if (this.cachedStatus && now - this.lastPollAt < 60_000) {
       return this.cachedStatus;
@@ -414,7 +414,7 @@ export class ProvidersService {
     return this.refreshAll(range);
   }
 
-  async refreshAll(range = '7d'): Promise<ProvidersStatusResponse> {
+  async refreshAll(range = '24h'): Promise<ProvidersStatusResponse> {
     const [awsBundle, brevoR, neonR, emailAnalytics, otpSendsLast24h, commerce, thresholds] =
       await Promise.all([
         this.aws.poll(),

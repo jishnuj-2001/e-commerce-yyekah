@@ -49,6 +49,7 @@ type Props = {
   fulfillmentPlan?: FulfillmentPlan | null;
   fulfillmentPlanLoading?: boolean;
   fulfillmentPlanError?: string | null;
+  onRetryFulfillmentPlan?: () => void;
   onRemoveUnavailable?: (line: FulfillmentPlanUnavailable) => void;
   orderEmail?: string | null;
   returnWindowDays?: number;
@@ -251,6 +252,7 @@ export default function BagOrderSummary({
   fulfillmentPlan = null,
   fulfillmentPlanLoading,
   fulfillmentPlanError,
+  onRetryFulfillmentPlan,
   onRemoveUnavailable,
   returnWindowDays,
   editBagHref,
@@ -382,6 +384,7 @@ export default function BagOrderSummary({
             plan={fulfillmentPlan}
             loading={fulfillmentPlanLoading}
             error={fulfillmentPlanError}
+            onRetry={onRetryFulfillmentPlan}
             onRemoveUnavailable={onRemoveUnavailable}
           />
         </div>

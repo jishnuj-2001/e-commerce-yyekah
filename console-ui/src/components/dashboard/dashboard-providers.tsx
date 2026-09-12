@@ -89,8 +89,8 @@ export function DashboardProviders() {
       try {
         const [p, pay, ship, hist] = await Promise.all([
           refresh
-            ? consoleApi.refreshProviders("7d")
-            : consoleApi.getProvidersStatus("7d"),
+            ? consoleApi.refreshProviders("24h")
+            : consoleApi.getProvidersStatus("24h"),
           consoleApi.getPaymentsStatus().catch(() => null),
           consoleApi.getShippingStatus().catch(() => null),
           consoleApi.getProvidersHistory(96).catch(() => null),

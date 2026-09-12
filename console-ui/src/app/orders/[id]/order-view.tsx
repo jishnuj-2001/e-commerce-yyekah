@@ -28,7 +28,7 @@ import {
   formatDate,
 } from "@/lib/mock-data";
 import { OrderFulfillmentPacksPanel } from "@/components/order-fulfillment-packs";
-import { ROUTES } from "@/lib/routes";
+import { ROUTES, shippingHref } from "@/lib/routes";
 import { gmailComposeUrl } from "@/lib/gmail";
 
 function money(paise: number, currency?: string | null) {
@@ -92,7 +92,7 @@ export default function OrderView() {
   const [order, setOrder] = useState<ApiOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [invoiceBusy, setInvoiceBusy] = useState<
-    "pdf" | "a4" | "thermal" | null
+    "pdf" | "a4" | "thermal" | "label-a4" | "label-4x6" | null
   >(null);
   const [slipBusy, setSlipBusy] = useState(false);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -194,6 +194,9 @@ export default function OrderView() {
 
   const status = order.status as OrderStatus;
   const canOpenDesk = ACTIONABLE.has(status);
+  const canOpenShipping =
+    Boolean(order.trackingNumber) ||
+    (order.packs ?? []).some((p) => Boolean(p.awbCode));
   const canConfirm = canWrite && status === "PAID";
   const canCancel = canWrite && CANCELLABLE.has(status);
   const canMarkPaid = canWrite && status === "PENDING_PAYMENT";
@@ -324,8 +327,7 @@ export default function OrderView() {
   return (
     <RequireRole permission="orders.read">
       <div className="orders-detail-enter animate-fade-up">
-        {/* Sticky action strip */}
-        <div className="sticky top-0 z-20 -mx-1 mb-4 border-b border-line bg-[var(--paper)]/95 px-1 py-3 backdrop-blur-sm sm:-mx-0">
+        <div className="-mx-1 mb-4 border-b border-line px-1 py-3 sm:-mx-0">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -437,6 +439,13 @@ export default function OrderView() {
                   </Button>
                 </Link>
               ) : null}
+              {canOpenShipping ? (
+                <Link href={shippingHref({ orderId: order.id })}>
+                  <Button size="sm" variant="secondary">
+                    Shipping
+                  </Button>
+                </Link>
+              ) : null}
               <div className="relative" ref={printRef}>
                 <Button
                   size="sm"
@@ -454,7 +463,9 @@ export default function OrderView() {
                       onClick={() => {
                         setInvoiceBusy("pdf");
                         void consoleApi
-                          .downloadOrderInvoice(order.id)
+                          .downloadOrderInvoice(order.id, {
+                            orderNumber: order.orderNumber,
+                          })
                           .catch((e) => toast.error((e as Error).message))
                           .finally(() => {
                             setInvoiceBusy(null);
@@ -523,6 +534,72 @@ export default function OrderView() {
                     >
                       Packing slip
                     </button>
+                    {packs.some((p) => p.awbCode || p.shipment?.awbCode) ? (
+                      <>
+                        <button
+                          type="button"
+                          className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
+                          disabled={invoiceBusy === "label-a4"}
+                          onClick={() => {
+                            setInvoiceBusy("label-a4");
+                            void (async () => {
+                              for (const pack of packs) {
+                                const awb =
+                                  pack.awbCode || pack.shipment?.awbCode;
+                                if (!awb) continue;
+                                await consoleApi.printShippingLabel(
+                                  order.id,
+                                  pack.id,
+                                  {
+                                    orderNumber: order.orderNumber,
+                                    awb,
+                                    paper: "a4",
+                                  },
+                                );
+                              }
+                            })()
+                              .catch((e) => toast.error((e as Error).message))
+                              .finally(() => {
+                                setInvoiceBusy(null);
+                                setPrintOpen(false);
+                              });
+                          }}
+                        >
+                          Print label (A4)
+                        </button>
+                        <button
+                          type="button"
+                          className="flex w-full items-center px-2.5 py-2 text-left text-[13px] hover:bg-[var(--paper-deep)] disabled:opacity-50"
+                          disabled={invoiceBusy === "label-4x6"}
+                          onClick={() => {
+                            setInvoiceBusy("label-4x6");
+                            void (async () => {
+                              for (const pack of packs) {
+                                const awb =
+                                  pack.awbCode || pack.shipment?.awbCode;
+                                if (!awb) continue;
+                                await consoleApi.printShippingLabel(
+                                  order.id,
+                                  pack.id,
+                                  {
+                                    orderNumber: order.orderNumber,
+                                    awb,
+                                    paper: "4x6",
+                                  },
+                                );
+                              }
+                            })()
+                              .catch((e) => toast.error((e as Error).message))
+                              .finally(() => {
+                                setInvoiceBusy(null);
+                                setPrintOpen(false);
+                              });
+                          }}
+                        >
+                          Print label (4×6)
+                        </button>
+                      </>
+                    ) : null}
                     {order.invoiceUrl ? (
                       <a
                         href={order.invoiceUrl}
@@ -594,14 +671,24 @@ export default function OrderView() {
                           Pack · {p.warehouse?.code || "Unassigned"} ·{" "}
                           {packStatusLabel(p.status)}
                         </span>
-                        {canOpenDesk ? (
-                          <Link
-                            href={pickPackDeskHref(order, p.id)}
-                            className="font-medium text-[var(--accent)] hover:underline"
-                          >
-                            Open on desk
-                          </Link>
-                        ) : null}
+                        <span className="flex shrink-0 items-center gap-2">
+                          {canOpenDesk ? (
+                            <Link
+                              href={pickPackDeskHref(order, p.id)}
+                              className="font-medium text-[var(--accent)] hover:underline"
+                            >
+                              Open on desk
+                            </Link>
+                          ) : null}
+                          {p.awbCode ? (
+                            <Link
+                              href={shippingHref({ orderId: order.id })}
+                              className="font-medium text-[var(--accent)] hover:underline"
+                            >
+                              Shipping
+                            </Link>
+                          ) : null}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -1147,21 +1234,19 @@ export default function OrderView() {
                   <dt className="text-muted">ETA (days)</dt>
                   <dd>{order.estimatedDeliveryDays ?? "—"}</dd>
                 </div>
-                {!multiPack && order.trackingNumber ? (
+                {canOpenShipping ? (
                   <div className="flex justify-between gap-3">
-                    <dt className="text-muted">AWB</dt>
+                    <dt className="text-muted">Shipping</dt>
                     <dd className="text-right">
-                      <span className="inline-flex flex-col items-end gap-0.5">
-                        <span>
-                          {order.courier || "Courier"} · {order.trackingNumber}
-                        </span>
-                        <Link
-                          href={`${ROUTES.shipping}?orderId=${order.id}`}
-                          className="text-[11px] text-[var(--accent)] underline-offset-2 hover:underline"
-                        >
-                          Shipping status
-                        </Link>
-                      </span>
+                      <Link
+                        href={shippingHref({ orderId: order.id })}
+                        className="text-[11px] text-[var(--accent)] underline-offset-2 hover:underline"
+                      >
+                        Open shipping
+                        {order.trackingNumber
+                          ? ` · ${order.trackingNumber}`
+                          : ""}
+                      </Link>
                     </dd>
                   </div>
                 ) : null}

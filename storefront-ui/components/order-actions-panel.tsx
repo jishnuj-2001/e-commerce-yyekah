@@ -46,6 +46,7 @@ import {
   CANCEL_CONFIRM_UNPAID,
   CANCEL_RETURN_CONFIRM,
   customerCanCancelReturn,
+  isReturnNotApproved,
   returnConfirmLines,
   ticketKindLabel,
   ticketStatusLabel,
@@ -477,7 +478,6 @@ export default function OrderActionsPanel({
     !showReview &&
     !visibleTickets.length &&
     !refund &&
-    !cancelled &&
     !cancelPending &&
     !returnPending &&
     !refundPending
@@ -745,11 +745,20 @@ export default function OrderActionsPanel({
   }
 
   return (
-    <div className={compact ? "mt-3 border-t border-line pt-3" : "mt-6"}>
+    <div className={compact ? "border-t border-ink/10 px-4 py-3 sm:px-5" : ""}>
       {!compact && (
         <div className="mb-3">
           <h3 className="font-serif text-lg text-ink">Order actions</h3>
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 text-xs leading-relaxed text-muted sm:hidden">
+            Return within{" "}
+            {eligibility?.returnWindowDays != null
+              ? `${eligibility.returnWindowDays} days`
+              : "the return window"}{" "}
+            of delivery
+            {returnByLabel ? ` (by ${returnByLabel})` : ""}. Unused, tags on.
+            Refund only — no exchange.
+          </p>
+          <p className="mt-1 hidden text-xs text-muted sm:block">
             Cancel before packing
             {cancelRequiresSupport
               ? " — we confirm it hasn’t left, then refund"
@@ -796,7 +805,9 @@ export default function OrderActionsPanel({
         allReviewsDone ||
         visibleTickets.length > 0) && (
         <div className="mb-3 flex flex-wrap gap-1.5">
-          {cancelled ? <ActionChip tone="warn">Cancelled</ActionChip> : null}
+          {cancelled && !compact ? (
+            <ActionChip tone="warn">Cancelled</ActionChip>
+          ) : null}
           {cancelPending && !cancelled ? (
             <ActionChip tone="warn">Cancel pending</ActionChip>
           ) : null}
@@ -822,19 +833,21 @@ export default function OrderActionsPanel({
               className="inline-flex"
             >
               <ActionChip>
-                {ticketKindLabel(t)} · {ticketStatusLabel(t.status)}
+                {isReturnNotApproved(t)
+                  ? "Return not approved"
+                  : `${ticketKindLabel(t)} · ${ticketStatusLabel(t.status)}`}
               </ActionChip>
             </Link>
           ))}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         {extraActions}
         {showCancelEnabled ? (
           <button
             type="button"
-            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+            className="min-h-11 border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={openCancel}
           >
             {cancelRequiresSupport ? "Request cancellation" : "Cancel order"}
@@ -844,18 +857,18 @@ export default function OrderActionsPanel({
             type="button"
             disabled
             title={cancelReason || undefined}
-            className="cursor-not-allowed border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink/35"
+            className="min-h-11 cursor-not-allowed border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink/35"
           >
             Cancel order
           </button>
         ) : null}
         {showCancelDisabled && cancelReason ? (
-          <p className="w-full text-[11px] text-muted">{cancelReason}</p>
+          <p className="col-span-2 text-[11px] text-muted">{cancelReason}</p>
         ) : null}
         {showReturnEnabled ? (
           <button
             type="button"
-            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+            className="min-h-11 border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={openReturn}
           >
             Request return
@@ -865,13 +878,13 @@ export default function OrderActionsPanel({
             type="button"
             disabled
             title={returnReasonMsg || undefined}
-            className="cursor-not-allowed border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink/35"
+            className="min-h-11 cursor-not-allowed border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink/35"
           >
             Request return
           </button>
         ) : null}
         {showReturn && showReturnDisabled && returnReasonMsg ? (
-          <p className="w-full text-[11px] text-muted">{returnReasonMsg}</p>
+          <p className="col-span-2 text-[11px] text-muted">{returnReasonMsg}</p>
         ) : null}
         {tickets
           .filter((t) => customerCanCancelReturn(t))
@@ -880,7 +893,7 @@ export default function OrderActionsPanel({
             <button
               key={`cancel-${t.id}`}
               type="button"
-              className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+              className="min-h-11 border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
               title={CANCEL_RETURN_CONFIRM}
               disabled={pending}
               onClick={() => void cancelReturn(t.id)}
@@ -891,7 +904,7 @@ export default function OrderActionsPanel({
         {showReview ? (
           <button
             type="button"
-            className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+            className="min-h-11 border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
             onClick={openReview}
           >
             Leave review
@@ -900,7 +913,7 @@ export default function OrderActionsPanel({
       </div>
 
       {loadingTickets && !compact ? (
-        <p className="mt-3 text-xs text-muted">Loading support history…</p>
+        <p className="mt-3 text-xs text-muted">Loading…</p>
       ) : null}
 
       {tickets.some((t) => t.shipByAt && t.status === "AWAITING_SHIPMENT") ? (

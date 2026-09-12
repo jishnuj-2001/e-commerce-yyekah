@@ -53,8 +53,8 @@ export function DashboardView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tab = parseTab(searchParams.get("tab"));
-  const [preset, setPreset] = useState<DatePreset>("30");
-  const [applied, setApplied] = useState(() => rangeForPreset("30"));
+  const [preset, setPreset] = useState<DatePreset>("24h");
+  const [applied, setApplied] = useState(() => rangeForPreset("24h"));
   const [ops, setOps] = useState<Awaited<
     ReturnType<typeof consoleApi.dashboard>
   > | null>(null);
@@ -120,8 +120,12 @@ export function DashboardView() {
   useEffect(() => {
     let cancelled = false;
     setChartsLoading(true);
+    const opts =
+      preset === "24h"
+        ? { range: "24h" as const }
+        : { from: applied.from, to: applied.to };
     consoleApi
-      .analytics({ from: applied.from, to: applied.to })
+      .analytics(opts)
       .then((analytics) => {
         if (!cancelled) setData(analytics);
       })
@@ -134,7 +138,7 @@ export function DashboardView() {
     return () => {
       cancelled = true;
     };
-  }, [applied.from, applied.to, toast]);
+  }, [applied.from, applied.to, preset, toast]);
 
   const k = data?.kpis;
   const charts = data?.charts;
@@ -331,6 +335,7 @@ export function DashboardView() {
           charts={charts}
           topProducts={data.tables.topProducts}
           insights={data.insights}
+          granularity={data.granularity === "hour" ? "hour" : "day"}
         />
       ) : null}
         </div>

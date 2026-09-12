@@ -65,9 +65,11 @@ export function OrderSection({
 export function OrderStatusPill({
   label,
   tone = "active",
+  className = "",
 }: {
   label: string;
   tone?: "active" | "muted" | "done" | "alert";
+  className?: string;
 }) {
   const styles = {
     active: "bg-[color:var(--madder)] text-white",
@@ -78,7 +80,7 @@ export function OrderStatusPill({
 
   return (
     <span
-      className={`inline-flex shrink-0 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] ${styles}`}
+      className={`inline-flex shrink-0 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] ${styles} ${className}`}
     >
       {label}
     </span>

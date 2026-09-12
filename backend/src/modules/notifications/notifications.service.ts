@@ -676,8 +676,10 @@ export class NotificationsService {
     lead?: string;
     detailHtml?: string;
     detailRows?: { label: string; value: string }[];
+    ctaHref?: string;
+    ctaLabel?: string;
   }): Promise<SendEmailResult> {
-    const ctaHref = orderAccountUrl(params.orderNumber);
+    const ctaHref = params.ctaHref?.trim() || orderAccountUrl(params.orderNumber);
     const copy = SUPPORT_STATUS_COPY[params.event] ?? {
       headline: 'Update on your ticket',
       lead: 'See the note below.',
@@ -685,6 +687,7 @@ export class NotificationsService {
     };
     const headline = params.headline?.trim() || copy.headline;
     const lead = params.lead?.trim() || copy.lead;
+    const ctaLabel = params.ctaLabel?.trim() || copy.ctaLabel;
     const subject =
       params.subject || `${headline} · ${params.ticketNumber}`;
     const preheader = lead.slice(0, 90);
@@ -711,7 +714,7 @@ export class NotificationsService {
         ${emailLead(lead)}
         ${metaHtml}
         ${detailHtml}
-        ${emailCta(ctaHref, copy.ctaLabel)}
+        ${emailCta(ctaHref, ctaLabel)}
       `,
       text: `${headline}\n${lead}\n${params.summary}\n\nView: ${ctaHref}`,
     });

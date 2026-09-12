@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  FulfillmentPackStatus,
   MarketReverseMode,
   OrderStatus,
   ReturnReason,
@@ -186,6 +187,29 @@ export class EligibilityService {
     return STATUS_RANK[status] ?? 50;
   }
 
+  /**
+   * Packs past warehouse pick cannot be cancelled — customer returns after delivery.
+   * CANCEL_REQUESTED holds order status, so we must read packs, not only order.status.
+   */
+  async tooLateToCancel(orderId: string): Promise<string | null> {
+    const hit = await this.prisma.fulfillmentPack.findFirst({
+      where: {
+        orderId,
+        status: {
+          in: [
+            FulfillmentPackStatus.PACKED,
+            FulfillmentPackStatus.LABELLED,
+            FulfillmentPackStatus.SHIPPED,
+            FulfillmentPackStatus.DELIVERED,
+          ],
+        },
+      },
+      select: { id: true },
+    });
+    if (!hit) return null;
+    return 'This order has already been packed or handed to the courier. Cancel is no longer possible — return after delivery.';
+  }
+
   async forOrder(order: {
     id: string;
     status: OrderStatus;
@@ -257,7 +281,12 @@ export class EligibilityService {
     } else if (unpaid || paidCancellable) {
       const untilRank = this.rank(policy.cancelUntilStatus);
       if (this.rank(order.status) <= untilRank) {
-        canCancel = true;
+        const late = unpaid ? null : await this.tooLateToCancel(order.id);
+        if (late) {
+          canCancelReason = late;
+        } else {
+          canCancel = true;
+        }
       } else {
         canCancelReason = 'Order can no longer be cancelled online';
       }

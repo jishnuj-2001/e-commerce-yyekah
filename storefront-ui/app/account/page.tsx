@@ -86,13 +86,28 @@ function OrderCard({
   return (
     <article className="account-glass-card group transition duration-300">
       <Link href={`/account/orders/${order.orderNumber}`} className="block p-4 sm:p-5">
-        <div className="flex gap-4 sm:gap-5">
-          <div className="flex shrink-0 -space-x-2.5">
-            {order.items.slice(0, 3).map((item, i) => (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
+            {placed ? placed : "Order"}
+          </p>
+          <OrderStatusPill
+            label={copy.label}
+            tone={
+              copy.tone === "progress"
+                ? "active"
+                : copy.tone === "done"
+                  ? "done"
+                  : "muted"
+            }
+          />
+        </div>
+        <div className="mt-3 flex gap-3 sm:gap-5">
+          <div className="flex shrink-0 -space-x-2">
+            {order.items.slice(0, 2).map((item, i) => (
               <div
                 key={`${item.productName}-${i}`}
-                className="relative h-[4.5rem] w-12 overflow-hidden bg-[#f0f0f0] ring-2 ring-white sm:h-20 sm:w-14"
-                style={{ zIndex: 3 - i }}
+                className="relative h-16 w-11 overflow-hidden bg-[#f0f0f0] ring-2 ring-white sm:h-20 sm:w-14"
+                style={{ zIndex: 2 - i }}
               >
                 {item.imageUrl ? (
                   <Image
@@ -100,98 +115,75 @@ function OrderCard({
                     alt=""
                     fill
                     className="object-cover"
-                    sizes="72px"
+                    sizes="56px"
                   />
                 ) : null}
               </div>
             ))}
-            {order.items.length > 3 ? (
+            {order.items.length > 2 ? (
               <div
-                className="relative flex h-[4.5rem] w-12 items-center justify-center bg-ink/[0.04] text-[10px] text-ink/50 ring-2 ring-white sm:h-20 sm:w-14"
+                className="relative flex h-16 w-11 items-center justify-center bg-ink/[0.04] text-[10px] text-ink/50 ring-2 ring-white sm:h-20 sm:w-14"
                 style={{ zIndex: 0 }}
               >
-                +{order.items.length - 3}
+                +{order.items.length - 2}
               </div>
             ) : null}
           </div>
-
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-              <div className="min-w-0">
-                <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
-                  {placed ? placed : "Order"}
-                </p>
-                <p className="mt-1 truncate font-serif text-lg tracking-tight text-ink sm:text-xl">
-                  {order.orderNumber}
-                </p>
-              </div>
-              <OrderStatusPill
-                label={copy.label}
-                tone={
-                  copy.tone === "progress"
-                    ? "active"
-                    : copy.tone === "done"
-                      ? "done"
-                      : "muted"
-                }
-              />
-            </div>
+            <p className="break-all font-serif text-[15px] leading-snug tracking-tight text-ink sm:text-xl">
+              {order.orderNumber}
+            </p>
             {order.status === "CANCEL_REQUESTED" ? (
-              <p className="mt-1.5 text-[11px] text-ink/40">
-                We’re reviewing your cancellation — refund after we confirm it hasn’t left
+              <p className="mt-1 text-[11px] leading-relaxed text-ink/40">
+                We’re reviewing your cancellation
               </p>
             ) : order.status.startsWith("RETURN_") ||
               order.status.startsWith("RVP_") ? (
-              <p className="mt-1.5 text-[11px] text-ink/40">
-                Return in progress · we’ll update this ticket
+              <p className="mt-1 text-[11px] leading-relaxed text-ink/40">
+                Return in progress
               </p>
             ) : null}
-            <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-ink/50">
+            <p className="mt-1 line-clamp-1 text-[13px] leading-snug text-ink/50">
               {order.items.map((i) => i.productName).join(" · ")}
             </p>
             {(order.packs?.length ?? 0) > 1 ? (
-              <p className="mt-1.5 text-[11px] text-ink/40">
-                {order.packs!.length} packs
+              <p className="mt-1 text-[11px] text-ink/40">
+                {order.packs!.length} deliveries
                 {failedPacks > 0 ? ` · ${failedPacks} couldn’t ship` : ""}
               </p>
-            ) : (order.trackingNumber || order.courier) && showTrack ? (
-              <p className="mt-1.5 text-[11px] text-ink/40">
-                {order.courier ? `${order.courier}` : "Tracking"}
-                {order.trackingNumber ? ` · ${order.trackingNumber}` : ""}
-              </p>
+            ) : showTrack ? (
+              <p className="mt-1 text-[11px] text-ink/40">Tracked</p>
             ) : null}
-            {refund ? (
-              <p className="mt-1.5 text-[11px] text-ink/40">
-                {refund.label}
-                {refundAmt ? ` · ${refundAmt}` : ""}
-              </p>
-            ) : null}
-            <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2">
-              <p className="font-serif text-lg tabular-nums text-ink sm:text-xl">
+            <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <p className="font-serif text-lg tabular-nums text-ink">
                 {formatINR(order.totalPaise / 100)}
               </p>
+              {refund ? (
+                <p className="text-[11px] text-ink/40">
+                  {refund.label}
+                  {refundAmt ? ` · ${refundAmt}` : ""}
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
       </Link>
-      <div className="border-t border-ink/10 px-4 py-3 sm:px-5">
-        <OrderActionsPanel
-          order={order}
-          compact
-          onAction={onAction}
-          extraActions={
-            showTrack ? (
-              <button
-                type="button"
-                className="border border-line px-3 py-2 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
-                onClick={() => onTrack?.(order)}
-              >
-                Track
-              </button>
-            ) : null
-          }
-        />
-      </div>
+      <OrderActionsPanel
+        order={order}
+        compact
+        onAction={onAction}
+        extraActions={
+          showTrack ? (
+            <button
+              type="button"
+              className="min-h-11 border border-line px-3 py-2.5 text-xs font-medium uppercase tracking-[0.12em] text-ink transition hover:border-ink hover:text-ink"
+              onClick={() => onTrack?.(order)}
+            >
+              Track
+            </button>
+          ) : null
+        }
+      />
     </article>
   );
 }

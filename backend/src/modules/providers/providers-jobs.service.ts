@@ -9,7 +9,7 @@ export class ProvidersJobsService {
   @Cron('*/15 * * * *')
   async pollProviders() {
     try {
-      await this.providers.refreshAll('7d');
+      await this.providers.refreshAll('24h');
     } catch {
       // logged inside services
     }

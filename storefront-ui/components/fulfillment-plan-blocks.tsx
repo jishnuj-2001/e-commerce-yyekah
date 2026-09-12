@@ -89,18 +89,33 @@ export function FulfillmentPlanBlocks({
   plan,
   loading,
   error,
+  onRetry,
   onRemoveUnavailable,
 }: {
   plan: FulfillmentPlan | null;
   loading?: boolean;
   error?: string | null;
+  onRetry?: () => void;
   onRemoveUnavailable?: (line: FulfillmentPlanUnavailable) => void;
 }) {
   if (loading) {
     return <FulfillmentPlanSkeleton />;
   }
   if (error) {
-    return <p className="w-full text-[13px] text-ink">{error}</p>;
+    return (
+      <div className="w-full">
+        <p className="text-[13px] text-ink">{error}</p>
+        {onRetry ? (
+          <button
+            type="button"
+            className="mt-2 text-[11px] font-medium uppercase tracking-[0.14em] text-ink/50 underline-offset-2 hover:text-ink hover:underline"
+            onClick={onRetry}
+          >
+            Retry
+          </button>
+        ) : null}
+      </div>
+    );
   }
   if (!plan) return null;
 

@@ -2957,6 +2957,14 @@ export class OrdersService {
     }
 
     if (patch.status && patch.status !== existing.status) {
+      if (existing.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException('Order is cancelled');
+      }
+      if (existing.status === OrderStatus.CANCEL_REQUESTED) {
+        throw new BadRequestException(
+          'Customer requested cancellation — Support must confirm or reject it. Do not confirm or ship this order.',
+        );
+      }
       const allowed: Partial<Record<OrderStatus, OrderStatus[]>> = {
         [OrderStatus.PAID]: [OrderStatus.CONFIRMED],
         [OrderStatus.CONFIRMED]: [OrderStatus.PACKED, OrderStatus.SHIPPED],
@@ -3040,10 +3048,13 @@ export class OrdersService {
     if (
       existing.status === OrderStatus.SHIPPED ||
       existing.status === OrderStatus.DELIVERED ||
-      existing.status === OrderStatus.CANCELLED
+      existing.status === OrderStatus.CANCELLED ||
+      existing.status === OrderStatus.CANCEL_REQUESTED
     ) {
       throw new BadRequestException(
-        'Cannot reassign warehouse after ship / deliver / cancel',
+        existing.status === OrderStatus.CANCEL_REQUESTED
+          ? 'Customer requested cancellation — do not reassign this order'
+          : 'Cannot reassign warehouse after ship / deliver / cancel',
       );
     }
     if (existing.fulfillmentWarehouseId === warehouseId) {

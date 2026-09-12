@@ -236,6 +236,7 @@ export type ApiShippingBoardItem = {
   orderId: string;
   orderNumber: string;
   customerName: string | null;
+  customerEmail: string | null;
   city: string | null;
   warehouseCode: string;
   awbCode: string | null;
@@ -1695,9 +1696,15 @@ export const consoleApi = {
       }[];
     }>("/admin/dashboard/summary"),
 
-  analytics: (opts?: { range?: "7" | "30" | "90"; from?: string; to?: string }) => {
+  analytics: (opts?: {
+    range?: "7" | "30" | "90" | "24h";
+    from?: string;
+    to?: string;
+  }) => {
     const params = new URLSearchParams();
-    if (opts?.from && opts?.to) {
+    if (opts?.range === "24h") {
+      params.set("range", "24h");
+    } else if (opts?.from && opts?.to) {
       params.set("from", opts.from);
       params.set("to", opts.to);
     } else if (opts?.range) {
@@ -1706,6 +1713,7 @@ export const consoleApi = {
     const qs = params.toString() ? `?${params.toString()}` : "";
     return api<{
       rangeDays: number;
+      granularity?: "hour" | "day";
       from?: string;
       to?: string;
       kpis: {
@@ -1747,7 +1755,17 @@ export const consoleApi = {
         byCategory?: { name: string; units: number; revenuePaise: number }[];
         byCollection?: { name: string; units: number; revenuePaise: number }[];
         byOccasion?: { name: string; units: number; revenuePaise: number }[];
-        bySize?: { name: string; units: number; revenuePaise: number }[];
+        bySize?: {
+          name: string;
+          units: number;
+          revenuePaise?: number;
+          ordered?: number;
+          cancelled?: number;
+          returned?: number;
+          orderedPct?: number;
+          cancelledPct?: number;
+          returnedPct?: number;
+        }[];
         byPriceBand?: { name: string; units: number; revenuePaise: number }[];
         ordersByStatus: Record<string, number>;
         topProducts: {
@@ -3265,7 +3283,10 @@ export const consoleApi = {
       { method: "POST", json: { pincode } },
     ),
 
-  downloadOrderInvoice: async (orderId: string) => {
+  downloadOrderInvoice: async (
+    orderId: string,
+    opts?: { orderNumber?: string },
+  ) => {
     const res = await fetch(`${API_URL}/admin/orders/${orderId}/invoice`, {
       ...API_CREDENTIALS,
       headers: authHeaders(),
@@ -3275,11 +3296,15 @@ export const consoleApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    const fromHeader = filenameFromDisposition(
+    const safe = (s: string) =>
+      s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "order";
+    const fallback = opts?.orderNumber
+      ? `YYEKAH-${safe(opts.orderNumber)}-Invoice.pdf`
+      : "YYEKAH-Invoice.pdf";
+    a.download = filenameFromDisposition(
       res.headers.get("content-disposition"),
-      "",
+      fallback,
     );
-    a.download = fromHeader || `YYEKAH-${orderId}-Invoice.pdf`;
     a.click();
     URL.revokeObjectURL(url);
   },

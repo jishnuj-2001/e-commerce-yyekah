@@ -213,6 +213,25 @@ export type FulfillmentPlan = {
   couponCode?: string | null;
 };
 
+export function isTransientCheckoutError(err: unknown): boolean {
+  if (err instanceof Error && err.name === "AbortError") return true;
+  const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+  return (
+    msg.includes("failed to fetch") ||
+    msg.includes("network") ||
+    msg.includes("load failed") ||
+    msg.includes("abort")
+  );
+}
+
+export function friendlyFulfillmentError(err: unknown): string {
+  if (isTransientCheckoutError(err)) {
+    return "Couldn’t check delivery. Try again.";
+  }
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  return raw.trim() || "Could not plan delivery";
+}
+
 export async function fetchFulfillmentPlan(body: {
   items: { productId: string; size: string; quantity: number }[];
   pincode: string;
@@ -323,20 +342,41 @@ declare global {
   }
 }
 
+const RAZORPAY_SCRIPT_SRC = "https://checkout.razorpay.com/v1/checkout.js";
+let razorpayScriptPromise: Promise<boolean> | null = null;
+
 export function loadRazorpayScript(): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (typeof window === "undefined") {
-      resolve(false);
-      return;
-    }
-    if (window.Razorpay) {
-      resolve(true);
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      `script[src="${RAZORPAY_SCRIPT_SRC}"]`,
+    );
+    const finish = (ok: boolean) => {
+      if (!ok) razorpayScriptPromise = null;
+      resolve(ok);
+    };
+    if (existing) {
+      if (window.Razorpay) {
+        finish(true);
+        return;
+      }
+      existing.addEventListener("load", () => finish(true), { once: true });
+      existing.addEventListener(
+        "error",
+        () => finish(false),
+        { once: true },
+      );
       return;
     }
     const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    script.src = RAZORPAY_SCRIPT_SRC;
+    script.async = true;
+    script.onload = () => finish(true);
+    script.onerror = () => finish(false);
     document.body.appendChild(script);
   });
+  return razorpayScriptPromise;
 }

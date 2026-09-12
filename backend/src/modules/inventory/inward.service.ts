@@ -19,7 +19,12 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { remainingRefundablePaise } from '../orders/refund-remaining.util';
 import { NotificationsService } from '../notifications/notifications.service';
+import { accountTicketUrl } from '../notifications/email-layout';
 import { InventoryService } from './inventory.service';
+
+function qaFailCustomerMessage(reason: string): string {
+  return `We could not approve this return. ${reason} There is no refund. Email us within 7 days if you want the piece sent back — you pay postage.`;
+}
 
 type CreateLine = {
   variantId: string;
@@ -93,15 +98,20 @@ export class InwardService {
     if (!ticket) return;
     const to = this.profileEmail(ticket.user);
     if (!to) return;
-    const extra = note?.trim() ? ` ${note.trim()}` : '';
+    const reason = note?.trim() || '';
     await this.notifications
       .sendSupportStatus({
         to,
         ticketNumber: ticket.ticketNumber,
         orderNumber: ticket.order.orderNumber,
-        event: 'SUPPORT_CLOSED',
+        event: 'SUPPORT_REJECTED',
         subject: `Return not approved · ${ticket.ticketNumber}`,
-        summary: `We inspected your return for order ${ticket.order.orderNumber} and could not approve a refund.${extra} The ticket is closed.`,
+        headline: 'Return not approved',
+        lead: 'We inspected the return and could not approve a refund.',
+        summary: qaFailCustomerMessage(reason),
+        detailRows: reason ? [{ label: 'Reason', value: reason }] : undefined,
+        ctaHref: accountTicketUrl(ticket.id),
+        ctaLabel: 'View ticket',
       })
       .catch(() => {});
   }
@@ -377,6 +387,10 @@ export class InwardService {
     }
 
     const pass = params.result === 'PASS';
+    const failReason = params.note?.trim() || '';
+    if (!pass && failReason.length < 3) {
+      throw new BadRequestException('Add a reason for QA fail');
+    }
     const status = pass ? InwardStatus.QA_PASSED : InwardStatus.QA_FAILED;
 
     await this.prisma.$transaction(async (tx) => {
@@ -423,9 +437,7 @@ export class InwardService {
           data: {
             ticketId: receipt.supportTicketId,
             authorKind: TicketMessageAuthor.SYSTEM,
-            body:
-              params.note?.trim() ||
-              `Inward ${receipt.number} QA failed — no refund.`,
+            body: qaFailCustomerMessage(failReason),
           },
         });
       }

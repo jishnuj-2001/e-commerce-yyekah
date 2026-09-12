@@ -310,6 +310,36 @@ export class SupportService {
     };
   }
 
+  private async withInwardReceiptIds<
+    T extends { id: string; type: SupportTicketType | string },
+  >(tickets: T[]): Promise<Array<T & { inwardReceiptId: string | null }>> {
+    const returnIds = tickets
+      .filter((t) => t.type === SupportTicketType.RETURN)
+      .map((t) => t.id);
+    if (!returnIds.length) {
+      return tickets.map((t) => ({ ...t, inwardReceiptId: null }));
+    }
+    const inwards = await this.prisma.inwardReceipt.findMany({
+      where: {
+        supportTicketId: { in: returnIds },
+        source: 'RETURN',
+        status: { not: 'CANCELLED' },
+      },
+      select: { id: true, supportTicketId: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const latest = new Map<string, string>();
+    for (const row of inwards) {
+      if (row.supportTicketId && !latest.has(row.supportTicketId)) {
+        latest.set(row.supportTicketId, row.id);
+      }
+    }
+    return tickets.map((t) => ({
+      ...t,
+      inwardReceiptId: latest.get(t.id) ?? null,
+    }));
+  }
+
   private async nextTicketNumber(orderNumber: string) {
     const tail = orderNumber.replace(/\W/g, '').slice(-4).toUpperCase();
     return `YK-${tail}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
@@ -925,7 +955,7 @@ export class SupportService {
       page,
       pageSize,
       statusCounts,
-      items: items.map((t) => this.toPublic(t)),
+      items: await this.withInwardReceiptIds(items.map((t) => this.toPublic(t))),
     };
   }
 

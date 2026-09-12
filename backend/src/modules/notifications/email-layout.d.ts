@@ -18,6 +18,7 @@ export declare function apiPath(path: string): string;
 /** Path or already-absolute https URL → absolute storefront URL. */
 export declare function absoluteStorefrontHref(pathOrUrl: string): string;
 export declare function orderAccountUrl(orderNumber: string): string;
+export declare function accountTicketUrl(ticketId: string): string;
 /** @deprecated Public courier URLs are not used in customer mail. */
 export declare function delhiveryTrackUrl(awb: string): string;
 export declare function formatInrPaise(paise: number): string;

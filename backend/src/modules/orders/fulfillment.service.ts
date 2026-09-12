@@ -220,11 +220,23 @@ export class FulfillmentService {
     return session;
   }
 
+  private assertNotCancelRequested(orderStatus: OrderStatus) {
+    if (orderStatus === OrderStatus.CANCEL_REQUESTED) {
+      throw new BadRequestException(
+        'Customer requested cancellation — do not pick, pack, or label. Leave this for Support to confirm.',
+      );
+    }
+    if (orderStatus === OrderStatus.CANCELLED) {
+      throw new BadRequestException('Order is cancelled');
+    }
+  }
+
   /** New pick needs ops confirm; resume a PICKING pack even if the order is still PAID. */
   private assertPickAllowed(
     orderStatus: OrderStatus,
     packStatus: FulfillmentPackStatus,
   ) {
+    this.assertNotCancelRequested(orderStatus);
     if (
       packStatus === FulfillmentPackStatus.EXCEPTION ||
       packStatus === FulfillmentPackStatus.CANCELLED
@@ -356,6 +368,7 @@ export class FulfillmentService {
 
   async completePick(orderIdOrNumber: string, packId: string) {
     const { order, pack } = await this.loadPack(orderIdOrNumber, packId);
+    this.assertNotCancelRequested(order.status);
     const session = pack.session;
     if (!session || session.phase !== 'PICKING') {
       throw new BadRequestException('Start picking first');
@@ -437,10 +450,11 @@ export class FulfillmentService {
       throw new BadRequestException('Reason must be at least 3 characters');
     }
 
-    const { pack } = await this.loadPack(
+    const { order, pack } = await this.loadPack(
       params.orderIdOrNumber,
       params.packId,
     );
+    this.assertNotCancelRequested(order.status);
     const session = pack.session;
     if (!session || session.phase !== 'PICKING') {
       throw new BadRequestException(
@@ -525,6 +539,7 @@ export class FulfillmentService {
 
   async startPack(orderIdOrNumber: string, packId: string) {
     const { order, pack } = await this.loadPack(orderIdOrNumber, packId);
+    this.assertNotCancelRequested(order.status);
     if (
       pack.status !== FulfillmentPackStatus.PACKING &&
       pack.status !== FulfillmentPackStatus.PICKING
@@ -561,6 +576,7 @@ export class FulfillmentService {
     qty?: number,
   ) {
     const { order, pack } = await this.loadPack(orderIdOrNumber, packId);
+    this.assertNotCancelRequested(order.status);
     const packLine = pack.lines.find((l) => l.orderItemId === itemId);
     if (!packLine) throw new NotFoundException('Item is not on this pack');
     const session = pack.session;
@@ -601,6 +617,7 @@ export class FulfillmentService {
     opts?: { allowIncomplete?: boolean },
   ) {
     const { order, pack } = await this.loadPack(orderIdOrNumber, packId);
+    this.assertNotCancelRequested(order.status);
     const session = pack.session;
     if (!session || session.phase !== 'PACKING') {
       throw new BadRequestException('Start packing first');
@@ -693,6 +710,7 @@ export class FulfillmentService {
       },
     });
     if (!order) throw new NotFoundException('Order not found');
+    this.assertNotCancelRequested(order.status);
     if (
       order.status === OrderStatus.CANCELLED ||
       order.status === OrderStatus.PENDING_PAYMENT ||
@@ -1065,6 +1083,7 @@ export class FulfillmentService {
       },
     });
     if (!order) throw new NotFoundException('Order not found');
+    this.assertNotCancelRequested(order.status);
     if (
       order.status === OrderStatus.CANCELLED ||
       order.status === OrderStatus.PENDING_PAYMENT ||
@@ -1364,6 +1383,7 @@ export class FulfillmentService {
                   OrderStatus.PENDING_PAYMENT,
                   OrderStatus.FAILED_PAYMENT,
                   OrderStatus.CANCELLED,
+                  OrderStatus.CANCEL_REQUESTED,
                 ],
         },
         ...(q

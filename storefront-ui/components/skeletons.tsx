@@ -302,27 +302,31 @@ export function OrderRowSkeleton() {
   return (
     <article className="account-glass-card">
       <div className="p-4 sm:p-5">
-        <div className="flex gap-4 sm:gap-5">
-          <div className="flex shrink-0 -space-x-2.5">
-            {Array.from({ length: 3 }).map((_, i) => (
+        <div className="flex items-center justify-between gap-3">
+          <Skeleton tone="paper" className="h-3 w-24" />
+          <Skeleton tone="paper" className="h-6 w-16" />
+        </div>
+        <div className="mt-3 flex gap-3 sm:gap-5">
+          <div className="flex shrink-0 -space-x-2">
+            {Array.from({ length: 2 }).map((_, i) => (
               <Skeleton
                 key={i}
                 tone="paper"
-                className="h-[4.5rem] w-12 rounded-none ring-2 ring-white sm:h-20 sm:w-14"
+                className="h-16 w-11 rounded-none ring-2 ring-white sm:h-20 sm:w-14"
               />
             ))}
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-              <div className="min-w-0 space-y-2">
-                <Skeleton tone="paper" className="h-3 w-20" />
-                <Skeleton tone="paper" className="h-6 w-36 sm:h-7" />
-              </div>
-              <Skeleton tone="paper" className="h-6 w-16 rounded-full" />
-            </div>
-            <Skeleton tone="paper" className="mt-2 h-4 w-full max-w-sm" />
-            <Skeleton tone="paper" className="mt-3 h-4 w-20" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton tone="paper" className="h-5 w-40 sm:h-6 sm:w-52" />
+            <Skeleton tone="paper" className="h-3 w-full max-w-xs" />
+            <Skeleton tone="paper" className="h-5 w-20" />
           </div>
+        </div>
+      </div>
+      <div className="border-t border-ink/10 px-4 py-3 sm:px-5">
+        <div className="grid grid-cols-2 gap-2">
+          <Skeleton tone="paper" className="h-11 w-full" />
+          <Skeleton tone="paper" className="h-11 w-full" />
         </div>
       </div>
     </article>

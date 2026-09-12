@@ -122,7 +122,7 @@ export class AdminProvidersController {
   @Get('status')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
   status(@Query('range') range?: string) {
-    return this.providers.getStatus(range || '7d');
+    return this.providers.getStatus(range || '24h');
   }
 
   @Get('history')
@@ -148,7 +148,7 @@ export class AdminProvidersController {
   @Post('refresh')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   refresh(@Query('range') range?: string) {
-    return this.providers.refreshAll(range || '7d');
+    return this.providers.refreshAll(range || '24h');
   }
 
   @Post('outbound-pause')

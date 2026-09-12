@@ -1,6 +1,7 @@
 export type DatePreset =
   | "today"
   | "yesterday"
+  | "24h"
   | "7"
   | "this_week"
   | "30"
@@ -10,6 +11,7 @@ export type DatePreset =
   | "custom";
 
 export const DATE_PRESETS: { value: DatePreset; label: string }[] = [
+  { value: "24h", label: "Last 24h" },
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
   { value: "7", label: "Last 7d" },
@@ -68,6 +70,9 @@ export function toISODate(d: Date) {
 export function rangeForPreset(preset: DatePreset): { from: string; to: string } {
   const now = new Date();
   const to = toISODate(now);
+  if (preset === "24h") {
+    return { from: to, to };
+  }
   if (preset === "today") {
     return { from: to, to };
   }

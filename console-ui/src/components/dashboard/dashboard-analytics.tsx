@@ -35,9 +35,41 @@ type AnalyticsCharts = {
   byCategory?: MixRow[];
   byCollection?: MixRow[];
   byOccasion?: MixRow[];
-  bySize?: { name: string; units: number }[];
+  bySize?: {
+    name: string;
+    units: number;
+    ordered?: number;
+    cancelled?: number;
+    returned?: number;
+    orderedPct?: number;
+    cancelledPct?: number;
+    returnedPct?: number;
+  }[];
   byPriceBand?: { name: string; units: number }[];
 };
+
+function formatBucketLabel(raw: string, hourly: boolean) {
+  if (!hourly) return raw.length >= 10 ? raw.slice(5) : raw;
+  // 2026-09-12T14:00 → 12 Sep 14:00 or 14:00 when same day dense
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2})/);
+  if (!m) return raw.slice(5);
+  const day = Number(m[3]);
+  const mon = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ][Number(m[2]) - 1];
+  return `${day} ${mon} ${m[4]}:00`;
+}
 
 type TopProduct = {
   productId?: string | null;
@@ -91,34 +123,38 @@ export function DashboardAnalytics({
   charts,
   topProducts,
   insights,
+  granularity = "day",
 }: {
   charts: AnalyticsCharts;
   topProducts: TopProduct[];
   insights?: string[];
+  granularity?: "hour" | "day";
 }) {
   const CHART = useChartTheme();
   const { theme } = useTheme();
   const pieColors = theme === "dark" ? PIE_DARK : PIE_LIGHT;
   const [mixKey, setMixKey] = useState<MixKey>("category");
+  const hourly = granularity === "hour";
+  const periodLabel = hourly ? "hour" : "day";
 
   const revenueSeries = useMemo(
     () =>
       (charts.revenueByDay || []).map((d) => ({
-        date: d.date.slice(5),
+        date: formatBucketLabel(d.date, hourly),
         revenue: d.revenuePaise / 100,
         orders: d.orders,
         expense: (d.expensePaise ?? 0) / 100,
       })),
-    [charts.revenueByDay],
+    [charts.revenueByDay, hourly],
   );
 
   const userSeries = useMemo(
     () =>
       (charts.usersByDay || []).map((d) => ({
-        date: d.date.slice(5),
+        date: formatBucketLabel(d.date, hourly),
         users: d.newCustomers,
       })),
-    [charts.usersByDay],
+    [charts.usersByDay, hourly],
   );
 
   const mixSource =
@@ -135,7 +171,12 @@ export function DashboardAnalytics({
 
   const sizeRows = (charts.bySize || []).map((r) => ({
     name: r.name,
-    units: r.units ?? 0,
+    orderedPct: r.orderedPct ?? 0,
+    cancelledPct: r.cancelledPct ?? 0,
+    returnedPct: r.returnedPct ?? 0,
+    ordered: r.ordered ?? r.units ?? 0,
+    cancelled: r.cancelled ?? 0,
+    returned: r.returned ?? 0,
   }));
 
   const priceRows = (charts.byPriceBand || []).map((r) => ({
@@ -164,7 +205,9 @@ export function DashboardAnalytics({
         <div className="mb-1 flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-ink">Revenue vs expense</h2>
-            <p className="text-[11px] text-muted">Paid GMV against ledger outflows</p>
+            <p className="text-[11px] text-muted">
+              Paid GMV against ledger outflows · by {periodLabel}
+            </p>
           </div>
           <div className="flex items-center gap-4 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1.5">
@@ -224,7 +267,9 @@ export function DashboardAnalytics({
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel>
-          <h2 className="text-sm font-semibold text-ink">Orders per day</h2>
+          <h2 className="text-sm font-semibold text-ink">
+            Orders per {periodLabel}
+          </h2>
           <p className="text-[11px] text-muted">Paid order volume</p>
           <div className="chart-panel mt-3 h-44">
             <ResponsiveContainer width="100%" height="100%">
@@ -386,11 +431,25 @@ export function DashboardAnalytics({
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel>
           <h2 className="text-sm font-semibold text-ink">Units by size</h2>
-          <p className="text-[11px] text-muted">Restock signal by variant</p>
+          <p className="text-[11px] text-muted">
+            Share of ordered / cancelled / returned units
+          </p>
+          <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#0F172A] dark:bg-[#E2E8F0]" />{" "}
+              Ordered %
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#F59E0B]" /> Cancelled %
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#C45C3E]" /> Returned %
+            </span>
+          </div>
           <div
             className="mt-3"
             style={{
-              height: Math.max(140, Math.min(260, sizeRows.length * 32 + 20)),
+              height: Math.max(140, Math.min(280, sizeRows.length * 36 + 20)),
             }}
           >
             <ResponsiveContainer width="100%" height="100%">
@@ -398,7 +457,8 @@ export function DashboardAnalytics({
                 <CartesianGrid stroke={CHART.grid} horizontal={false} />
                 <XAxis
                   type="number"
-                  allowDecimals={false}
+                  domain={[0, 100]}
+                  tickFormatter={(v) => `${v}%`}
                   tick={{ fontSize: 11, fill: CHART.tick }}
                   axisLine={false}
                   tickLine={false}
@@ -411,12 +471,49 @@ export function DashboardAnalytics({
                   axisLine={false}
                   tickLine={false}
                 />
-                <ReTooltip wrapperStyle={tooltipWrap} />
+                <ReTooltip
+                  formatter={(v, name, item) => {
+                    const row = item?.payload as
+                      | {
+                          ordered?: number;
+                          cancelled?: number;
+                          returned?: number;
+                        }
+                      | undefined;
+                    const countKey =
+                      name === "orderedPct"
+                        ? "ordered"
+                        : name === "cancelledPct"
+                          ? "cancelled"
+                          : "returned";
+                    const count = row?.[countKey] ?? 0;
+                    const label =
+                      name === "orderedPct"
+                        ? "Ordered"
+                        : name === "cancelledPct"
+                          ? "Cancelled"
+                          : "Returned";
+                    return [`${Number(v)}% (${count})`, label];
+                  }}
+                  wrapperStyle={tooltipWrap}
+                />
                 <Bar
-                  dataKey="units"
+                  dataKey="orderedPct"
                   fill={CHART.barSize}
+                  radius={[0, 0, 0, 0]}
+                  barSize={10}
+                />
+                <Bar
+                  dataKey="cancelledPct"
+                  fill="#F59E0B"
+                  radius={[0, 0, 0, 0]}
+                  barSize={10}
+                />
+                <Bar
+                  dataKey="returnedPct"
+                  fill="#C45C3E"
                   radius={[0, 4, 4, 0]}
-                  barSize={12}
+                  barSize={10}
                 />
               </BarChart>
             </ResponsiveContainer>

@@ -185,6 +185,10 @@ export class CancelWorkflowService {
         elig.canCancelReason || 'Order cannot be cancelled',
       );
     }
+    if (order.status !== OrderStatus.PENDING_PAYMENT) {
+      const late = await this.eligibility.tooLateToCancel(order.id);
+      if (late) throw new BadRequestException(late);
+    }
 
     if (order.status === OrderStatus.PENDING_PAYMENT) {
       await this.prisma.$transaction(async (tx) => {
@@ -239,6 +243,38 @@ export class CancelWorkflowService {
       'Customer requested cancellation. Awaiting support confirmation before refund.';
 
     const ticket = await this.prisma.$transaction(async (tx) => {
+      const live = await tx.order.findUnique({
+        where: { id: order.id },
+        select: { status: true },
+      });
+      if (
+        !live ||
+        (live.status !== OrderStatus.PAID &&
+          live.status !== OrderStatus.CONFIRMED)
+      ) {
+        throw new BadRequestException(
+          'Order can no longer be cancelled — status changed.',
+        );
+      }
+      const packed = await tx.fulfillmentPack.findFirst({
+        where: {
+          orderId: order.id,
+          status: {
+            in: [
+              FulfillmentPackStatus.PACKED,
+              FulfillmentPackStatus.LABELLED,
+              FulfillmentPackStatus.SHIPPED,
+              FulfillmentPackStatus.DELIVERED,
+            ],
+          },
+        },
+        select: { id: true },
+      });
+      if (packed) {
+        throw new BadRequestException(
+          'This order has already been packed or handed to the courier. Cancel is no longer possible — return after delivery.',
+        );
+      }
       await tx.order.update({
         where: { id: order.id },
         data: {
@@ -329,15 +365,20 @@ export class CancelWorkflowService {
     }
 
     const order = ticket.order;
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException('Order already cancelled');
+    }
     if (
       order.status !== OrderStatus.CANCEL_REQUESTED &&
       order.status !== OrderStatus.PAID &&
       order.status !== OrderStatus.CONFIRMED
     ) {
       throw new BadRequestException(
-        `Order status ${order.status} cannot be confirm-cancelled`,
+        'Order can no longer be cancelled — it has moved past confirmation.',
       );
     }
+    const late = await this.eligibility.tooLateToCancel(order.id);
+    if (late) throw new BadRequestException(late);
 
     const existingRefunds = await this.prisma.supportTicket.findMany({
       where: { orderId: order.id, type: SupportTicketType.REFUND_REQUEST },
@@ -358,6 +399,26 @@ export class CancelWorkflowService {
     const openRefund = refundPaise > 0 && productQty >= 1;
 
     const result = await this.prisma.$transaction(async (tx) => {
+      const packed = await tx.fulfillmentPack.findFirst({
+        where: {
+          orderId: order.id,
+          status: {
+            in: [
+              FulfillmentPackStatus.PACKED,
+              FulfillmentPackStatus.LABELLED,
+              FulfillmentPackStatus.SHIPPED,
+              FulfillmentPackStatus.DELIVERED,
+            ],
+          },
+        },
+        select: { id: true },
+      });
+      if (packed) {
+        throw new BadRequestException(
+          'This order has already been packed or handed to the courier. Cancel is no longer possible — return after delivery.',
+        );
+      }
+
       const groups = await stockLinesByPackWarehouse(
         tx,
         order.id,

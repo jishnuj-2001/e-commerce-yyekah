@@ -8,6 +8,8 @@ import {
   cancelRazorpayPayment,
   createCheckoutSession,
   fetchFulfillmentPlan,
+  friendlyFulfillmentError,
+  isTransientCheckoutError,
   loadRazorpayScript,
   type FulfillmentPlan,
   type FulfillmentPlanUnavailable,
@@ -65,6 +67,23 @@ import Link from "next/link";
 
 const HANDOFF_MS = 280;
 const RZP_THEME = "#0A0A0A";
+
+type PayStage = "checking" | "creating" | "opening" | "waiting";
+
+function payStageLabel(stage: PayStage | null): string | null {
+  switch (stage) {
+    case "checking":
+      return "Checking bag…";
+    case "creating":
+      return "Creating order…";
+    case "opening":
+      return "Opening checkout…";
+    case "waiting":
+      return "Complete payment in the window";
+    default:
+      return null;
+  }
+}
 
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -189,7 +208,9 @@ export default function CheckoutPage() {
     useState<FulfillmentPlan | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
+  const [planRetry, setPlanRetry] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [payStage, setPayStage] = useState<PayStage | null>(null);
   const paymentInFlightRef = useRef(false);
   const planFetchPausedRef = useRef(false);
   const hasFulfillmentPlanRef = useRef(false);
@@ -301,6 +322,10 @@ export default function CheckoutPage() {
   }, [ready, isLoggedIn, refresh]);
 
   useEffect(() => {
+    void loadRazorpayScript();
+  }, []);
+
+  useEffect(() => {
     if (!ready || !isLoggedIn()) return;
     setEmail(user?.email || "");
     const list = user?.addresses || [];
@@ -372,6 +397,7 @@ export default function CheckoutPage() {
         ? flatShip
         : 0;
   const total = afterDiscount + shippingEstimate;
+  const payLabel = payStageLabel(payStage);
 
   const itemsPlanKey = useMemo(
     () =>
@@ -408,6 +434,7 @@ export default function CheckoutPage() {
   useEffect(() => {
     let cancelled = false;
     if (planFetchPausedRef.current || paymentInFlightRef.current) return;
+    if (!ready) return;
 
     const postal = address?.pincode?.trim() ?? "";
     const pinValid = indiaDelivery
@@ -427,73 +454,84 @@ export default function CheckoutPage() {
     if (showSkeleton) setPlanLoading(true);
 
     void (async () => {
-      try {
-        const plan = await fetchFulfillmentPlan({
-          items: items.map((i) => ({
-            productId: i.productId,
-            size: i.size,
-            quantity: i.quantity,
-          })),
-          pincode: postal,
-          countryCode: deliveryCountry,
-          market: market?.handle,
-        });
-        if (cancelled || planFetchPausedRef.current) return;
-        const stockKey = (plan.unavailable ?? [])
-          .filter((l) => isStockUnavailableCode(l.code))
-          .map((l) => `${l.productId}:${l.size}:${l.code}:${l.available ?? ""}`)
-          .join("|");
-        if (stockKey && stockKey !== appliedPlanStockKey.current) {
-          appliedPlanStockKey.current = stockKey;
-          const adj = applyPlanStockLines(plan.unavailable ?? []);
-          if (adj) {
-            setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
-            setStockDetail(
-              adj.removed.length
-                ? adj.removed.length === 1
-                  ? `${adj.removed[0].name} (size ${adj.removed[0].size}) sold out — removed from this order`
-                  : `${adj.removed.length} items sold out — removed from this order`
-                : adj.clamped.length === 1
-                  ? `${adj.clamped[0].name} (size ${adj.clamped[0].size}): only ${adj.clamped[0].available} left — quantity updated`
-                  : "Quantities updated to match available stock",
-            );
-            setError("stock");
-          }
-        }
-        hasFulfillmentPlanRef.current = true;
-        setFulfillmentPlan(plan);
-        setPlanError(null);
-        setQuotedListShip(plan.shippingListPaise);
-        setQuotedShip(plan.shippingPaise);
-      } catch (e) {
-        if (cancelled || planFetchPausedRef.current) return;
-        hasFulfillmentPlanRef.current = false;
-        setFulfillmentPlan(null);
-        setPlanError((e as Error).message || "Could not plan delivery");
-        if (indiaDelivery) {
-          try {
-            const pin = postal.replace(/\D/g, "").slice(0, 6);
-            const q = await fetchShippingQuote({
-              toPin: pin,
-              afterDiscountPaise,
-            });
-            if (!cancelled && q?.quoted) {
-              setQuotedListShip(q.listPaise ?? null);
-              setQuotedShip(q.chargedPaise ?? null);
+      const body = {
+        items: items.map((i) => ({
+          productId: i.productId,
+          size: i.size,
+          quantity: i.quantity,
+        })),
+        pincode: postal,
+        countryCode: deliveryCountry,
+        market: market?.handle,
+      };
+      const attempts = 3;
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const plan = await fetchFulfillmentPlan(body);
+          if (cancelled || planFetchPausedRef.current) return;
+          const stockKey = (plan.unavailable ?? [])
+            .filter((l) => isStockUnavailableCode(l.code))
+            .map((l) => `${l.productId}:${l.size}:${l.code}:${l.available ?? ""}`)
+            .join("|");
+          if (stockKey && stockKey !== appliedPlanStockKey.current) {
+            appliedPlanStockKey.current = stockKey;
+            const adj = applyPlanStockLines(plan.unavailable ?? []);
+            if (adj) {
+              setStockAdjustments((prev) => mergeStockAdjustments(prev, adj));
+              setStockDetail(
+                adj.removed.length
+                  ? adj.removed.length === 1
+                    ? `${adj.removed[0].name} (size ${adj.removed[0].size}) sold out — removed from this order`
+                    : `${adj.removed.length} items sold out — removed from this order`
+                  : adj.clamped.length === 1
+                    ? `${adj.clamped[0].name} (size ${adj.clamped[0].size}): only ${adj.clamped[0].available} left — quantity updated`
+                    : "Quantities updated to match available stock",
+              );
+              setError("stock");
             }
-          } catch {
-            /* ignore */
           }
+          hasFulfillmentPlanRef.current = true;
+          setFulfillmentPlan(plan);
+          setPlanError(null);
+          setQuotedListShip(plan.shippingListPaise);
+          setQuotedShip(plan.shippingPaise);
+          if (!cancelled && !planFetchPausedRef.current) setPlanLoading(false);
+          return;
+        } catch (e) {
+          if (cancelled || planFetchPausedRef.current) return;
+          const retry = isTransientCheckoutError(e) && i < attempts - 1;
+          if (retry) {
+            await new Promise((r) => setTimeout(r, 350 * (i + 1)));
+            if (cancelled || planFetchPausedRef.current) return;
+            continue;
+          }
+          hasFulfillmentPlanRef.current = false;
+          setFulfillmentPlan(null);
+          setPlanError(friendlyFulfillmentError(e));
+          if (indiaDelivery) {
+            try {
+              const pin = postal.replace(/\D/g, "").slice(0, 6);
+              const q = await fetchShippingQuote({
+                toPin: pin,
+                afterDiscountPaise,
+              });
+              if (!cancelled && q?.quoted) {
+                setQuotedListShip(q.listPaise ?? null);
+                setQuotedShip(q.chargedPaise ?? null);
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          if (!cancelled && !planFetchPausedRef.current) setPlanLoading(false);
         }
-      } finally {
-        if (!cancelled && !planFetchPausedRef.current) setPlanLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- appliedCode read at fetch time; discount shipping handled separately
-  }, [planFetchKey, items.length, indiaDelivery, marketReady]);
+  }, [planFetchKey, items.length, indiaDelivery, marketReady, ready, planRetry]);
 
   // Delivery fee when promo/discount changes — no pack re-fetch.
   useEffect(() => {
@@ -755,6 +793,7 @@ export default function CheckoutPage() {
 
     setHighlightMissing(null);
     setLoading(true);
+    setPayStage("checking");
     setError(null);
     setStockDetail(null);
     planFetchPausedRef.current = true;
@@ -861,6 +900,7 @@ export default function CheckoutPage() {
       setQuotedShip(freshPlan.shippingPaise);
 
       paymentInFlightRef.current = true;
+      setPayStage("creating");
       const session = await createCheckoutSession({
         items: useCartStore.getState().items.map((item) => ({
           productId: item.productId,
@@ -895,6 +935,7 @@ export default function CheckoutPage() {
         return;
       }
 
+      setPayStage("opening");
       const readyRz = await loadRazorpayScript();
       if (!readyRz || !window.Razorpay || !session.razorpay.keyId) {
         await cancelRazorpayPayment({
@@ -1005,6 +1046,7 @@ export default function CheckoutPage() {
         });
         try {
           rzp.open();
+          setPayStage("waiting");
         } catch (openErr) {
           unpin();
           throw openErr;
@@ -1065,6 +1107,7 @@ export default function CheckoutPage() {
       setError(raw);
     } finally {
       setLoading(false);
+      setPayStage(null);
       planFetchPausedRef.current = false;
     }
   }
@@ -1284,11 +1327,11 @@ export default function CheckoutPage() {
             nearMiss={nearMiss}
           />
 
-          <div className="grid gap-10 md:grid-cols-2 md:items-start md:gap-8">
+          <div className="space-y-6 sm:space-y-8">
           <section
-            className={
-              highlightMissing === "email" ? "ring-1 ring-ink/20 ring-offset-8" : ""
-            }
+            className={`sf-card bg-white px-4 py-5 sm:px-5 ${
+              highlightMissing === "email" ? "ring-1 ring-ink/25" : ""
+            }`}
           >
             <h2 className="font-serif text-xl text-ink sm:text-2xl">Contact</h2>
             <p className="mt-1.5 max-w-md text-[13px] text-ink/45">
@@ -1314,19 +1357,23 @@ export default function CheckoutPage() {
 
           <section
             ref={deliveryAddressRef}
-            className={
-              highlightMissing === "address"
-                ? "ring-1 ring-ink/20 ring-offset-8"
-                : ""
-            }
+            className={`sf-card bg-white px-4 py-5 sm:px-5 ${
+              highlightMissing === "address" ? "ring-1 ring-ink/25" : ""
+            }`}
           >
-            <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div className="mb-4 flex flex-col gap-3 sm:mb-5 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 className="font-serif text-xl text-ink sm:text-2xl">
-                  Delivery
+                <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
+                  Ship to
+                </p>
+                <h2 className="mt-1 font-serif text-xl text-ink sm:text-2xl">
+                  Delivery address
                 </h2>
                 <p className="mt-1.5 text-[13px] text-ink/45">
-                  Must match <strong className="font-medium text-ink/70">Ship to {market?.name}</strong>
+                  Must match{" "}
+                  <strong className="font-medium text-ink/70">
+                    Ship to {market?.name}
+                  </strong>
                   {market?.countryCodes?.length
                     ? ` (${market.countryCodes.map((c) => countryName(c)).join(", ")})`
                     : ""}
@@ -1336,7 +1383,7 @@ export default function CheckoutPage() {
               {addresses.length > 0 || eligibleAddresses.length === 0 ? (
                 <button
                   type="button"
-                  className="nav-link self-start shrink-0 text-[11px] font-medium uppercase tracking-[0.14em] text-ink/50"
+                  className="shrink-0 self-start border border-ink/15 px-3 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-ink transition hover:border-ink"
                   onClick={() => setAddressModalOpen(true)}
                 >
                   + New address
@@ -1344,43 +1391,48 @@ export default function CheckoutPage() {
               ) : null}
             </div>
             {eligibleAddresses.length > 0 ? (
-              <div className="space-y-1">
-                {eligibleAddresses.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => setAddressId(a.id)}
-                    className={`w-full border-b border-ink/10 py-4 text-left transition last:border-b-0 ${
-                      addressId === a.id ? "opacity-100" : "opacity-55 hover:opacity-90"
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <span
-                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                          addressId === a.id ? "bg-ink" : "bg-ink/20"
-                        }`}
-                        aria-hidden
-                      />
-                      <div className="min-w-0">
-                        <p className="text-[14px] font-medium text-ink">
-                          {a.fullName}
-                        </p>
-                        <p className="mt-1 text-[13px] leading-relaxed text-ink/55">
-                          {a.addressLine1}
-                          {a.addressLine2 ? `, ${a.addressLine2}` : ""}, {a.city}
-                          {a.state ? `, ${a.state}` : ""} {a.pincode}
-                          {a.countryCode
-                            ? ` · ${a.countryCode.toUpperCase()}`
-                            : ""}
-                        </p>
-                        <p className="mt-0.5 text-[12px] text-ink/40">{a.phone}</p>
+              <div className="space-y-2">
+                {eligibleAddresses.map((a) => {
+                  const selected = addressId === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => setAddressId(a.id)}
+                      className={`w-full border px-3 py-3.5 text-left transition sm:px-4 ${
+                        selected
+                          ? "border-ink bg-[#fafafa]"
+                          : "border-ink/10 bg-white hover:border-ink/25"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <span
+                          className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${
+                            selected ? "bg-ink" : "bg-ink/20"
+                          }`}
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[14px] font-medium text-ink">
+                            {a.fullName}
+                          </p>
+                          <p className="mt-1 text-[13px] leading-relaxed text-ink/55">
+                            {a.addressLine1}
+                            {a.addressLine2 ? `, ${a.addressLine2}` : ""}, {a.city}
+                            {a.state ? `, ${a.state}` : ""} {a.pincode}
+                            {a.countryCode
+                              ? ` · ${a.countryCode.toUpperCase()}`
+                              : ""}
+                          </p>
+                          <p className="mt-0.5 text-[12px] text-ink/40">{a.phone}</p>
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             ) : (
-              <div className="py-10 text-center">
+              <div className="border border-dashed border-ink/20 bg-[#fafafa] px-4 py-8 text-center">
                 <p className="text-sm text-ink/50">
                   {ineligibleAddresses.length > 0
                     ? `No saved address for ${market?.name ?? "this market"}.`
@@ -1484,6 +1536,10 @@ export default function CheckoutPage() {
           fulfillmentPlan={fulfillmentPlan}
           fulfillmentPlanLoading={planLoading && !fulfillmentPlan}
           fulfillmentPlanError={planError}
+          onRetryFulfillmentPlan={() => {
+            setPlanError(null);
+            setPlanRetry((n) => n + 1);
+          }}
           onRemoveUnavailable={(line) => {
             removeItem(line.productId, line.size);
             toast("Item removed from bag", "success");
@@ -1509,10 +1565,30 @@ export default function CheckoutPage() {
                 </div>
               ) : error ? (
                 <p className="mb-4 text-[12px] text-ink/70">{error}</p>
-              ) : !loading && payDisabled && payBlockReason ? (
-                <p className="mb-4 text-[12px] text-ink/70" role="status">
-                  {payBlockReason}
+              ) : loading && payLabel ? (
+                <p
+                  className="mb-4 text-[12px] text-ink/55"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {payLabel}
                 </p>
+              ) : !loading && payDisabled && payBlockReason ? (
+                <div className="mb-4 text-[12px] text-ink/70" role="status">
+                  <p>{payBlockReason}</p>
+                  {planError ? (
+                    <button
+                      type="button"
+                      className="mt-2 text-[11px] uppercase tracking-[0.14em] text-ink/50 underline-offset-2 hover:text-ink hover:underline"
+                      onClick={() => {
+                        setPlanError(null);
+                        setPlanRetry((n) => n + 1);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
               <button
                 type="button"
@@ -1521,10 +1597,10 @@ export default function CheckoutPage() {
                 onClick={() => void placeOrder()}
               >
                 <BusyContent busy={loading} tone="light">
-                  {`Pay ${formatPrice(total)}`}
+                  {loading && payLabel ? payLabel : `Pay ${formatPrice(total)}`}
                 </BusyContent>
               </button>
-              {!payDisabled ? (
+              {!payDisabled && !loading ? (
                 <p className="mt-3 text-center text-[11px] text-ink/35">
                   Secure Razorpay checkout
                 </p>
@@ -1540,10 +1616,30 @@ export default function CheckoutPage() {
           <p className="mb-2 line-clamp-3 text-[11px] text-ink/80">{stockDetail}</p>
         ) : error && error !== "stock" ? (
           <p className="mb-2 line-clamp-2 text-[11px] text-ink/65">{error}</p>
-        ) : !loading && payDisabled && payBlockReason ? (
-          <p className="mb-2 line-clamp-2 text-[11px] text-ink/65" role="status">
-            {payBlockReason}
+        ) : loading && payLabel ? (
+          <p
+            className="mb-2 text-[11px] text-ink/65"
+            role="status"
+            aria-live="polite"
+          >
+            {payLabel}
           </p>
+        ) : !loading && payDisabled && payBlockReason ? (
+          <div className="mb-2 text-[11px] text-ink/65" role="status">
+            <p className="line-clamp-2">{payBlockReason}</p>
+            {planError ? (
+              <button
+                type="button"
+                className="mt-1 uppercase tracking-[0.12em] text-ink underline-offset-2 hover:underline"
+                onClick={() => {
+                  setPlanError(null);
+                  setPlanRetry((n) => n + 1);
+                }}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
         ) : null}
         <div className="flex w-full items-center gap-3">
           <div className="min-w-0 flex-1">
@@ -1566,9 +1662,19 @@ export default function CheckoutPage() {
             className="btn-primary min-w-[9rem] !px-5 !py-3.5 disabled:opacity-70"
             onClick={() => void placeOrder()}
           >
-            <BusyContent busy={loading} tone="light">
-              Pay
-            </BusyContent>
+            {loading && payLabel ? (
+              <span className="inline-flex items-center justify-center gap-2">
+                <span
+                  className="h-1.5 w-1.5 animate-pulse rounded-full bg-current"
+                  aria-hidden
+                />
+                {payStage === "waiting" ? "Waiting" : "Working"}
+              </span>
+            ) : (
+              <BusyContent busy={false} tone="light">
+                Pay
+              </BusyContent>
+            )}
           </button>
         </div>
       </div>

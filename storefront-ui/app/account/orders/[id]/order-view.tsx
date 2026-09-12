@@ -52,7 +52,9 @@ import {
 } from "@/components/pack-tracking-ui";
 import { toast } from "@/components/toast-host";
 import {
+  isReturnNotApproved,
   refundStageLabel,
+  returnNotApprovedNote,
   ticketKindLabel,
   ticketStatusLabel,
 } from "@/lib/support-labels";
@@ -285,12 +287,12 @@ function PackCard({
             </p>
           ) : null}
               {trackingNo ? (
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
               <div>
                 <p className="text-[10px] uppercase tracking-[0.14em] text-ink/40">
                   {TRACK_COPY.trackingNumber}
                 </p>
-                <p className="mt-0.5 font-mono text-[13px] text-ink">
+                <p className="mt-0.5 break-all font-mono text-[13px] text-ink">
                   {trackingNo}
                 </p>
               </div>
@@ -407,6 +409,8 @@ export default function OrderView() {
   const shippedPacks = packs.filter(
     (p) => p.status === "SHIPPED" || p.status === "DELIVERED",
   );
+  const customerTickets = tickets.filter((t) => t.type !== "REFUND_REQUEST");
+  const declinedReturn = customerTickets.find(isReturnNotApproved) ?? null;
 
   const packDays = packs
     .map((p) => p.estimatedDays)
@@ -494,7 +498,7 @@ export default function OrderView() {
               {copy.headline}
             </p>
             <p
-              className={`mt-2 font-mono text-[12px] ${
+              className={`mt-2 break-all font-mono text-[12px] ${
                 heroTone === "alert" ? "text-white/45" : "text-ink/40"
               }`}
             >
@@ -504,6 +508,7 @@ export default function OrderView() {
           <div className="flex flex-col items-start gap-2">
             {heroTone !== "alert" ? (
               <OrderStatusPill
+                className="hidden sm:inline-flex"
                 label={copy.label}
                 tone={cancelled ? "alert" : awaitingPay ? "muted" : "active"}
               />
@@ -590,8 +595,8 @@ export default function OrderView() {
               type="button"
               className={
                 heroTone === "alert"
-                  ? "text-[11px] font-medium uppercase tracking-[0.14em] text-white underline-offset-4 hover:underline"
-                  : "cta-link-muted !min-h-10"
+                  ? "flex min-h-11 w-full items-center justify-center border border-white/30 px-3 text-[11px] font-medium uppercase tracking-[0.14em] text-white sm:inline-flex sm:w-auto"
+                  : "cta-link-muted !min-h-11 !w-full sm:!w-auto"
               }
               disabled={invoiceBusy}
               onClick={async () => {
@@ -621,6 +626,18 @@ export default function OrderView() {
       </header>
 
       <div className="mt-8 min-w-0 space-y-6 overflow-x-clip">
+        <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+          <OrderActionsPanel
+            order={order}
+            onAction={() => {
+              void fetchMyOrder(id).then(setOrder).catch(() => {});
+              void fetchOrderSupportTickets(id)
+                .then(setTickets)
+                .catch(() => {});
+            }}
+          />
+        </section>
+
         {order.status === "CANCEL_REQUESTED" ? (
           <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
             <OrderEyebrow>Cancellation</OrderEyebrow>
@@ -662,6 +679,24 @@ export default function OrderView() {
                 </li>
               ))}
             </ol>
+          </section>
+        ) : null}
+
+        {declinedReturn ? (
+          <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+            <OrderEyebrow>Return</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl text-ink">
+              Return not approved
+            </h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
+              {returnNotApprovedNote(declinedReturn)}
+            </p>
+            <Link
+              href={`/account?tab=support&ticket=${encodeURIComponent(declinedReturn.id)}`}
+              className="mt-4 inline-flex min-h-11 items-center text-[11px] font-medium uppercase tracking-[0.14em] text-ink underline-offset-4 hover:underline"
+            >
+              View request →
+            </Link>
           </section>
         ) : null}
 
@@ -898,26 +933,28 @@ export default function OrderView() {
           </section>
         ) : null}
 
-        <section className={orderSurface}>
-          <div className="border-b border-ink/10 px-4 py-4 sm:px-5">
-            <OrderEyebrow>Items</OrderEyebrow>
-            <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
-              {order.items.length}{" "}
-              {order.items.length === 1 ? "piece" : "pieces"}
-            </h2>
-          </div>
-          <ul className="divide-y divide-ink/10 px-4 sm:px-5">
-            {order.items.map((item, i) => (
-              <OrderItemRow
-                key={i}
-                item={{
-                  ...item,
-                  productId: item.productId,
-                }}
-              />
-            ))}
-          </ul>
-        </section>
+        {packs.length === 0 ? (
+          <section className={orderSurface}>
+            <div className="border-b border-ink/10 px-4 py-4 sm:px-5">
+              <OrderEyebrow>Items</OrderEyebrow>
+              <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
+                {order.items.length}{" "}
+                {order.items.length === 1 ? "piece" : "pieces"}
+              </h2>
+            </div>
+            <ul className="divide-y divide-ink/10 px-4 sm:px-5">
+              {order.items.map((item, i) => (
+                <OrderItemRow
+                  key={i}
+                  item={{
+                    ...item,
+                    productId: item.productId,
+                  }}
+                />
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <OrderPriceDetails
           order={{
@@ -954,29 +991,26 @@ export default function OrderView() {
           </p>
         </section>
 
-        <OrderActionsPanel
-          order={order}
-          onAction={() => {
-            void fetchMyOrder(id).then(setOrder).catch(() => {});
-            void fetchOrderSupportTickets(id)
-              .then(setTickets)
-              .catch(() => {});
-          }}
-        />
-
-        {tickets.length > 0 ? (
+        {customerTickets.length > 0 ? (
           <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
-            <OrderEyebrow>Support</OrderEyebrow>
-            <h2 className="mt-1 font-serif text-xl text-ink">Tickets</h2>
+            <OrderEyebrow>Requests</OrderEyebrow>
+            <h2 className="mt-1 font-serif text-xl text-ink">
+              {customerTickets.length === 1 ? "Your request" : "Your requests"}
+            </h2>
             <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
               We email updates to your verified address.
             </p>
             <ul className="mt-4 divide-y divide-ink/10">
-              {tickets.map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+              {customerTickets.map((t) => (
+                <li
+                  key={t.id}
+                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
                   <div className="min-w-0">
                     <p className="font-serif text-[16px] text-ink">
-                      {ticketKindLabel(t)}
+                      {isReturnNotApproved(t)
+                        ? "Return not approved"
+                        : ticketKindLabel(t)}
                     </p>
                     <p className="mt-0.5 text-[11px] uppercase tracking-[0.12em] text-ink/40">
                       {t.ticketNumber} · {ticketStatusLabel(t.status)}
