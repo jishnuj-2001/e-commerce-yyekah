@@ -32,7 +32,7 @@ export declare function emailMuted(html: string): string;
 export declare function emailMetaTable(rows: EmailMetaRow[]): string;
 export declare function emailItemRows(items: EmailLineItem[]): string;
 export declare function emailQuote(bodyHtml: string, label?: string): string;
-export declare function emailOtpBody(codeDisplayHandlebars: string): string;
+export declare function emailOtpBody(code: string): string;
 export type CouldntShipKind = 'pack_fail' | 'short_pick';
 export declare const ORDER_EMAIL_COPY: {
     readonly confirmedH1: string;

@@ -15,9 +15,12 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 
 import { MarketDeliveryService } from '../markets/market-delivery.service';
+import { MarketResolutionService } from '../markets/market-resolution.service';
 import { isIndiaMarket } from '../orders/checkout-market.util';
 import { PromotionsService } from '../promotions/promotions.service';
+import { shopHrefForCoupon } from '../promotions/coupon-copy';
 import { safeStorefrontHref } from '../../common/http/safe-href';
+import { CouponAppliesTo } from '@prisma/client';
 
 
 
@@ -43,6 +46,14 @@ export type StorefrontBarContext = {
 
   customerUserId?: string;
 
+};
+
+export type AdminAutoLine = {
+  kind: StorefrontAnnouncementKind;
+  text: string;
+  href: string;
+  scope?: 'pieces' | 'collections' | 'whole_shop' | 'invited';
+  signedInOnly?: boolean;
 };
 
 
@@ -92,6 +103,8 @@ export class StorefrontBarService {
     private readonly marketDelivery: MarketDeliveryService,
 
     private readonly promotions: PromotionsService,
+
+    private readonly markets: MarketResolutionService,
 
   ) {}
 
@@ -261,40 +274,109 @@ export class StorefrontBarService {
 
 
 
-    const offer = await this.promotions.pickBarOffer(ctx);
-
-    if (offer?.endsAt) {
-      let currencyCode = 'INR';
-      if (ctx.marketId) {
-        const market = await this.prisma.market.findUnique({
-          where: { id: ctx.marketId },
-          select: { currencyCode: true },
-        });
-        if (market?.currencyCode) currencyCode = market.currencyCode;
-      }
-
-      const daysLeft = Math.ceil(
-        (offer.endsAt.getTime() - now.getTime()) / 86_400_000,
-      );
-      const label =
-        offer.label?.trim() ||
-        `${offer.value}% off` +
-          (offer.minSubtotalPaise > 0
-            ? ` above ${formatMinor(offer.minSubtotalPaise, currencyCode)}`
-            : '');
-
+    const currencyCode = await this.currencyForMarket(ctx.marketId);
+    const offers = await this.promotions.listBarOffers(ctx);
+    for (const offer of offers) {
       lines.push({
-        text: `${label} · ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`,
-        href: '/shop',
+        text: this.offerTickerText(offer, currencyCode, now),
+        href: shopHrefForCoupon(offer.appliesTo, offer.code),
         kind: StorefrontAnnouncementKind.OFFER,
         auto: true,
       });
     }
 
-
-
     return { lines };
 
+  }
+
+  private async currencyForMarket(marketId?: string) {
+    if (!marketId) return 'INR';
+    const market = await this.prisma.market.findUnique({
+      where: { id: marketId },
+      select: { currencyCode: true },
+    });
+    return market?.currencyCode || 'INR';
+  }
+
+  private offerTickerText(
+    offer: {
+      label: string | null;
+      value: number;
+      minSubtotalPaise: number;
+      endsAt: Date | null;
+      appliesTo: CouponAppliesTo;
+    },
+    currencyCode: string,
+    now: Date,
+  ) {
+    const label =
+      offer.label?.trim() ||
+      `${offer.value}% off` +
+        (offer.minSubtotalPaise > 0
+          ? ` above ${formatMinor(offer.minSubtotalPaise, currencyCode)}`
+          : '');
+    if (!offer.endsAt) return label;
+    const daysLeft = Math.ceil(
+      (offer.endsAt.getTime() - now.getTime()) / 86_400_000,
+    );
+    if (daysLeft <= 0) return label;
+    return `${label} · ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
+  }
+
+  private offerScope(
+    appliesTo: CouponAppliesTo,
+  ): AdminAutoLine['scope'] {
+    switch (appliesTo) {
+      case CouponAppliesTo.PRODUCTS:
+        return 'pieces';
+      case CouponAppliesTo.COLLECTION:
+        return 'collections';
+      case CouponAppliesTo.CUSTOMERS:
+        return 'invited';
+      default:
+        return 'whole_shop';
+    }
+  }
+
+  async adminPreview() {
+    const market = await this.markets.resolve(null);
+    const ctx: StorefrontBarContext = { marketId: market?.id };
+    const publicBar = await this.listPublic(ctx);
+    const now = new Date();
+    const currencyCode = await this.currencyForMarket(ctx.marketId);
+    const publicOffers = await this.promotions.listBarOffers(ctx);
+    let offerIdx = 0;
+    const auto: AdminAutoLine[] = publicBar.lines
+      .filter((l) => l.auto)
+      .map((l) => {
+        const match =
+          l.kind === StorefrontAnnouncementKind.OFFER
+            ? publicOffers[offerIdx++]
+            : undefined;
+        return {
+          kind: l.kind,
+          text: l.text,
+          href: l.href,
+          scope: match ? this.offerScope(match.appliesTo) : undefined,
+        };
+      });
+
+    const seen = new Set(publicOffers.map((o) => o.id));
+    const customers = await this.promotions.listStaffCustomerOffers(
+      ctx.marketId,
+    );
+    for (const offer of customers) {
+      if (seen.has(offer.id)) continue;
+      auto.push({
+        kind: StorefrontAnnouncementKind.OFFER,
+        text: this.offerTickerText(offer, currencyCode, now),
+        href: shopHrefForCoupon(offer.appliesTo, offer.code),
+        scope: 'invited',
+        signedInOnly: true,
+      });
+    }
+
+    return { lines: publicBar.lines, auto };
   }
 
 

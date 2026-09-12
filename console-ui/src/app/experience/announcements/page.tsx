@@ -26,10 +26,32 @@ type PreviewLine = {
   auto: boolean;
 };
 
+type AutoLine = {
+  kind: string;
+  text: string;
+  href: string;
+  scope?: "pieces" | "collections" | "whole_shop" | "invited";
+  signedInOnly?: boolean;
+};
+
+const AUTO_KIND_LABEL: Record<string, string> = {
+  DELIVERY: "Delivery",
+  EDITION: "Featured collection",
+  OFFER: "Offer",
+};
+
+const AUTO_SCOPE_LABEL: Record<NonNullable<AutoLine["scope"]>, string> = {
+  pieces: "Pieces",
+  collections: "Collections",
+  whole_shop: "Whole shop",
+  invited: "Invited",
+};
+
 export default function ExperienceAnnouncementsPage() {
   const toast = useToast();
   const [rows, setRows] = useState<Row[]>([]);
   const [preview, setPreview] = useState<PreviewLine[]>([]);
+  const [autoLines, setAutoLines] = useState<AutoLine[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -45,6 +67,7 @@ export default function ExperienceAnnouncementsPage() {
     ]);
     setRows(list);
     setPreview(prev.lines);
+    setAutoLines(prev.auto ?? []);
   }
 
   useEffect(() => {
@@ -126,6 +149,53 @@ export default function ExperienceAnnouncementsPage() {
           </>
         }
       />
+
+      <Panel className="mb-4 min-w-0">
+        <PanelHeader
+          title="Auto lines"
+          description="Derived from delivery, the featured collection, and every live auto offer. Signed-in-only offers stay off the public ticker."
+        />
+        {loading ? (
+          <TableSkeleton rows={3} />
+        ) : autoLines.length === 0 ? (
+          <p className="text-sm text-muted">No auto lines right now.</p>
+        ) : (
+          <div className="space-y-3">
+            {autoLines.map((line, i) => (
+              <div
+                key={`${line.kind}-${line.href}-${i}`}
+                className="flex items-start justify-between gap-3 border-b border-line pb-3 last:border-0"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm text-ink">{line.text}</p>
+                  <p className="mt-0.5 break-all text-xs text-muted">
+                    {line.href}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <SoftBadge>
+                      {AUTO_KIND_LABEL[line.kind] || line.kind}
+                    </SoftBadge>
+                    {line.scope ? (
+                      <SoftBadge>{AUTO_SCOPE_LABEL[line.scope]}</SoftBadge>
+                    ) : null}
+                    <SoftBadge tone="olive">Auto</SoftBadge>
+                    {line.signedInOnly ? (
+                      <SoftBadge tone="terracotta">Signed-in only</SoftBadge>
+                    ) : null}
+                  </div>
+                </div>
+                {line.kind === "OFFER" ? (
+                  <Link href="/experience/offers" className="shrink-0">
+                    <Button size="sm" variant="ghost">
+                      Offers
+                    </Button>
+                  </Link>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         <Panel className="min-w-0">
@@ -225,7 +295,7 @@ export default function ExperienceAnnouncementsPage() {
       <Panel className="mt-4 min-w-0">
         <PanelHeader
           title="Storefront preview"
-          description="Rotation order on the live site — auto lines are derived from featured collections and active offers."
+          description="Rotation order on the live site for an anonymous shopper in the primary market."
         />
         {loading ? (
           <TableSkeleton rows={2} />

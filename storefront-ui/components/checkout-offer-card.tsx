@@ -34,6 +34,7 @@ export default function CheckoutOfferCard({
   appliesTo,
   qualifyingCount,
   itemCount,
+  nearMiss,
 }: {
   discountPaise: number;
   label: string | null;
@@ -41,26 +42,59 @@ export default function CheckoutOfferCard({
   appliesTo: OfferAppliesTo | null;
   qualifyingCount: number;
   itemCount: number;
+  nearMiss?: {
+    needPaise: number;
+    value: number;
+    appliesTo: OfferAppliesTo;
+    label?: string | null;
+  } | null;
 }) {
   const formatPrice = useFormatPrice();
-  if (discountPaise <= 0) return null;
-  const pct = percent && percent > 0 ? `${percent}% off` : "Offer";
-  const scope = offerScopeLabel(appliesTo, qualifyingCount, itemCount);
+
+  if (discountPaise > 0) {
+    const pct = percent && percent > 0 ? `${percent}% off` : "Offer";
+    const scope = offerScopeLabel(appliesTo, qualifyingCount, itemCount);
+    return (
+      <section className="border border-ink/10 bg-[#fafafa] px-4 py-4 sm:px-5">
+        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
+          Auto offer
+        </p>
+        <p className="mt-2 font-serif text-xl tracking-tight text-ink sm:text-2xl">
+          {pct} · {scope}
+        </p>
+        <p className="mt-1 text-[15px] tabular-nums text-ink">
+          −{formatPrice(discountPaise / 100)}
+        </p>
+        {label?.trim() ? (
+          <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
+            {label.trim()}
+          </p>
+        ) : null}
+      </section>
+    );
+  }
+
+  if (!nearMiss || nearMiss.needPaise <= 0 || nearMiss.value <= 0) {
+    return null;
+  }
+
+  const scoped =
+    nearMiss.appliesTo === "PRODUCTS" || nearMiss.appliesTo === "COLLECTION";
+  const hint = scoped
+    ? `Add ${formatPrice(nearMiss.needPaise / 100)} more of eligible items for ${nearMiss.value}% off`
+    : `Add ${formatPrice(nearMiss.needPaise / 100)} more to this order for ${nearMiss.value}% off`;
 
   return (
     <section className="border border-ink/10 bg-[#fafafa] px-4 py-4 sm:px-5">
       <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
-        Auto offer
+        Almost there
       </p>
       <p className="mt-2 font-serif text-xl tracking-tight text-ink sm:text-2xl">
-        {pct} · {scope}
+        {hint}
       </p>
-      <p className="mt-1 text-[15px] tabular-nums text-ink">
-        −{formatPrice(discountPaise / 100)}
-      </p>
-      {label?.trim() ? (
+      {nearMiss.label?.trim() ? (
         <p className="mt-1.5 text-[13px] leading-relaxed text-ink/50">
-          {label.trim()}
+          {nearMiss.label.trim()}
         </p>
       ) : null}
     </section>

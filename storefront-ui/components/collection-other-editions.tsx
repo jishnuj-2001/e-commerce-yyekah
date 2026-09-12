@@ -274,7 +274,7 @@ export function CollectionOtherEditions({
                     </p>
                   ) : null}
                   {s.heading ? (
-                    <h3 className="mt-2 font-serif text-2xl tracking-tight text-ink md:text-[1.85rem]">
+                    <h3 className="magazine-band-title mt-2 font-serif tracking-tight text-ink">
                       <Link
                         href={s.href}
                         className="tile-route-hit"
@@ -287,7 +287,7 @@ export function CollectionOtherEditions({
                     </h3>
                   ) : null}
                   {s.body ? (
-                    <p className="mt-3 text-[13px] leading-relaxed text-ink/70 md:text-sm">
+                    <p className="magazine-band-body mt-3 text-ink/70">
                       {s.body}
                     </p>
                   ) : null}

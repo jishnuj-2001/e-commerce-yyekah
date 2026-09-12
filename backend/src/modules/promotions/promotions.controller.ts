@@ -1,11 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Post,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -24,41 +17,29 @@ import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
 import type { CustomerUser } from '../../common/auth/current-customer.decorator';
 import { PromotionsService } from './promotions.service';
 
-class QuoteLineDto {
+class QuoteItemDto {
   @IsString()
   @MaxLength(64)
   productId!: string;
 
+  @IsString()
+  @MaxLength(32)
+  size!: string;
+
   @Type(() => Number)
   @IsInt()
-  @Min(0)
-  @Max(1_000_000_000_000)
-  paise!: number;
+  @Min(1)
+  @Max(99)
+  quantity!: number;
 }
 
 class QuoteDto {
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(1_000_000_000_000)
-  subtotalPaise!: number;
-
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(50)
-  @IsString({ each: true })
-  productIds?: string[];
-
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(50)
   @ValidateNested({ each: true })
-  @Type(() => QuoteLineDto)
-  lines?: QuoteLineDto[];
-
-  @IsOptional()
-  @IsString()
-  marketId?: string;
+  @Type(() => QuoteItemDto)
+  items?: QuoteItemDto[];
 }
 
 @Controller('promotions')
@@ -84,12 +65,12 @@ export class PromotionsController {
   @Post('quote')
   quote(
     @Body() body: QuoteDto,
+    @Query('market') market?: string,
     @CurrentCustomer() customer?: CustomerUser,
   ) {
-    return this.promotions.quotePublic(body.subtotalPaise, {
-      productIds: body.productIds,
-      linePaise: body.lines,
-      marketId: body.marketId,
+    return this.promotions.quoteShopperCart({
+      items: body.items,
+      marketHandle: market?.trim() || undefined,
       customerEmail: customer?.email,
       customerUserId: customer?.userId,
     });

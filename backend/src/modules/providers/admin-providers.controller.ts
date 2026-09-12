@@ -128,7 +128,7 @@ export class AdminProvidersController {
   @Get('history')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
   history(@Query('limit') limit?: string) {
-    return this.providers.snapshotHistory(limit ? Number(limit) : 24);
+    return this.providers.snapshotHistory(limit ? Number(limit) : 96);
   }
 
   @Get('thresholds')

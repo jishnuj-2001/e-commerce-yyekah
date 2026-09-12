@@ -9,6 +9,8 @@ import SectionReveal from "@/components/section-reveal";
 import { ProductGridSkeleton } from "@/components/skeletons";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
+import { awaitAtLeast } from "@/lib/await-at-least";
+import Presence from "@/components/presence";
 
 const FALLBACK_INTRO =
   "Handloom, dye & embroidery — every season stays open. Shop in stock or show interest on sold-through pieces.";
@@ -30,7 +32,7 @@ export default function CollectionsIndexPage() {
     let cancelled = false;
     setLoading(true);
     setCollections(null);
-    void listCollectionsClient(marketHandle || undefined)
+    void awaitAtLeast(listCollectionsClient(marketHandle || undefined))
       .then((rows) => {
         if (!cancelled) setCollections(rows);
       })
@@ -63,7 +65,7 @@ export default function CollectionsIndexPage() {
 
   return (
     <main className="bg-paper pb-20 md:pb-24">
-      <header className="animate-panel-in px-4 pb-4 pt-12 text-center sm:px-6 md:pb-6 md:pt-24">
+      <header className="inward-enter-top px-4 pb-4 pt-12 text-center sm:px-6 md:pb-6 md:pt-24">
         <p className="text-[10px] uppercase tracking-[0.32em] text-ink/35">
           Editions
         </p>
@@ -75,6 +77,17 @@ export default function CollectionsIndexPage() {
         </p>
       </header>
 
+      <Presence
+        childKey={
+          loading || collections === null
+            ? "skel"
+            : collections.length === 0
+              ? "empty"
+              : "grid"
+        }
+        variant="fade-up"
+        mode="wait"
+      >
       {loading || collections === null ? (
         <div className="mx-auto max-w-[1400px] px-0 pt-6 sm:px-4 md:px-8 md:pt-10">
           <ProductGridSkeleton
@@ -112,7 +125,7 @@ export default function CollectionsIndexPage() {
                       />
                     </>
                   ) : null}
-                  <div className="absolute inset-x-3 bottom-3 px-4 py-4 sm:inset-x-4 sm:bottom-4 sm:px-5 sm:py-5">
+                  <div className="overlay-inward-bottom absolute inset-x-3 bottom-3 px-4 py-4 sm:inset-x-4 sm:bottom-4 sm:px-5 sm:py-5">
                     {c.periodCode ? (
                       <p className="text-[10px] uppercase tracking-[0.28em] text-white/70">
                         {c.periodCode}
@@ -133,6 +146,7 @@ export default function CollectionsIndexPage() {
           ))}
         </ul>
       )}
+      </Presence>
     </main>
   );
 }

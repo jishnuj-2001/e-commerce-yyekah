@@ -31,7 +31,6 @@ import {
   escapeEmailText,
   formatEmailDate,
   formatInrPaise,
-  formatOtpDisplay,
   orderAccountUrl,
   storefrontPath,
   apiPath,
@@ -666,7 +665,6 @@ export class NotificationsService {
     to: string;
     code: string;
   }): Promise<SendEmailResult> {
-    const codeDisplay = formatOtpDisplay(params.code);
     return this.sendEmail({
       to: params.to,
       category: 'AUTH',
@@ -674,7 +672,7 @@ export class NotificationsService {
       subject: 'Your YYEKAH code',
       preheader: 'Expires in 10 minutes.',
       forceLight: true,
-      html: emailOtpBody(escapeEmailText(codeDisplay)),
+      html: emailOtpBody(params.code),
       text: `Your YYEKAH code is ${params.code}. Expires in 10 minutes. If you did not request this code, ignore this email.`,
     });
   }

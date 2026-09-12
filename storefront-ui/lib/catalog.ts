@@ -60,7 +60,11 @@ export type CatalogFacets = {
   sizes: string[];
   price: { min: number; max: number };
   attributes?: AttributeFacet[];
-  offerFilter?: { show: boolean; activeCount: number };
+  offerFilter?: {
+    show: boolean;
+    activeCount: number;
+    offers?: { code: string; label: string; appliesTo?: string }[];
+  };
 };
 
 export type CatalogPageParams = {

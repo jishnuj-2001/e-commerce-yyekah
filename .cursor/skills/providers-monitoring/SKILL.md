@@ -19,9 +19,12 @@ description: Polls Brevo, AWS ECS, S3, Cognito, CloudFront, ALB, and Neon for YY
 | Brevo 24h / 30d delivery | `GET /v3/smtp/statistics/aggregatedReport` | Do not list blocked contacts (PII) |
 | ECS CPU/memory | CloudWatch `AWS/ECS` | `ECS_CLUSTER`, `ECS_SERVICE` |
 | ALB | `AWS/ApplicationELB` | `ECS_ALB_NAME` |
-| S3 media | `AWS/S3` on `MEDIA_BUCKET` | |
-| Cognito staff | `AWS/Cognito` on `COGNITO_USER_POOL_ID` | |
-| CloudFront | `AWS/CloudFront` | `API_CLOUDFRONT_DIST_ID`, `MEDIA_CLOUDFRONT_DIST_ID` |
+| S3 media | `AWS/S3` + `ListObjectsV2` on `MEDIA_BUCKET` | Bucket totals plus first-path prefix (`products`, `collections`, `models`, …) |
+| Cognito staff | `AWS/Cognito` on `COGNITO_STAFF_USER_POOL_ID` | Sign-in / refresh 24h |
+| Cognito customer | `AWS/Cognito` on `COGNITO_CUSTOMER_USER_POOL_ID` | Same metrics, second Auth line |
+| CloudFront | `AWS/CloudFront` | Both `API_CLOUDFRONT_DIST_ID` and `MEDIA_CLOUDFRONT_DIST_ID` in history |
+| API request volume | In-process interceptor | Staff / customer / public counts (not live sessions) |
+| Overview verdict | `providers-overview.ts` | Healthy / Watch / Strained / Action needed + infra recommendations |
 | Neon | Neon Management API | `NEON_API_KEY`, `NEON_PROJECT_ID` |
 | Analytics graphs | `EmailSendLog` | Charts only — not vendor quota |
 
@@ -29,9 +32,11 @@ description: Polls Brevo, AWS ECS, S3, Cognito, CloudFront, ALB, and Neon for YY
 
 | Path | Role |
 |------|------|
-| `backend/src/modules/providers/aws-usage.service.ts` | AWS bundle poller |
+| `backend/src/modules/providers/aws-usage.service.ts` | AWS bundle poller (dual Cognito, S3 prefixes, both CF dists) |
+| `backend/src/modules/providers/providers-overview.ts` | Overview status + upgrade/throttle copy |
 | `backend/src/modules/providers/brevo-usage.service.ts` | Brevo credits + stats |
-| `console-ui/src/app/settings/infrastructure/page.tsx` | Usage hub UI + pause outbound |
+| `console-ui/src/components/dashboard/dashboard-providers.tsx` | Home → Providers usage hub |
+| `console-ui/src/app/settings/infrastructure/page.tsx` | Email settings + pause outbound |
 | `docs/infrastructure/brevo.md` | Brevo setup, API vs SMTP keys, Authorized IPs, DNS, OTP |
 
 ## From addresses (Brevo)

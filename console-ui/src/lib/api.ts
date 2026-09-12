@@ -1847,6 +1847,13 @@ export const consoleApi = {
   previewStorefrontBar: () =>
     api<{
       lines: { text: string; href: string; kind: string; auto: boolean }[];
+      auto?: {
+        kind: string;
+        text: string;
+        href: string;
+        scope?: "pieces" | "collections" | "whole_shop" | "invited";
+        signedInOnly?: boolean;
+      }[];
     }>("/admin/storefront-announcements/preview"),
   createStorefrontAnnouncement: (body: Record<string, unknown>) =>
     api("/admin/storefront-announcements", { method: "POST", json: body }),
@@ -2046,6 +2053,7 @@ export const consoleApi = {
           sizeBytes?: number;
           objectCount?: number;
           requests24h?: number;
+          byPrefix?: { prefix: string; bytes: number; objects: number }[];
           configured: boolean;
           severity: string;
         };
@@ -2055,6 +2063,24 @@ export const consoleApi = {
           tokenRefreshSuccesses?: number;
           configured: boolean;
           severity: string;
+        };
+        cognitoStaff?: {
+          signInSuccesses?: number;
+          signUpSuccesses?: number;
+          tokenRefreshSuccesses?: number;
+          configured: boolean;
+          severity: string;
+        };
+        cognitoCustomer?: {
+          signInSuccesses?: number;
+          signUpSuccesses?: number;
+          tokenRefreshSuccesses?: number;
+          configured: boolean;
+          severity: string;
+        };
+        requestVolume?: {
+          last15m: { staff: number; customer: number; public: number };
+          last24h: { staff: number; customer: number; public: number };
         };
         cloudfront: Array<{
           label: string;
@@ -2105,6 +2131,18 @@ export const consoleApi = {
       outboundPaused: boolean;
       otpLimits: { perHour: number; perDay: number };
       otpSendsLast24h: number;
+      overview?: {
+        status: "healthy" | "watch" | "strained" | "action";
+        headline: string;
+        summary: string;
+        findings: {
+          provider: string;
+          kind: string;
+          status: "watch" | "strained" | "action";
+          text: string;
+          recommendation: string;
+        }[];
+      };
       thresholds: {
         ratioWarnPct: number;
         ratioHighPct: number;
@@ -2176,8 +2214,25 @@ export const consoleApi = {
         s3Requests?: number;
         s3SizeBytes?: number;
         cognitoSignIn?: number;
+        cognitoStaffSignIn?: number;
+        cognitoCustomerSignIn?: number;
+        cognitoStaffRefresh?: number;
+        cognitoCustomerRefresh?: number;
         cfRequests?: number;
         cfErrorPct?: number;
+        cfApiRequests?: number;
+        cfMediaRequests?: number;
+        cfApiErrorPct?: number;
+        cfMediaErrorPct?: number;
+        apiStaffReq?: number;
+        apiCustomerReq?: number;
+        apiPublicReq?: number;
+        emailCatOrders?: number;
+        emailCatAuth?: number;
+        emailCatSupport?: number;
+        emailCatAnnouncements?: number;
+        emailCatCatalog?: number;
+        s3ByPrefix?: { prefix: string; bytes: number; objects: number }[];
       }[];
       commerce: {
         razorpay: {

@@ -41,6 +41,30 @@ function DualBadges({
   );
 }
 
+function deltaLabel(curr?: number, prev?: number) {
+  if (curr == null || prev == null) return null;
+  const d = curr - prev;
+  if (d === 0) return null;
+  return d > 0 ? `↑ ${d.toLocaleString("en-IN")}` : `↓ ${Math.abs(d).toLocaleString("en-IN")}`;
+}
+
+const OVERVIEW_TONE: Record<
+  string,
+  "olive" | "gold" | "terracotta" | "danger"
+> = {
+  healthy: "olive",
+  watch: "gold",
+  strained: "terracotta",
+  action: "danger",
+};
+
+const OVERVIEW_LABEL: Record<string, string> = {
+  healthy: "Healthy",
+  watch: "Watch",
+  strained: "Strained",
+  action: "Action needed",
+};
+
 export function DashboardProviders() {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -69,7 +93,7 @@ export function DashboardProviders() {
             : consoleApi.getProvidersStatus("7d"),
           consoleApi.getPaymentsStatus().catch(() => null),
           consoleApi.getShippingStatus().catch(() => null),
-          consoleApi.getProvidersHistory(24).catch(() => null),
+          consoleApi.getProvidersHistory(96).catch(() => null),
         ]);
         setProviders(p);
         setPayments(pay);
@@ -91,6 +115,8 @@ export function DashboardProviders() {
 
   const points = history?.points ?? [];
   const t = providers?.thresholds;
+  const prev = points.length >= 2 ? points[points.length - 2] : undefined;
+  const last = points.length ? points[points.length - 1] : undefined;
   const lineRows = useMemo(
     () =>
       points.map((p) => ({
@@ -98,6 +124,11 @@ export function DashboardProviders() {
         sent: p.brevoSent24h ?? 0,
         credits: p.brevoCredits ?? 0,
         bounces: p.brevoBounces24h ?? 0,
+        emailOrders: p.emailCatOrders ?? 0,
+        emailAuth: p.emailCatAuth ?? 0,
+        emailSupport: p.emailCatSupport ?? 0,
+        emailAnnouncements: p.emailCatAnnouncements ?? 0,
+        emailCatalog: p.emailCatCatalog ?? 0,
         latency: p.neonLatencyMs ?? 0,
         albReq: p.albRequests ?? 0,
         alb5: p.alb5xx ?? 0,
@@ -105,9 +136,19 @@ export function DashboardProviders() {
         s3req: p.s3Requests ?? 0,
         s3sizeGb:
           Math.round(((p.s3SizeBytes ?? 0) / 1_000_000_000) * 1000) / 1000,
-        cognito: p.cognitoSignIn ?? 0,
-        cfReq: p.cfRequests ?? 0,
+        cognitoStaff: p.cognitoStaffSignIn ?? p.cognitoSignIn ?? 0,
+        cognitoCustomer: p.cognitoCustomerSignIn ?? 0,
+        cfApi: p.cfApiRequests ?? p.cfRequests ?? 0,
+        cfMedia: p.cfMediaRequests ?? 0,
         ecsP95: p.ecsP95 ?? 0,
+        apiStaff: p.apiStaffReq ?? 0,
+        apiCustomer: p.apiCustomerReq ?? 0,
+        ...Object.fromEntries(
+          (p.s3ByPrefix ?? []).map((row) => [
+            `s3p_${row.prefix}`,
+            Math.round((row.bytes / 1_000_000_000) * 1000) / 1000,
+          ]),
+        ),
       })),
     [points],
   );
@@ -124,22 +165,26 @@ export function DashboardProviders() {
   const ecs = providers.aws?.ecs;
   const alb = providers.aws?.alb;
   const s3 = providers.aws?.s3;
-  const cognito = providers.aws?.cognito;
-  const cf = providers.aws?.cloudfront?.[0];
+  const staffAuth = providers.aws?.cognitoStaff ?? providers.aws?.cognito;
+  const customerAuth = providers.aws?.cognitoCustomer;
+  const cfApi = (providers.aws?.cloudfront ?? []).find(
+    (c) => (c.label || "").toLowerCase() === "api",
+  ) ?? providers.aws?.cloudfront?.[0];
+  const cfMedia = (providers.aws?.cloudfront ?? []).find((c) =>
+    (c.label || "").toLowerCase().includes("media"),
+  );
+  const vol = providers.aws?.requestVolume;
   const commerce = providers.commerce;
+  const overview = providers.overview;
   const polled = providers.polledAt
     ? new Date(providers.polledAt).toLocaleTimeString("en-IN", {
         hour: "2-digit",
         minute: "2-digit",
       })
     : "—";
-  const creditsUsed =
-    brevo?.creditsLimit && brevo.creditsLimit > 0
-      ? Math.max(0, brevo.creditsLimit - (brevo.creditsRemaining ?? 0))
-      : null;
   const rzpSeries = (commerce?.razorpay.series ?? history?.commerce.razorpay ?? []).map(
     (d) => ({
-      t: d.date.slice(5),
+      t: tickLabel(d.date),
       payments: d.payments ?? 0,
       failed: d.failed ?? 0,
       refunds: d.refunds ?? 0,
@@ -148,9 +193,13 @@ export function DashboardProviders() {
   const delSeries = (
     commerce?.delhivery.series ?? history?.commerce.delhivery ?? []
   ).map((d) => ({
-    t: d.date.slice(5),
+    t: tickLabel(d.date),
     shipments: d.shipments ?? 0,
     delivered: d.delivered ?? 0,
+  }));
+  const s3Inspect = (s3?.byPrefix ?? last?.s3ByPrefix ?? []).map((row) => ({
+    key: `s3p_${row.prefix}`,
+    label: `${row.prefix} GB`,
   }));
 
   return (
@@ -175,8 +224,45 @@ export function DashboardProviders() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {overview ? (
         <Panel className="!p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                Overview
+              </p>
+              <p className="mt-1 text-sm font-medium text-ink">{overview.headline}</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                {overview.summary}
+              </p>
+            </div>
+            <SoftBadge tone={OVERVIEW_TONE[overview.status] ?? "olive"}>
+              {OVERVIEW_LABEL[overview.status] ?? overview.status}
+            </SoftBadge>
+          </div>
+          {overview.findings.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {overview.findings.map((f, i) => (
+                <li
+                  key={`${f.provider}-${f.kind}-${i}`}
+                  className="border-t border-line pt-2 text-[12px]"
+                >
+                  <p className="text-ink">
+                    <span className="uppercase tracking-wider text-muted">
+                      {f.provider} · {f.kind}
+                    </span>
+                    <span className="ml-2">{f.text}</span>
+                  </p>
+                  <p className="mt-0.5 text-muted">{f.recommendation}</p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Panel>
+      ) : null}
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        <Panel className="!p-4 sm:col-span-2 xl:col-span-4">
           <div className="flex items-start justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Email (Brevo)
@@ -199,35 +285,185 @@ export function DashboardProviders() {
               severity={brevo?.severity}
             />
           </div>
-          {creditsUsed != null && brevo?.creditsLimit ? (
-            <div className="mt-3">
-              <QuotaBar
-                used={creditsUsed}
-                max={brevo.creditsLimit}
-                label={`${brevo.planType || "plan"} credits`}
-                warnPct={t?.ratioWarnPct}
-                highPct={t?.ratioHighPct}
-                criticalPct={t?.ratioCriticalPct}
-              />
-            </div>
-          ) : (
-            <p className="mt-3 font-mono text-2xl font-semibold tabular-nums">
-              {brevo?.creditsRemaining ?? "—"}
-              <span className="ml-1 text-[11px] font-medium text-muted">
-                credits left
-              </span>
-            </p>
-          )}
+          <p className="mt-3 font-mono text-2xl font-semibold tabular-nums">
+            {brevo?.creditsRemaining ?? "—"}
+            <span className="ml-1 text-[11px] font-medium text-muted">
+              credits left
+            </span>
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {brevo?.sentLast24h ?? 0} sent · 24h
+            {(brevo?.bounces24h ?? 0) > 0
+              ? ` · ${brevo?.bounces24h} bounces`
+              : ""}
+            {providers.otpSendsLast24h
+              ? ` · ${providers.otpSendsLast24h} OTP`
+              : ""}
+            {deltaLabel(last?.brevoSent24h, prev?.brevoSent24h)
+              ? ` · ${deltaLabel(last?.brevoSent24h, prev?.brevoSent24h)} vs last poll`
+              : ""}
+          </p>
           <UsageLine
             rows={lineRows}
+            caption="Last 24 hours"
             series={[
-              { key: "sent", label: "Sent 24h" },
+              { key: "sent", label: "Sent (rolling 24h)" },
               { key: "bounces", label: "Bounces", color: "#dc2626" },
+            ]}
+            inspect={[
+              { key: "emailOrders", label: "Orders" },
+              { key: "emailAuth", label: "Auth" },
+              { key: "emailSupport", label: "Support" },
+              { key: "emailAnnouncements", label: "Announcements" },
+              { key: "emailCatalog", label: "Catalog" },
             ]}
           />
         </Panel>
 
-        <Panel className="!p-4">
+        <Panel className="!p-4 sm:col-span-2 xl:col-span-2">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Auth
+            </p>
+            <DualBadges
+              connection={
+                staffAuth?.configured || customerAuth?.configured
+                  ? "Connected"
+                  : "Local"
+              }
+              connKind={
+                staffAuth?.configured || customerAuth?.configured ? "ok" : "local"
+              }
+              severity={staffAuth?.severity}
+            />
+          </div>
+          <div className="mt-3 space-y-2 text-[12px]">
+            <p>
+              <span className="text-muted">Staff</span>
+              {" · "}
+              {staffAuth?.signInSuccesses ?? 0} sign-in
+              {" · "}
+              {staffAuth?.tokenRefreshSuccesses ?? 0} refresh
+              <span className="text-muted"> · 24h</span>
+            </p>
+            <p>
+              <span className="text-muted">Customer</span>
+              {" · "}
+              {customerAuth?.signInSuccesses ?? 0} sign-in
+              {" · "}
+              {customerAuth?.tokenRefreshSuccesses ?? 0} refresh
+              <span className="text-muted"> · 24h</span>
+            </p>
+          </div>
+          <UsageLine
+            rows={lineRows}
+            series={[
+              { key: "cognitoStaff", label: "Staff sign-in" },
+              { key: "cognitoCustomer", label: "Customer sign-in" },
+            ]}
+          />
+        </Panel>
+
+        <Panel className="!p-4 sm:col-span-2 xl:col-span-4">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              API
+            </p>
+            <DualBadges
+              connection={ecs?.configured ? "Running" : "Local"}
+              connKind={ecs?.configured ? "ok" : "local"}
+              severity={ecs?.severity}
+            />
+          </div>
+          {ecs?.configured ? (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <QuotaBar
+                used={ecs.cpuPct ?? 0}
+                max={100}
+                label="CPU"
+                unit="%"
+                warnPct={t?.ecs.cpuWarn}
+                highPct={t?.ecs.cpuHigh}
+                criticalPct={t?.ecs.cpuCritical}
+              />
+              <QuotaBar
+                used={ecs.memoryPct ?? 0}
+                max={100}
+                label="Memory"
+                unit="%"
+                warnPct={t?.ecs.cpuWarn}
+                highPct={t?.ecs.cpuHigh}
+                criticalPct={t?.ecs.cpuCritical}
+              />
+            </div>
+          ) : (
+            <p className="mt-3 text-[11px] text-muted">
+              No ECS cluster in this environment
+            </p>
+          )}
+          <p className="mt-2 text-[11px] text-muted">
+            Staff {vol?.last24h.staff ?? 0} · customer {vol?.last24h.customer ?? 0}
+            {" · "}
+            public {vol?.last24h.public ?? 0} req · 24h
+            {alb?.target5xx
+              ? ` · ${alb.target5xx} 5xx`
+              : ""}
+            {deltaLabel(last?.alb5xx, prev?.alb5xx)
+              ? ` · ${deltaLabel(last?.alb5xx, prev?.alb5xx)} 5xx vs last poll`
+              : ""}
+          </p>
+          <UsageLine
+            rows={lineRows}
+            series={[
+              { key: "apiStaff", label: "Staff req · 15m" },
+              { key: "apiCustomer", label: "Customer req · 15m" },
+              { key: "alb5", label: "5xx", color: "#dc2626" },
+              { key: "ecsP95", label: "p95 ms" },
+            ]}
+          />
+        </Panel>
+
+        <Panel className="!p-4 sm:col-span-2 xl:col-span-2">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              CDN
+            </p>
+            <DualBadges
+              connection={cfApi?.configured || cfMedia?.configured ? "Connected" : "Local"}
+              connKind={
+                cfApi?.configured || cfMedia?.configured ? "ok" : "local"
+              }
+              severity={cfApi?.severity}
+            />
+          </div>
+          <div className="mt-3 space-y-2 text-[12px]">
+            <p>
+              <span className="text-muted">API edge</span>
+              {" · "}
+              {(cfApi?.requests24h ?? 0).toLocaleString("en-IN")} req
+              {cfApi?.errorRatePct != null
+                ? ` · ${cfApi.errorRatePct}% errors`
+                : ""}
+            </p>
+            <p>
+              <span className="text-muted">Media</span>
+              {" · "}
+              {(cfMedia?.requests24h ?? 0).toLocaleString("en-IN")} req
+              {cfMedia?.errorRatePct != null
+                ? ` · ${cfMedia.errorRatePct}% errors`
+                : ""}
+            </p>
+          </div>
+          <UsageLine
+            rows={lineRows}
+            series={[
+              { key: "cfApi", label: "API edge" },
+              { key: "cfMedia", label: "Media" },
+            ]}
+          />
+        </Panel>
+
+        <Panel className="!p-4 sm:col-span-1 xl:col-span-3">
           <div className="flex items-start justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Database (Neon)
@@ -282,71 +518,7 @@ export function DashboardProviders() {
           />
         </Panel>
 
-        <Panel className="!p-4">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
-              API (ECS)
-            </p>
-            <DualBadges
-              connection={ecs?.configured ? "Running" : "Local"}
-              connKind={ecs?.configured ? "ok" : "local"}
-              severity={ecs?.severity}
-            />
-          </div>
-          {ecs?.configured ? (
-            <div className="mt-3 space-y-2">
-              <QuotaBar
-                used={ecs.cpuPct ?? 0}
-                max={100}
-                label="CPU"
-                unit="%"
-                warnPct={t?.ecs.cpuWarn}
-                highPct={t?.ecs.cpuHigh}
-                criticalPct={t?.ecs.cpuCritical}
-              />
-              <QuotaBar
-                used={ecs.memoryPct ?? 0}
-                max={100}
-                label="Memory"
-                unit="%"
-                warnPct={t?.ecs.cpuWarn}
-                highPct={t?.ecs.cpuHigh}
-                criticalPct={t?.ecs.cpuCritical}
-              />
-            </div>
-          ) : (
-            <p className="mt-3 text-[11px] text-muted">
-              No ECS cluster in this environment
-            </p>
-          )}
-          <UsageLine
-            rows={lineRows}
-            series={[{ key: "ecsP95", label: "p95 ms" }]}
-          />
-        </Panel>
-
-        <Panel className="!p-4">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
-              Load balancer
-            </p>
-            <DualBadges
-              connection={alb?.configured ? "Healthy" : "Local"}
-              connKind={alb?.configured ? "ok" : "local"}
-              severity={alb?.severity}
-            />
-          </div>
-          <UsageLine
-            rows={lineRows}
-            series={[
-              { key: "albReq", label: "Requests" },
-              { key: "alb5", label: "5xx", color: "#dc2626" },
-              { key: "albP95", label: "p95 ms" },
-            ]}
-          />
-        </Panel>
-
-        <Panel className="!p-4">
+        <Panel className="!p-4 sm:col-span-1 xl:col-span-3">
           <div className="flex items-start justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Media (S3)
@@ -371,66 +543,26 @@ export function DashboardProviders() {
               ? ` · ${s3.requests24h.toLocaleString("en-IN")} requests · 24h`
               : ""}
           </p>
+          {s3?.byPrefix?.length ? (
+            <ul className="mt-2 space-y-0.5 text-[11px] text-muted">
+              {s3.byPrefix.slice(0, 6).map((row) => (
+                <li key={row.prefix} className="flex justify-between gap-2">
+                  <span>{row.prefix}</span>
+                  <span className="tabular-nums">
+                    {formatStorage(row.bytes)} · {row.objects}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <UsageLine
             rows={lineRows}
             series={[{ key: "s3sizeGb", label: "Storage GB", color: "#0D9488" }]}
-          />
-          <UsageLine
-            rows={lineRows}
-            series={[{ key: "s3req", label: "Requests" }]}
+            inspect={s3Inspect}
           />
         </Panel>
 
-        <Panel className="!p-4">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
-              Staff auth (Cognito)
-            </p>
-            <DualBadges
-              connection={cognito?.configured ? "Connected" : "Local"}
-              connKind={cognito?.configured ? "ok" : "local"}
-              severity={cognito?.severity}
-            />
-          </div>
-          <UsageLine
-            rows={lineRows}
-            series={[{ key: "cognito", label: "Sign-in 24h" }]}
-          />
-        </Panel>
-
-        {cf ? (
-          <Panel className="!p-4">
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
-                CDN ({cf.label || "CloudFront"})
-              </p>
-              <DualBadges
-                connection={cf.configured ? "Connected" : "Local"}
-                connKind={cf.configured ? "ok" : "local"}
-                severity={cf.severity}
-              />
-            </div>
-            {cf.configured ? (
-              <div className="mt-3">
-                <QuotaBar
-                  used={cf.errorRatePct ?? 0}
-                  max={100}
-                  label="Error rate"
-                  unit="%"
-                  warnPct={t?.cloudfront.errorWarnPct}
-                  highPct={t?.cloudfront.errorCriticalPct}
-                  criticalPct={t?.cloudfront.errorCriticalPct}
-                />
-              </div>
-            ) : null}
-            <UsageLine
-              rows={lineRows}
-              series={[{ key: "cfReq", label: "Requests" }]}
-            />
-          </Panel>
-        ) : null}
-
-        <Panel className="!p-4">
+        <Panel className="!p-4 sm:col-span-1 xl:col-span-3">
           <div className="flex items-start justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Razorpay
@@ -486,7 +618,7 @@ export function DashboardProviders() {
           />
         </Panel>
 
-        <Panel className="!p-4">
+        <Panel className="!p-4 sm:col-span-1 xl:col-span-3">
           <div className="flex items-start justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Delhivery

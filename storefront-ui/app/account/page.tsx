@@ -46,6 +46,7 @@ import {
   ticketStatusLabel,
 } from "@/lib/support-labels";
 import { safeNextPath } from "@/lib/safe-href";
+import Presence from "@/components/presence";
 
 type Tab = "orders" | "profile" | "questions" | "support";
 const OTP_LEN = 6;
@@ -441,7 +442,8 @@ function AccountContent() {
   return (
     <>
     <div className="skeleton-swap-in">
-      <header className="account-panel-heading animate-panel-in">
+      <Presence childKey={tab} variant="fade-up" mode="wait">
+      <header className="account-panel-heading">
         <h1 className="font-serif text-[1.85rem] tracking-tight text-ink sm:text-3xl lg:text-4xl">
           {titles[tab] || titles.orders}
         </h1>
@@ -1261,6 +1263,7 @@ function AccountContent() {
           )}
         </section>
       )}
+      </Presence>
     </div>
     <ShipmentTrackDrawer
       open={Boolean(trackOrder)}

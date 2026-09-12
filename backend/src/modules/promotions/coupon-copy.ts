@@ -66,6 +66,40 @@ function datePhrase(c: CouponCopyInput) {
   return null;
 }
 
+/** Campaign / Offers / bar landing — always shop or home, never multi-collection URLs. */
+export function shopHrefForCoupon(
+  appliesTo: CouponAppliesTo,
+  code: string,
+): string {
+  switch (appliesTo) {
+    case CouponAppliesTo.CUSTOMERS:
+      return '/';
+    case CouponAppliesTo.PRODUCTS:
+    case CouponAppliesTo.COLLECTION:
+      return `/shop?offer=${encodeURIComponent(code)}`;
+    default:
+      return '/shop';
+  }
+}
+
+export function shopCtaForCoupon(coupon: {
+  appliesTo: CouponAppliesTo;
+  code: string;
+}): { ctaLabel: string; ctaHref: string } {
+  switch (coupon.appliesTo) {
+    case CouponAppliesTo.CUSTOMERS:
+      return { ctaLabel: 'Visit YYEKAH', ctaHref: '/' };
+    case CouponAppliesTo.PRODUCTS:
+    case CouponAppliesTo.COLLECTION:
+      return {
+        ctaLabel: 'Shop the offer',
+        ctaHref: shopHrefForCoupon(coupon.appliesTo, coupon.code),
+      };
+    default:
+      return { ctaLabel: 'Shop', ctaHref: '/shop' };
+  }
+}
+
 /** Shared storefront + campaign copy (auto-apply, never “use code”). */
 export function formatCouponOfferCopy(c: CouponCopyInput) {
   const off = headline(c);

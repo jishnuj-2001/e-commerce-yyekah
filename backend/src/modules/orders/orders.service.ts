@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -72,6 +73,8 @@ export type ShippingInput = {
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventory: InventoryService,
@@ -628,6 +631,51 @@ export class OrdersService {
     );
   }
 
+  private async filterInStockLines<
+    T extends { variantId: string; quantity: number },
+  >(lines: T[]): Promise<T[]> {
+    if (!lines.length) return [];
+    const variants = await this.prisma.productVariant.findMany({
+      where: { id: { in: [...new Set(lines.map((l) => l.variantId))] } },
+      select: { id: true, onHand: true, reserved: true },
+    });
+    const atp = new Map(
+      variants.map((v) => [v.id, Math.max(0, v.onHand - v.reserved)]),
+    );
+    return lines.filter((l) => (atp.get(l.variantId) ?? 0) >= l.quantity);
+  }
+
+  private async quoteOnLines(
+    lines: PlanLineInput[],
+    market: ResolvedMarket,
+    opts?: {
+      email?: string;
+      userId?: string;
+      couponCode?: string;
+      allowExplicitCode?: boolean;
+    },
+  ): Promise<{ discountPaise: number; appliedCode: string | null }> {
+    const inStock = await this.filterInStockLines(lines);
+    const subtotalPaise = inStock.reduce(
+      (s, l) => s + l.unitPaise * l.quantity,
+      0,
+    );
+    const quoted = await this.promotions.resolveCheckoutDiscount(
+      this.discountContext(inStock, subtotalPaise, market, opts),
+    );
+    if (!quoted) return { discountPaise: 0, appliedCode: null };
+    return {
+      discountPaise: this.clampDiscountPaise(
+        quoted.discountPaise,
+        Math.min(
+          quoted.qualifyingSubtotalPaise,
+          subtotalPaise,
+        ),
+      ),
+      appliedCode: quoted.coupon.code,
+    };
+  }
+
   private coalesceCheckoutItems(
     items: CheckoutItemInput[],
     maxQty: number,
@@ -947,25 +995,12 @@ export class OrdersService {
       countryCode,
     });
     const resolved = await this.resolveCheckoutLines(input.items, market.handle);
-    const subtotalPaise = resolved.reduce(
-      (s, l) => s + l.unitPaise * l.quantity,
-      0,
-    );
-    let discountPaise = 0;
-    let appliedCode: string | null = null;
-    const quoted = await this.promotions.resolveCheckoutDiscount(
-      this.discountContext(resolved, subtotalPaise, market, {
-        email: input.email,
-        userId: input.userId,
-      }),
-    );
-    if (quoted) {
-      discountPaise = this.clampDiscountPaise(
-        quoted.discountPaise,
-        subtotalPaise,
-      );
-      appliedCode = quoted.coupon.code;
-    }
+    const quoted = await this.quoteOnLines(resolved, market, {
+      email: input.email,
+      userId: input.userId,
+    });
+    const discountPaise = quoted.discountPaise;
+    const appliedCode = quoted.appliedCode;
 
     const plan = isIndiaCountry(countryCode)
       ? await this.allocation.buildPlan({
@@ -1091,23 +1126,14 @@ export class OrdersService {
       0,
     );
 
-    let discountPaise = 0;
-    let appliedCode: string | null = null;
-    const quoted = await this.promotions.resolveCheckoutDiscount(
-      this.discountContext(resolved, subtotalPaise, market, {
-        email: input.accountEmail,
-        userId: input.userId,
-      }),
-    );
-    if (quoted) {
-      discountPaise = this.clampDiscountPaise(
-        quoted.discountPaise,
-        subtotalPaise,
-      );
-      appliedCode = quoted.coupon.code;
-    }
+    const quoted = await this.quoteOnLines(resolved, market, {
+      email: input.accountEmail,
+      userId: input.userId,
+    });
+    let discountPaise = quoted.discountPaise;
+    let appliedCode = quoted.appliedCode;
 
-    const plan = isIndiaCountry(countryCode)
+    let plan = isIndiaCountry(countryCode)
       ? await this.allocation.buildPlan({
           lines: resolved,
           destPin: shipping.pincode.replace(/\D/g, '').slice(0, 6),
@@ -1127,6 +1153,37 @@ export class OrdersService {
         unavailable: plan.unavailable,
         code: 'FULFILLMENT_UNAVAILABLE',
       });
+    }
+
+    const plannedLines = plan.packs.flatMap((p) => p.lines);
+    const requoted = await this.quoteOnLines(plannedLines, market, {
+      email: input.accountEmail,
+      userId: input.userId,
+    });
+    if (requoted.discountPaise !== discountPaise) {
+      discountPaise = requoted.discountPaise;
+      appliedCode = requoted.appliedCode;
+      plan = isIndiaCountry(countryCode)
+        ? await this.allocation.buildPlan({
+            lines: resolved,
+            destPin: shipping.pincode.replace(/\D/g, '').slice(0, 6),
+            discountPaise,
+            marketId: market.id,
+          })
+        : await this.buildInternationalPlan({
+            lines: resolved,
+            destPostal: shipping.pincode,
+            countryCode,
+            market,
+            discountPaise,
+          });
+      if (!plan.canCheckout) {
+        throw new FulfillmentUnavailableException({
+          message: plan.message || 'Some items cannot be delivered',
+          unavailable: plan.unavailable,
+          code: 'FULFILLMENT_UNAVAILABLE',
+        });
+      }
     }
 
     const totalPaise = plan.totalPaise;
@@ -1415,24 +1472,15 @@ export class OrdersService {
       0,
     );
 
-    let discountPaise = 0;
-    let appliedCode: string | null = null;
     const primaryMarket = await this.markets.resolveRequired();
-    const quoted = await this.promotions.resolveCheckoutDiscount(
-      this.discountContext(resolved, subtotalPaise, primaryMarket, {
-        email,
-        userId: user?.id,
-        couponCode: input.couponCode,
-        allowExplicitCode: true,
-      }),
-    );
-    if (quoted) {
-      discountPaise = this.clampDiscountPaise(
-        quoted.discountPaise,
-        subtotalPaise,
-      );
-      appliedCode = quoted.coupon.code;
-    }
+    const quoted = await this.quoteOnLines(resolved, primaryMarket, {
+      email,
+      userId: user?.id,
+      couponCode: input.couponCode,
+      allowExplicitCode: true,
+    });
+    let discountPaise = quoted.discountPaise;
+    let appliedCode = quoted.appliedCode;
 
     const plan = await this.allocation.buildPlan({
       lines: resolved,
@@ -1906,7 +1954,15 @@ export class OrdersService {
 
       await this.commitOrderStock(tx, order);
       if (order.couponCode) {
-        await this.promotions.incrementUsageByCode(tx, order.couponCode);
+        try {
+          await this.promotions.incrementUsageByCode(tx, order.couponCode);
+        } catch (err) {
+          this.logger.error(
+            `Coupon usage increment failed after capture for ${order.orderNumber}: ${
+              err instanceof Error ? err.message : err
+            }`,
+          );
+        }
       }
 
       await tx.order.update({

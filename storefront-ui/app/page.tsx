@@ -10,6 +10,8 @@ import {
 } from "@/lib/collections-api";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
+import { awaitAtLeast } from "@/lib/await-at-least";
+import Presence from "@/components/presence";
 
 export default function HomePage() {
   const [featured, setFeatured] = useState<PublicCollection | null | undefined>(
@@ -25,7 +27,7 @@ export default function HomePage() {
     }
     let cancelled = false;
     setFeatured(undefined);
-    void getFeaturedCollectionClient(marketHandle || undefined)
+    void awaitAtLeast(getFeaturedCollectionClient(marketHandle || undefined))
       .then((row) => {
         if (!cancelled) setFeatured(row);
       })
@@ -43,6 +45,7 @@ export default function HomePage() {
 
   if (!featured) {
     return (
+      <Presence childKey="empty" variant="fade-up">
       <main className="flex min-h-[70vh] flex-col items-center justify-center bg-paper px-6 text-center">
         <p className="text-[11px] uppercase tracking-[0.2em] text-muted">
           YYEKAH
@@ -63,6 +66,7 @@ export default function HomePage() {
           </Link>
         </div>
       </main>
+      </Presence>
     );
   }
 

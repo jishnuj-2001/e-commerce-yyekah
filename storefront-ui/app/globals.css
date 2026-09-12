@@ -1272,6 +1272,7 @@ body {
   .drawer-panel > * {
     position: relative;
     z-index: 1;
+    animation: presence-in-from-left 0.38s cubic-bezier(0.2, 0, 0, 1) both;
   }
 
   .modal-is-leaving .drawer-panel {
@@ -1336,6 +1337,9 @@ body {
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .drawer-panel > * {
+      animation: none;
+    }
     .qa-thread,
     .qa-chip,
     .qa-copy {
@@ -1690,12 +1694,10 @@ body {
 @keyframes magazine-hero-line-in {
   from {
     opacity: 0;
-    filter: blur(14px);
-    transform: translateY(36px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
-    filter: blur(0);
     transform: none;
   }
 }
@@ -1891,22 +1893,7 @@ body {
   pointer-events: none;
 }
 
-.magazine-overview-copy {
-  position: absolute;
-  left: 1rem;
-  bottom: 1rem;
-  z-index: 4;
-  max-width: min(100% - 2rem, 22rem);
-  padding: 1rem 1.15rem 1.15rem;
-}
-
-@media (min-width: 640px) {
-  .magazine-overview-copy {
-    left: 1.35rem;
-    bottom: 1.35rem;
-    padding: 1.2rem 1.35rem 1.35rem;
-  }
-}
+/* Overview copy sits in the grid column — not over the image. */
 
 /* Photoshoot — bordered frames, mobile stack */
 .magazine-photoshoot-grid {
@@ -2263,16 +2250,11 @@ body {
 }
 
 .magazine-editions-card-slides {
+  display: grid;
   position: relative;
-  min-height: 12.5rem;
+  min-height: 0;
   margin-top: 0;
   overflow: hidden;
-}
-
-.magazine-editions-card .magazine-craft-slide.is-leave,
-.magazine-editions-card .magazine-craft-slide.is-wait {
-  inset: 0 auto auto 0;
-  right: 0;
 }
 
 @media (min-width: 1024px) {
@@ -2298,8 +2280,7 @@ body {
     border-left: 1px solid var(--line);
   }
 
-  .magazine-editions-card-copy .magazine-editions-card-slides,
-  .magazine-editions-card-copy .magazine-craft-slide {
+  .magazine-editions-card-copy .magazine-editions-card-slides {
     max-width: 26rem;
   }
 }
@@ -2337,13 +2318,54 @@ body {
 }
 
 .magazine-overview-copy {
+  display: grid;
   position: relative;
-  min-height: 7.5rem;
+  left: auto;
+  bottom: auto;
+  z-index: auto;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  align-content: start;
 }
 
-.magazine-overview-copy .magazine-craft-slide.is-leave,
-.magazine-overview-copy .magazine-craft-slide.is-wait {
-  inset: 0;
+.magazine-overview-copy > .magazine-craft-slide,
+.magazine-editions-card-slides > .magazine-craft-slide {
+  grid-area: 1 / 1;
+  position: relative;
+  inset: auto;
+  width: 100%;
+  filter: none;
+  transform: none;
+}
+
+.magazine-overview-copy > .magazine-craft-slide.is-leave,
+.magazine-overview-copy > .magazine-craft-slide.is-wait,
+.magazine-editions-card-slides > .magazine-craft-slide.is-leave,
+.magazine-editions-card-slides > .magazine-craft-slide.is-wait {
+  position: relative;
+  inset: auto;
+  opacity: 0;
+  filter: none;
+  transform: none;
+  pointer-events: none;
+}
+
+/* Same type on every slide — no clamp / breakpoint jump. */
+.magazine-overview-copy h2,
+.magazine-editions-card-copy h3,
+.magazine-band-title {
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.magazine-overview-copy .magazine-band-body,
+.magazine-editions-card-copy .magazine-band-body,
+.magazine-band-body {
+  font-size: 14px;
+  line-height: 1.75;
 }
 
 .magazine-craft-slide.is-wait h2,
@@ -2354,9 +2376,9 @@ body {
 .magazine-craft-slide.is-leave p,
 .magazine-craft-slide.is-wait .cta-link,
 .magazine-craft-slide.is-leave .cta-link {
-  opacity: 0;
-  filter: blur(8px);
-  transform: translate3d(14px, 0, 0);
+  opacity: 1;
+  filter: none;
+  transform: none;
 }
 
 .magazine-craft-slide.is-enter h2,
@@ -2372,14 +2394,7 @@ body {
 .magazine-craft-slide h3,
 .magazine-craft-slide p,
 .magazine-craft-slide .cta-link {
-  transition:
-    opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.magazine-craft-slide p {
-  transition-delay: 0.08s;
+  transition: none;
 }
 
 .magazine-craft-dots {
@@ -2437,7 +2452,7 @@ body {
 
 .hero-copy-in,
 .shop-collection-banner-copy {
-  animation: magazine-hero-in 0.85s cubic-bezier(0.2, 0, 0, 1) 0.2s both;
+  animation: presence-in-from-right 0.85s cubic-bezier(0.2, 0, 0, 1) 0.2s both;
 }
 
 .magazine-swap-item.is-wait h3,
@@ -2864,6 +2879,215 @@ body {
   animation: panel-in 0.36s cubic-bezier(0.2, 0, 0, 1) both;
 }
 
+.presence-item .tab-panel {
+  animation: none;
+}
+
+.presence {
+  min-width: 0;
+}
+
+.presence--cross {
+  display: grid;
+  isolation: isolate;
+}
+
+.presence--cross > .presence-item {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.presence-item.is-leave {
+  pointer-events: none;
+}
+
+.presence--fade .presence-item.is-enter {
+  animation: presence-fade-in 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.presence--fade .presence-item.is-leave {
+  animation: presence-fade-out 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.presence--fade-up .presence-item.is-enter {
+  animation: presence-in-from-below 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.presence--fade-up .presence-item.is-leave {
+  animation: presence-out-down 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.presence--inward-left .presence-item.is-enter {
+  animation: presence-in-from-right 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.presence--inward-left .presence-item.is-leave {
+  animation: presence-out-left 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.presence--inward-right .presence-item.is-enter {
+  animation: presence-in-from-left 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.presence--inward-right .presence-item.is-leave {
+  animation: presence-out-right 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.presence--inward-top .presence-item.is-enter {
+  animation: presence-in-from-below 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.presence--inward-top .presence-item.is-leave {
+  animation: presence-out-up 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.presence--inward-bottom .presence-item.is-enter {
+  animation: presence-in-from-above 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.presence--inward-bottom .presence-item.is-leave {
+  animation: presence-out-down 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes presence-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes presence-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes presence-in-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes presence-in-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes presence-in-from-below {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes presence-in-from-above {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes presence-out-left {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+@keyframes presence-out-right {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+@keyframes presence-out-up {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes presence-out-down {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.inward-enter-top {
+  animation: presence-in-from-below 0.5s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.inward-enter-left {
+  animation: presence-in-from-right 0.5s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.inward-enter-right {
+  animation: presence-in-from-left 0.5s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.inward-enter-bottom {
+  animation: presence-in-from-above 0.5s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.overlay-inward-left,
+.overlay-edge-left .magazine-hero-line,
+.overlay-edge-left .hero-glass-line,
+.overlay-edge-left.shop-collection-banner-copy,
+.overlay-edge-left.hero-copy-in {
+  animation-name: presence-in-from-right;
+}
+.overlay-inward-right,
+.overlay-edge-right .magazine-hero-line,
+.overlay-edge-right .hero-glass-line,
+.overlay-edge-right.hero-copy-in {
+  animation-name: presence-in-from-left;
+}
+.overlay-inward-top,
+.overlay-edge-top .magazine-hero-line,
+.overlay-edge-top .hero-glass-line,
+.overlay-edge-top.hero-copy-in {
+  animation-name: presence-in-from-below;
+}
+.overlay-inward-bottom,
+.overlay-edge-bottom .magazine-hero-line,
+.overlay-edge-bottom .hero-glass-line,
+.overlay-edge-bottom.hero-copy-in {
+  animation-name: presence-in-from-above;
+}
+
+.overlay-inward-left,
+.overlay-inward-right,
+.overlay-inward-top,
+.overlay-inward-bottom {
+  animation-duration: 0.55s;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  animation-fill-mode: both;
+}
+
 /* Scroll / section reveals — blur + liquid-glass slide, slow ease from the bottom. */
 .section-reveal {
   opacity: 1;
@@ -2909,6 +3133,30 @@ body {
   filter: blur(12px);
 }
 
+.section-reveal--inward-left {
+  transform: translateX(12px);
+  opacity: 0.001;
+  filter: none;
+}
+
+.section-reveal--inward-right {
+  transform: translateX(-12px);
+  opacity: 0.001;
+  filter: none;
+}
+
+.section-reveal--inward-top {
+  transform: translateY(12px);
+  opacity: 0.001;
+  filter: none;
+}
+
+.section-reveal--inward-bottom {
+  transform: translateY(-12px);
+  opacity: 0.001;
+  filter: none;
+}
+
 .section-reveal.is-in {
   opacity: 1;
   transform: none;
@@ -2949,12 +3197,10 @@ body {
 @keyframes magazine-band-in {
   from {
     opacity: 0.001;
-    filter: blur(12px);
     transform: translateY(28px);
   }
   to {
     opacity: 1;
-    filter: none;
     transform: none;
   }
 }
@@ -3081,6 +3327,12 @@ body {
     opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0s,
     transform 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0s,
     filter 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0s;
+}
+
+.magazine-section .magazine-overview-copy.magazine-reveal-text,
+.magazine-section .magazine-editions-card-copy.magazine-reveal-text {
+  filter: none;
+  transform: none;
 }
 
 .magazine-section .magazine-reveal-text.reveal-fade-down,
@@ -3230,7 +3482,7 @@ body {
 @keyframes magazine-hero-in {
   from {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
@@ -3256,7 +3508,7 @@ body {
 @keyframes magazine-hero-runway-in {
   from {
     opacity: 0;
-    transform: translateX(-18px);
+    transform: translateX(12px);
   }
   to {
     opacity: 1;
@@ -3350,6 +3602,15 @@ body {
   .android-progress,
   .android-progress-head,
   .android-busy-enter,
+  .presence-item,
+  .inward-enter-top,
+  .inward-enter-left,
+  .inward-enter-right,
+  .inward-enter-bottom,
+  .overlay-inward-left,
+  .overlay-inward-right,
+  .overlay-inward-top,
+  .overlay-inward-bottom,
   .section-reveal,
   .section-reveal-item,
   .stagger-rise > *,

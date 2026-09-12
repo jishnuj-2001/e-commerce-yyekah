@@ -1069,6 +1069,7 @@ export type PublicOffer = {
   endsAt: string | null;
   appliesTo?: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS";
   marketId?: string | null;
+  shopHref?: string;
 };
 
 export async function fetchOffers(ctx?: { marketId?: string }) {
@@ -1087,6 +1088,14 @@ export async function fetchOffers(ctx?: { marketId?: string }) {
   }
 }
 
+export type PromoNearMiss = {
+  label: string | null;
+  value: number;
+  needPaise: number;
+  appliesTo: "ALL" | "COLLECTION" | "PRODUCTS" | "CUSTOMERS";
+  qualifyingSubtotalPaise: number;
+};
+
 export type PromoQuote = {
   discountPaise: number;
   code: string | null;
@@ -1096,38 +1105,37 @@ export type PromoQuote = {
   value: number | null;
   qualifyingProductIds: string[];
   qualifyingSubtotalPaise: number;
+  nearMiss: PromoNearMiss | null;
 };
 
 export async function quotePromotion(
-  subtotalPaise: number,
-  ctx?: {
-    productIds?: string[];
-    lines?: { productId: string; paise: number }[];
-    marketId?: string;
-  },
+  items: { productId: string; size: string; quantity: number }[],
+  marketHandle?: string,
 ): Promise<PromoQuote> {
-  const res = await fetch(`${API_URL}/promotions/quote`, {
+  const qs = marketHandle
+    ? `?market=${encodeURIComponent(marketHandle)}`
+    : "";
+  const res = await fetch(`${API_URL}/promotions/quote${qs}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...API_CREDENTIALS,
-    body: JSON.stringify({
-      subtotalPaise,
-      productIds: ctx?.productIds,
-      lines: ctx?.lines,
-      marketId: ctx?.marketId,
-    }),
+    body: JSON.stringify({ items }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(
-      (err as { message?: string | string[] }).message
-        ? Array.isArray((err as { message: string[] }).message)
-          ? (err as { message: string[] }).message.join(", ")
-          : String((err as { message: string }).message)
-        : "Could not apply coupon",
-    );
+    return {
+      discountPaise: 0,
+      code: null,
+      label: null,
+      autoApplied: false,
+      appliesTo: null,
+      value: null,
+      qualifyingProductIds: [],
+      qualifyingSubtotalPaise: 0,
+      nearMiss: null,
+    };
   }
   const data = (await res.json()) as PromoQuote;
+  const near = data.nearMiss;
   return {
     discountPaise: data.discountPaise ?? 0,
     code: data.code ?? null,
@@ -1139,6 +1147,16 @@ export async function quotePromotion(
       ? data.qualifyingProductIds
       : [],
     qualifyingSubtotalPaise: data.qualifyingSubtotalPaise ?? 0,
+    nearMiss:
+      near && near.needPaise > 0 && near.value > 0
+        ? {
+            label: near.label ?? null,
+            value: near.value,
+            needPaise: near.needPaise,
+            appliesTo: near.appliesTo,
+            qualifyingSubtotalPaise: near.qualifyingSubtotalPaise ?? 0,
+          }
+        : null,
   };
 }
 

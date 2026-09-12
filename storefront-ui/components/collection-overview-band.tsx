@@ -28,8 +28,8 @@ function sameCopy(a: string, b: string) {
   );
 }
 
-function slideClass(i: number, active: number, leaving: number | null, ready: boolean) {
-  if (ready && i === active) return "magazine-craft-slide is-enter";
+function slideClass(i: number, active: number, leaving: number | null) {
+  if (i === active) return "magazine-craft-slide is-enter";
   if (leaving != null && i === leaving) return "magazine-craft-slide is-leave";
   return "magazine-craft-slide is-wait";
 }
@@ -80,21 +80,7 @@ export function CollectionOverviewBand({
   const hasCopy = copySlides.some((s) => s.heading || s.body);
   const [slide, setSlide] = useState(0);
   const [leaving, setLeaving] = useState<number | null>(null);
-  const [ready, setReady] = useState(false);
   const prev = useRef(0);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = rootRef.current?.closest(".section-reveal");
-    if (!el) return;
-    const sync = () => {
-      if (el.classList.contains("is-in")) setReady(true);
-    };
-    sync();
-    const mo = new MutationObserver(sync);
-    mo.observe(el, { attributes: true, attributeFilter: ["class"] });
-    return () => mo.disconnect();
-  }, []);
 
   useEffect(() => {
     if (prev.current === slide) return;
@@ -119,10 +105,7 @@ export function CollectionOverviewBand({
         eyebrow="Overview"
         className="mx-auto mb-6 max-w-[1400px] sm:mb-8"
       />
-      <div
-        ref={rootRef}
-        className={`mx-auto grid max-w-[1400px] items-center gap-6 md:grid-cols-12 md:gap-8 lg:gap-10`}
-      >
+      <div className="mx-auto grid max-w-[1400px] items-center gap-6 md:grid-cols-12 md:gap-8 lg:gap-10">
         {images.length ? (
           <div
             className={`magazine-reveal-media ${hasCopy ? "md:col-span-7" : "md:col-span-12"}`}
@@ -141,17 +124,17 @@ export function CollectionOverviewBand({
             {copySlides.map((s, i) => (
               <div
                 key={`overview-copy-${i}`}
-                className={slideClass(i, slide, leaving, ready)}
+                className={slideClass(i, slide, leaving)}
                 aria-hidden={i !== slide}
               >
                 {s.heading ? (
-                  <h2 className="font-serif text-[clamp(1.5rem,3.5vw,2.5rem)] font-normal leading-[1.1] tracking-tight text-ink">
+                  <h2 className="magazine-band-title font-serif font-normal tracking-tight text-ink">
                     {s.heading}
                   </h2>
                 ) : null}
                 {s.body ? (
                   <p
-                    className={`${s.heading ? "mt-4" : ""} max-w-md text-[14px] leading-[1.75] text-ink/60 sm:text-[15px]`}
+                    className={`${s.heading ? "mt-4" : ""} magazine-band-body max-w-md text-ink/60`}
                   >
                     {s.body}
                   </p>

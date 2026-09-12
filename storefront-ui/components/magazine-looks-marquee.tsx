@@ -43,7 +43,7 @@ function LookCard({
         priority
       />
       {frame.caption ? (
-        <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/65 to-transparent px-3 pb-3 pt-10 text-[11px] leading-snug text-white">
+        <span className="overlay-inward-bottom pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/65 to-transparent px-3 pb-3 pt-10 text-[11px] leading-snug text-white">
           {frame.caption}
         </span>
       ) : null}

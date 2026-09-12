@@ -60,7 +60,7 @@ export function ShopCollectionBanner({
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink/55 via-ink/15 to-ink/25" />
       <div className="relative flex h-full items-end px-5 py-8 sm:items-center sm:px-10 lg:px-16">
-        <div className="shop-collection-banner-copy">
+        <div className="shop-collection-banner-copy overlay-edge-left">
           {season ? (
             <p className="text-[10px] uppercase tracking-[0.42em] text-white/70">
               {season}

@@ -218,9 +218,18 @@ export function emailQuote(bodyHtml: string, label = 'Reply'): string {
 </table>`;
 }
 
-export function emailOtpBody(codeDisplayHandlebars: string): string {
-  return `<p class="yy-ink" style="margin:8px 0 0;font-family:${FONT};font-size:40px;line-height:1.2;font-weight:500;letter-spacing:0.16em;font-variant-numeric:tabular-nums;color:${BRAND.ink}">${codeDisplayHandlebars}</p>
-<p class="yy-muted" style="margin:8px 0 0;font-family:${FONT};font-size:16px;line-height:1.5;color:${BRAND.muted}">Expires in 10 minutes.</p>
+export function emailOtpBody(code: string): string {
+  const digits = code.replace(/\D/g, '') || code.trim();
+  const safe = escapeEmailText(digits);
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:8px 0 0">
+  <tr>
+    <td style="padding:4px 0 0">
+      <p class="yy-muted" style="margin:0 0 10px;font-family:${FONT};font-size:14px;line-height:1.4;color:${BRAND.muted}">Tap the code to select, then copy</p>
+      <code id="yyekah-otp" style="display:inline-block;padding:14px 18px;border:1px solid ${BRAND.line};font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:36px;line-height:1.2;font-weight:500;letter-spacing:0.22em;color:${BRAND.ink};-webkit-user-select:all;user-select:all">${safe}</code>
+    </td>
+  </tr>
+</table>
+<p class="yy-muted" style="margin:16px 0 0;font-family:${FONT};font-size:16px;line-height:1.5;color:${BRAND.muted}">Expires in 10 minutes.</p>
 <p class="yy-muted" style="margin:8px 0 0;font-family:${FONT};font-size:16px;line-height:1.5;color:${BRAND.muted}">If you did not request this code, you can ignore this email.</p>`;
 }
 

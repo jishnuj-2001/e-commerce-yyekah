@@ -68,6 +68,17 @@ function panelTextCenter(pos: PanelPos): boolean {
   return pos === "center" || pos === "top-center" || pos === "bottom-center";
 }
 
+function overlayEdgeClass(pos: PanelPos): string {
+  if (pos === "left" || pos === "top-left" || pos === "bottom-left") {
+    return "overlay-edge-left";
+  }
+  if (pos === "right" || pos === "top-right" || pos === "bottom-right") {
+    return "overlay-edge-right";
+  }
+  if (pos === "top-center") return "overlay-edge-top";
+  return "overlay-edge-bottom";
+}
+
 function HeroVideo({
   src,
   className,
@@ -257,7 +268,7 @@ export function CollectionHero({
         className={`magazine-hero-copy absolute inset-0 z-[2] flex px-5 pb-10 pt-[calc(var(--storefront-chrome-h,5.25rem)+1.25rem)] sm:px-10 sm:pb-14 lg:px-16 ${panelJustify(align)}`}
       >
         <div
-          className={`magazine-hero-copy-text pointer-events-auto max-w-md ${
+          className={`magazine-hero-copy-text pointer-events-auto max-w-md ${overlayEdgeClass(align)} ${
             panelTextCenter(align) ? "text-center" : ""
           }`}
         >

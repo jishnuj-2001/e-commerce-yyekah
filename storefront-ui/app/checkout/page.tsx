@@ -12,7 +12,11 @@ import {
   type FulfillmentPlan,
   type FulfillmentPlanUnavailable,
 } from "@/lib/checkout-api";
-import { fetchBootstrap, quotePromotion } from "@/lib/customer-api";
+import {
+  fetchBootstrap,
+  quotePromotion,
+  type PromoNearMiss,
+} from "@/lib/customer-api";
 import { fetchShippingQuote } from "@/lib/shipping-quote";
 import { savePendingPayment } from "@/lib/last-order";
 import { useCartStore } from "@/store/cart";
@@ -199,6 +203,7 @@ export default function CheckoutPage() {
   const [qualifyingProductIds, setQualifyingProductIds] = useState<string[]>(
     [],
   );
+  const [nearMiss, setNearMiss] = useState<PromoNearMiss | null>(null);
   const [handoffOrder, setHandoffOrder] = useState<string | null>(null);
   const [returnWindowDays, setReturnWindowDays] = useState(1);
   const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
@@ -308,7 +313,6 @@ export default function CheckoutPage() {
   }, [ready, user, isLoggedIn]);
 
   const subtotal = getTotal();
-  const subtotalPaise = Math.round(subtotal * 100);
   const discount = discountPaise / 100;
   const afterDiscount = Math.max(0, subtotal - discount);
   const afterDiscountPaise = Math.round(afterDiscount * 100);
@@ -487,27 +491,20 @@ export default function CheckoutPage() {
     fulfillmentPlan?.destPin,
   ]);
 
-  const promoProductIds = useMemo(
-    () => [...new Set(items.map((i) => i.productId))],
+  const promoItems = useMemo(
+    () =>
+      items.map((i) => ({
+        productId: i.productId,
+        size: i.size,
+        quantity: i.quantity,
+      })),
     [items],
   );
 
-  const promoLines = useMemo(() => {
-    const byProduct = new Map<string, number>();
-    for (const i of items) {
-      const paise = Math.round(i.product.price * i.quantity * 100);
-      byProduct.set(i.productId, (byProduct.get(i.productId) ?? 0) + paise);
-    }
-    return [...byProduct.entries()].map(([productId, paise]) => ({
-      productId,
-      paise,
-    }));
-  }, [items]);
-
-  // Best auto-apply offer for this cart
+  // Best auto-apply offer for this cart — server prices + stock
   useEffect(() => {
     let cancelled = false;
-    if (subtotalPaise <= 0) {
+    if (promoItems.length === 0) {
       setDiscountPaise(0);
       setDiscountLabel(null);
       setAppliedCode(null);
@@ -515,23 +512,21 @@ export default function CheckoutPage() {
       setOfferAppliesTo(null);
       setOfferPercent(null);
       setQualifyingProductIds([]);
+      setNearMiss(null);
       return;
     }
     void (async () => {
       try {
-        const q = await quotePromotion(subtotalPaise, {
-          productIds: promoProductIds,
-          lines: promoLines,
-          marketId: market?.id,
-        });
+        const q = await quotePromotion(promoItems, market?.handle);
         if (cancelled) return;
         setDiscountPaise(q.discountPaise);
-        setDiscountLabel(q.label || q.code);
-        setAppliedCode(q.discountPaise > 0 ? q.code : null);
+        setDiscountLabel(q.label);
+        setAppliedCode(null);
         setAutoApplied(Boolean(q.autoApplied && q.discountPaise > 0));
         setOfferAppliesTo(q.appliesTo);
         setOfferPercent(q.value);
         setQualifyingProductIds(q.qualifyingProductIds);
+        setNearMiss(q.discountPaise > 0 ? null : q.nearMiss);
       } catch {
         if (cancelled) return;
         setDiscountPaise(0);
@@ -541,12 +536,13 @@ export default function CheckoutPage() {
         setOfferAppliesTo(null);
         setOfferPercent(null);
         setQualifyingProductIds([]);
+        setNearMiss(null);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [subtotalPaise, promoProductIds, promoLines, market?.id, user?.id]);
+  }, [promoItems, market?.handle, user?.id]);
 
   if (handoffOrder) {
     return (
@@ -998,7 +994,7 @@ export default function CheckoutPage() {
 
   return (
     <>
-      <main className="mx-auto max-w-[1280px] overflow-x-clip page-enter skeleton-swap-in px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
+      <main className="mx-auto max-w-[1280px] overflow-x-clip inward-enter-top skeleton-swap-in px-4 pb-8 pt-5 sm:px-6 sm:pb-12 sm:pt-8 md:pt-12">
       <div className="stagger-children">
       <CheckoutStepper current={1} scrollOnMount={false} />
       <h1 className="font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem] md:text-[2.75rem]">
@@ -1159,6 +1155,7 @@ export default function CheckoutPage() {
             appliesTo={offerAppliesTo}
             qualifyingCount={qualifyingLineCount}
             itemCount={bagLineCount}
+            nearMiss={nearMiss}
           />
 
           <div className="grid gap-10 md:grid-cols-2 md:items-start md:gap-8">

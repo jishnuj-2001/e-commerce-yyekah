@@ -62,7 +62,7 @@ export class AdminStorefrontBarController {
 
   @Get('preview')
   preview() {
-    return this.bar.listPublic();
+    return this.bar.adminPreview();
   }
 
   @Post()

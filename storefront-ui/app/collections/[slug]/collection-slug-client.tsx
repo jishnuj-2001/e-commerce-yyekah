@@ -10,6 +10,7 @@ import {
 } from "@/lib/collections-api";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
+import { awaitAtLeast } from "@/lib/await-at-least";
 
 /** Static export bakes params.slug as `_`; CloudFront keeps the real URL. */
 function collectionSlugFromPath(pathname: string): string {
@@ -52,7 +53,7 @@ export default function CollectionSlugClient() {
     }
     let cancelled = false;
     setCollection(undefined);
-    void getCollectionBySlugClient(slug, marketHandle || undefined)
+    void awaitAtLeast(getCollectionBySlugClient(slug, marketHandle || undefined))
       .then((row) => {
         if (!cancelled) setCollection(row);
       })

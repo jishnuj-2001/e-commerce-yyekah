@@ -11,8 +11,8 @@ import {
   ProductStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { isIndiaMarket } from '../orders/checkout-market.util';
-import { formatCouponOfferCopy } from './coupon-copy';
+import { MarketResolutionService } from '../markets/market-resolution.service';
+import { formatCouponOfferCopy, shopHrefForCoupon } from './coupon-copy';
 
 export type DiscountQuote = {
   coupon: Coupon;
@@ -24,6 +24,20 @@ export type DiscountQuote = {
 export type LinePaise = {
   productId: string;
   paise: number;
+};
+
+export type ShopperQuoteItem = {
+  productId: string;
+  size: string;
+  quantity: number;
+};
+
+export type PublicNearMiss = {
+  label: string | null;
+  value: number;
+  needPaise: number;
+  appliesTo: CouponAppliesTo;
+  qualifyingSubtotalPaise: number;
 };
 
 export type CheckoutDiscountContext = {
@@ -51,7 +65,10 @@ function dayEnd(isoDate: string) {
 
 @Injectable()
 export class PromotionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly markets: MarketResolutionService,
+  ) {}
 
   list() {
     return this.prisma.coupon.findMany({ orderBy: { createdAt: 'desc' } });
@@ -381,50 +398,64 @@ export class PromotionsService {
     return true;
   }
 
-  /** Auto offer line for the storefront announcement bar (within 14 days of expiry). */
-  async pickBarOffer(ctx: {
+  /**
+   * Live auto offers for the storefront ticker.
+   * PRODUCTS / COLLECTION / ALL when market matches.
+   * CUSTOMERS only when the signed-in shopper is on the list.
+   */
+  async listBarOffers(ctx: {
     marketId?: string;
     customerEmail?: string;
     customerUserId?: string;
-  }): Promise<Coupon | null> {
-    const now = new Date();
-    let market: {
-      countryCodes: string[];
-      handle: string;
-      isPrimary: boolean;
-    } | null = null;
-    if (ctx.marketId) {
-      market = await this.prisma.market.findUnique({
-        where: { id: ctx.marketId },
-        select: { countryCodes: true, handle: true, isPrimary: true },
-      });
-    }
-    const india = isIndiaMarket(market);
+  }): Promise<Coupon[]> {
+    return this.listLiveAutoCoupons(ctx, { customers: 'eligible' });
+  }
 
+  /** CUSTOMERS autos staff should see on the announcements page (not in the public ticker). */
+  async listStaffCustomerOffers(marketId?: string): Promise<Coupon[]> {
+    const rows = await this.listLiveAutoCoupons(
+      { marketId },
+      { customers: 'all' },
+    );
+    return rows.filter((c) => c.appliesTo === CouponAppliesTo.CUSTOMERS);
+  }
+
+  private async listLiveAutoCoupons(
+    ctx: {
+      marketId?: string;
+      customerEmail?: string;
+      customerUserId?: string;
+    },
+    opts: { customers: 'eligible' | 'all' },
+  ): Promise<Coupon[]> {
+    const now = new Date();
     const autos = await this.prisma.coupon.findMany({
       where: {
         active: true,
         autoApply: true,
         type: CouponType.PERCENT,
-        endsAt: { gt: now },
         ...(ctx.marketId
-          ? {
-              OR: [{ marketId: ctx.marketId }, ...(india ? [{ marketId: null }] : [])],
-            }
-          : {}),
+          ? { OR: [{ marketId: null }, { marketId: ctx.marketId }] }
+          : { marketId: null }),
       },
-      orderBy: [{ marketId: 'desc' }, { endsAt: 'asc' }, { value: 'desc' }],
+      orderBy: [{ value: 'desc' }, { createdAt: 'desc' }],
     });
+    const out: Coupon[] = [];
     for (const coupon of autos) {
       if (!this.isCurrentlyValid(coupon, now)) continue;
-      if (!(await this.isPubliclyVisible(coupon, ctx))) continue;
-      if (!coupon.endsAt) continue;
-      const daysLeft = Math.ceil(
-        (coupon.endsAt.getTime() - now.getTime()) / 86_400_000,
-      );
-      if (daysLeft <= 14) return coupon;
+      if (coupon.marketId && coupon.marketId !== ctx.marketId) continue;
+      if (coupon.appliesTo === CouponAppliesTo.CUSTOMERS) {
+        if (opts.customers === 'all') {
+          out.push(coupon);
+          continue;
+        }
+        if (!(await this.isPubliclyVisible(coupon, ctx))) continue;
+        out.push(coupon);
+        continue;
+      }
+      out.push(coupon);
     }
-    return null;
+    return out;
   }
 
   private async isEligible(
@@ -485,22 +516,33 @@ export class PromotionsService {
     return this.quoteAuto({ ...ctx, couponCode: undefined, allowExplicitCode: false });
   }
 
-  private offerMetaCache: {
-    at: number;
-    value: { showFilter: boolean; productIds: string[] };
-  } | null = null;
+  private offerMetaCache = new Map<
+    string,
+    {
+      at: number;
+      value: {
+        showFilter: boolean;
+        productIds: string[];
+        offers: { code: string; label: string; appliesTo: CouponAppliesTo }[];
+      };
+    }
+  >();
 
   /**
-   * Shop PLP “On offer” facet: live auto PRODUCTS/COLLECTION coupons only.
-   * Hidden when an ALL cart offer is live or every published product is covered.
+   * Shop PLP “On offer” facet: live auto PRODUCTS/COLLECTION coupons only
+   * that are valid in this market. Hidden when an ALL cart offer is live
+   * for the market or every published product is covered.
    */
-  async shopOfferFilterMeta(): Promise<{
+  async shopOfferFilterMeta(marketId?: string): Promise<{
     showFilter: boolean;
     productIds: string[];
+    offers: { code: string; label: string; appliesTo: CouponAppliesTo }[];
   }> {
+    const cacheKey = marketId?.trim() || '_';
     const nowMs = Date.now();
-    if (this.offerMetaCache && nowMs - this.offerMetaCache.at < 30_000) {
-      return this.offerMetaCache.value;
+    const cached = this.offerMetaCache.get(cacheKey);
+    if (cached && nowMs - cached.at < 30_000) {
+      return cached.value;
     }
     const now = new Date();
     const autos = await this.prisma.coupon.findMany({
@@ -508,24 +550,53 @@ export class PromotionsService {
         active: true,
         autoApply: true,
         type: CouponType.PERCENT,
+        ...(marketId
+          ? { OR: [{ marketId: null }, { marketId }] }
+          : {}),
       },
     });
-    const live = autos.filter((c) => this.isCurrentlyValid(c, now));
-    const done = (value: { showFilter: boolean; productIds: string[] }) => {
-      this.offerMetaCache = { at: Date.now(), value };
+    const live = autos.filter((c) => {
+      if (!this.isCurrentlyValid(c, now)) return false;
+      if (c.marketId && c.marketId !== marketId) return false;
+      return true;
+    });
+    const done = (value: {
+      showFilter: boolean;
+      productIds: string[];
+      offers: { code: string; label: string; appliesTo: CouponAppliesTo }[];
+    }) => {
+      this.offerMetaCache.set(cacheKey, { at: Date.now(), value });
       return value;
     };
+    const hidden = {
+      showFilter: false,
+      productIds: [] as string[],
+      offers: [] as { code: string; label: string; appliesTo: CouponAppliesTo }[],
+    };
     if (live.some((c) => c.appliesTo === CouponAppliesTo.ALL)) {
-      return done({ showFilter: false, productIds: [] });
+      return done(hidden);
     }
 
     const productIds = new Set<string>();
     const collectionIds: string[] = [];
+    const offers: { code: string; label: string; appliesTo: CouponAppliesTo }[] =
+      [];
     for (const c of live) {
+      if (c.appliesTo === CouponAppliesTo.CUSTOMERS) continue;
       if (c.appliesTo === CouponAppliesTo.PRODUCTS) {
         for (const id of c.targetIds) productIds.add(id);
+        offers.push({
+          code: c.code,
+          label: c.label?.trim() || `${c.value}% off`,
+          appliesTo: c.appliesTo,
+        });
       } else if (c.appliesTo === CouponAppliesTo.COLLECTION) {
         collectionIds.push(...c.targetIds);
+        offers.push({
+          code: c.code,
+          label: c.label?.trim() || `${c.value}% off`,
+          appliesTo: c.appliesTo,
+        });
       }
     }
     if (collectionIds.length) {
@@ -537,7 +608,7 @@ export class PromotionsService {
     }
 
     if (!productIds.size) {
-      return done({ showFilter: false, productIds: [] });
+      return done(hidden);
     }
 
     const published = await this.prisma.product.count({
@@ -550,16 +621,24 @@ export class PromotionsService {
       where: { status: ProductStatus.PUBLISHED },
     });
     if (!published || published >= totalPublished) {
-      return done({ showFilter: false, productIds: [] });
+      return done(hidden);
     }
-    return done({ showFilter: true, productIds: [...productIds] });
+    offers.sort((a, b) => a.label.localeCompare(b.label));
+    return done({
+      showFilter: true,
+      productIds: [...productIds],
+      offers,
+    });
   }
 
   /**
    * Shop PLP for `?offer=<couponCode>`: PRODUCTS / COLLECTION target products.
-   * CUSTOMERS coupons have no PLP. ALL coupons return null (use generic on-offer).
+   * ALL / CUSTOMERS / wrong market / inactive → ignore (full catalog).
    */
-  async shopOfferProductIdsForCode(code: string): Promise<{
+  async shopOfferProductIdsForCode(
+    code: string,
+    marketId?: string,
+  ): Promise<{
     productIds: string[] | null;
     ignore: boolean;
   }> {
@@ -571,12 +650,14 @@ export class PromotionsService {
         active: true,
       },
     });
-    if (!coupon) return { productIds: [], ignore: false };
-    if (coupon.appliesTo === CouponAppliesTo.CUSTOMERS) {
-      return { productIds: [], ignore: true };
-    }
-    if (coupon.appliesTo === CouponAppliesTo.ALL) {
-      return { productIds: null, ignore: false };
+    const ignore = { productIds: null as string[] | null, ignore: true };
+    if (!coupon || !this.isCurrentlyValid(coupon)) return ignore;
+    if (coupon.marketId && coupon.marketId !== marketId) return ignore;
+    if (
+      coupon.appliesTo === CouponAppliesTo.CUSTOMERS ||
+      coupon.appliesTo === CouponAppliesTo.ALL
+    ) {
+      return ignore;
     }
     const productIds = new Set<string>();
     if (coupon.appliesTo === CouponAppliesTo.PRODUCTS) {
@@ -689,41 +770,35 @@ export class PromotionsService {
         endsAt: c.endsAt,
         appliesTo: c.appliesTo,
         marketId: c.marketId,
+        shopHref: shopHrefForCoupon(c.appliesTo, c.code),
       };
     });
   }
 
-  async quotePublic(
-    subtotalPaise: number,
-    ctx: Omit<CheckoutDiscountContext, 'subtotalPaise'> = {},
-  ) {
-    const collapsed = this.collapseLinePaise(ctx.linePaise);
-    const safeSubtotal = Math.max(0, Math.floor(Number(subtotalPaise) || 0));
-    const lineSum = collapsed.reduce((s, l) => s + l.paise, 0);
-    const discountCtx: CheckoutDiscountContext = {
-      ...ctx,
-      linePaise: collapsed,
-      productIds: collapsed.map((l) => l.productId),
-      subtotalPaise:
-        lineSum > 0 ? Math.min(safeSubtotal || lineSum, lineSum) : safeSubtotal,
-      couponCode: undefined,
-      allowExplicitCode: false,
-    };
-    const quoted = await this.quoteAuto(discountCtx);
-    if (!quoted) {
-      return {
-        discountPaise: 0,
-        code: null as string | null,
-        label: null as string | null,
-        autoApplied: false,
-        appliesTo: null as CouponAppliesTo | null,
-        value: null as number | null,
-        qualifyingProductIds: [] as string[],
-        qualifyingSubtotalPaise: 0,
-      };
-    }
+  private emptyPublicQuote(nearMiss: PublicNearMiss | null = null) {
     return {
-      discountPaise: Math.min(quoted.discountPaise, discountCtx.subtotalPaise),
+      discountPaise: 0,
+      code: null as string | null,
+      label: null as string | null,
+      autoApplied: false,
+      appliesTo: null as CouponAppliesTo | null,
+      value: null as number | null,
+      qualifyingProductIds: [] as string[],
+      qualifyingSubtotalPaise: 0,
+      nearMiss,
+    };
+  }
+
+  private toPublicQuote(
+    quoted: DiscountQuote,
+    bagSubtotalPaise: number,
+  ) {
+    return {
+      discountPaise: Math.min(
+        quoted.discountPaise,
+        quoted.qualifyingSubtotalPaise,
+        Math.max(0, bagSubtotalPaise),
+      ),
       code: null as string | null,
       label: quoted.coupon.label,
       autoApplied: true,
@@ -731,7 +806,170 @@ export class PromotionsService {
       value: quoted.coupon.value,
       qualifyingProductIds: quoted.qualifyingProductIds,
       qualifyingSubtotalPaise: quoted.qualifyingSubtotalPaise,
+      nearMiss: null as PublicNearMiss | null,
     };
+  }
+
+  /**
+   * Best allowed under-min auto offer. Never returns a coupon code.
+   * CUSTOMERS only if the shopper is on the list. Scoped offers with
+   * zero in-stock eligible lines are not teased.
+   */
+  private async bestNearMiss(
+    ctx: CheckoutDiscountContext,
+  ): Promise<PublicNearMiss | null> {
+    const now = new Date();
+    const autos = await this.prisma.coupon.findMany({
+      where: {
+        active: true,
+        autoApply: true,
+        type: CouponType.PERCENT,
+        ...(ctx.marketId
+          ? { OR: [{ marketId: null }, { marketId: ctx.marketId }] }
+          : { marketId: null }),
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    let best: PublicNearMiss | null = null;
+    for (const coupon of autos) {
+      if (!this.isCurrentlyValid(coupon, now)) continue;
+      if (!(await this.isEligible(coupon, ctx))) continue;
+      if (coupon.minSubtotalPaise <= 0) continue;
+      const qualifyingProductIds = await this.qualifyingProductIds(coupon, ctx);
+      if (
+        this.isScopedToLines(coupon.appliesTo) &&
+        qualifyingProductIds.length === 0
+      ) {
+        continue;
+      }
+      const qualifyingSubtotalPaise = this.qualifyingSubtotalPaise(
+        coupon,
+        ctx,
+        qualifyingProductIds,
+      );
+      if (qualifyingSubtotalPaise <= 0 && this.isScopedToLines(coupon.appliesTo)) {
+        continue;
+      }
+      if (qualifyingSubtotalPaise >= coupon.minSubtotalPaise) continue;
+      const needPaise = coupon.minSubtotalPaise - qualifyingSubtotalPaise;
+      if (needPaise <= 0) continue;
+      const candidate: PublicNearMiss = {
+        label: coupon.label,
+        value: coupon.value,
+        needPaise,
+        appliesTo: coupon.appliesTo,
+        qualifyingSubtotalPaise,
+      };
+      if (
+        !best ||
+        candidate.value > best.value ||
+        (candidate.value === best.value && candidate.needPaise < best.needPaise)
+      ) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Storefront quote: reprice + stock-gate on the server, session market/customer.
+   * Always 200. Never returns a coupon code.
+   */
+  async quoteShopperCart(params: {
+    items?: ShopperQuoteItem[];
+    marketHandle?: string;
+    customerEmail?: string;
+    customerUserId?: string;
+  }) {
+    const market = await this.markets.resolve(params.marketHandle);
+    const merged = new Map<string, ShopperQuoteItem>();
+    for (const raw of params.items ?? []) {
+      const productId = raw.productId?.trim();
+      const size = raw.size?.trim();
+      const quantity = Math.floor(Number(raw.quantity) || 0);
+      if (!productId || !size || quantity < 1) continue;
+      const key = `${productId}::${size}`;
+      const prev = merged.get(key);
+      merged.set(key, {
+        productId,
+        size,
+        quantity: Math.min(99, (prev?.quantity ?? 0) + quantity),
+      });
+    }
+    const items = [...merged.values()];
+    if (!items.length) {
+      return this.emptyPublicQuote();
+    }
+
+    const products = await this.prisma.product.findMany({
+      where: {
+        id: { in: [...new Set(items.map((i) => i.productId))] },
+        status: ProductStatus.PUBLISHED,
+      },
+      include: {
+        variants: {
+          select: { id: true, size: true, onHand: true, reserved: true },
+        },
+      },
+    });
+    const productById = new Map(products.map((p) => [p.id, p]));
+    const overrides =
+      market != null
+        ? await this.markets.productPriceMap(
+            products.map((p) => p.id),
+            market.id,
+          )
+        : new Map();
+
+    const linePaise = new Map<string, number>();
+    for (const item of items) {
+      const product = productById.get(item.productId);
+      const variant = product?.variants.find((v) => v.size === item.size);
+      if (!product || !variant) continue;
+      const atp = Math.max(0, variant.onHand - variant.reserved);
+      if (atp < item.quantity) continue;
+      const catalogInr = await this.effectivePricePaise({
+        pricePaise: product.pricePaise,
+        compareAtPaise: product.compareAtPaise,
+        category: product.category,
+        collection: product.collection,
+      });
+      let unitPaise = catalogInr;
+      if (market) {
+        unitPaise = this.markets.resolveProductPrice({
+          basePricePaise: catalogInr,
+          baseCompareAtPaise: product.compareAtPaise,
+          market,
+          manualOverride: overrides.get(product.id) ?? null,
+        }).pricePaise;
+      }
+      linePaise.set(
+        product.id,
+        (linePaise.get(product.id) ?? 0) + unitPaise * item.quantity,
+      );
+    }
+
+    const collapsed = [...linePaise.entries()].map(([productId, paise]) => ({
+      productId,
+      paise,
+    }));
+    const subtotalPaise = collapsed.reduce((s, l) => s + l.paise, 0);
+    const discountCtx: CheckoutDiscountContext = {
+      subtotalPaise,
+      linePaise: collapsed,
+      productIds: collapsed.map((l) => l.productId),
+      marketId: market?.id,
+      customerEmail: params.customerEmail,
+      customerUserId: params.customerUserId,
+      couponCode: undefined,
+      allowExplicitCode: false,
+    };
+
+    const quoted = await this.quoteAuto(discountCtx);
+    if (quoted && quoted.discountPaise > 0) {
+      return this.toPublicQuote(quoted, subtotalPaise);
+    }
+    return this.emptyPublicQuote(await this.bestNearMiss(discountCtx));
   }
 
   // —— Banners ——

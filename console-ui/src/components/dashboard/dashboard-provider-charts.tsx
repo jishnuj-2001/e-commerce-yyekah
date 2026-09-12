@@ -91,14 +91,25 @@ export function QuotaBar({
   );
 }
 
+function prettyNum(n: number) {
+  if (!Number.isFinite(n)) return "—";
+  return Number.isInteger(n)
+    ? n.toLocaleString("en-IN")
+    : n.toFixed(n >= 10 ? 1 : n >= 1 ? 2 : 3);
+}
+
 export function UsageLine({
   rows,
   series,
+  inspect,
   empty = "No history yet",
+  caption = "Last 24 hours",
 }: {
-  rows: Record<string, string | number>[];
+  rows: Record<string, string | number | undefined>[];
   series: { key: string; label: string; color?: string }[];
+  inspect?: { key: string; label: string }[];
   empty?: string;
+  caption?: string;
 }) {
   const CHART = useProviderChartTheme();
   if (rows.length < 2) {
@@ -142,14 +153,41 @@ export function UsageLine({
           />
           <ReTooltip
             contentStyle={CHART.tipStyle}
-            formatter={(v, name) => {
-              const n = Number(v);
-              if (!Number.isFinite(n)) return ["—", String(name)];
-              const pretty = Number.isInteger(n)
-                ? n.toLocaleString("en-IN")
-                : n.toFixed(n >= 10 ? 1 : n >= 1 ? 2 : 3);
-              return [pretty, String(name)];
-            }}
+            formatter={(v, name) => [prettyNum(Number(v)), String(name)]}
+            content={
+              inspect?.length
+                ? ({ active, payload, label }) => {
+                    if (!active || !payload?.length) return null;
+                    const row = payload[0]?.payload as
+                      | Record<string, string | number | undefined>
+                      | undefined;
+                    return (
+                      <div
+                        className="rounded-xl px-3 py-2 text-[11px] shadow-[var(--glass-shadow-hover)]"
+                        style={CHART.tipStyle}
+                      >
+                        <p className="mb-1 text-[10px] text-muted">{label}</p>
+                        {payload.map((p) => (
+                          <p key={String(p.dataKey)} className="tabular-nums">
+                            <span className="text-muted">{p.name}</span>
+                            {"  "}
+                            {prettyNum(Number(p.value))}
+                          </p>
+                        ))}
+                        <div className="mt-1.5 border-t border-line pt-1.5">
+                          {inspect.map((item) => (
+                            <p key={item.key} className="tabular-nums">
+                              <span className="text-muted">{item.label}</span>
+                              {"  "}
+                              {prettyNum(Number(row?.[item.key] ?? 0))}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+                : undefined
+            }
           />
           {series.map((s, i) => (
             <Line
@@ -167,6 +205,9 @@ export function UsageLine({
         </LineChart>
       </ResponsiveContainer>
       </div>
+      {caption ? (
+        <p className="mt-1 text-[10px] text-muted">{caption}</p>
+      ) : null}
     </div>
   );
 }

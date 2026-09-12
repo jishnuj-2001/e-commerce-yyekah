@@ -26,7 +26,7 @@ export type BrevoUsageMetrics = {
   configured: boolean;
   planType?: string;
   creditsRemaining?: number;
-  /** Plan send cap inferred from remaining + sends in the billing window. */
+  /** Real plan cap when Brevo reports one — never remaining + sends. */
   creditsLimit?: number;
   relayEnabled?: boolean;
   sentLast24h?: number;
@@ -41,6 +41,8 @@ export type BrevoUsageMetrics = {
   keyKind?: 'api' | 'smtp' | 'missing' | 'unknown';
   lastPolledAt?: string;
   error?: string;
+  /** Persisted for history tooltips — not from Brevo API. */
+  emailByCategory?: Record<string, number>;
 };
 
 @Injectable()
@@ -145,12 +147,18 @@ export class BrevoUsageService {
       ]);
 
       let creditsRemaining: number | undefined;
+      let creditsLimit: number | undefined;
       let planType: string | undefined;
       let relayEnabled: boolean | undefined;
       let pollError: string | undefined;
       if (accountRes.ok) {
         const account = (await accountRes.json()) as {
-          plan?: { credits?: number; creditsType?: string; type?: string }[];
+          plan?: {
+            credits?: number;
+            creditsLimit?: number;
+            creditsType?: string;
+            type?: string;
+          }[];
           relay?: { enabled?: boolean };
         };
         const plans = account.plan ?? [];
@@ -162,21 +170,18 @@ export class BrevoUsageService {
         creditsRemaining = sendPlan?.credits;
         planType = sendPlan?.type;
         relayEnabled = account.relay?.enabled;
+        if (
+          typeof sendPlan?.creditsLimit === 'number' &&
+          sendPlan.creditsLimit > 0
+        ) {
+          creditsLimit = sendPlan.creditsLimit;
+        }
       } else {
         pollError = `Brevo account ${accountRes.status}`;
       }
 
       const root = domains.find((d) => d.domainName === 'yyekah.com');
       const hello = senders.find((s) => s.email === 'hello@yyekah.com');
-
-      const sentWindow =
-        planType && planType.toLowerCase() !== 'free'
-          ? month.requests ?? 0
-          : day.requests ?? 0;
-      const creditsLimit =
-        creditsRemaining != null
-          ? Math.max(creditsRemaining + sentWindow, creditsRemaining)
-          : undefined;
 
       const metrics: BrevoUsageMetrics = {
         ...base,

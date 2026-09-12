@@ -17,6 +17,7 @@ import { useAuthStore } from "@/store/auth";
 import { useUiStore } from "@/store/ui";
 import { OrderConfirmationPageSkeleton } from "@/components/skeletons";
 import AuthGate from "@/components/auth-gate";
+import Presence from "@/components/presence";
 
 const POLL_MS = 1500;
 const TIMEOUT_MS = 45_000;
@@ -208,6 +209,11 @@ function Content() {
         }
       />
       <PostPaymentShell step={3} wide={showDetails || (!waiting && !failedStatus)}>
+        <Presence
+          childKey={waiting ? "wait" : failedStatus ? "fail" : "ok"}
+          variant="fade-up"
+          mode="wait"
+        >
         {waiting || failedStatus ? (
           <PaymentBridge
             stage={failedStatus ? "failed" : "pending"}
@@ -250,6 +256,7 @@ function Content() {
             </button>
           </div>
         ) : null}
+        </Presence>
       </PostPaymentShell>
     </main>
   );

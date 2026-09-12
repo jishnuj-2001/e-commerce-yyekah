@@ -22,12 +22,21 @@ import {
   severityToAlertSeverity,
   maxSeverity,
 } from './provider-severity.util';
+import {
+  buildProvidersOverview,
+  type ProvidersOverview,
+} from './providers-overview';
 
 export type ProviderHistoryPoint = {
   polledAt: string;
   brevoSent24h?: number;
   brevoCredits?: number;
   brevoBounces24h?: number;
+  emailCatOrders?: number;
+  emailCatAuth?: number;
+  emailCatSupport?: number;
+  emailCatAnnouncements?: number;
+  emailCatCatalog?: number;
   neonCompute?: number;
   neonStorage?: number;
   neonTransfer?: number;
@@ -40,9 +49,21 @@ export type ProviderHistoryPoint = {
   albP95?: number;
   s3Requests?: number;
   s3SizeBytes?: number;
+  s3ByPrefix?: { prefix: string; bytes: number; objects: number }[];
   cognitoSignIn?: number;
+  cognitoStaffSignIn?: number;
+  cognitoCustomerSignIn?: number;
+  cognitoStaffRefresh?: number;
+  cognitoCustomerRefresh?: number;
   cfRequests?: number;
   cfErrorPct?: number;
+  cfApiRequests?: number;
+  cfMediaRequests?: number;
+  cfApiErrorPct?: number;
+  cfMediaErrorPct?: number;
+  apiStaffReq?: number;
+  apiCustomerReq?: number;
+  apiPublicReq?: number;
 };
 
 export type CommerceDay = {
@@ -65,6 +86,7 @@ export type ProvidersStatusResponse = {
   otpLimits: { perHour: number; perDay: number };
   otpSendsLast24h: number;
   thresholds: InfraThresholds;
+  overview: ProvidersOverview;
   commerce: {
     razorpay: {
       payments24h: number;
@@ -106,11 +128,11 @@ export class ProvidersService {
     points: ProviderHistoryPoint[];
     commerce: { razorpay: CommerceDay[]; delhivery: CommerceDay[] };
   }> {
-    const take = Number.isFinite(limit) && limit > 0 ? Math.min(48, limit) : 24;
+    const take = Number.isFinite(limit) && limit > 0 ? Math.min(96, limit) : 96;
     const rows = await this.prisma.providerUsageSnapshot.findMany({
       where: { provider: { in: ['brevo', 'neon', 'aws_bundle'] } },
       orderBy: { polledAt: 'desc' },
-      take: take * 3,
+      take: take * 6,
       select: { provider: true, metrics: true, polledAt: true },
     });
     const byTime = new Map<string, ProviderHistoryPoint>();
@@ -139,6 +161,15 @@ export class ProvidersService {
         point.brevoSent24h = num(m.sentLast24h);
         point.brevoCredits = num(m.creditsRemaining);
         point.brevoBounces24h = num(m.bounces24h);
+        const cats =
+          m.emailByCategory && typeof m.emailByCategory === 'object'
+            ? (m.emailByCategory as Record<string, unknown>)
+            : {};
+        point.emailCatOrders = num(cats.ORDERS);
+        point.emailCatAuth = num(cats.AUTH);
+        point.emailCatSupport = num(cats.SUPPORT);
+        point.emailCatAnnouncements = num(cats.ANNOUNCEMENTS);
+        point.emailCatCatalog = num(cats.CATALOG);
       } else if (r.provider === 'neon') {
         point.neonCompute = num(m.computeCuHours);
         point.neonStorage = num(m.storageGb);
@@ -148,10 +179,21 @@ export class ProvidersService {
         const ecs = nested(m, 'ecs');
         const alb = nested(m, 'alb');
         const s3 = nested(m, 's3');
-        const cognito = nested(m, 'cognito');
-        const cf0 = Array.isArray(m.cloudfront)
-          ? (m.cloudfront[0] as Record<string, unknown> | undefined)
-          : undefined;
+        const cognitoStaff =
+          nested(m, 'cognitoStaff') ?? nested(m, 'cognito');
+        const cognitoCustomer = nested(m, 'cognitoCustomer');
+        const vol = nested(m, 'requestVolume');
+        const vol15 = vol ? nested(vol, 'last15m') ?? vol : undefined;
+        const cfList = Array.isArray(m.cloudfront)
+          ? (m.cloudfront as Record<string, unknown>[])
+          : [];
+        const cf0 = cfList[0];
+        const cfApi =
+          cfList.find((c) => String(c.label || '').toLowerCase() === 'api') ??
+          cf0;
+        const cfMedia = cfList.find((c) =>
+          String(c.label || '').toLowerCase().includes('media'),
+        );
         point.ecsCpu = num(ecs?.cpuPct);
         point.ecsMem = num(ecs?.memoryPct);
         point.ecsP95 = num(ecs?.p95LatencyMs);
@@ -160,45 +202,69 @@ export class ProvidersService {
         point.albP95 = num(alb?.p95LatencyMs);
         point.s3Requests = num(s3?.requests24h);
         point.s3SizeBytes = num(s3?.sizeBytes);
-        point.cognitoSignIn = num(cognito?.signInSuccesses);
-        point.cfRequests = num(cf0?.requests24h);
-        point.cfErrorPct = num(cf0?.errorRatePct);
+        if (Array.isArray(s3?.byPrefix)) {
+          point.s3ByPrefix = (s3.byPrefix as { prefix?: string; bytes?: number; objects?: number }[])
+            .filter((p) => p?.prefix)
+            .map((p) => ({
+              prefix: String(p.prefix),
+              bytes: Number(p.bytes) || 0,
+              objects: Number(p.objects) || 0,
+            }));
+        }
+        point.cognitoSignIn = num(cognitoStaff?.signInSuccesses);
+        point.cognitoStaffSignIn = num(cognitoStaff?.signInSuccesses);
+        point.cognitoCustomerSignIn = num(cognitoCustomer?.signInSuccesses);
+        point.cognitoStaffRefresh = num(cognitoStaff?.tokenRefreshSuccesses);
+        point.cognitoCustomerRefresh = num(
+          cognitoCustomer?.tokenRefreshSuccesses,
+        );
+        point.cfRequests = num(cfApi?.requests24h);
+        point.cfErrorPct = num(cfApi?.errorRatePct);
+        point.cfApiRequests = num(cfApi?.requests24h);
+        point.cfMediaRequests = num(cfMedia?.requests24h);
+        point.cfApiErrorPct = num(cfApi?.errorRatePct);
+        point.cfMediaErrorPct = num(cfMedia?.errorRatePct);
+        point.apiStaffReq = num(vol15?.staff);
+        point.apiCustomerReq = num(vol15?.customer);
+        point.apiPublicReq = num(vol15?.public);
       }
       byTime.set(key, point);
     }
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     const points = [...byTime.values()]
+      .filter((p) => new Date(p.polledAt).getTime() >= cutoff)
       .sort((a, b) => a.polledAt.localeCompare(b.polledAt))
       .slice(-take);
-    const commerce = await this.commerceSeries(14);
+    const commerce = await this.commerceHourly(24);
     return { points, commerce };
   }
 
-  private dayKey(d: Date) {
-    return d.toISOString().slice(0, 10);
+  private hourKey(d: Date) {
+    const x = new Date(d);
+    x.setMinutes(0, 0, 0);
+    x.setMilliseconds(0);
+    return x.toISOString();
   }
 
-  private emptyDays(n: number): Map<string, CommerceDay> {
+  private emptyHours(n: number): Map<string, CommerceDay> {
     const map = new Map<string, CommerceDay>();
     const now = new Date();
+    now.setMinutes(0, 0, 0);
+    now.setMilliseconds(0);
     for (let i = n - 1; i >= 0; i--) {
-      const d = new Date(now);
-      d.setUTCHours(0, 0, 0, 0);
-      d.setUTCDate(d.getUTCDate() - i);
-      const date = this.dayKey(d);
+      const date = this.hourKey(new Date(now.getTime() - i * 3_600_000));
       map.set(date, { date });
     }
     return map;
   }
 
-  async commerceSeries(days = 14): Promise<{
+  async commerceHourly(hours = 24): Promise<{
     razorpay: CommerceDay[];
     delhivery: CommerceDay[];
   }> {
-    const since = new Date();
-    since.setUTCDate(since.getUTCDate() - days);
-    since.setUTCHours(0, 0, 0, 0);
-    const rzp = this.emptyDays(days);
-    const del = this.emptyDays(days);
+    const since = new Date(Date.now() - hours * 3_600_000);
+    const rzp = this.emptyHours(hours);
+    const del = this.emptyHours(hours);
 
     const [paid, failed, refunded, shipments, delivered] = await Promise.all([
       this.prisma.order.findMany({
@@ -234,25 +300,25 @@ export class ProvidersService {
 
     for (const o of paid) {
       if (!o.paidAt) continue;
-      const row = rzp.get(this.dayKey(o.paidAt));
+      const row = rzp.get(this.hourKey(o.paidAt));
       if (!row) continue;
       row.payments = (row.payments ?? 0) + 1;
       row.capturedPaise = (row.capturedPaise ?? 0) + o.totalPaise;
     }
     for (const o of failed) {
-      const row = rzp.get(this.dayKey(o.createdAt));
+      const row = rzp.get(this.hourKey(o.createdAt));
       if (row) row.failed = (row.failed ?? 0) + 1;
     }
     for (const o of refunded) {
-      const row = rzp.get(this.dayKey(o.updatedAt));
+      const row = rzp.get(this.hourKey(o.updatedAt));
       if (row) row.refunds = (row.refunds ?? 0) + 1;
     }
     for (const s of shipments) {
-      const row = del.get(this.dayKey(s.createdAt));
+      const row = del.get(this.hourKey(s.createdAt));
       if (row) row.shipments = (row.shipments ?? 0) + 1;
     }
     for (const o of delivered) {
-      const row = del.get(this.dayKey(o.updatedAt));
+      const row = del.get(this.hourKey(o.updatedAt));
       if (row) row.delivered = (row.delivered ?? 0) + 1;
     }
 
@@ -309,7 +375,7 @@ export class ProvidersService {
           updatedAt: { gte: since },
         },
       }),
-      this.commerceSeries(14),
+      this.commerceHourly(24),
     ]);
     return {
       razorpay: {
@@ -360,8 +426,14 @@ export class ProvidersService {
         this.infra.resolved(),
       ]);
 
+    const emailByCategory = Object.fromEntries(
+      (emailAnalytics.byCategory ?? []).map((c) => [c.category, c.sent]),
+    );
     await Promise.all([
-      this.brevo.persistSnapshot(brevoR.metrics, brevoR.severity),
+      this.brevo.persistSnapshot(
+        { ...brevoR.metrics, emailByCategory },
+        brevoR.severity,
+      ),
       this.aws.persistSnapshots(awsBundle),
       this.neon.persistSnapshot(neonR.metrics, neonR.severity),
     ]);
@@ -388,6 +460,15 @@ export class ProvidersService {
       },
       otpSendsLast24h,
       thresholds,
+      overview: buildProvidersOverview({
+        aws: awsBundle,
+        brevo: { ...brevoR.metrics, severity: brevoR.severity },
+        neon: { ...neonR.metrics, severity: neonR.severity },
+        outboundPaused: settings.outboundPaused,
+        otpLimits: { perHour: otpCaps.hour, perDay: otpCaps.day },
+        otpSendsLast24h,
+        thresholds,
+      }),
       commerce,
     };
     this.cachedStatus = status;
@@ -483,6 +564,43 @@ export class ProvidersService {
         type: 'infra.neon_usage',
         severity: input.neon.severity,
         title: `Neon usage high — ${input.neon.metrics.computeCuHours} CU-h this cycle`,
+        href: '/?tab=providers',
+      });
+    }
+    if (
+      input.aws.alb.severity === 'warning' ||
+      input.aws.alb.severity === 'high' ||
+      input.aws.alb.severity === 'critical'
+    ) {
+      alerts.push({
+        type: 'infra.alb_errors',
+        severity: input.aws.alb.severity,
+        title: `ALB ${input.aws.alb.target5xx ?? 0} 5xx · p95 ${input.aws.alb.p95LatencyMs ?? '—'}ms`,
+        href: '/?tab=providers',
+      });
+    }
+    for (const cf of input.aws.cloudfront ?? []) {
+      if (
+        cf.severity === 'warning' ||
+        cf.severity === 'high' ||
+        cf.severity === 'critical'
+      ) {
+        alerts.push({
+          type: 'infra.cf_errors',
+          severity: cf.severity,
+          title: `${cf.label} error rate ${cf.errorRatePct ?? '—'}%`,
+          href: '/?tab=providers',
+        });
+      }
+    }
+    const sent = input.brevo.sentLast24h ?? 0;
+    const bounces =
+      (input.brevo.bounces24h ?? 0) + (input.brevo.complaints24h ?? 0);
+    if (sent >= 10 && bounces / sent >= 0.05) {
+      alerts.push({
+        type: 'infra.brevo_bounces',
+        severity: 'warning',
+        title: `Brevo bounce rate ${((bounces / sent) * 100).toFixed(1)}% · 24h`,
         href: '/?tab=providers',
       });
     }

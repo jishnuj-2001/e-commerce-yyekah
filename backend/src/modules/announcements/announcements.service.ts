@@ -15,7 +15,10 @@ import { safeCampaignHref } from '../../common/http/safe-href';
 import { AlertsService } from '../alerts/alerts.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { absoluteStorefrontHref } from '../notifications/email-layout';
-import { formatCouponOfferCopy } from '../promotions/coupon-copy';
+import {
+  formatCouponOfferCopy,
+  shopCtaForCoupon,
+} from '../promotions/coupon-copy';
 
 @Injectable()
 export class AnnouncementsService {
@@ -304,7 +307,7 @@ export class AnnouncementsService {
         collectionTitles,
         productNames,
       });
-      const cta = await this.ctaForCoupon(coupon);
+      const cta = this.ctaForCoupon(coupon);
       return {
         subject: copy.emailSubject,
         bodyText: copy.emailBody,
@@ -376,57 +379,11 @@ export class AnnouncementsService {
     };
   }
 
-  private async ctaForCoupon(coupon: {
+  private ctaForCoupon(coupon: {
     code: string;
     appliesTo: CouponAppliesTo;
-    targetIds: string[];
-  }): Promise<{ ctaLabel: string | null; ctaHref: string | null }> {
-    switch (coupon.appliesTo) {
-      case CouponAppliesTo.CUSTOMERS:
-        return { ctaLabel: null, ctaHref: null };
-      case CouponAppliesTo.PRODUCTS: {
-        if (coupon.targetIds.length === 1) {
-          const product = await this.prisma.product.findUnique({
-            where: { id: coupon.targetIds[0] },
-            select: { slug: true },
-          });
-          if (product?.slug) {
-            return {
-              ctaLabel: 'View the piece',
-              ctaHref: `/product/${product.slug}`,
-            };
-          }
-        }
-        return {
-          ctaLabel: 'Shop the offer',
-          ctaHref: `/shop?offer=${encodeURIComponent(coupon.code)}`,
-        };
-      }
-      case CouponAppliesTo.COLLECTION: {
-        if (coupon.targetIds.length) {
-          const col = await this.prisma.collection.findFirst({
-            where: { id: { in: coupon.targetIds } },
-            select: { periodCode: true, slug: true },
-          });
-          const token = col?.periodCode || col?.slug;
-          if (token) {
-            return {
-              ctaLabel: 'Shop the collection',
-              ctaHref: `/shop?collection=${encodeURIComponent(token)}`,
-            };
-          }
-        }
-        return {
-          ctaLabel: 'Shop the offer',
-          ctaHref: `/shop?offer=${encodeURIComponent(coupon.code)}`,
-        };
-      }
-      default:
-        return {
-          ctaLabel: 'Shop the offer',
-          ctaHref: `/shop?offer=${encodeURIComponent(coupon.code)}`,
-        };
-    }
+  }): { ctaLabel: string; ctaHref: string } {
+    return shopCtaForCoupon(coupon);
   }
 
   async createAndSend(params: {

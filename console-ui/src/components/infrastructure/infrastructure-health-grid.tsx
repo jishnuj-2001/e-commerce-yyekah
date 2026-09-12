@@ -147,25 +147,26 @@ export function buildHealthRows(
     tone: s3?.configured ? toneFromSeverity(s3.severity) : undefined,
   });
 
-  const cognito = providers.aws?.cognito;
+  const staffAuth = providers.aws?.cognitoStaff ?? providers.aws?.cognito;
+  const customerAuth = providers.aws?.cognitoCustomer;
   next.push({
-    id: "cognito",
-    label: "Staff auth (Cognito)",
-    status: cognito?.configured ? "Connected" : "Local",
-    detail: cognito?.configured
-      ? joinBits(
-          cognito.signInSuccesses != null
-            ? `${cognito.signInSuccesses} sign-in · 24h`
-            : null,
-          cognito.signUpSuccesses != null
-            ? `${cognito.signUpSuccesses} sign-up · 24h`
-            : null,
-          cognito.tokenRefreshSuccesses != null
-            ? `${cognito.tokenRefreshSuccesses} refresh · 24h`
-            : null,
-        ) || "Pool wired"
-      : "No user pool in this environment",
-    tone: cognito?.configured ? toneFromSeverity(cognito.severity) : undefined,
+    id: "auth",
+    label: "Auth",
+    status:
+      staffAuth?.configured || customerAuth?.configured ? "Connected" : "Local",
+    detail:
+      joinBits(
+        staffAuth?.configured
+          ? `staff ${staffAuth.signInSuccesses ?? 0} sign-in · ${staffAuth.tokenRefreshSuccesses ?? 0} refresh`
+          : null,
+        customerAuth?.configured
+          ? `customer ${customerAuth.signInSuccesses ?? 0} sign-in · ${customerAuth.tokenRefreshSuccesses ?? 0} refresh`
+          : null,
+      ) || "No user pool in this environment",
+    tone:
+      staffAuth?.configured || customerAuth?.configured
+        ? toneFromSeverity(staffAuth?.severity)
+        : undefined,
   });
 
   for (const cf of providers.aws?.cloudfront ?? []) {

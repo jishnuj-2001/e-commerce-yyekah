@@ -19,7 +19,11 @@ export type RevealVariant =
   | "fade-left"
   | "fade-right"
   | "zoom"
-  | "clip";
+  | "clip"
+  | "inward-left"
+  | "inward-right"
+  | "inward-top"
+  | "inward-bottom";
 
 type Props = {
   children: ReactNode;

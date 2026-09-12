@@ -406,8 +406,8 @@ export default function SettingsInfrastructurePage() {
           <p className="mt-3 text-[11px] text-muted">
             {providers?.brevo?.planType
               ? `Brevo plan ${providers.brevo.planType}${
-                  providers.brevo.creditsLimit
-                    ? ` · ${providers.brevo.creditsLimit} credits`
+                  providers.brevo.creditsRemaining != null
+                    ? ` · ${providers.brevo.creditsRemaining} credits left`
                     : ""
                 }.`
               : "Brevo plan loads on Refresh."}{" "}

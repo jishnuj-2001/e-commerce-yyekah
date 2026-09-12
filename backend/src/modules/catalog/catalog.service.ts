@@ -132,7 +132,11 @@ export type CatalogFacets = {
   sizes: string[];
   price: { min: number; max: number };
   attributes: AttributeFacet[];
-  offerFilter?: { show: boolean; activeCount: number };
+  offerFilter?: {
+    show: boolean;
+    activeCount: number;
+    offers: { code: string; label: string; appliesTo: string }[];
+  };
 };
 
 export type CatalogListParams = {
@@ -500,7 +504,7 @@ export class CatalogService {
 
   private async buildBaseWhere(
     params?: CatalogListParams,
-    opts?: { includeFacetFilters?: boolean },
+    opts?: { includeFacetFilters?: boolean; marketId?: string },
   ): Promise<Prisma.ProductWhereInput> {
     const includeFacet = opts?.includeFacetFilters !== false;
     const where: Prisma.ProductWhereInput = { status: ProductStatus.PUBLISHED };
@@ -565,19 +569,13 @@ export class CatalogService {
     if (params?.offerCode?.trim()) {
       const resolved = await this.promotions.shopOfferProductIdsForCode(
         params.offerCode.trim(),
+        opts?.marketId,
       );
-      if (resolved.productIds) {
+      if (!resolved.ignore && resolved.productIds) {
         this.constrainProductIds(where, resolved.productIds);
-      } else if (!resolved.ignore) {
-        const offerMeta = await this.promotions.shopOfferFilterMeta();
-        if (offerMeta.showFilter && offerMeta.productIds.length) {
-          this.constrainProductIds(where, offerMeta.productIds);
-        }
-      } else {
-        this.constrainProductIds(where, []);
       }
     } else if (params?.onOffer) {
-      const offerMeta = await this.promotions.shopOfferFilterMeta();
+      const offerMeta = await this.promotions.shopOfferFilterMeta(opts?.marketId);
       if (offerMeta.showFilter && offerMeta.productIds.length) {
         this.constrainProductIds(where, offerMeta.productIds);
       }
@@ -1025,8 +1023,10 @@ export class CatalogService {
   async listPublishedItems(params?: CatalogListParams): Promise<CatalogProductDto[]> {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(48, Math.max(1, params?.pageSize ?? 24));
+    const market = await this.markets.resolve(params?.market);
     const where = await this.buildBaseWhere(params, {
       includeFacetFilters: true,
+      marketId: market?.id,
     });
     const orderBy = this.orderBy(params?.sort);
 
@@ -1054,12 +1054,16 @@ export class CatalogService {
   }> {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(48, Math.max(1, params?.pageSize ?? 24));
+    const market = await this.markets.resolve(params?.market);
+    const marketId = market?.id;
     const where = await this.buildBaseWhere(params, {
       includeFacetFilters: true,
+      marketId,
     });
     const facetWhere = await this.buildBaseWhere(params, {
       // Cascade: only options that still match the current selection.
       includeFacetFilters: true,
+      marketId,
     });
     const orderBy = this.orderBy(params?.sort);
 
@@ -1074,7 +1078,7 @@ export class CatalogService {
       this.colorHexMap(),
       this.prisma.product.count({ where }),
       this.computeFacets(facetWhere),
-      this.promotions.shopOfferFilterMeta(),
+      this.promotions.shopOfferFilterMeta(marketId),
     ]);
 
     return {
@@ -1088,6 +1092,7 @@ export class CatalogService {
         offerFilter: {
           show: offerMeta.showFilter,
           activeCount: offerMeta.productIds.length,
+          offers: offerMeta.offers ?? [],
         },
       },
     };
@@ -1482,7 +1487,10 @@ export class CatalogService {
     if (!products.length) return [];
 
     const meta =
-      offerMeta ?? (await this.promotions.shopOfferFilterMeta());
+      offerMeta ??
+      (await this.promotions.shopOfferFilterMeta(
+        (await this.markets.resolve(marketHandle))?.id,
+      ));
     const offerSet = new Set(
       meta.showFilter ? meta.productIds : [],
     );

@@ -32,6 +32,8 @@ import {
   type PublicCollection,
 } from "@/lib/collections-api";
 import SectionReveal from "@/components/section-reveal";
+import Presence from "@/components/presence";
+import { useMinHold } from "@/lib/await-at-least";
 
 const PAGE_SIZE = 24;
 const DEFAULT_MIN_PRICE = 0;
@@ -42,6 +44,12 @@ type FilterDraft = {
   collection: string;
   attrs: Record<string, string[]>;
 };
+
+function offerChipScope(appliesTo?: string) {
+  if (appliesTo === "PRODUCTS") return "Pieces";
+  if (appliesTo === "COLLECTION") return "Collections";
+  return null;
+}
 
 function cloneAttrs(src: Record<string, string[]>): Record<string, string[]> {
   const out: Record<string, string[]> = {};
@@ -509,6 +517,8 @@ function ShopInner() {
       occasion: "All",
       size: null,
       clearPrice: true,
+      onOffer: false,
+      offerCode: "",
     });
 
   const removeAttrValue = (key: string, value: string) => {
@@ -642,15 +652,21 @@ function ShopInner() {
       chips.push({
         key: "_offer",
         value: "1",
-        label: "On offer",
+        label: "All on offer",
       });
     }
     if (offerCode) {
-      chips.push({
-        key: "_offer_code",
-        value: offerCode,
-        label: `Offer: ${offerCode}`,
-      });
+      const named = pageQuery.facets?.offerFilter?.offers?.find(
+        (o) => o.code === offerCode,
+      );
+      if (named) {
+        const scope = offerChipScope(named.appliesTo);
+        chips.push({
+          key: "_offer_code",
+          value: offerCode,
+          label: scope ? `${named.label} · ${scope}` : named.label,
+        });
+      }
     }
     for (const [key, values] of Object.entries(attrs)) {
       const facet = liveAttrFacets.find((f) => f.key === key);
@@ -664,7 +680,16 @@ function ShopInner() {
       }
     }
     return chips;
-  }, [attrs, liveAttrFacets, category, collection, collectionOptions, onOffer, offerCode]);
+  }, [
+    attrs,
+    liveAttrFacets,
+    category,
+    collection,
+    collectionOptions,
+    onOffer,
+    offerCode,
+    pageQuery.facets?.offerFilter?.offers,
+  ]);
 
   const draftChips = useMemo(() => {
     if (!draft) return [];
@@ -789,6 +814,8 @@ function ShopInner() {
 
   const products = api ? pageQuery.items : mockProducts;
   const loading = api ? pageQuery.loading : facetsLoading;
+  const holding = useMinHold(!loading);
+  const showSkel = loading || holding;
   const total = api ? pageQuery.total : mockProducts.length;
   const hasMore = api && pageQuery.page < pageQuery.totalPages;
 
@@ -811,7 +838,13 @@ function ShopInner() {
   // Close accordion if the open attribute group vanished after cascading.
   useEffect(() => {
     if (!openFilterId) return;
-    if (openFilterId === "category" || openFilterId === "collection") return;
+    if (
+      openFilterId === "category" ||
+      openFilterId === "collection" ||
+      openFilterId === "offer"
+    ) {
+      return;
+    }
     const stillThere = metaFacets.some(
       (f) => `attr-${f.key}` === openFilterId,
     );
@@ -883,23 +916,57 @@ function ShopInner() {
         </FilterAccordionSection>
       ) : null}
 
-      {pageQuery.facets?.offerFilter?.show ? (
+      {pageQuery.facets?.offerFilter?.show ||
+      pageQuery.facets?.offerFilter?.offers?.some((o) => o.code === offerCode) ? (
         <FilterAccordionSection
           id="offer"
           title="On offer"
           openId={openFilterId}
           onOpenChange={setOpenFilterId}
-          activeCount={onOffer ? 1 : 0}
-          summary={onOffer ? "Yes" : null}
+          activeCount={
+            onOffer ||
+            pageQuery.facets?.offerFilter?.offers?.some((o) => o.code === offerCode)
+              ? 1
+              : 0
+          }
+          summary={
+            offerCode
+              ? (() => {
+                  const named = pageQuery.facets?.offerFilter?.offers?.find(
+                    (o) => o.code === offerCode,
+                  );
+                  const scope = offerChipScope(named?.appliesTo);
+                  if (!named) return null;
+                  return scope ? `${named.label} · ${scope}` : named.label;
+                })()
+              : onOffer
+                ? "All on offer"
+                : null
+          }
         >
           <SingleSelectChips
-            options={[{ value: "1", label: "On offer" }]}
-            value={onOffer ? "1" : null}
+            options={[
+              { value: "1", label: "All on offer" },
+              ...(pageQuery.facets?.offerFilter?.offers ?? []).map((o) => {
+                const scope = offerChipScope(o.appliesTo);
+                return {
+                  value: o.code,
+                  label: scope ? `${o.label} · ${scope}` : o.label,
+                };
+              }),
+            ]}
+            value={offerCode || (onOffer ? "1" : null)}
             onChange={(v) => {
-              writeFilters({ onOffer: v === "1" });
+              if (!v) writeFilters({ onOffer: false, offerCode: "" });
+              else if (v === "1") writeFilters({ onOffer: true, offerCode: "" });
+              else writeFilters({ onOffer: false, offerCode: v });
             }}
             allLabel="All pieces"
           />
+          <p className="mt-3 text-[11px] leading-relaxed text-ink/45">
+            Store-wide and invited-customer offers apply at checkout, not in
+            this filter.
+          </p>
         </FilterAccordionSection>
       ) : null}
 
@@ -955,36 +1022,43 @@ function ShopInner() {
         ? category
         : "Shop";
 
+  const showBanner = Boolean(edition && collection !== "All" && !q);
+  const headerKey = showBanner
+    ? `banner-${edition?.id || collection}`
+    : `title-${q || collection || category || "all"}`;
+
   return (
     <main className="overflow-x-hidden bg-paper pb-24">
-      {edition && collection !== "All" && !q ? (
-        <ShopCollectionBanner collection={edition} />
-      ) : (
-        <header className="animate-panel-in px-4 pt-10 text-center sm:px-6 md:pt-20">
-          <p className="text-[10px] uppercase tracking-[0.28em] text-ink/35">
-            {collection !== "All" ? "Edition" : "All pieces"}
-          </p>
-          <h1 className="mt-3 font-serif text-[clamp(1.75rem,7vw,3.75rem)] font-normal tracking-tight text-ink">
-            {pageTitle}
-          </h1>
-          <p className="mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:mt-4 sm:max-w-md sm:text-sm">
-            {q
-              ? "Matching pieces from our craft collections."
-              : collection !== "All"
-                ? EDITION_SHOP_HINT
-                : "Handloom · natural dye · embroidery · limited runs"}
-          </p>
-          {q ? (
-            <button
-              type="button"
-              onClick={() => writeFilters({ q: "" })}
-              className="mt-4 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
-            >
-              Clear search
-            </button>
-          ) : null}
-        </header>
-      )}
+      <Presence childKey={headerKey} variant="inward-top" mode="wait">
+        {showBanner && edition ? (
+          <ShopCollectionBanner collection={edition} />
+        ) : (
+          <header className="px-4 pt-10 text-center sm:px-6 md:pt-20">
+            <p className="text-[10px] uppercase tracking-[0.28em] text-ink/35">
+              {collection !== "All" ? "Edition" : "All pieces"}
+            </p>
+            <h1 className="mt-3 font-serif text-[clamp(1.75rem,7vw,3.75rem)] font-normal tracking-tight text-ink">
+              {pageTitle}
+            </h1>
+            <p className="mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:mt-4 sm:max-w-md sm:text-sm">
+              {q
+                ? "Matching pieces from our craft collections."
+                : collection !== "All"
+                  ? EDITION_SHOP_HINT
+                  : "Handloom · natural dye · embroidery · limited runs"}
+            </p>
+            {q ? (
+              <button
+                type="button"
+                onClick={() => writeFilters({ q: "" })}
+                className="mt-4 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
+              >
+                Clear search
+              </button>
+            ) : null}
+          </header>
+        )}
+      </Presence>
 
       <SectionReveal
         className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 ${edition && collection !== "All" && !q ? "mt-8 md:mt-10" : "mt-12 md:mt-16"}`}
@@ -1035,7 +1109,12 @@ function ShopInner() {
           onClearAll={clearAttrs}
         />
 
-        {!loading && products.length === 0 ? (
+        <Presence
+          childKey={!showSkel && products.length === 0 ? "empty" : "grid"}
+          variant="fade-up"
+          mode="wait"
+        >
+        {!showSkel && products.length === 0 ? (
           <EmptyState
             title={
               q ? `No pieces match “${q}”` : "No pieces match these filters."
@@ -1046,7 +1125,7 @@ function ShopInner() {
           <>
             <ProductGrid
               products={products}
-              loading={loading}
+              loading={showSkel}
               columns="grid-cols-2 gap-x-2.5 gap-y-10 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24"
             />
             {api ? (
@@ -1075,6 +1154,7 @@ function ShopInner() {
             ) : null}
           </>
         )}
+        </Presence>
       </div>
 
       <Modal

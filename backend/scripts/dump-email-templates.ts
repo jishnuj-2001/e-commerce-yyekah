@@ -15,7 +15,6 @@ import {
   emailNote,
   emailOtpBody,
   emailQuote,
-  formatOtpDisplay,
   ORDER_EMAIL_COPY,
   wrapBrandedEmail,
 } from '../src/modules/notifications/email-layout';
@@ -111,7 +110,7 @@ const samples: { name: string; preheader: string; forceLight?: boolean; footerNo
     name: 'otp',
     preheader: 'Expires in 10 minutes.',
     forceLight: true,
-    body: emailOtpBody(formatOtpDisplay('482193')),
+    body: emailOtpBody('482193'),
   },
   {
     name: 'support-reply',

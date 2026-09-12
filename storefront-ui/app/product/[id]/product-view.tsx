@@ -43,6 +43,7 @@ import PdpSizeGuideDrawer, {
 import PdpModelProfiles from "@/components/pdp-model-profiles";
 import { merchBadgesFromProduct, promoBadgeClass } from "@/lib/product-badges";
 import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
+import { useMinHold } from "@/lib/await-at-least";
 
 function OpenFact({
   title,
@@ -196,6 +197,7 @@ export default function ProductView() {
   const id = pathname.split("/").filter(Boolean).pop() || "";
   const router = useRouter();
   const { product, loading } = useCatalogProduct(id);
+  const holding = useMinHold(!loading);
   const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const addItem = useCartStore((s) => s.addItem);
@@ -334,7 +336,7 @@ export default function ProductView() {
     };
   }, [id, marketReady, marketHandle]);
 
-  if (loading) {
+  if (loading || holding) {
     return <ProductDetailSkeleton />;
   }
 
@@ -459,11 +461,11 @@ export default function ProductView() {
     showCraftBadges;
 
   return (
-    <main className="skeleton-swap-in bg-paper pb-28 md:pb-16">
+    <main className="bg-paper pb-28 md:pb-16">
       <DocumentTitle title={`${product.name} · YYEKAH`} />
 
       <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-start">
-        <div className="min-w-0 px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
+        <div className="inward-enter-left min-w-0 px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
           <ProductGallery
             images={product.images}
             name={product.name}
@@ -472,7 +474,7 @@ export default function ProductView() {
           />
         </div>
 
-        <div className="animate-panel-in min-w-0 px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
+        <div className="inward-enter-right min-w-0 px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
           <p className="eyebrow-label">
             {product.collection || product.category || "YYEKAH"}
             {product.isOriginal === true
@@ -747,6 +749,7 @@ export default function ProductView() {
         {(lookLoading || lookProducts.length > 0) && (
           <SectionReveal
             as="section"
+            variant="fade-up"
             className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20"
           >
             {lookLoading ? (
@@ -782,6 +785,7 @@ export default function ProductView() {
         {(relatedLoading || related.length > 0) && (
           <SectionReveal
             as="section"
+            variant="fade-up"
             className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20"
           >
             {relatedLoading ? (

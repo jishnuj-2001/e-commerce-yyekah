@@ -11,6 +11,8 @@ import {
   parseAboutSections,
   type AboutSection,
 } from "@/lib/about-sections";
+import { awaitAtLeast } from "@/lib/await-at-least";
+import Presence from "@/components/presence";
 
 const FALLBACK =
   "YYEKAH releases limited seasonal editions — handloom and natural dye, made slowly. When a piece sells through, it is gone.";
@@ -21,7 +23,7 @@ export default function AboutPage() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    void Promise.all([fetchBootstrap(), fetchContentMap()])
+    void awaitAtLeast(Promise.all([fetchBootstrap(), fetchContentMap()]))
       .then(([boot, content]) => {
         const fromSettings = boot?.aboutBody?.trim();
         const fromContent = content.about_body?.trim();
@@ -35,6 +37,7 @@ export default function AboutPage() {
   if (!ready) return <AboutPageSkeleton />;
 
   return (
+    <Presence childKey="about" variant="fade">
     <main className="bg-paper pb-24">
       <section className="relative h-[70vh] min-h-[420px] w-full">
         <FadeImage
@@ -47,7 +50,7 @@ export default function AboutPage() {
         />
         <div className="absolute inset-0 bg-ink/25" />
         <div className="absolute inset-0 flex flex-col items-center justify-end px-6 pb-14 text-center">
-          <div className="hero-copy-in">
+          <div className="hero-copy-in overlay-edge-bottom">
             <h1 className="font-serif text-5xl font-normal tracking-tight text-white md:text-7xl">
               Our Values
             </h1>
@@ -113,5 +116,6 @@ export default function AboutPage() {
         </div>
       </SectionReveal>
     </main>
+    </Presence>
   );
 }

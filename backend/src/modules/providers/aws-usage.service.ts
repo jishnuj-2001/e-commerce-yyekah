@@ -15,6 +15,7 @@ import {
 } from './aws-capacity.service';
 import { ProviderSeverity, maxSeverity } from './provider-severity.util';
 import { InfraSettingsService } from './infra-settings.service';
+import { RequestVolumeService } from './request-volume.service';
 
 export type AlbUsageMetrics = {
   p95LatencyMs?: number;
@@ -23,11 +24,18 @@ export type AlbUsageMetrics = {
   configured: boolean;
 };
 
+export type S3PrefixUsage = {
+  prefix: string;
+  bytes: number;
+  objects: number;
+};
+
 export type S3UsageMetrics = {
   bucket?: string;
   sizeBytes?: number;
   objectCount?: number;
   requests24h?: number;
+  byPrefix?: S3PrefixUsage[];
   configured: boolean;
 };
 
@@ -52,10 +60,28 @@ export type AwsUsageBundle = {
   ecs: FargateUsageMetrics & { severity: ProviderSeverity };
   alb: AlbUsageMetrics & { severity: ProviderSeverity };
   s3: S3UsageMetrics & { severity: ProviderSeverity };
+  /** @deprecated use cognitoStaff */
   cognito: CognitoUsageMetrics & { severity: ProviderSeverity };
+  cognitoStaff: CognitoUsageMetrics & { severity: ProviderSeverity };
+  cognitoCustomer: CognitoUsageMetrics & { severity: ProviderSeverity };
   cloudfront: (CloudFrontUsageMetrics & { severity: ProviderSeverity })[];
+  requestVolume?: {
+    last15m: { staff: number; customer: number; public: number };
+    last24h: { staff: number; customer: number; public: number };
+  };
   severity: ProviderSeverity;
 };
+
+const S3_PREFIXES = [
+  'products',
+  'collections',
+  'models',
+  'brand',
+  'site',
+  'reviews',
+  'cms',
+  'invoices',
+] as const;
 
 @Injectable()
 export class AwsUsageService {
@@ -68,6 +94,7 @@ export class AwsUsageService {
     private readonly prisma: PrismaService,
     private readonly ecs: AwsCapacityService,
     private readonly infra: InfraSettingsService,
+    private readonly volume: RequestVolumeService,
   ) {}
 
   private region(): string {
@@ -280,14 +307,13 @@ export class AwsUsageService {
           objectCount != null ? Math.round(objectCount) : undefined,
         requests24h: this.sum(byId.get('req') ?? []),
       };
-      if (metrics.sizeBytes == null || metrics.objectCount == null) {
-        const listed = await this.listBucketUsage(bucket);
-        metrics = {
-          ...metrics,
-          sizeBytes: metrics.sizeBytes ?? listed.sizeBytes,
-          objectCount: metrics.objectCount ?? listed.objectCount,
-        };
-      }
+      const listed = await this.listBucketUsage(bucket);
+      metrics = {
+        ...metrics,
+        sizeBytes: metrics.sizeBytes ?? listed.sizeBytes,
+        objectCount: metrics.objectCount ?? listed.objectCount,
+        byPrefix: listed.byPrefix,
+      };
       return { metrics, severity: 'info' };
     } catch (e) {
       this.logger.warn(`S3 poll failed: ${(e as Error).message}`);
@@ -299,6 +325,7 @@ export class AwsUsageService {
             configured: true,
             sizeBytes: listed.sizeBytes,
             objectCount: listed.objectCount,
+            byPrefix: listed.byPrefix,
           },
           severity: 'info',
         };
@@ -314,11 +341,15 @@ export class AwsUsageService {
   private async listBucketUsage(bucket: string): Promise<{
     sizeBytes: number;
     objectCount: number;
+    byPrefix: S3PrefixUsage[];
   }> {
     let token: string | undefined;
     let sizeBytes = 0;
     let objectCount = 0;
     let pages = 0;
+    const prefixMap = new Map<string, { bytes: number; objects: number }>();
+    for (const p of S3_PREFIXES) prefixMap.set(p, { bytes: 0, objects: 0 });
+    prefixMap.set('other', { bytes: 0, objects: 0 });
     do {
       const res = await this.getS3().send(
         new ListObjectsV2Command({
@@ -327,25 +358,32 @@ export class AwsUsageService {
         }),
       );
       for (const obj of res.Contents ?? []) {
-        sizeBytes += obj.Size ?? 0;
-        if (obj.Key && !obj.Key.endsWith('/')) objectCount += 1;
+        const key = obj.Key || '';
+        const size = obj.Size ?? 0;
+        sizeBytes += size;
+        if (key && !key.endsWith('/')) objectCount += 1;
+        const head = key.split('/')[0] || 'other';
+        const bucketKey = prefixMap.has(head) ? head : 'other';
+        const row = prefixMap.get(bucketKey)!;
+        row.bytes += size;
+        if (key && !key.endsWith('/')) row.objects += 1;
       }
       token = res.IsTruncated ? res.NextContinuationToken : undefined;
       pages += 1;
     } while (token && pages < 80);
-    return { sizeBytes, objectCount };
+    const byPrefix = [...prefixMap.entries()]
+      .filter(([, v]) => v.objects > 0 || v.bytes > 0)
+      .map(([prefix, v]) => ({ prefix, bytes: v.bytes, objects: v.objects }))
+      .sort((a, b) => b.bytes - a.bytes);
+    return { sizeBytes, objectCount, byPrefix };
   }
 
-  async pollCognito(): Promise<{
+  async pollCognito(userPoolId?: string): Promise<{
     metrics: CognitoUsageMetrics;
     severity: ProviderSeverity;
   }> {
-    const userPoolId = (
-      this.config.get<string>('COGNITO_STAFF_USER_POOL_ID') ||
-      this.config.get<string>('COGNITO_USER_POOL_ID') ||
-      ''
-    ).trim();
-    if (!userPoolId) {
+    const resolved = (userPoolId || '').trim();
+    if (!resolved) {
       return { metrics: { configured: false }, severity: 'info' };
     }
     const end = new Date();
@@ -363,7 +401,7 @@ export class AwsUsageService {
                   Namespace: 'AWS/Cognito',
                   MetricName: 'SignInSuccesses',
                   Dimensions: [
-                    { Name: 'UserPool', Value: userPoolId },
+                    { Name: 'UserPool', Value: resolved },
                     { Name: 'UserPoolClient', Value: 'ALL' },
                   ],
                 },
@@ -378,7 +416,7 @@ export class AwsUsageService {
                   Namespace: 'AWS/Cognito',
                   MetricName: 'SignUpSuccesses',
                   Dimensions: [
-                    { Name: 'UserPool', Value: userPoolId },
+                    { Name: 'UserPool', Value: resolved },
                     { Name: 'UserPoolClient', Value: 'ALL' },
                   ],
                 },
@@ -393,7 +431,7 @@ export class AwsUsageService {
                   Namespace: 'AWS/Cognito',
                   MetricName: 'TokenRefreshSuccesses',
                   Dimensions: [
-                    { Name: 'UserPool', Value: userPoolId },
+                    { Name: 'UserPool', Value: resolved },
                     { Name: 'UserPoolClient', Value: 'ALL' },
                   ],
                 },
@@ -409,7 +447,7 @@ export class AwsUsageService {
       );
       const metrics: CognitoUsageMetrics = {
         configured: true,
-        userPoolId,
+        userPoolId: resolved,
         signInSuccesses: this.sum(byId.get('signin') ?? []),
         signUpSuccesses: this.sum(byId.get('signup') ?? []),
         tokenRefreshSuccesses: this.sum(byId.get('refresh') ?? []),
@@ -418,7 +456,7 @@ export class AwsUsageService {
     } catch (e) {
       this.logger.warn(`Cognito poll failed: ${(e as Error).message}`);
       return {
-        metrics: { configured: true, userPoolId },
+        metrics: { configured: true, userPoolId: resolved },
         severity: 'info',
       };
     }
@@ -524,11 +562,20 @@ export class AwsUsageService {
   }
 
   async poll(): Promise<AwsUsageBundle> {
-    const [ecsR, albR, s3R, cognitoR] = await Promise.all([
+    const staffPool = (
+      this.config.get<string>('COGNITO_STAFF_USER_POOL_ID') ||
+      this.config.get<string>('COGNITO_USER_POOL_ID') ||
+      ''
+    ).trim();
+    const customerPool = (
+      this.config.get<string>('COGNITO_CUSTOMER_USER_POOL_ID') || ''
+    ).trim();
+    const [ecsR, albR, s3R, staffR, customerR] = await Promise.all([
       this.ecs.poll(),
       this.pollAlb(),
       this.pollS3(),
-      this.pollCognito(),
+      this.pollCognito(staffPool),
+      this.pollCognito(customerPool),
     ]);
 
     const apiDist = (this.config.get<string>('API_CLOUDFRONT_DIST_ID') || '').trim();
@@ -549,7 +596,8 @@ export class AwsUsageService {
       ecsR.severity,
       albR.severity,
       s3R.severity,
-      cognitoR.severity,
+      staffR.severity,
+      customerR.severity,
       ...cfPolls.map((r) => r.severity),
     ]);
 
@@ -557,8 +605,11 @@ export class AwsUsageService {
       ecs: { ...ecsR.metrics, severity: ecsR.severity },
       alb: { ...albR.metrics, severity: albR.severity },
       s3: { ...s3R.metrics, severity: s3R.severity },
-      cognito: { ...cognitoR.metrics, severity: cognitoR.severity },
+      cognito: { ...staffR.metrics, severity: staffR.severity },
+      cognitoStaff: { ...staffR.metrics, severity: staffR.severity },
+      cognitoCustomer: { ...customerR.metrics, severity: customerR.severity },
       cloudfront,
+      requestVolume: this.volume.snapshot(),
       severity,
     };
   }

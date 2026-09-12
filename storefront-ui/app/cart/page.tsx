@@ -15,7 +15,7 @@ export default function CartPage() {
   }, [openBag, router]);
 
   return (
-    <main className="container-site py-16 text-center">
+    <main className="container-site inward-enter-top py-16 text-center">
       <p className="text-sm text-muted">Opening your bag…</p>
     </main>
   );

@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import DocumentTitle from "@/components/document-title";
 import { PolicyPageSkeleton } from "@/components/skeletons";
 import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
+import { awaitAtLeast } from "@/lib/await-at-least";
+import Presence from "@/components/presence";
 
 const SLUGS: Record<
   string,
@@ -44,7 +46,7 @@ export default function PolicyView() {
       return;
     }
     setReady(false);
-    void Promise.all([fetchContentMap(), fetchBootstrap()])
+    void awaitAtLeast(Promise.all([fetchContentMap(), fetchBootstrap()]))
       .then(([map, bootstrap]) => {
         setBody(map[meta.contentKey]?.trim() || "Policy coming soon.");
         if (slug === "grievance" && bootstrap) {
@@ -100,7 +102,7 @@ export default function PolicyView() {
 
   if (!meta) {
     return (
-      <main className="container-site page-enter py-16 text-center">
+      <main className="container-site inward-enter-top py-16 text-center">
         <DocumentTitle title="Policy" />
         <h1 className="font-serif text-2xl text-ink">Policy not found</h1>
         <Link href="/policies/returns" className="mt-4 inline-block text-sm text-ink">
@@ -123,7 +125,7 @@ export default function PolicyView() {
     <main className="container-site py-12 md:py-16">
       <DocumentTitle title={meta.title} />
       <div className="mx-auto grid max-w-4xl gap-10 md:grid-cols-[180px_1fr]">
-        <nav aria-label="Policies" className="animate-panel-in">
+        <nav aria-label="Policies" className="inward-enter-left">
           <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-muted">
             Legal
           </p>
@@ -144,7 +146,8 @@ export default function PolicyView() {
             ))}
           </ul>
         </nav>
-        <article className="animate-panel-in" style={{ animationDelay: "60ms" }}>
+        <Presence childKey={slug} variant="inward-right" mode="wait">
+        <article>
           <h1 className="font-serif text-3xl tracking-tight text-ink md:text-4xl">
             {meta.title}
           </h1>
@@ -192,6 +195,7 @@ export default function PolicyView() {
               })}
           </div>
         </article>
+        </Presence>
       </div>
     </main>
   );

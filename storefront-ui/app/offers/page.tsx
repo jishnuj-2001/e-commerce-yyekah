@@ -16,6 +16,8 @@ import { OffersPageSkeleton } from "@/components/skeletons";
 import SectionReveal from "@/components/section-reveal";
 import { useAuthStore } from "@/store/auth";
 import { useMarketStore } from "@/store/market";
+import { awaitAtLeast } from "@/lib/await-at-least";
+import Presence from "@/components/presence";
 
 function saleHref(s: PublicSale): string {
   if (!s.target) return "/shop";
@@ -39,6 +41,21 @@ function offerAppliesLabel(o: PublicOffer): string | null {
   if (o.appliesTo === "PRODUCTS") return "Matching products only";
   if (o.appliesTo === "CUSTOMERS") return "For selected customers";
   return null;
+}
+
+function offerCta(o: PublicOffer): { href: string; label: string } {
+  if (o.shopHref) {
+    if (o.appliesTo === "CUSTOMERS") return { href: o.shopHref, label: "Visit YYEKAH" };
+    if (o.appliesTo === "PRODUCTS" || o.appliesTo === "COLLECTION") {
+      return { href: o.shopHref, label: "Shop the offer" };
+    }
+    return { href: o.shopHref, label: "Shop now" };
+  }
+  if (o.appliesTo === "CUSTOMERS") return { href: "/", label: "Visit YYEKAH" };
+  if (o.appliesTo === "PRODUCTS" || o.appliesTo === "COLLECTION") {
+    return { href: "/shop", label: "Shop the offer" };
+  }
+  return { href: "/shop", label: "Shop now" };
 }
 
 function offerSavings(o: PublicOffer): string {
@@ -75,11 +92,9 @@ export default function OffersPage() {
   useEffect(() => {
     if (!authReady) return;
     let cancelled = false;
-    void Promise.all([
-      fetchOffers(offerCtx),
-      fetchSales(),
-      fetchBanners(),
-    ]).then(([o, s, b]) => {
+    void awaitAtLeast(
+      Promise.all([fetchOffers(offerCtx), fetchSales(), fetchBanners()]),
+    ).then(([o, s, b]) => {
       if (cancelled) return;
       setOffers(Array.isArray(o) ? o : []);
       setSales(Array.isArray(s) ? s : []);
@@ -101,8 +116,9 @@ export default function OffersPage() {
   if (loading) return <OffersPageSkeleton />;
 
   return (
+    <Presence childKey={empty ? "empty" : "list"} variant="fade-up">
     <main className="bg-paper">
-      <header className="animate-panel-in border-b border-line">
+      <header className="inward-enter-top border-b border-line">
         <div className="container-site py-14 md:py-20">
           <p className="eyebrow">Promotions</p>
           <h1 className="section-title mt-3">Current offers</h1>
@@ -180,6 +196,7 @@ export default function OffersPage() {
                 <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {offers.map((o, i) => {
                     const ends = formatEndsAt(o.endsAt);
+                    const cta = offerCta(o);
                     return (
                       <SectionReveal
                         as="li"
@@ -219,10 +236,10 @@ export default function OffersPage() {
                           <p className="mt-1 text-xs text-muted">Until {ends}</p>
                         ) : null}
                         <Link
-                          href="/shop"
+                          href={cta.href}
                           className="cta-link mt-7 inline-flex text-[10px]"
                         >
-                          Shop now
+                          {cta.label}
                         </Link>
                       </SectionReveal>
                     );
@@ -284,5 +301,6 @@ export default function OffersPage() {
         )}
       </section>
     </main>
+    </Presence>
   );
 }
