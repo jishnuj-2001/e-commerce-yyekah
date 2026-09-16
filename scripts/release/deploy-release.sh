@@ -19,10 +19,12 @@ actual_account="$(aws sts get-caller-identity --query Account --output text)"
 [[ "$ENV_NAME" =~ ^(dev|qa|prod)$ ]] || { echo "ERROR: invalid ENV_NAME" >&2; exit 1; }
 
 oras pull "$RELEASE_REF" -o "$WORK"
-(cd "$WORK" && sha256sum -c checksums.txt)
-BUILD_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["buildId"])' "$WORK/release.json")"
-API_SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["api"])' "$WORK/release.json")"
-MIGRATOR_SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["migrator"])' "$WORK/release.json")"
+BUNDLE_DIR="$WORK"
+[[ -d "$WORK/.release" ]] && BUNDLE_DIR="$WORK/.release"
+(cd "$BUNDLE_DIR" && sha256sum -c checksums.txt)
+BUILD_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["buildId"])' "$BUNDLE_DIR/release.json")"
+API_SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["api"])' "$BUNDLE_DIR/release.json")"
+MIGRATOR_SOURCE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["migrator"])' "$BUNDLE_DIR/release.json")"
 [[ "$BUILD_ID" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: invalid build ID" >&2; exit 1; }
 if [[ -n "${EXPECTED_BUILD_ID:-}" && "$BUILD_ID" != "$EXPECTED_BUILD_ID" ]]; then
   echo "ERROR: release manifest build $BUILD_ID does not match requested $EXPECTED_BUILD_ID" >&2
@@ -177,7 +179,7 @@ deploy_web() {
   local app="$1" archive="$2" bucket="$3" dist="$4"
   local dir="$WORK/$app"
   mkdir -p "$dir"
-  tar -xzf "$WORK/$archive" -C "$dir"
+  tar -xzf "$BUNDLE_DIR/$archive" -C "$dir"
   python3 - "$dir/runtime-config.js" "$app" <<PY
 import json,sys
 app=sys.argv[2]
@@ -190,7 +192,7 @@ open(sys.argv[1],"w").write("window.__YYEKAH_RUNTIME_CONFIG__="+json.dumps(commo
 PY
   aws s3 sync "$dir/" "s3://$bucket/releases/$BUILD_ID/" --delete --region "$AWS_REGION"
   aws s3 sync "$dir/" "s3://$bucket/" --delete --exclude 'releases/*' --exclude '_releases/*' --region "$AWS_REGION"
-  aws s3 cp "$WORK/release.json" "s3://$bucket/_releases/$BUILD_ID.json" \
+  aws s3 cp "$BUNDLE_DIR/release.json" "s3://$bucket/_releases/$BUILD_ID.json" \
     --metadata "environment=$ENV_NAME,mode=$MODE" --region "$AWS_REGION"
   aws cloudfront create-invalidation --distribution-id "$dist" --paths '/*' --region "$AWS_REGION" >/dev/null
 }

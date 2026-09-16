@@ -8,6 +8,7 @@ test("release role trusts only the configured repository environment via OIDC", 
     env: { account: "123456789012", region: "ap-south-1" },
     envName: "qa",
     githubRepository: "owner/repository",
+    githubOidcRepository: "owner@100/repository@200",
   });
   const template = Template.fromStack(stack);
 
@@ -20,7 +21,7 @@ test("release role trusts only the configured repository environment via OIDC", 
             StringEquals: Match.objectLike({
               "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
               "token.actions.githubusercontent.com:sub":
-                "repo:owner/repository:environment:qa",
+                "repo:owner@100/repository@200:environment:qa",
             }),
           }),
         }),

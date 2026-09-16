@@ -5,6 +5,7 @@ import { Construct } from "constructs";
 export interface DeploymentStackProps extends cdk.StackProps {
   envName: string;
   githubRepository: string;
+  githubOidcRepository?: string;
 }
 
 /** Account-local GitHub OIDC role. No application/provider secrets are stored in GitHub. */
@@ -23,7 +24,9 @@ export class DeploymentStack extends cdk.Stack {
         {
           StringEquals: {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": `repo:${props.githubRepository}:environment:${props.envName}`,
+            "token.actions.githubusercontent.com:sub": `repo:${
+              props.githubOidcRepository ?? props.githubRepository
+            }:environment:${props.envName}`,
           },
         },
       ),
