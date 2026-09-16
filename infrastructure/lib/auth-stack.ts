@@ -88,12 +88,21 @@ export class AuthStack extends cdk.Stack {
 
     const customerEmailFrom =
       props.customerPoolEmailFrom?.trim() || "hello@yyekah.com";
-    const authLogGroup = (id: string, functionName: string) =>
-      new logs.LogGroup(this, id, {
+    const authLogGroup = (
+      id: string,
+      functionName: string,
+      logicalId: string,
+    ) => {
+      const group = new logs.LogGroup(this, id, {
         logGroupName: `/aws/lambda/${functionName}`,
         retention: logs.RetentionDays.ONE_WEEK,
-        removalPolicy,
+        removalPolicy: cdk.RemovalPolicy.RETAIN,
       });
+      (group.node.defaultChild as logs.CfnLogGroup).overrideLogicalId(
+        logicalId,
+      );
+      return group;
+    };
 
     this.brevoSecret = new secretsmanager.Secret(this, "BrevoConfig", {
       secretName: `yyekah/${props.envName}/brevo`,
@@ -109,7 +118,11 @@ export class AuthStack extends cdk.Stack {
       functionName: customerPreSignUpName,
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: "index.handler",
-      logGroup: authLogGroup("CustomerPreSignUpLogs", customerPreSignUpName),
+      logGroup: authLogGroup(
+        "CustomerPreSignUpLogs",
+        customerPreSignUpName,
+        "CustomerPreSignUpLogGroup3A0D947B",
+      ),
       description:
         "Auto-confirm storefront shoppers — email OTP is the verification step",
       code: lambda.Code.fromInline(
@@ -144,6 +157,7 @@ export class AuthStack extends cdk.Stack {
         logGroup: authLogGroup(
           "CustomerDefineAuthChallengeLogs",
           defineAuthChallengeName,
+          "CustomerDefineAuthChallengeLogGroup1FA3B055",
         ),
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(10),
@@ -162,6 +176,7 @@ export class AuthStack extends cdk.Stack {
         logGroup: authLogGroup(
           "CustomerCreateAuthChallengeLogs",
           createAuthChallengeName,
+          "CustomerCreateAuthChallengeLogGroup0B3A79A1",
         ),
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(20),
@@ -182,6 +197,7 @@ export class AuthStack extends cdk.Stack {
         logGroup: authLogGroup(
           "CustomerVerifyAuthChallengeLogs",
           verifyAuthChallengeName,
+          "CustomerVerifyAuthChallengeLogGroupC0573479",
         ),
         code: otpLambdaCode,
         timeout: cdk.Duration.seconds(10),
