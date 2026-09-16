@@ -4,7 +4,28 @@ const { ESLint } = require('eslint');
 
 const root = process.cwd();
 const requestedBase = process.env.LINT_BASE_SHA || 'HEAD';
+const policyAdoptionCommit = 'e7067ecb234fe2cc989ceb2ffbb3f9a80a883952';
 const repositoryPrefix = `${path.basename(root)}/`;
+
+let effectiveBase = requestedBase;
+try {
+  execFileSync(
+    'git',
+    ['merge-base', '--is-ancestor', policyAdoptionCommit, requestedBase],
+    { cwd: root, stdio: 'ignore' },
+  );
+} catch {
+  try {
+    execFileSync(
+      'git',
+      ['merge-base', '--is-ancestor', policyAdoptionCommit, 'HEAD'],
+      { cwd: root, stdio: 'ignore' },
+    );
+    effectiveBase = policyAdoptionCommit;
+  } catch {
+    // The adoption commit is unavailable in shallow/local history.
+  }
+}
 
 function diffFrom(base) {
   return execFileSync(
@@ -18,13 +39,13 @@ function diffFrom(base) {
       'src/**/*.ts',
       'test/**/*.ts',
     ],
-    { cwd: root, encoding: 'utf8' },
+    { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
 }
 
 let diff;
 try {
-  diff = diffFrom(requestedBase);
+  diff = diffFrom(effectiveBase);
 } catch {
   diff = diffFrom('HEAD^');
 }
