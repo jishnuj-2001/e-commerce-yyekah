@@ -31,7 +31,14 @@ if [ "$app_table_count" = "0" ]; then
   fi
 
   echo "Pristine database detected; applying reviewed schema baseline."
-  npx prisma db execute --file "$BASELINE" --schema prisma/schema.prisma
+  clean_baseline="$(mktemp)"
+  trap 'rm -f "$clean_baseline"' EXIT
+  node - "$BASELINE" "$clean_baseline" <<'NODE'
+const fs = require('node:fs');
+const source = fs.readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, '');
+fs.writeFileSync(process.argv[3], source, 'utf8');
+NODE
+  npx prisma db execute --file "$clean_baseline" --schema prisma/schema.prisma
   for directory in prisma/migrations/*; do
     migration="$(basename "$directory")"
     [ -d "$directory" ] || continue
