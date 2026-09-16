@@ -99,6 +99,7 @@ jobs:
           name: release-${{ github.event.workflow_run.head_sha }}
           path: .release/
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 30
 
   deploy-dev:
