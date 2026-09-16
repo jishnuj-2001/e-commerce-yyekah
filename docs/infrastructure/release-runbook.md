@@ -10,6 +10,7 @@ One release is one immutable manifest. The API image digest, migration image dig
 - Keep API changes backward-compatible with the currently deployed UI.
 - Classify schema changes as additive, backfill, or contract/destructive.
 - CI rejects destructive SQL in migrations created after the policy-adoption baseline (`20260916000000`). Older deployed migrations retain their original checksums. A scheduled contract release must place `-- yyekah-reviewed-contract-migration: <change-ticket>` before the reviewed statement and include backup/rollback evidence.
+- Fresh environments start from the reviewed `20260916200000` schema baseline and then apply forward migrations; existing environments never reapply or rewrite that baseline.
 - Confirm provider calls use timeouts, idempotency keys, bounded retry, and the correct environment mode.
 - Note cost, observability, rollout, and rollback effects in the PR.
 

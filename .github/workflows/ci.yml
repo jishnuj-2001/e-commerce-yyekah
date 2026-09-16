@@ -61,8 +61,14 @@ jobs:
         env:
           MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm run prisma:migrate:check
-      - name: Apply migrations to disposable PostgreSQL
-        run: npm run prisma:migrate:deploy
+      - name: Rehearse baseline and forward migrations
+        run: bash scripts/migrate-deploy.sh
+      - name: Verify migrated schema has no drift
+        run: >-
+          npx prisma migrate diff
+          --from-url "$DATABASE_URL"
+          --to-schema-datamodel prisma/schema.prisma
+          --exit-code
       - name: Baseline test lint
         run: npm run lint:check
       - name: Changed-line source lint ratchet
@@ -81,7 +87,7 @@ jobs:
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
       - name: Build production image
-        run: docker build --tag yyekah-api:ci .
+        run: docker build --target runner --tag yyekah-api:ci .
       - name: Smoke production image
         shell: bash
         run: |

@@ -32,5 +32,6 @@ ENV NODE_ENV=production
 RUN apk add --no-cache openssl
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
+COPY --from=build /app/scripts ./scripts
 COPY --from=build /app/package.json ./
-CMD ["npx", "prisma", "migrate", "deploy"]
+CMD ["sh", "scripts/migrate-deploy.sh"]

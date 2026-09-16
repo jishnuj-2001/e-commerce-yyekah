@@ -141,7 +141,7 @@ PY
 }
 
 if [[ "$MODE" != "rollback" ]]; then
-  MIGRATION_TD="$(register_task "$MIGRATOR_IMAGE" '["npx","prisma","migrate","deploy"]' '-migrator')"
+  MIGRATION_TD="$(register_task "$MIGRATOR_IMAGE" '["sh","scripts/migrate-deploy.sh"]' '-migrator')"
   NETWORK="$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
     --query 'services[0].networkConfiguration' --output json --region "$AWS_REGION")"
   TASK_ARN="$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$MIGRATION_TD" \

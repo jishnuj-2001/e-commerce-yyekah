@@ -87,7 +87,8 @@ Required access: Neon project administrator.
 - [ ] Create a Neon management API key scoped to this project.
 - [ ] Store connection strings and management credentials in target Secrets Manager.
 - [ ] For QA, seed synthetic data or an anonymized copy; never copy raw production PII.
-- [ ] Run `prisma migrate deploy` through the migration runner, then verify migration status.
+- [ ] Run the migration runner. On a truly pristine database it applies `prisma/baseline/20260916200000.sql`, records immutable pre-adoption migrations, and then runs forward migrations. It refuses to baseline a database that already contains migration metadata.
+- [ ] Verify `prisma migrate status` and schema drift after the runner completes.
 
 Expected evidence: project ID, region, branch name, recovery setting, secret ARNs, and migration run ID. Do not record URLs/passwords.
 
