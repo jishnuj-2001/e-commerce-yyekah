@@ -285,7 +285,7 @@ export class ApiStack extends cdk.Stack {
             command: [
               "sh",
               "-c",
-              'mkdir -p /www/api/health && echo \'{"status":"bootstrap"}\' > /www/api/health/live && httpd -f -p 4000 -h /www',
+              'mkdir -p /www/api && echo \'{"status":"bootstrap"}\' > /www/api/health && httpd -f -p 4000 -h /www',
             ],
           }
         : {}),
@@ -375,7 +375,7 @@ export class ApiStack extends cdk.Stack {
       healthCheck: {
         command: [
           "CMD-SHELL",
-          "wget -qO- http://localhost:4000/api/health/live || exit 1",
+          "wget -qO- http://localhost:4000/api/health || exit 1",
         ],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
@@ -424,7 +424,7 @@ export class ApiStack extends cdk.Stack {
       protocol: elbv2.ApplicationProtocol.HTTP,
       targets: [service],
       healthCheck: {
-        path: "/api/health/live",
+        path: "/api/health",
         healthyHttpCodes: "200",
         interval: cdk.Duration.seconds(30),
       },

@@ -95,14 +95,14 @@ test("API probes liveness and applies repository and account cost controls", () 
         ]),
         HealthCheck: {
           Command: Match.arrayWith([
-            "wget -qO- http://localhost:4000/api/health/live || exit 1",
+            "wget -qO- http://localhost:4000/api/health || exit 1",
           ]),
         },
       }),
     ]),
   });
   template.hasResourceProperties("AWS::ElasticLoadBalancingV2::TargetGroup", {
-    HealthCheckPath: "/api/health/live",
+    HealthCheckPath: "/api/health",
   });
   template.resourceCountIs("AWS::Budgets::Budget", 1);
   template.resourceCountIs("AWS::CE::AnomalyMonitor", 0);
