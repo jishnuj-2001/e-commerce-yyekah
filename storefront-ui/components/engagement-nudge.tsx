@@ -15,7 +15,7 @@ import { useMarketStore } from "@/store/market";
 import { useUiStore } from "@/store/ui";
 
 const SESSION_KEY = "yyekah_nudge_session";
-const STORE_KEY = "yyekah_nudge_v1";
+const NUDGE_STORAGE_ID = "yyekah_nudge_v1";
 const WAIT_MS = 15_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
@@ -38,7 +38,7 @@ function isNudgePath(pathname: string) {
 
 function readStore(): NudgeStore {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = localStorage.getItem(NUDGE_STORAGE_ID);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as NudgeStore;
     return parsed && typeof parsed === "object" ? parsed : {};
@@ -49,7 +49,7 @@ function readStore(): NudgeStore {
 
 function writeStore(next: NudgeStore) {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(next));
+    localStorage.setItem(NUDGE_STORAGE_ID, JSON.stringify(next));
   } catch {
     /* ignore */
   }
@@ -122,12 +122,22 @@ export default function EngagementNudge() {
         return;
       }
 
-      if (loggedIn && kindReady("review", now, store) && bootstrap?.reviewsEnabled !== false) {
-        const hints = await fetchEngagementHints().catch(() => ({ review: null }));
+      if (
+        loggedIn &&
+        kindReady("review", now, store) &&
+        bootstrap?.reviewsEnabled !== false
+      ) {
+        const hints = await fetchEngagementHints().catch(() => ({
+          review: null,
+        }));
         const review = hints.review;
         if (
           review &&
-          !hasOrderAction(review.orderNumber, "review_submitted", review.productId)
+          !hasOrderAction(
+            review.orderNumber,
+            "review_submitted",
+            review.productId,
+          )
         ) {
           if (cancelled || sessionUsed()) return;
           if (overlayOpen()) {
