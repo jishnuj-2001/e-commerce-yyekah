@@ -28,6 +28,9 @@ const githubRepository = (
   (app.node.tryGetContext("githubRepository") as string | undefined) ??
   process.env.GITHUB_REPOSITORY
 )?.trim();
+const githubOidcRepository = (
+  app.node.tryGetContext("githubOidcRepository") as string | undefined
+)?.trim();
 const bootstrapImage =
   String(app.node.tryGetContext("bootstrapImage") ?? "false").toLowerCase() ===
   "true";
@@ -47,6 +50,7 @@ if (githubRepository) {
     env,
     envName,
     githubRepository,
+    githubOidcRepository,
   });
 }
 

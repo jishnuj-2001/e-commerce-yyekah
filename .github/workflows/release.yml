@@ -85,15 +85,18 @@ jobs:
         id: bundle
         run: |
           echo "${{ github.token }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
-          oras push "ghcr.io/${{ github.repository }}/release:${{ github.event.workflow_run.head_sha }}" \
-            --format json \
-            --artifact-type application/vnd.yyekah.release.v1 \
-            .release/release.json:application/json \
-            .release/checksums.txt:text/plain \
-            .release/storefront.tar.gz:application/gzip \
-            .release/console.tar.gz:application/gzip \
-            .release/backend.spdx.json:application/spdx+json | tee .release/oci.json
-          echo "digest=$(jq -r .digest .release/oci.json)" >> "$GITHUB_OUTPUT"
+          (
+            cd .release
+            oras push "ghcr.io/${{ github.repository }}/release:${{ github.event.workflow_run.head_sha }}" \
+              --format json \
+              --artifact-type application/vnd.yyekah.release.v1 \
+              release.json:application/json \
+              checksums.txt:text/plain \
+              storefront.tar.gz:application/gzip \
+              console.tar.gz:application/gzip \
+              backend.spdx.json:application/spdx+json | tee oci.json
+            echo "digest=$(jq -r .digest oci.json)" >> "$GITHUB_OUTPUT"
+          )
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ github.event.workflow_run.head_sha }}

@@ -35,7 +35,8 @@ Required access: target AWS IAM administrator and repository administrator.
 
 - [ ] Use the account administrator only for the first CDK deployment; `YyekahDeployment-<env>` creates the GitHub OIDC provider and narrowly scoped release role. Do not pre-create a duplicate OIDC provider.
 - [ ] Create a separate human/automation infrastructure-deploy role with CDK/CloudFormation permissions; the application release role intentionally cannot mutate stacks.
-- [ ] Restrict each release role to the exact GitHub Environment claim (`repo:jishnuj-2001/e-commerce-yyekah:environment:<dev|qa|prod>`). The build workflow itself receives no AWS role.
+- [ ] Restrict each release role to the exact ID-bound GitHub Environment claim (`repo:jishnuj-2001@100787432/e-commerce-yyekah@1345936289:environment:<dev|qa|prod>`). The build workflow itself receives no AWS role.
+- [ ] Keep `infrastructure/cdk.json` `githubOidcRepository` aligned with GitHub's ID-bound OIDC subject (`owner@owner-id/repository@repository-id`). Re-synthesize every account if the repository is transferred or recreated.
 - [ ] Do not add long-lived AWS access keys to GitHub.
 - [ ] Record role ARNs as non-secret repository configuration.
 - [ ] Run `aws sts get-caller-identity` in a dry-run workflow and verify the exact target account.
