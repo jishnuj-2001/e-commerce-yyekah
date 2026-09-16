@@ -1,4 +1,5 @@
-﻿-- CreateSchema
+﻿-- YYEKAH reviewed schema baseline (UTF-8, no byte-order mark).
+-- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateEnum
