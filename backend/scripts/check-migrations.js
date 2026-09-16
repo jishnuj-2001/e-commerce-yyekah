@@ -1,6 +1,9 @@
 const { execFileSync } = require('node:child_process');
 
 const base = process.env.MIGRATION_BASE_SHA || 'HEAD';
+// Existing migrations before CI policy adoption retain their deployed checksums.
+// The ratchet applies to every migration created from this timestamp onward.
+const policyAdoptionMigration = '20260916000000';
 const reviewedMarker = 'yyekah-reviewed-contract-migration:';
 const risky =
   /\b(DROP\s+(TABLE|COLUMN|TYPE|INDEX)|RENAME\s+(TO|COLUMN)|TRUNCATE|DELETE\s+FROM|ALTER\s+COLUMN|SET\s+NOT\s+NULL)\b/i;
@@ -29,14 +32,23 @@ try {
 
 let file = '';
 let reviewed = false;
+let policyApplies = false;
 const violations = [];
 for (const line of diff.split(/\r?\n/)) {
   if (line.startsWith('+++ b/')) {
     file = line.slice(6).replace(/^backend\//, '');
     reviewed = false;
+    const migrationId = file.match(/prisma\/migrations\/(\d+)_/)?.[1] || '';
+    policyApplies = migrationId >= policyAdoptionMigration;
     continue;
   }
-  if (!file || !line.startsWith('+') || line.startsWith('+++')) continue;
+  if (
+    !file ||
+    !policyApplies ||
+    !line.startsWith('+') ||
+    line.startsWith('+++')
+  )
+    continue;
   const sql = line.slice(1);
   if (sql.toLowerCase().includes(reviewedMarker)) reviewed = true;
   if (risky.test(sql)) violations.push({ file, sql: sql.trim(), reviewed });

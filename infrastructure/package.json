@@ -6,7 +6,7 @@
     "watch": "tsc -w",
     "test": "jest --runInBand",
     "format:check": "prettier --check \"bin/**/*.ts\" \"lib/**/*.ts\" \"test/**/*.ts\" \"jest.config.js\" \"package.json\"",
-    "synth": "cdk synth -c env=dev --quiet",
+    "synth": "cdk synth -c env=dev --no-lookups --quiet",
     "cdk": "cdk"
   },
   "devDependencies": {
