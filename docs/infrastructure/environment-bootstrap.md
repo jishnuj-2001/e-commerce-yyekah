@@ -103,6 +103,7 @@ Required access: target infrastructure-deploy role.
 - [ ] After the first immutable release is promoted into account ECR, omit `bootstrapImage=true` on every later CDK deployment so infrastructure updates retain the established `latest` compatibility image until the release workflow installs a digest-pinned task definition.
 - [ ] Confirm production S3, ECR, Cognito, secrets, and logs use retention-safe policies.
 - [ ] Capture CloudFormation outputs for CloudFront distributions, buckets, Cognito pools/clients, ECR repositories, ECS cluster/service, and public URLs.
+- [ ] Get the account-wide default services monitor ARN with `aws ce get-anomaly-monitors --query "AnomalyMonitors[?MonitorType=='DIMENSIONAL' && MonitorDimension=='SERVICE'].MonitorArn | [0]" --output text` and pass it as `-c costAnomalyMonitorArn=<arn>` so the stack creates an environment subscription without attempting AWS's prohibited second dimensional monitor.
 - [ ] Do not deploy an application image until DNS and secrets pass preflight.
 
 Expected evidence: CloudFormation stack links and outputs in the worksheet.

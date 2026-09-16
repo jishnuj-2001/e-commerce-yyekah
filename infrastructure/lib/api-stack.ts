@@ -35,6 +35,7 @@ export interface ApiStackProps extends cdk.StackProps {
   apiDomainName?: string;
   storefrontPublicUrl: string;
   brevoSecret: secretsmanager.ISecret;
+  costAnomalyMonitorArn?: string;
 }
 
 /**
@@ -185,22 +186,15 @@ export class ApiStack extends cdk.Stack {
         },
       ],
     });
-    const anomalyMonitor = new ce.CfnAnomalyMonitor(
-      this,
-      "CostAnomalyMonitor",
-      {
-        monitorName: `yyekah-${props.envName}-service-costs`,
-        monitorType: "DIMENSIONAL",
-        monitorDimension: "SERVICE",
-      },
-    );
-    new ce.CfnAnomalySubscription(this, "CostAnomalySubscription", {
-      subscriptionName: `yyekah-${props.envName}-cost-anomalies`,
-      frequency: "IMMEDIATE",
-      monitorArnList: [anomalyMonitor.attrMonitorArn],
-      threshold: isProd ? 10 : 5,
-      subscribers: [{ address: costAlerts.topicArn, type: "SNS" }],
-    });
+    if (props.costAnomalyMonitorArn) {
+      new ce.CfnAnomalySubscription(this, "CostAnomalySubscription", {
+        subscriptionName: `yyekah-${props.envName}-cost-anomalies`,
+        frequency: "IMMEDIATE",
+        monitorArnList: [props.costAnomalyMonitorArn],
+        threshold: isProd ? 10 : 5,
+        subscribers: [{ address: costAlerts.topicArn, type: "SNS" }],
+      });
+    }
 
     const vpc = new ec2.Vpc(this, "ApiVpc", {
       maxAzs: 2,

@@ -60,6 +60,8 @@ test("API probes liveness and applies repository and account cost controls", () 
     mediaBucket: s3.Bucket.fromBucketName(support, "Media", "media-test"),
     mediaDistributionDomain: "assets.example.com",
     storefrontPublicUrl: "https://dev.example.com",
+    costAnomalyMonitorArn:
+      "arn:aws:ce::123456789012:anomalymonitor/example-monitor",
     brevoSecret: secretsmanager.Secret.fromSecretNameV2(
       support,
       "Brevo",
@@ -103,7 +105,7 @@ test("API probes liveness and applies repository and account cost controls", () 
     HealthCheckPath: "/api/health/live",
   });
   template.resourceCountIs("AWS::Budgets::Budget", 1);
-  template.resourceCountIs("AWS::CE::AnomalyMonitor", 1);
+  template.resourceCountIs("AWS::CE::AnomalyMonitor", 0);
   template.resourceCountIs("AWS::CE::AnomalySubscription", 1);
   template.resourceCountIs("AWS::CloudWatch::Alarm", 2);
 });
