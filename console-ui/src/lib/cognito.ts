@@ -7,13 +7,7 @@ import {
   RespondToAuthChallengeCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { StaffRole } from "@/lib/staff-types";
-
-function cognitoConfig() {
-  const region = process.env.NEXT_PUBLIC_COGNITO_REGION || "ap-south-1";
-  const userPoolId = process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID || "";
-  const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID || "";
-  return { region, userPoolId, clientId };
-}
+import { getCognitoConfig } from "@/lib/runtime-config";
 
 function decodeJwtPayload(token: string): Record<string, unknown> {
   const part = token.split(".")[1];
@@ -128,7 +122,7 @@ export async function cognitoPasswordLogin(
   password: string,
   opts?: { newPassword?: string; session?: string },
 ): Promise<CognitoPasswordChallenge | CognitoLoginTokens> {
-  const { region, clientId, userPoolId } = cognitoConfig();
+  const { region, clientId, userPoolId } = getCognitoConfig();
   if (!clientId || !userPoolId) {
     throw new Error("Cognito env not configured (NEXT_PUBLIC_COGNITO_*)");
   }
@@ -205,7 +199,7 @@ export async function cognitoPasswordLogin(
 
 /** Exchange Cognito refresh token for new id/access tokens (no password). */
 export async function cognitoRefreshTokens(refreshToken: string) {
-  const { region, clientId, userPoolId } = cognitoConfig();
+  const { region, clientId, userPoolId } = getCognitoConfig();
   if (!clientId || !userPoolId) {
     throw new Error("Cognito env not configured (NEXT_PUBLIC_COGNITO_*)");
   }
@@ -268,7 +262,7 @@ export function isJwtExpiredOrNearExpiry(
 }
 
 function staffClient() {
-  const { region, clientId, userPoolId } = cognitoConfig();
+  const { region, clientId, userPoolId } = getCognitoConfig();
   if (!clientId || !userPoolId) {
     throw new Error("Cognito env not configured (NEXT_PUBLIC_COGNITO_*)");
   }

@@ -45,7 +45,9 @@ function deltaLabel(curr?: number, prev?: number) {
   if (curr == null || prev == null) return null;
   const d = curr - prev;
   if (d === 0) return null;
-  return d > 0 ? `↑ ${d.toLocaleString("en-IN")}` : `↓ ${Math.abs(d).toLocaleString("en-IN")}`;
+  return d > 0
+    ? `↑ ${d.toLocaleString("en-IN")}`
+    : `↓ ${Math.abs(d).toLocaleString("en-IN")}`;
 }
 
 const OVERVIEW_TONE: Record<
@@ -65,10 +67,18 @@ const OVERVIEW_LABEL: Record<string, string> = {
   action: "Action needed",
 };
 
+const RUNTIME_MODES = {
+  payments: ["disabled", "test", "live"],
+  shipping: ["simulator", "staging", "live"],
+  email: ["paused", "sandbox", "live"],
+  auth: ["test", "live"],
+} as const;
+
 export function DashboardProviders() {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [runtimeSaving, setRuntimeSaving] = useState<string | null>(null);
   const [providers, setProviders] = useState<Awaited<
     ReturnType<typeof consoleApi.getProvidersStatus>
   > | null>(null);
@@ -167,9 +177,10 @@ export function DashboardProviders() {
   const s3 = providers.aws?.s3;
   const staffAuth = providers.aws?.cognitoStaff ?? providers.aws?.cognito;
   const customerAuth = providers.aws?.cognitoCustomer;
-  const cfApi = (providers.aws?.cloudfront ?? []).find(
-    (c) => (c.label || "").toLowerCase() === "api",
-  ) ?? providers.aws?.cloudfront?.[0];
+  const cfApi =
+    (providers.aws?.cloudfront ?? []).find(
+      (c) => (c.label || "").toLowerCase() === "api",
+    ) ?? providers.aws?.cloudfront?.[0];
   const cfMedia = (providers.aws?.cloudfront ?? []).find((c) =>
     (c.label || "").toLowerCase().includes("media"),
   );
@@ -182,16 +193,20 @@ export function DashboardProviders() {
         minute: "2-digit",
       })
     : "—";
-  const rzpSeries = (commerce?.razorpay.series ?? history?.commerce.razorpay ?? []).map(
-    (d) => ({
-      t: tickLabel(d.date),
-      payments: d.payments ?? 0,
-      failed: d.failed ?? 0,
-      refunds: d.refunds ?? 0,
-    }),
-  );
+  const rzpSeries = (
+    commerce?.razorpay.series ??
+    history?.commerce.razorpay ??
+    []
+  ).map((d) => ({
+    t: tickLabel(d.date),
+    payments: d.payments ?? 0,
+    failed: d.failed ?? 0,
+    refunds: d.refunds ?? 0,
+  }));
   const delSeries = (
-    commerce?.delhivery.series ?? history?.commerce.delhivery ?? []
+    commerce?.delhivery.series ??
+    history?.commerce.delhivery ??
+    []
   ).map((d) => ({
     t: tickLabel(d.date),
     shipments: d.shipments ?? 0,
@@ -201,9 +216,140 @@ export function DashboardProviders() {
     key: `s3p_${row.prefix}`,
     label: `${row.prefix} GB`,
   }));
+  const runtime = providers.runtime;
+  const updateRuntime = async (
+    provider: keyof typeof RUNTIME_MODES,
+    patch: { mode?: string; enabled?: boolean },
+  ) => {
+    let reason: string | undefined;
+    if (
+      runtime.envClass !== "prod" &&
+      (patch.mode === "live" ||
+        Object.values(runtime).some(
+          (value) =>
+            typeof value === "object" &&
+            value !== null &&
+            "mode" in value &&
+            value.mode === "live",
+        ))
+    ) {
+      reason = window
+        .prompt("Break-glass reason for live provider access")
+        ?.trim();
+      if (!reason) return;
+    }
+    setRuntimeSaving(provider);
+    try {
+      if (provider === "payments") {
+        await consoleApi.updateProviderRuntime({
+          payments: {
+            ...patch,
+            mode: patch.mode as "disabled" | "test" | "live" | undefined,
+          },
+          reason,
+        });
+      } else if (provider === "shipping") {
+        await consoleApi.updateProviderRuntime({
+          shipping: {
+            ...patch,
+            mode: patch.mode as "simulator" | "staging" | "live" | undefined,
+          },
+          reason,
+        });
+      } else if (provider === "email") {
+        await consoleApi.updateProviderRuntime({
+          email: {
+            ...patch,
+            mode: patch.mode as "paused" | "sandbox" | "live" | undefined,
+          },
+          reason,
+        });
+      } else {
+        await consoleApi.updateProviderRuntime({
+          auth: {
+            ...patch,
+            mode: patch.mode as "test" | "live" | undefined,
+          },
+          reason,
+        });
+      }
+      await load(false);
+      toast.success("Provider runtime updated");
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setRuntimeSaving(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
+      <Panel className="!border-[var(--accent)] !p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Isolated provider environment
+            </p>
+            <p className="mt-1 text-sm font-semibold uppercase text-ink">
+              {runtime.envClass}
+            </p>
+            <p className="mt-1 text-[12px] text-muted">
+              Environment class is immutable. Mode changes are owner-only and
+              audited.
+            </p>
+          </div>
+          <SoftBadge tone={runtime.envClass === "prod" ? "terracotta" : "gold"}>
+            {runtime.envClass === "prod" ? "Production" : "Non-production"}
+          </SoftBadge>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {(
+            Object.keys(RUNTIME_MODES) as Array<keyof typeof RUNTIME_MODES>
+          ).map((provider) => {
+            const value = runtime[provider];
+            return (
+              <div key={provider} className="rounded-lg border border-line p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium capitalize text-ink">
+                    {provider}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={runtimeSaving !== null}
+                    className="text-[11px] font-medium text-[var(--accent)] disabled:opacity-50"
+                    onClick={() =>
+                      void updateRuntime(provider, { enabled: !value.enabled })
+                    }
+                  >
+                    {value.enabled ? "Pause" : "Enable"}
+                  </button>
+                </div>
+                <select
+                  aria-label={`${provider} mode`}
+                  value={value.mode}
+                  disabled={runtimeSaving !== null}
+                  className="mt-2 w-full rounded-md border border-line bg-white px-2 py-1.5 text-xs text-ink disabled:opacity-50"
+                  onChange={(event) =>
+                    void updateRuntime(provider, { mode: event.target.value })
+                  }
+                >
+                  {RUNTIME_MODES[provider].map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+        {runtime.updatedAt ? (
+          <p className="mt-3 text-[11px] text-muted">
+            Last changed {new Date(runtime.updatedAt).toLocaleString("en-IN")}
+            {runtime.updatedBy ? ` by ${runtime.updatedBy}` : ""}
+          </p>
+        ) : null}
+      </Panel>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] text-muted">Polled {polled}</p>
         <div className="flex items-center gap-2">
@@ -231,7 +377,9 @@ export function DashboardProviders() {
               <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
                 Overview
               </p>
-              <p className="mt-1 text-sm font-medium text-ink">{overview.headline}</p>
+              <p className="mt-1 text-sm font-medium text-ink">
+                {overview.headline}
+              </p>
               <p className="mt-1 text-[12px] leading-relaxed text-muted">
                 {overview.summary}
               </p>
@@ -332,7 +480,9 @@ export function DashboardProviders() {
                   : "Local"
               }
               connKind={
-                staffAuth?.configured || customerAuth?.configured ? "ok" : "local"
+                staffAuth?.configured || customerAuth?.configured
+                  ? "ok"
+                  : "local"
               }
               severity={staffAuth?.severity}
             />
@@ -402,12 +552,11 @@ export function DashboardProviders() {
             </p>
           )}
           <p className="mt-2 text-[11px] text-muted">
-            Staff {vol?.last24h.staff ?? 0} · customer {vol?.last24h.customer ?? 0}
+            Staff {vol?.last24h.staff ?? 0} · customer{" "}
+            {vol?.last24h.customer ?? 0}
             {" · "}
             public {vol?.last24h.public ?? 0} req · 24h
-            {alb?.target5xx
-              ? ` · ${alb.target5xx} 5xx`
-              : ""}
+            {alb?.target5xx ? ` · ${alb.target5xx} 5xx` : ""}
             {deltaLabel(last?.alb5xx, prev?.alb5xx)
               ? ` · ${deltaLabel(last?.alb5xx, prev?.alb5xx)} 5xx vs last poll`
               : ""}
@@ -429,7 +578,9 @@ export function DashboardProviders() {
               CDN
             </p>
             <DualBadges
-              connection={cfApi?.configured || cfMedia?.configured ? "Connected" : "Local"}
+              connection={
+                cfApi?.configured || cfMedia?.configured ? "Connected" : "Local"
+              }
               connKind={
                 cfApi?.configured || cfMedia?.configured ? "ok" : "local"
               }
@@ -557,7 +708,9 @@ export function DashboardProviders() {
           ) : null}
           <UsageLine
             rows={lineRows}
-            series={[{ key: "s3sizeGb", label: "Storage GB", color: "#0D9488" }]}
+            series={[
+              { key: "s3sizeGb", label: "Storage GB", color: "#0D9488" },
+            ]}
             inspect={s3Inspect}
           />
         </Panel>

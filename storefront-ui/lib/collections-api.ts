@@ -1,7 +1,5 @@
 import { getCatalogMarketHandle, isMarketsEnabled } from "@/lib/markets";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 export type CollectionSection = {
   type: string;
@@ -108,7 +106,7 @@ export type PublicCollectionSibling = {
 };
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetch(`${getApiUrl()}${path}`, {
     cache: "no-store",
   });
   if (!res.ok) {
@@ -141,7 +139,7 @@ export async function getFeaturedCollectionClient(
 ): Promise<PublicCollection | null> {
   try {
     const res = await fetch(
-      `${API_URL}${withMarket("/collections/featured", market)}`,
+      `${getApiUrl()}${withMarket("/collections/featured", market)}`,
       { cache: "no-store" },
     );
     if (!res.ok) return null;
@@ -161,7 +159,7 @@ export async function listCollectionsClient(
 ): Promise<PublicCollection[]> {
   try {
     const res = await fetch(
-      `${API_URL}${withMarket("/collections", market)}`,
+      `${getApiUrl()}${withMarket("/collections", market)}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
@@ -183,7 +181,7 @@ export async function getCollectionBySlugClient(
 ): Promise<PublicCollection | null> {
   try {
     const res = await fetch(
-      `${API_URL}${withMarket(`/collections/${encodeURIComponent(slug)}`, market)}`,
+      `${getApiUrl()}${withMarket(`/collections/${encodeURIComponent(slug)}`, market)}`,
       { cache: "no-store" },
     );
     if (!res.ok) return null;
@@ -200,7 +198,7 @@ export async function submitInterest(input: {
   collectionId?: string;
   note?: string;
 }) {
-  const res = await fetch(`${API_URL}/interest`, {
+  const res = await fetch(`${getApiUrl()}/interest`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),

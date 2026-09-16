@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Suspense } from "react";
 import { Cormorant_Garamond, Outfit } from "next/font/google";
 import "./globals.css";
@@ -36,8 +37,7 @@ const sans = Outfit({
 const siteTitle = "YYEKAH · Clothing that feels like home";
 const siteDescription =
   "Indian slow fashion. Originals we design, Selects we curate. Buy less. Choose better. Wear longer.";
-const siteUrl =
-  process.env.NEXT_PUBLIC_STOREFRONT_URL || "https://www.yyekah.com";
+const siteUrl = "https://www.yyekah.com";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -83,6 +83,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
+        <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <script
           dangerouslySetInnerHTML={{ __html: marketDeepLinkInlineScript() }}
         />

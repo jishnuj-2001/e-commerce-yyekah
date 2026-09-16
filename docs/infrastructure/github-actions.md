@@ -1,5 +1,7 @@
 # GitHub Actions — YYEKAH
 
+> Historical dev-only reference. The active build-once flow is documented in [release-runbook.md](./release-runbook.md): CI on `main`, automatic dev deployment, and evidence-gated manual QA/production promotion. Do not follow the legacy release-branch or `db push` steps below.
+
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | **YYEKAH · CI** | PR / push to `main` + release branches / manual | Build backend, storefront, console (no AWS) |

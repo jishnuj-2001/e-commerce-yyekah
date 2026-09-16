@@ -11,12 +11,14 @@ import { StaffAuthService } from './staff-auth.service';
 import { RolesGuard } from './roles.guard';
 import { PermissionsGuard } from './permissions.guard';
 import { StaffStatusGuard } from './staff-status.guard';
+import { ProviderRuntimeModule } from '../../modules/providers/provider-runtime.module';
 
 @Global()
 @Module({
   imports: [
     ConfigModule,
     PrismaModule,
+    ProviderRuntimeModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
   ],
   providers: [

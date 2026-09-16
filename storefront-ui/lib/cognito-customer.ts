@@ -4,22 +4,10 @@ import {
   RespondToAuthChallengeCommand,
   SignUpCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-
-function cognitoConfig() {
-  const region =
-    process.env.NEXT_PUBLIC_COGNITO_REGION ||
-    process.env.NEXT_PUBLIC_AWS_REGION ||
-    "ap-south-1";
-  const userPoolId =
-    process.env.NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID ||
-    process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID ||
-    "";
-  const clientId =
-    process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID ||
-    process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID_STOREFRONT ||
-    "";
-  return { region, userPoolId, clientId };
-}
+import {
+  getCognitoConfig,
+  isStorefrontTestAuthConfigured,
+} from "@/lib/runtime-config";
 
 /** Shopper Cognito custom-auth OTP (Brevo, 6 digits). */
 export const COGNITO_EMAIL_OTP_LEN = 6;
@@ -33,12 +21,7 @@ export function setRuntimeStorefrontTestAuth(value: boolean) {
 
 export function isStorefrontTestAuthMode(): boolean {
   if (runtimeTestAuth !== null) return runtimeTestAuth;
-  const raw = (
-    process.env.NEXT_PUBLIC_STOREFRONT_TEST_AUTH ?? "false"
-  )
-    .trim()
-    .toLowerCase();
-  return raw === "true" || raw === "1" || raw === "yes";
+  return isStorefrontTestAuthConfigured();
 }
 
 function cognitoErrorName(err: unknown): string {
@@ -109,7 +92,7 @@ async function initiateCustomOtpChallenge(
 export async function startCognitoEmailOtp(email: string): Promise<{
   session: string;
 }> {
-  const { region, clientId } = cognitoConfig();
+  const { region, clientId } = getCognitoConfig();
   if (!clientId) {
     throw new Error(
       "Cognito not configured (NEXT_PUBLIC_COGNITO_CLIENT_ID / CUSTOMER_POOL_ID)",
@@ -140,7 +123,7 @@ export async function verifyCognitoEmailOtp(
   code: string,
   session: string,
 ): Promise<{ idToken: string; refreshToken?: string }> {
-  const { region, clientId } = cognitoConfig();
+  const { region, clientId } = getCognitoConfig();
   if (!clientId) {
     throw new Error("Cognito not configured");
   }

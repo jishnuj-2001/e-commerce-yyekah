@@ -1,5 +1,6 @@
 import { isCognitoAuthMode } from "@/lib/auth-mode";
 import type { StaffRole } from "@/lib/staff-types";
+import { getApiUrl } from "@/lib/runtime-config";
 
 export type { StaffRole } from "@/lib/staff-types";
 
@@ -13,8 +14,6 @@ export type SessionUser = {
   consoleRole?: { id: string; name: string } | null;
 };
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 const PROFILE_KEY = "yyekah-console-profile";
 const LEGACY_STORAGE_KEY = "yyekah-console-session";
 
@@ -116,7 +115,7 @@ export function clearSession() {
 }
 
 export async function logoutConsoleSession() {
-  await fetch(`${API_URL}/admin/auth/logout`, {
+  await fetch(`${getApiUrl()}/admin/auth/logout`, {
     method: "POST",
     ...API_CREDENTIALS,
   }).catch(() => {});
@@ -124,7 +123,7 @@ export async function logoutConsoleSession() {
 }
 
 export async function establishMockSession(role: StaffRole) {
-  const res = await fetch(`${API_URL}/admin/auth/mock-login`, {
+  const res = await fetch(`${getApiUrl()}/admin/auth/mock-login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...API_CREDENTIALS,
@@ -140,7 +139,7 @@ export async function establishCognitoSession(input: {
   idToken: string;
   refreshToken?: string | null;
 }) {
-  const res = await fetch(`${API_URL}/admin/auth/session`, {
+  const res = await fetch(`${getApiUrl()}/admin/auth/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...API_CREDENTIALS,
@@ -174,7 +173,7 @@ async function refreshConsoleCookies(): Promise<boolean> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
-        const res = await fetch(`${API_URL}/admin/auth/refresh`, {
+        const res = await fetch(`${getApiUrl()}/admin/auth/refresh`, {
           method: "POST",
           ...API_CREDENTIALS,
         });
@@ -282,7 +281,7 @@ export async function fetchAdminMe(opts?: { role?: StaffRole }) {
     headers["X-Mock-Role"] = opts.role;
   }
 
-  const res = await fetch(`${API_URL}/admin/me`, {
+  const res = await fetch(`${getApiUrl()}/admin/me`, {
     ...API_CREDENTIALS,
     headers,
   });

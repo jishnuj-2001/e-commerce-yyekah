@@ -3,9 +3,7 @@ import {
   API_CREDENTIALS,
   refreshConsoleSession,
 } from "@/lib/auth";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 async function parseApiError(res: Response) {
   const err = await res.json().catch(() => ({}));
@@ -179,7 +177,7 @@ async function api<T>(
       ...(init?.json ? { "Content-Type": "application/json" } : {}),
       ...init?.headers,
     };
-    return fetch(`${API_URL}${path}`, {
+    return fetch(`${getApiUrl()}${path}`, {
       ...init,
       ...API_CREDENTIALS,
       headers,
@@ -705,7 +703,13 @@ export type ApiInventoryRow = {
   lowStockAt: number;
   isLow: boolean;
   imageUrl?: string | null;
-  product: { id: string; name: string; slug: string; status: string; isOriginal?: boolean };
+  product: {
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+    isOriginal?: boolean;
+  };
 };
 
 export type MediaItem = {
@@ -843,7 +847,7 @@ export const consoleApi = {
     if (params?.marketId) qs.set("marketId", params.marketId);
     if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
     const res = await fetch(
-      `${API_URL}/admin/orders/export.csv${qs.toString() ? `?${qs}` : ""}`,
+      `${getApiUrl()}/admin/orders/export.csv${qs.toString() ? `?${qs}` : ""}`,
       { ...API_CREDENTIALS, headers: authHeaders() },
     );
     if (!res.ok) await parseApiError(res);
@@ -881,10 +885,10 @@ export const consoleApi = {
     paymentReference?: string;
     createPaymentLink?: boolean;
   }) =>
-    api<{ order: ApiOrder; paymentLinkUrl: string | null }>(
-      "/admin/orders",
-      { method: "POST", json: body },
-    ),
+    api<{ order: ApiOrder; paymentLinkUrl: string | null }>("/admin/orders", {
+      method: "POST",
+      json: body,
+    }),
   markOrderPaid: (
     id: string,
     body?: { paymentMethod?: string; paymentReference?: string },
@@ -900,7 +904,7 @@ export const consoleApi = {
     ),
   openPackingSlip: async (orderId: string, opts?: { orderNumber?: string }) => {
     const doFetch = () =>
-      fetch(`${API_URL}/admin/orders/${orderId}/packing-slip`, {
+      fetch(`${getApiUrl()}/admin/orders/${orderId}/packing-slip`, {
         ...API_CREDENTIALS,
         headers: authHeaders(),
       });
@@ -917,7 +921,9 @@ export const consoleApi = {
     const html = await res.text();
     await printHtmlInFrame(
       html,
-      opts?.orderNumber ? `YYEKAH-${opts.orderNumber}-packing-slip` : "Packing slip",
+      opts?.orderNumber
+        ? `YYEKAH-${opts.orderNumber}-packing-slip`
+        : "Packing slip",
     );
   },
   /** Fetch label and download (PDF) or print once (HTML). */
@@ -931,7 +937,7 @@ export const consoleApi = {
     params.set("paper", opts?.paper === "4x6" ? "4x6" : "a4");
     const qs = `?${params.toString()}`;
     const doFetch = () =>
-      fetch(`${API_URL}/admin/shipping/orders/${orderId}/label${qs}`, {
+      fetch(`${getApiUrl()}/admin/shipping/orders/${orderId}/label${qs}`, {
         ...API_CREDENTIALS,
         headers: authHeaders(),
       });
@@ -1053,8 +1059,7 @@ export const consoleApi = {
       simAfterPickup: boolean;
       items: ApiShippingBoardItem[];
     }>("/admin/shipping/board"),
-  listDeliverySims: () =>
-    api<ApiDeliverySim[]>("/admin/shipping/simulations"),
+  listDeliverySims: () => api<ApiDeliverySim[]>("/admin/shipping/simulations"),
   listCompletedDeliverySims: () =>
     api<ApiDeliverySim[]>("/admin/shipping/simulations/completed"),
   listAwaitingPickupSims: () =>
@@ -1170,10 +1175,7 @@ export const consoleApi = {
       pageSize: number;
     }>(`/admin/fulfillment/desk?${qs}`);
   },
-  fulfillmentDeskCounts: (params?: {
-    warehouseId?: string;
-    q?: string;
-  }) => {
+  fulfillmentDeskCounts: (params?: { warehouseId?: string; q?: string }) => {
     const qs = new URLSearchParams();
     if (params?.warehouseId) qs.set("warehouseId", params.warehouseId);
     if (params?.q) qs.set("q", params.q);
@@ -1277,7 +1279,10 @@ export const consoleApi = {
   syncWarehouseDelhivery: (id: string) =>
     api<{
       warehouse: ApiWarehouse;
-      delhivery: { pickupName: string; action: "created" | "updated" | "exists" };
+      delhivery: {
+        pickupName: string;
+        action: "created" | "updated" | "exists";
+      };
     }>(`/admin/warehouses/${id}/delhivery`, { method: "POST" }),
   activateWarehouse: (id: string) =>
     api<{
@@ -1365,15 +1370,9 @@ export const consoleApi = {
     if (type) qs.set("type", type);
     if (all) qs.set("all", "1");
     const q = qs.toString();
-    return api<CatalogOption[]>(
-      `/admin/catalog/options${q ? `?${q}` : ""}`,
-    );
+    return api<CatalogOption[]>(`/admin/catalog/options${q ? `?${q}` : ""}`);
   },
-  createCatalogOption: (body: {
-    type: string;
-    label: string;
-    hex?: string;
-  }) =>
+  createCatalogOption: (body: { type: string; label: string; hex?: string }) =>
     api<CatalogOption>("/admin/catalog/options", {
       method: "POST",
       json: body,
@@ -1392,9 +1391,7 @@ export const consoleApi = {
       json: body,
     }),
   listAttributeDefs: (all?: boolean) =>
-    api<AttributeDef[]>(
-      `/admin/catalog/attribute-defs${all ? "?all=1" : ""}`,
-    ),
+    api<AttributeDef[]>(`/admin/catalog/attribute-defs${all ? "?all=1" : ""}`),
   createAttributeDef: (body: {
     key?: string;
     label: string;
@@ -1481,9 +1478,7 @@ export const consoleApi = {
       json: body,
     }),
   listSizeCharts: (all?: boolean) =>
-    api<SizeChartPreset[]>(
-      `/admin/catalog/size-charts${all ? "?all=1" : ""}`,
-    ),
+    api<SizeChartPreset[]>(`/admin/catalog/size-charts${all ? "?all=1" : ""}`),
   createSizeChart: (body: {
     name: string;
     unit: string;
@@ -1586,8 +1581,7 @@ export const consoleApi = {
     expectedReserved: number;
     note?: string;
     warehouseId?: string;
-  }) =>
-    api("/admin/inventory/adjust", { method: "POST", json: body }),
+  }) => api("/admin/inventory/adjust", { method: "POST", json: body }),
   transferInventory: (body: {
     fromWarehouseId: string;
     toWarehouseId: string;
@@ -1885,8 +1879,7 @@ export const consoleApi = {
     ctaLabel?: string | null;
     ctaHref?: string | null;
     emails?: string[] | null;
-  }) =>
-    api("/admin/announcements/send", { method: "POST", json: body }),
+  }) => api("/admin/announcements/send", { method: "POST", json: body }),
 
   listStorefrontAnnouncements: () =>
     api<
@@ -2085,6 +2078,16 @@ export const consoleApi = {
     const q = range ? `?range=${encodeURIComponent(range)}` : "";
     return api<{
       polledAt: string;
+      runtime: {
+        envClass: "dev" | "qa" | "prod";
+        payments: { mode: "disabled" | "test" | "live"; enabled: boolean };
+        shipping: { mode: "simulator" | "staging" | "live"; enabled: boolean };
+        email: { mode: "paused" | "sandbox" | "live"; enabled: boolean };
+        auth: { mode: "test" | "live"; enabled: boolean };
+        breakGlassReason: string | null;
+        updatedBy: string | null;
+        updatedAt: string | null;
+      };
       aws: {
         ecs: {
           cpuPct?: number;
@@ -2184,7 +2187,9 @@ export const consoleApi = {
         error?: string;
         severity: string;
       };
-      emailAnalytics: Awaited<ReturnType<typeof consoleApi.getMessageAnalytics>>;
+      emailAnalytics: Awaited<
+        ReturnType<typeof consoleApi.getMessageAnalytics>
+      >;
       outboundPaused: boolean;
       otpLimits: { perHour: number; perDay: number };
       otpSendsLast24h: number;
@@ -2244,6 +2249,17 @@ export const consoleApi = {
       method: "POST",
       body: JSON.stringify({ paused }),
     }),
+  updateProviderRuntime: (body: {
+    payments?: { mode?: "disabled" | "test" | "live"; enabled?: boolean };
+    shipping?: { mode?: "simulator" | "staging" | "live"; enabled?: boolean };
+    email?: { mode?: "paused" | "sandbox" | "live"; enabled?: boolean };
+    auth?: { mode?: "test" | "live"; enabled?: boolean };
+    reason?: string;
+  }) =>
+    api<Awaited<ReturnType<typeof consoleApi.getProvidersStatus>>["runtime"]>(
+      "/admin/providers/runtime",
+      { method: "PATCH", body: JSON.stringify(body) },
+    ),
   refreshProviders: (range?: string) => {
     const q = range ? `?range=${encodeURIComponent(range)}` : "";
     return api<Awaited<ReturnType<typeof consoleApi.getProvidersStatus>>>(
@@ -2538,8 +2554,7 @@ export const consoleApi = {
     api("/admin/content/bulk", { method: "PUT", json: { entries } }),
 
   listCollections: () => api<ApiCollection[]>("/admin/collections"),
-  getCollection: (id: string) =>
-    api<ApiCollection>(`/admin/collections/${id}`),
+  getCollection: (id: string) => api<ApiCollection>(`/admin/collections/${id}`),
   createCollection: (body: CollectionWriteBody) =>
     api<ApiCollection>("/admin/collections", { method: "POST", json: body }),
   updateCollection: (id: string, body: Partial<CollectionWriteBody>) =>
@@ -2713,8 +2728,7 @@ export const consoleApi = {
       sortOrder?: number;
       active?: boolean;
     },
-  ) =>
-    api<ApiBadgeDef>(`/admin/badges/${id}`, { method: "PATCH", json: body }),
+  ) => api<ApiBadgeDef>(`/admin/badges/${id}`, { method: "PATCH", json: body }),
   deleteBadge: (id: string) =>
     api<{ ok: boolean }>(`/admin/badges/${id}`, { method: "DELETE" }),
 
@@ -2968,7 +2982,9 @@ export const consoleApi = {
     if (params?.to) qs.set("to", params.to);
     if (params?.marketId) qs.set("marketId", params.marketId);
     const q = qs.toString();
-    return api<FinanceMoneyMesh>(`/admin/finance/money-mesh${q ? `?${q}` : ""}`);
+    return api<FinanceMoneyMesh>(
+      `/admin/finance/money-mesh${q ? `?${q}` : ""}`,
+    );
   },
   financePayments: (params?: {
     page?: number;
@@ -3009,8 +3025,7 @@ export const consoleApi = {
     accountLast4?: string;
     ifsc?: string;
     isPrimary?: boolean;
-  }) =>
-    api("/admin/finance/banks", { method: "POST", json: body }),
+  }) => api("/admin/finance/banks", { method: "POST", json: body }),
   financeSettlements: (params?: {
     page?: number;
     pageSize?: number;
@@ -3069,8 +3084,7 @@ export const consoleApi = {
     bankAccountId?: string;
     match?: boolean;
     notes?: string;
-  }) =>
-    api("/admin/finance/settlements", { method: "POST", json: body }),
+  }) => api("/admin/finance/settlements", { method: "POST", json: body }),
   financeMatchSettlement: (
     id: string,
     body?: { utr?: string; bankAccountId?: string },
@@ -3287,7 +3301,7 @@ export const consoleApi = {
     orderId: string,
     opts?: { orderNumber?: string },
   ) => {
-    const res = await fetch(`${API_URL}/admin/orders/${orderId}/invoice`, {
+    const res = await fetch(`${getApiUrl()}/admin/orders/${orderId}/invoice`, {
       ...API_CREDENTIALS,
       headers: authHeaders(),
     });
@@ -3316,7 +3330,7 @@ export const consoleApi = {
   ) => {
     const doFetch = () =>
       fetch(
-        `${API_URL}/admin/orders/${orderId}/invoice-print?paper=${opts?.paper === "thermal" ? "thermal" : "a4"}`,
+        `${getApiUrl()}/admin/orders/${orderId}/invoice-print?paper=${opts?.paper === "thermal" ? "thermal" : "a4"}`,
         {
           ...API_CREDENTIALS,
           headers: authHeaders(),
@@ -3351,8 +3365,7 @@ export const consoleApi = {
         freeReturnReasons?: string[];
       };
     },
-  ) =>
-    api<ApiMarket>(`/admin/markets/${id}`, { method: "PATCH", json: body }),
+  ) => api<ApiMarket>(`/admin/markets/${id}`, { method: "PATCH", json: body }),
   deleteMarket: (id: string) =>
     api<{ ok: boolean }>(`/admin/markets/${id}`, { method: "DELETE" }),
 
@@ -3465,7 +3478,11 @@ export type ApiMarket = {
   };
   commercePolicy?: ApiMarketCommercePolicy | null;
   shippingProfiles?: ApiShippingProfile[];
-  _count?: { shippingProfiles?: number; productPrices?: number; orders?: number };
+  _count?: {
+    shippingProfiles?: number;
+    productPrices?: number;
+    orders?: number;
+  };
   createdAt?: string;
   updatedAt?: string;
 };
@@ -3531,12 +3548,7 @@ export type CollectionGradientSides = {
 };
 
 export type CollectionReveal =
-  | "fade-up"
-  | "fade-down"
-  | "fade-left"
-  | "fade-right"
-  | "fade"
-  | "none";
+  "fade-up" | "fade-down" | "fade-left" | "fade-right" | "fade" | "none";
 
 export type CollectionSection = {
   type: CollectionSectionType | string;
@@ -3572,13 +3584,7 @@ export type CollectionSection = {
     | "bottom-right"
     | string;
   imageFit?: "cover" | "contain" | string;
-  imagePosition?:
-    | "center"
-    | "top"
-    | "bottom"
-    | "left"
-    | "right"
-    | string;
+  imagePosition?: "center" | "top" | "bottom" | "left" | "right" | string;
   videoUrl?: string;
   mobileVideoUrl?: string;
   galleryUrls?: string[];
@@ -3793,7 +3799,8 @@ export type ProductQuestionAdmin = {
   answer: {
     id: string;
     body: string;
-    attachments: { name: string; contentType: string; dataUrl: string }[] | null;
+    attachments:
+      { name: string; contentType: string; dataUrl: string }[] | null;
     staffUserId: string | null;
     createdAt: string;
   } | null;
@@ -3884,11 +3891,13 @@ export type SupportTicketAdmin = {
     authorKind: string;
     authorUserId: string | null;
     body: string;
-    attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
+    attachmentsJson?:
+      { name: string; contentType: string; dataUrl: string }[] | null;
     emailedAt?: string | null;
     createdAt: string;
   }[];
-  attachmentsJson?: { name: string; contentType: string; dataUrl: string }[] | null;
+  attachmentsJson?:
+    { name: string; contentType: string; dataUrl: string }[] | null;
 };
 
 export type FinanceCurrencyBucket = {
@@ -3989,7 +3998,12 @@ export type FinanceReport = {
     expensePaise: number;
     expenseCount: number;
   };
-  series: { date: string; inPaise: number; outPaise: number; salesPaise: number }[];
+  series: {
+    date: string;
+    inPaise: number;
+    outPaise: number;
+    salesPaise: number;
+  }[];
   tax: {
     gstin: string | null;
     pan: string | null;

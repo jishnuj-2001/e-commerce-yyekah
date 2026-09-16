@@ -4,10 +4,7 @@ import {
   CloudWatchClient,
   GetMetricDataCommand,
 } from '@aws-sdk/client-cloudwatch';
-import {
-  ListObjectsV2Command,
-  S3Client,
-} from '@aws-sdk/client-s3';
+import { ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   AwsCapacityService,
@@ -88,6 +85,11 @@ export class AwsUsageService {
   private readonly logger = new Logger(AwsUsageService.name);
   private client: CloudWatchClient | null = null;
   private s3Client: S3Client | null = null;
+  private s3Inventory: Pick<
+    S3UsageMetrics,
+    'sizeBytes' | 'objectCount' | 'byPrefix'
+  > | null = null;
+  private loadedPersistedS3Inventory = false;
 
   constructor(
     private readonly config: ConfigService,
@@ -204,9 +206,11 @@ export class AwsUsageService {
       };
       let severity: ProviderSeverity = 'info';
       const t = await this.infra.resolved();
-      if ((metrics.target5xx ?? 0) > t.alb.fiveXxCritical) severity = 'critical';
+      if ((metrics.target5xx ?? 0) > t.alb.fiveXxCritical)
+        severity = 'critical';
       else if ((metrics.target5xx ?? 0) > t.alb.fiveXxHigh) severity = 'high';
-      else if ((metrics.p95LatencyMs ?? 0) > t.alb.p95WarnMs) severity = 'warning';
+      else if ((metrics.p95LatencyMs ?? 0) > t.alb.p95WarnMs)
+        severity = 'warning';
       return { metrics, severity };
     } catch (e) {
       this.logger.warn(`ALB poll failed: ${(e as Error).message}`);
@@ -303,39 +307,76 @@ export class AwsUsageService {
         bucket,
         configured: true,
         sizeBytes: hasSize ? Math.round(sizeBytes) : undefined,
-        objectCount:
-          objectCount != null ? Math.round(objectCount) : undefined,
+        objectCount: objectCount != null ? Math.round(objectCount) : undefined,
         requests24h: this.sum(byId.get('req') ?? []),
       };
-      const listed = await this.listBucketUsage(bucket);
+      const listed = await this.cachedS3Inventory();
       metrics = {
         ...metrics,
-        sizeBytes: metrics.sizeBytes ?? listed.sizeBytes,
-        objectCount: metrics.objectCount ?? listed.objectCount,
-        byPrefix: listed.byPrefix,
+        sizeBytes: metrics.sizeBytes ?? listed?.sizeBytes,
+        objectCount: metrics.objectCount ?? listed?.objectCount,
+        byPrefix: listed?.byPrefix,
       };
       return { metrics, severity: 'info' };
     } catch (e) {
       this.logger.warn(`S3 poll failed: ${(e as Error).message}`);
-      try {
-        const listed = await this.listBucketUsage(bucket);
-        return {
-          metrics: {
-            bucket,
-            configured: true,
-            sizeBytes: listed.sizeBytes,
-            objectCount: listed.objectCount,
-            byPrefix: listed.byPrefix,
-          },
-          severity: 'info',
-        };
-      } catch (listErr) {
-        this.logger.warn(
-          `S3 list usage failed: ${(listErr as Error).message}`,
-        );
-        return { metrics: { bucket, configured: true }, severity: 'info' };
-      }
+      const listed = await this.cachedS3Inventory();
+      return {
+        metrics: { bucket, configured: true, ...(listed ?? {}) },
+        severity: 'info',
+      };
     }
+  }
+
+  /**
+   * Full object inventory is intentionally separate from the frequent metrics
+   * poll. ListObjects cost grows with bucket size, while CloudWatch storage
+   * metrics are daily and sufficient between inventory refreshes.
+   */
+  async refreshS3Inventory(): Promise<void> {
+    const bucket = (this.config.get<string>('MEDIA_BUCKET') || '').trim();
+    if (!bucket) return;
+    this.s3Inventory = await this.listBucketUsage(bucket);
+    this.loadedPersistedS3Inventory = true;
+  }
+
+  private async cachedS3Inventory(): Promise<
+    Pick<S3UsageMetrics, 'sizeBytes' | 'objectCount' | 'byPrefix'> | undefined
+  > {
+    if (this.s3Inventory) return this.s3Inventory;
+    if (this.loadedPersistedS3Inventory) return undefined;
+    this.loadedPersistedS3Inventory = true;
+    try {
+      const latest = await this.prisma.providerUsageSnapshot.findFirst({
+        where: { provider: 'aws_bundle' },
+        orderBy: { polledAt: 'desc' },
+        select: { metrics: true },
+      });
+      const root =
+        latest?.metrics && typeof latest.metrics === 'object'
+          ? (latest.metrics as Record<string, unknown>)
+          : undefined;
+      const s3 =
+        root?.s3 && typeof root.s3 === 'object'
+          ? (root.s3 as Record<string, unknown>)
+          : undefined;
+      if (s3) {
+        this.s3Inventory = {
+          sizeBytes:
+            typeof s3.sizeBytes === 'number' ? s3.sizeBytes : undefined,
+          objectCount:
+            typeof s3.objectCount === 'number' ? s3.objectCount : undefined,
+          byPrefix: Array.isArray(s3.byPrefix)
+            ? (s3.byPrefix as S3PrefixUsage[])
+            : undefined,
+        };
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Persisted S3 inventory read failed: ${(e as Error).message}`,
+      );
+    }
+    return this.s3Inventory ?? undefined;
   }
 
   private async listBucketUsage(bucket: string): Promise<{
@@ -553,7 +594,9 @@ export class AwsUsageService {
       }
       return { metrics, severity };
     } catch (e) {
-      this.logger.warn(`CloudFront poll failed (${label}): ${(e as Error).message}`);
+      this.logger.warn(
+        `CloudFront poll failed (${label}): ${(e as Error).message}`,
+      );
       return {
         metrics: { distributionId, label, configured: true },
         severity: 'info',
@@ -578,7 +621,9 @@ export class AwsUsageService {
       this.pollCognito(customerPool),
     ]);
 
-    const apiDist = (this.config.get<string>('API_CLOUDFRONT_DIST_ID') || '').trim();
+    const apiDist = (
+      this.config.get<string>('API_CLOUDFRONT_DIST_ID') || ''
+    ).trim();
     const mediaDist = (
       this.config.get<string>('MEDIA_CLOUDFRONT_DIST_ID') || ''
     ).trim();

@@ -1,10 +1,21 @@
-import { Controller, Get, Post, Patch, Body, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
+  IsIn,
   IsNumber,
   IsObject,
   IsOptional,
+  IsString,
   Max,
   Min,
   ValidateNested,
@@ -13,6 +24,10 @@ import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
+import {
+  CurrentUser,
+  type AuthUser,
+} from '../../common/auth/current-user.decorator';
 import { EmailAdminService } from '../notifications/email-admin.service';
 import { ProvidersService } from './providers.service';
 
@@ -110,6 +125,50 @@ class UpdateInfraThresholdsDto {
   cloudfront?: NestedNums;
 }
 
+class ProviderModeDto {
+  @IsOptional()
+  @IsIn([
+    'disabled',
+    'test',
+    'live',
+    'simulator',
+    'staging',
+    'paused',
+    'sandbox',
+  ])
+  mode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+class UpdateProviderRuntimeDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProviderModeDto)
+  payments?: ProviderModeDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProviderModeDto)
+  shipping?: ProviderModeDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProviderModeDto)
+  email?: ProviderModeDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProviderModeDto)
+  auth?: ProviderModeDto;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
 @Controller('admin/providers')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @RequirePermission('email')
@@ -155,6 +214,21 @@ export class AdminProvidersController {
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
   setOutboundPause(@Body() body: { paused: boolean }) {
     return this.providers.setOutboundPaused(Boolean(body.paused));
+  }
+
+  @Patch('runtime')
+  @Roles(StaffRole.OWNER)
+  updateRuntime(
+    @Body() body: UpdateProviderRuntimeDto,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    return this.providers.updateRuntime(
+      body as Parameters<ProvidersService['updateRuntime']>[0],
+      {
+        id: user?.sub || 'unknown-owner',
+        email: user?.email,
+      },
+    );
   }
 
   @Get('logs')

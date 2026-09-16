@@ -18,13 +18,13 @@ import { DelhiveryApiService } from './delhivery-api.service';
 import { DelhiveryProvider } from './delhivery.provider';
 import { DeliverySimService } from './delivery-sim.service';
 import { ShiprocketSimulator } from './shiprocket.simulator';
-import type { CreateShipmentInput, ShippingProvider } from './shipping.provider';
+import type {
+  CreateShipmentInput,
+  ShippingProvider,
+} from './shipping.provider';
 import { TrackingWebhookService } from './tracking-webhook.service';
 import { waybillFilename, waybillTitle } from './waybill-label';
-import {
-  waybillOrderQrPayload,
-  type LabelPaper,
-} from './brand-print';
+import { waybillOrderQrPayload, type LabelPaper } from './brand-print';
 import {
   DEFAULT_PACKAGE_TYPE,
   PACKAGE_TYPES,
@@ -32,11 +32,11 @@ import {
   packDeliveryNo,
   resolvePackageType,
 } from './package-types';
+import { ProviderRuntimeService } from '../providers/provider-runtime.service';
 
 @Injectable()
 export class ShippingService {
   private readonly logger = new Logger(ShippingService.name);
-  private readonly provider: ShippingProvider;
   private readonly delhivery: DelhiveryProvider;
 
   constructor(
@@ -44,16 +44,19 @@ export class ShippingService {
     private readonly config: ConfigService,
     private readonly settings: SettingsService,
     private readonly delhiveryApi: DelhiveryApiService,
-    simulator: ShiprocketSimulator,
+    private readonly simulator: ShiprocketSimulator,
     delhivery: DelhiveryProvider,
     private readonly deliverySim: DeliverySimService,
     private readonly tracking: TrackingWebhookService,
+    private readonly runtime: ProviderRuntimeService,
   ) {
     this.delhivery = delhivery;
-    const mode = (
-      this.config.get<string>('SHIPPING_PROVIDER') || 'simulator'
-    ).toLowerCase();
-    this.provider = mode === 'delhivery' ? delhivery : simulator;
+  }
+
+  private get provider(): ShippingProvider {
+    return this.runtime.current().shipping.mode === 'simulator'
+      ? this.simulator
+      : this.delhivery;
   }
 
   providerName() {
@@ -137,6 +140,7 @@ export class ShippingService {
       plasticPackaging?: boolean;
     },
   ) {
+    await this.runtime.assertEnabled('shipping');
     const storeBits = await this.settings.get();
     if (storeBits.awbPaused) {
       throw new BadRequestException(
@@ -182,9 +186,7 @@ export class ShippingService {
 
     const packs = order.fulfillmentPacks ?? [];
     let pack =
-      (parcel?.packId
-        ? packs.find((p) => p.id === parcel.packId)
-        : null) ||
+      (parcel?.packId ? packs.find((p) => p.id === parcel.packId) : null) ||
       packs.find((p) => !p.shipment && !p.awbCode) ||
       packs[0] ||
       null;
@@ -213,9 +215,7 @@ export class ShippingService {
     }
 
     const wh = pack?.warehouse || order.fulfillmentWarehouse!;
-    const packItems = pack
-      ? pack.lines.map((l) => l.orderItem)
-      : order.items;
+    const packItems = pack ? pack.lines.map((l) => l.orderItem) : order.items;
     const pickupName =
       this.provider.name === 'delhivery'
         ? this.resolveDelhiveryPickupName(wh)
@@ -234,15 +234,19 @@ export class ShippingService {
           undefined
         : undefined;
     const weightG =
-      parcel?.weightG ??
-      pack?.packageWeightG ??
-      Math.max(250, itemCount * 250);
+      parcel?.weightG ?? pack?.packageWeightG ?? Math.max(250, itemCount * 250);
     const lengthCm =
-      parcel?.lengthCm ?? pack?.packageLengthCm ?? pkgType.lengthCm ?? undefined;
+      parcel?.lengthCm ??
+      pack?.packageLengthCm ??
+      pkgType.lengthCm ??
+      undefined;
     const widthCm =
       parcel?.widthCm ?? pack?.packageWidthCm ?? pkgType.widthCm ?? undefined;
     const heightCm =
-      parcel?.heightCm ?? pack?.packageHeightCm ?? pkgType.heightCm ?? undefined;
+      parcel?.heightCm ??
+      pack?.packageHeightCm ??
+      pkgType.heightCm ??
+      undefined;
     const productDescription =
       packItems
         .map((i) => i.productName)
@@ -306,6 +310,8 @@ export class ShippingService {
           warehouseId: wh.id,
           fulfillmentPackId: pack?.id ?? null,
           provider: this.provider.name,
+          providerEnv: this.runtime.current().envClass,
+          providerMode: this.runtime.current().shipping.mode,
           externalShipmentId: result.externalShipmentId,
           awbCode: result.awbCode,
           courierName: result.courierName,
@@ -322,11 +328,9 @@ export class ShippingService {
             packageType: pkgType.id,
             packageTypeCustom: pkgCustom ?? null,
             packageWeightG: Math.round(weightG),
-            packageLengthCm:
-              lengthCm != null ? Math.round(lengthCm) : null,
+            packageLengthCm: lengthCm != null ? Math.round(lengthCm) : null,
             packageWidthCm: widthCm != null ? Math.round(widthCm) : null,
-            packageHeightCm:
-              heightCm != null ? Math.round(heightCm) : null,
+            packageHeightCm: heightCm != null ? Math.round(heightCm) : null,
           },
         });
       }
@@ -387,10 +391,8 @@ export class ShippingService {
     });
   }
 
-  async schedulePickup(
-    orderIdOrNumber: string,
-    opts?: { packId?: string },
-  ) {
+  async schedulePickup(orderIdOrNumber: string, opts?: { packId?: string }) {
+    await this.runtime.assertEnabled('shipping');
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
@@ -500,10 +502,8 @@ export class ShippingService {
    * Cancel scheduled pickup / shipment before in-transit.
    * Sim: clear local schedule. Live: Delhivery cancel_shipment (/api/p/edit).
    */
-  async cancelPickup(
-    orderIdOrNumber: string,
-    opts?: { packId?: string },
-  ) {
+  async cancelPickup(orderIdOrNumber: string, opts?: { packId?: string }) {
+    await this.runtime.assertEnabled('shipping');
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],
@@ -574,6 +574,7 @@ export class ShippingService {
     ticketNumber: string;
     rvpQcEnabled?: boolean;
   }) {
+    await this.runtime.assertEnabled('shipping');
     const order = await this.prisma.order.findUnique({
       where: { id: params.orderId },
       include: { fulfillmentWarehouse: true },
@@ -582,8 +583,7 @@ export class ShippingService {
     const dest =
       (await this.prisma.warehouse.findFirst({
         where: { isPrimary: true, isActive: true },
-      })) ??
-      order.fulfillmentWarehouse;
+      })) ?? order.fulfillmentWarehouse;
     if (!dest) {
       throw new BadRequestException('No active warehouse for reverse pickup');
     }
@@ -661,6 +661,7 @@ export class ShippingService {
     externalShipmentId?: string | null;
     ticketId?: string | null;
   }) {
+    await this.runtime.assertEnabled('shipping');
     if (params.ticketId) {
       await this.deliverySim.abortForTicket(params.ticketId);
     }
@@ -728,10 +729,11 @@ export class ShippingService {
 
     const packItems = pack?.lines.length
       ? pack.lines.map((l) => l.orderItem)
-      : order?.items ?? [];
-    const itemCount =
-      packItems.reduce((n, i) => n + (i.quantity ?? 0), 0) || 1;
-    const pkgType = resolvePackageType(pack?.packageType || DEFAULT_PACKAGE_TYPE);
+      : (order?.items ?? []);
+    const itemCount = packItems.reduce((n, i) => n + (i.quantity ?? 0), 0) || 1;
+    const pkgType = resolvePackageType(
+      pack?.packageType || DEFAULT_PACKAGE_TYPE,
+    );
     const productDescription =
       packItems
         .map((i) => i.productName)
@@ -770,9 +772,7 @@ export class ShippingService {
             packageType: pkgType.id,
             packageTypeCustom: pack?.packageTypeCustom ?? undefined,
             plasticPackaging:
-              pkgType.id === 'CUSTOM'
-                ? false
-                : isPlasticPackage(pkgType.id),
+              pkgType.id === 'CUSTOM' ? false : isPlasticPackage(pkgType.id),
             qrPayload: waybillOrderQrPayload(order.orderNumber),
             productDescription,
             weightKg:
@@ -890,45 +890,49 @@ export class ShippingService {
       live,
       provider: this.provider.name,
       simAfterPickup: this.deliverySim.simEnabled(),
-      items: packs.map((p) => {
-        const scans = (p.shipment?.scans ?? []).map((sc) => ({
-          status: sc.status,
-          statusType: sc.statusType,
-          location: sc.location,
-          instructions: sc.instructions,
-          at: sc.scannedAt.toISOString(),
-          source: sc.source,
-        }));
-        const returned =
-          p.status === FulfillmentPackStatus.EXCEPTION &&
-          (/rto/i.test(p.exceptionNote || '') ||
-            scans.some(
-              (sc) =>
-                sc.statusType === 'RT' ||
-                /rto/i.test(sc.status || '') ||
-                /rto/i.test(sc.instructions || ''),
-            ));
-        return {
-          packId: p.id,
-          packLabel: `Pack ${String.fromCharCode(64 + p.sequence)}`,
-          packStatus: p.status,
-          lane: returned ? ('returned' as const) : ('transit' as const),
-          exceptionNote: p.exceptionNote,
-          orderId: p.order.id,
-          orderNumber: p.order.orderNumber,
-          customerName: p.order.shippingName,
-          customerEmail: p.order.email,
-          city: p.order.shippingCity,
-          warehouseCode: p.warehouse.code,
-          awbCode: p.awbCode || p.shipment?.awbCode,
-          courierName: p.shipment?.courierName || 'Delhivery',
-          shipmentStatus: p.shipment?.status || null,
-          latestScan: scans[0] ?? null,
-          scans,
-        };
-      }).filter(
-        (row) => row.packStatus !== FulfillmentPackStatus.EXCEPTION || row.lane === 'returned',
-      ),
+      items: packs
+        .map((p) => {
+          const scans = (p.shipment?.scans ?? []).map((sc) => ({
+            status: sc.status,
+            statusType: sc.statusType,
+            location: sc.location,
+            instructions: sc.instructions,
+            at: sc.scannedAt.toISOString(),
+            source: sc.source,
+          }));
+          const returned =
+            p.status === FulfillmentPackStatus.EXCEPTION &&
+            (/rto/i.test(p.exceptionNote || '') ||
+              scans.some(
+                (sc) =>
+                  sc.statusType === 'RT' ||
+                  /rto/i.test(sc.status || '') ||
+                  /rto/i.test(sc.instructions || ''),
+              ));
+          return {
+            packId: p.id,
+            packLabel: `Pack ${String.fromCharCode(64 + p.sequence)}`,
+            packStatus: p.status,
+            lane: returned ? ('returned' as const) : ('transit' as const),
+            exceptionNote: p.exceptionNote,
+            orderId: p.order.id,
+            orderNumber: p.order.orderNumber,
+            customerName: p.order.shippingName,
+            customerEmail: p.order.email,
+            city: p.order.shippingCity,
+            warehouseCode: p.warehouse.code,
+            awbCode: p.awbCode || p.shipment?.awbCode,
+            courierName: p.shipment?.courierName || 'Delhivery',
+            shipmentStatus: p.shipment?.status || null,
+            latestScan: scans[0] ?? null,
+            scans,
+          };
+        })
+        .filter(
+          (row) =>
+            row.packStatus !== FulfillmentPackStatus.EXCEPTION ||
+            row.lane === 'returned',
+        ),
     };
   }
 
@@ -966,7 +970,8 @@ export class ShippingService {
     const token = this.config.get<string>('DELHIVERY_API_TOKEN')?.trim() || '';
     return {
       provider,
-      delhiveryTokenConfigured: provider === 'delhivery' ? Boolean(token) : false,
+      delhiveryTokenConfigured:
+        provider === 'delhivery' ? Boolean(token) : false,
       baseUrl:
         this.config.get<string>('DELHIVERY_BASE_URL') ||
         'https://staging-express.delhivery.com',

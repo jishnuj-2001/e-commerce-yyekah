@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ProviderRuntimeService } from '../providers/provider-runtime.service';
 import { EmailSendOutcome, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
@@ -74,6 +75,7 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly brevo: BrevoEmailService,
     private readonly rateLimit: EmailRateLimitService,
+    private readonly runtime: ProviderRuntimeService,
   ) {}
 
   async getOrCreateSettings() {
@@ -417,6 +419,8 @@ export class NotificationsService {
           subject: row.subject,
           error: row.error,
           providerId: row.providerId,
+          providerEnv: this.runtime.current().envClass,
+          providerMode: this.runtime.current().email.mode,
           meta: (row.meta ?? undefined) as Prisma.InputJsonValue | undefined,
         },
       });
@@ -625,9 +629,7 @@ export class NotificationsService {
   }): Promise<SendEmailResult> {
     const n = params.attachments?.length ?? 0;
     const attNoteHtml =
-      n > 0
-        ? emailNote(`${n} photo${n === 1 ? '' : 's'} attached.`)
-        : '';
+      n > 0 ? emailNote(`${n} photo${n === 1 ? '' : 's'} attached.`) : '';
     const ctaHref = orderAccountUrl(params.orderNumber);
     const preheader = `A reply on ${params.ticketNumber}.`;
     const metaHtml = emailMetaTable([
@@ -641,7 +643,10 @@ export class NotificationsService {
       event: 'SUPPORT_REPLY',
       subject: `Re: ${params.ticketNumber} · Order ${params.orderNumber}`,
       preheader,
-      meta: { ticketNumber: params.ticketNumber, orderNumber: params.orderNumber },
+      meta: {
+        ticketNumber: params.ticketNumber,
+        orderNumber: params.orderNumber,
+      },
       attachments: params.attachments,
       html: `
         ${emailH1('A reply on your ticket')}
@@ -679,7 +684,8 @@ export class NotificationsService {
     ctaHref?: string;
     ctaLabel?: string;
   }): Promise<SendEmailResult> {
-    const ctaHref = params.ctaHref?.trim() || orderAccountUrl(params.orderNumber);
+    const ctaHref =
+      params.ctaHref?.trim() || orderAccountUrl(params.orderNumber);
     const copy = SUPPORT_STATUS_COPY[params.event] ?? {
       headline: 'Update on your ticket',
       lead: 'See the note below.',
@@ -688,8 +694,7 @@ export class NotificationsService {
     const headline = params.headline?.trim() || copy.headline;
     const lead = params.lead?.trim() || copy.lead;
     const ctaLabel = params.ctaLabel?.trim() || copy.ctaLabel;
-    const subject =
-      params.subject || `${headline} · ${params.ticketNumber}`;
+    const subject = params.subject || `${headline} · ${params.ticketNumber}`;
     const preheader = lead.slice(0, 90);
     const metaHtml = emailMetaTable([
       { label: 'Ticket', value: params.ticketNumber },
@@ -708,7 +713,10 @@ export class NotificationsService {
       event: params.event,
       subject,
       preheader,
-      meta: { ticketNumber: params.ticketNumber, orderNumber: params.orderNumber },
+      meta: {
+        ticketNumber: params.ticketNumber,
+        orderNumber: params.orderNumber,
+      },
       html: `
         ${emailH1(headline)}
         ${emailLead(lead)}
@@ -839,7 +847,10 @@ export class NotificationsService {
       return { ok: true, mock: false, skipped: true };
     }
     const ctaHref = storefrontPath('/account?tab=orders');
-    const quoteHtml = emailQuote(escapeEmailText(params.questionBody), 'Question');
+    const quoteHtml = emailQuote(
+      escapeEmailText(params.questionBody),
+      'Question',
+    );
     const preheader = `We couldn’t publish your question on ${params.productName}.`;
     return this.sendEmail({
       to: params.to,

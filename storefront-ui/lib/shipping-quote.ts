@@ -1,7 +1,5 @@
 import { API_CREDENTIALS } from "@/lib/customer-api";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 export type ShippingQuote = {
   quoted: boolean;
@@ -34,7 +32,7 @@ export async function fetchShippingQuote(params: {
   if (params.toPin) qs.set("toPin", params.toPin);
   qs.set("afterDiscountPaise", String(params.afterDiscountPaise));
   if (params.weightG != null) qs.set("weightG", String(params.weightG));
-  const res = await fetch(`${API_URL}/shipping/quote?${qs}`, {
+  const res = await fetch(`${getApiUrl()}/shipping/quote?${qs}`, {
     headers: { "Content-Type": "application/json" },
     ...API_CREDENTIALS,
   });
@@ -49,7 +47,7 @@ export async function fetchServiceability(
   const pin = toPin.replace(/\D/g, "").slice(0, 6);
   if (pin.length !== 6) return null;
   const res = await fetch(
-    `${API_URL}/shipping/serviceability?pin=${encodeURIComponent(pin)}`,
+    `${getApiUrl()}/shipping/serviceability?pin=${encodeURIComponent(pin)}`,
   );
   if (!res.ok) return null;
   return res.json() as Promise<ServiceabilityResult>;

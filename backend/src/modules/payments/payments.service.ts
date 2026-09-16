@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { ProviderRuntimeService } from '../providers/provider-runtime.service';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const Razorpay = require('razorpay');
 
@@ -9,7 +10,10 @@ export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
   private client: InstanceType<typeof Razorpay> | null = null;
 
-  constructor(private readonly config: ConfigService) {
+  constructor(
+    private readonly config: ConfigService,
+    private readonly runtime: ProviderRuntimeService,
+  ) {
     const keyId = this.config.get<string>('RAZORPAY_KEY_ID');
     const keySecret = this.config.get<string>('RAZORPAY_KEY_SECRET');
     if (keyId && keySecret) {
@@ -18,6 +22,8 @@ export class PaymentsService {
   }
 
   paymentsDisabled(): boolean {
+    const state = this.runtime.current().payments;
+    if (!state.enabled || state.mode === 'disabled') return true;
     if (this.config.get<string>('PAYMENTS_DISABLED') === 'true') {
       return true;
     }
@@ -53,10 +59,12 @@ export class PaymentsService {
       webhookSecretConfigured: Boolean(
         this.config.get<string>('RAZORPAY_WEBHOOK_SECRET')?.trim(),
       ),
+      runtime: this.runtime.current(),
     };
   }
 
   getPublicKeyId(): string | null {
+    if (this.paymentsDisabled()) return null;
     return this.config.get<string>('RAZORPAY_KEY_ID') || null;
   }
 
@@ -66,6 +74,7 @@ export class PaymentsService {
     receipt: string;
     notes?: Record<string, string>;
   }): Promise<{ id: string; amount: number; currency: string }> {
+    await this.runtime.assertEnabled('payments');
     if (!this.client) {
       throw new Error('Razorpay is not configured');
     }
@@ -92,6 +101,7 @@ export class PaymentsService {
     notifyEmail?: boolean;
     notifySms?: boolean;
   }): Promise<{ id: string; shortUrl: string }> {
+    await this.runtime.assertEnabled('payments');
     if (!this.client) {
       throw new Error('Razorpay is not configured');
     }
@@ -114,9 +124,10 @@ export class PaymentsService {
       reminder_enable: true,
       notes: params.notes,
     });
+    const linkRecord = link as unknown as Record<string, unknown>;
     const shortUrl =
-      (link.short_url as string) ||
-      (link.shortUrl as string) ||
+      (typeof linkRecord.short_url === 'string' && linkRecord.short_url) ||
+      (typeof linkRecord.shortUrl === 'string' && linkRecord.shortUrl) ||
       '';
     if (!shortUrl) {
       throw new Error('Razorpay payment link missing short_url');
@@ -125,6 +136,12 @@ export class PaymentsService {
   }
 
   verifyWebhookSignature(rawBody: Buffer | string, signature: string): boolean {
+    if (
+      this.runtime.current().envClass === 'prod' &&
+      this.runtime.current().payments.mode !== 'live'
+    ) {
+      return false;
+    }
     const secret = this.config.get<string>('RAZORPAY_WEBHOOK_SECRET');
     if (!secret) {
       this.logger.warn('RAZORPAY_WEBHOOK_SECRET missing');
@@ -151,6 +168,12 @@ export class PaymentsService {
     paymentId: string;
     signature: string;
   }): boolean {
+    if (
+      this.runtime.current().envClass === 'prod' &&
+      this.runtime.current().payments.mode !== 'live'
+    ) {
+      return false;
+    }
     const secret = this.config.get<string>('RAZORPAY_KEY_SECRET');
     if (!secret) return false;
     const payload = `${params.orderId}|${params.paymentId}`;
@@ -172,10 +195,9 @@ export class PaymentsService {
    * Look up a captured payment on Razorpay for an order id (webhook/confirm backup).
    * Localhost never receives Razorpay webhooks — this is the reliable settle path.
    */
-  async findCapturedPaymentId(
-    razorpayOrderId: string,
-  ): Promise<string | null> {
+  async findCapturedPaymentId(razorpayOrderId: string): Promise<string | null> {
     if (!this.client || this.paymentsDisabled()) return null;
+    await this.runtime.assertEnabled('payments');
     try {
       const list = await this.client.orders.fetchPayments(razorpayOrderId);
       const items = (list?.items ?? []) as Array<{
@@ -217,6 +239,7 @@ export class PaymentsService {
     if (!this.client) {
       throw new Error('Razorpay is not configured');
     }
+    await this.runtime.assertEnabled('payments');
     try {
       const refund = await this.client.payments.refund(params.paymentId, {
         amount: params.amountPaise,
@@ -277,6 +300,7 @@ export class PaymentsService {
     }>
   > {
     if (!this.client || this.paymentsDisabled()) return [];
+    await this.runtime.assertEnabled('payments');
     try {
       const list = await this.client.settlements.all({
         count: params?.count ?? 40,

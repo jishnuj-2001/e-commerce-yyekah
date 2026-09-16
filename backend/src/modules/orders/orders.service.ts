@@ -5,25 +5,32 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { FulfillmentPackStatus, OrderStatus, Prisma, ProductStatus, RefundStatus } from '@prisma/client';
+import {
+  FulfillmentPackStatus,
+  OrderStatus,
+  Prisma,
+  ProductStatus,
+  RefundStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { MediaService } from '../media/media.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PaymentsService } from '../payments/payments.service';
-import { PromotionsService, type CheckoutDiscountContext } from '../promotions/promotions.service';
+import {
+  PromotionsService,
+  type CheckoutDiscountContext,
+} from '../promotions/promotions.service';
 import { SettingsService } from '../settings/settings.service';
 import { DelhiveryApiService } from '../shipping/delhivery-api.service';
 import { AllocationService } from '../shipping/allocation.service';
 import { TrackingWebhookService } from '../shipping/tracking-webhook.service';
+import { ProviderRuntimeService } from '../providers/provider-runtime.service';
 import { SupportService } from '../support/support.service';
 import { CancelWorkflowService } from '../support/cancel-workflow.service';
 import { AlertsService } from '../alerts/alerts.service';
-import {
-  buildOrderTimeline,
-  formatPaymentMethod,
-} from './order-timeline.util';
+import { buildOrderTimeline, formatPaymentMethod } from './order-timeline.util';
 import { buildPackTimeline } from './pack-timeline.util';
 import { renderPackingSlipHtml } from './packing-slip.util';
 import {
@@ -44,7 +51,10 @@ import {
 } from '../markets/market-resolution.service';
 import { MarketDeliveryService } from '../markets/market-delivery.service';
 import { MarketShippingService } from '../markets/market-shipping.service';
-import type { FulfillmentPlanResult, PlanLineInput } from '../shipping/allocation.service';
+import type {
+  FulfillmentPlanResult,
+  PlanLineInput,
+} from '../shipping/allocation.service';
 import { packLineShippableQty } from './pack-line.util';
 import {
   assertMarketCountryMatch,
@@ -94,6 +104,7 @@ export class OrdersService {
     private readonly marketShipping: MarketShippingService,
     private readonly marketDelivery: MarketDeliveryService,
     private readonly tracking: TrackingWebhookService,
+    private readonly providerRuntime: ProviderRuntimeService,
   ) {}
 
   private discountContext(
@@ -326,69 +337,68 @@ export class OrdersService {
           }
         ).fulfillmentWarehouse ?? null,
       estimatedDeliveryDays: order.estimatedDeliveryDays ?? null,
-      shipment:
-        (
-          order as typeof order & {
-            shipments?: {
-              id: string;
+      shipment: (
+        order as typeof order & {
+          shipments?: {
+            id: string;
+            status: string;
+            awbCode: string | null;
+            courierName: string | null;
+            pickupScheduledAt: Date | null;
+            pickupExternalId: string | null;
+            provider: string;
+            scans?: {
               status: string;
-              awbCode: string | null;
-              courierName: string | null;
-              pickupScheduledAt: Date | null;
-              pickupExternalId: string | null;
-              provider: string;
-              scans?: {
-                status: string;
-                statusType: string | null;
-                location: string | null;
-                instructions: string | null;
-                scannedAt: Date;
-                source: string;
-              }[];
+              statusType: string | null;
+              location: string | null;
+              instructions: string | null;
+              scannedAt: Date;
+              source: string;
             }[];
-          }
-        ).shipments?.[0]
-          ? (() => {
-              const s = (
-                order as typeof order & {
-                  shipments: {
-                    id: string;
+          }[];
+        }
+      ).shipments?.[0]
+        ? (() => {
+            const s = (
+              order as typeof order & {
+                shipments: {
+                  id: string;
+                  status: string;
+                  awbCode: string | null;
+                  courierName: string | null;
+                  pickupScheduledAt: Date | null;
+                  pickupExternalId: string | null;
+                  provider: string;
+                  scans?: {
                     status: string;
-                    awbCode: string | null;
-                    courierName: string | null;
-                    pickupScheduledAt: Date | null;
-                    pickupExternalId: string | null;
-                    provider: string;
-                    scans?: {
-                      status: string;
-                      statusType: string | null;
-                      location: string | null;
-                      instructions: string | null;
-                      scannedAt: Date;
-                      source: string;
-                    }[];
+                    statusType: string | null;
+                    location: string | null;
+                    instructions: string | null;
+                    scannedAt: Date;
+                    source: string;
                   }[];
-                }
-              ).shipments[0];
-              return {
-                id: s.id,
-                status: s.status,
-                awbCode: s.awbCode,
-                courierName: s.courierName,
-                pickupScheduledAt: s.pickupScheduledAt,
-                pickupExternalId: s.pickupExternalId,
-                provider: s.provider,
-                scans: (s.scans ?? []).map((sc) => ({
-                  status: sc.status,
-                  statusType: sc.statusType,
-                  location: sc.location,
-                  instructions: sc.instructions,
-                  at: sc.scannedAt.toISOString(),
-                  source: sc.source,
-                })),
-              };
-            })()
-          : null,
+                }[];
+              }
+            ).shipments[0];
+            return {
+              id: s.id,
+              status: s.status,
+              awbCode: s.awbCode,
+              courierName: s.courierName,
+              pickupScheduledAt: s.pickupScheduledAt,
+              pickupExternalId: s.pickupExternalId,
+              provider: s.provider,
+              scans: (s.scans ?? []).map((sc) => ({
+                status: sc.status,
+                statusType: sc.statusType,
+                location: sc.location,
+                instructions: sc.instructions,
+                at: sc.scannedAt.toISOString(),
+                source: sc.source,
+              })),
+            };
+          })()
+        : null,
       scans:
         (
           order as typeof order & {
@@ -513,7 +523,10 @@ export class OrdersService {
             failIntentReason: p.failIntentReason ?? null,
             failIntentAt: p.failIntentAt?.toISOString() ?? null,
             failIntentRestock: Array.isArray(p.failIntentRestock)
-              ? (p.failIntentRestock as { orderItemId: string; quantity: number }[])
+              ? (p.failIntentRestock as {
+                  orderItemId: string;
+                  quantity: number;
+                }[])
               : null,
             warehouse: p.warehouse,
             shipment: p.shipment
@@ -570,7 +583,8 @@ export class OrdersService {
           return { ...packRow, timeline };
         }) ?? [],
       notes: order.notes,
-      paymentLinkUrl: (order as { paymentLinkUrl?: string | null }).paymentLinkUrl ?? null,
+      paymentLinkUrl:
+        (order as { paymentLinkUrl?: string | null }).paymentLinkUrl ?? null,
       paidAt: order.paidAt,
       deliveredAt: order.deliveredAt,
       invoiceUrl: order.invoiceUrl,
@@ -668,10 +682,7 @@ export class OrdersService {
     return {
       discountPaise: this.clampDiscountPaise(
         quoted.discountPaise,
-        Math.min(
-          quoted.qualifyingSubtotalPaise,
-          subtotalPaise,
-        ),
+        Math.min(quoted.qualifyingSubtotalPaise, subtotalPaise),
       ),
       appliedCode: quoted.coupon.code,
     };
@@ -774,7 +785,10 @@ export class OrdersService {
         catalogInr,
       );
 
-      if (market && !(allowOverride && line.unitPaise != null && line.unitPaise > 0)) {
+      if (
+        market &&
+        !(allowOverride && line.unitPaise != null && line.unitPaise > 0)
+      ) {
         const priced = this.markets.resolveProductPrice({
           basePricePaise: catalogInr,
           baseCompareAtPaise: product.compareAtPaise,
@@ -995,7 +1009,10 @@ export class OrdersService {
       marketHandle: input.market,
       countryCode,
     });
-    const resolved = await this.resolveCheckoutLines(input.items, market.handle);
+    const resolved = await this.resolveCheckoutLines(
+      input.items,
+      market.handle,
+    );
     const quoted = await this.quoteOnLines(resolved, market, {
       email: input.email,
       userId: input.userId,
@@ -1121,7 +1138,10 @@ export class OrdersService {
       throw new BadRequestException('Valid phone number required');
     }
 
-    const resolved = await this.resolveCheckoutLines(input.items, market.handle);
+    const resolved = await this.resolveCheckoutLines(
+      input.items,
+      market.handle,
+    );
     const subtotalPaise = resolved.reduce(
       (s, l) => s + l.unitPaise * l.quantity,
       0,
@@ -1192,162 +1212,164 @@ export class OrdersService {
 
     const order = await this.prisma.$transaction(
       async (tx) => {
-      // Do not re-run Delhivery lane checks inside the txn — only re-verify ATP
-      // for the warehouses already chosen by the outer plan.
-      for (const pack of plan.packs) {
-        for (const line of pack.lines) {
-          const level = await tx.stockLevel.findUnique({
-            where: {
-              warehouseId_variantId: {
-                warehouseId: pack.warehouseId,
-                variantId: line.variantId,
+        // Do not re-run Delhivery lane checks inside the txn — only re-verify ATP
+        // for the warehouses already chosen by the outer plan.
+        for (const pack of plan.packs) {
+          for (const line of pack.lines) {
+            const level = await tx.stockLevel.findUnique({
+              where: {
+                warehouseId_variantId: {
+                  warehouseId: pack.warehouseId,
+                  variantId: line.variantId,
+                },
+              },
+            });
+            const available = level
+              ? Math.max(0, level.onHand - level.reserved)
+              : 0;
+            if (available < line.quantity) {
+              throw new FulfillmentUnavailableException({
+                message:
+                  available <= 0
+                    ? `${line.productName} (size ${line.size}) sold out while checking out`
+                    : `${line.productName} (size ${line.size}): only ${available} left — bag has ${line.quantity}`,
+                unavailable: [
+                  {
+                    key: line.key,
+                    variantId: line.variantId,
+                    productId: line.productId,
+                    productName: line.productName,
+                    imageUrl: line.imageUrl,
+                    size: line.size,
+                    quantity: line.quantity,
+                    code: available <= 0 ? 'OOS' : 'QTY_EXCEEDS_ATP',
+                    message:
+                      available <= 0
+                        ? 'Sold out'
+                        : available === 1
+                          ? `Only 1 left — bag has ${line.quantity}`
+                          : `Only ${available} left — bag has ${line.quantity}`,
+                    available,
+                  },
+                ],
+                code: 'PLAN_STALE',
+              });
+            }
+          }
+        }
+
+        for (const pack of plan.packs) {
+          await this.inventory.reserve(
+            tx,
+            pack.lines.map((l) => ({
+              variantId: l.variantId,
+              quantity: l.quantity,
+            })),
+            pack.warehouseId,
+          );
+        }
+
+        const whByKey = new Map<string, string>();
+        for (const pack of plan.packs) {
+          for (const line of pack.lines) {
+            whByKey.set(line.key, pack.warehouseId);
+          }
+        }
+
+        const created = await tx.order.create({
+          data: {
+            orderNumber,
+            paymentEnv: this.providerRuntime.current().envClass,
+            paymentMode: this.providerRuntime.current().payments.mode,
+            userId: input.userId || null,
+            email,
+            phone: phone,
+            status: OrderStatus.PENDING_PAYMENT,
+            currency: presentmentCurrency,
+            marketId: market.id,
+            presentmentCurrency,
+            chargeCurrency: presentmentCurrency,
+            subtotalPaise,
+            shippingListPaise: plan.shippingListPaise,
+            shippingPaise: plan.shippingPaise,
+            shippingDiscountPaise: plan.shippingDiscountPaise,
+            discountPaise,
+            totalPaise: plan.totalPaise,
+            couponCode: appliedCode,
+            shippingName: shipping.name,
+            shippingLine1: shipping.line1,
+            shippingLine2: shipping.line2 ?? null,
+            shippingCity: shipping.city,
+            shippingState: shipping.state,
+            shippingPincode: shipping.pincode,
+            fulfillmentWarehouseId: plan.packs[0]?.warehouseId ?? null,
+            estimatedDeliveryDays: Math.max(
+              ...plan.packs.map((p) => p.estimatedDays),
+              0,
+            ),
+            fulfillmentPlanJson: {
+              ...plan,
+              countryCode,
+              marketHandle: market.handle,
+              presentmentCurrency,
+            },
+            items: {
+              create: resolved.map((r) => ({
+                variantId: r.variantId,
+                productId: r.productId,
+                productName: r.productName,
+                imageUrl: r.imageUrl,
+                size: r.size,
+                quantity: r.quantity,
+                unitPaise: r.unitPaise,
+                compareAtPaise: r.compareAtPaise,
+                fulfillmentWarehouseId: whByKey.get(r.key) ?? null,
+              })),
+            },
+          },
+          include: { items: true },
+        });
+
+        const itemByKey = new Map(
+          created.items.map((i) => [
+            this.lineKey(i.productId || '', i.size),
+            i,
+          ]),
+        );
+
+        for (const pack of plan.packs) {
+          await tx.fulfillmentPack.create({
+            data: {
+              orderId: created.id,
+              sequence: pack.sequence,
+              warehouseId: pack.warehouseId,
+              status: 'PLANNED',
+              estimatedDays: pack.estimatedDays,
+              shippingListPaise: pack.shippingListPaise,
+              shippingPaise: pack.shippingPaise,
+              lines: {
+                create: pack.lines.map((l) => {
+                  const item = itemByKey.get(l.key);
+                  if (!item) {
+                    throw new BadRequestException(
+                      `Missing order item for ${l.key}`,
+                    );
+                  }
+                  return {
+                    orderItemId: item.id,
+                    quantity: l.quantity,
+                  };
+                }),
               },
             },
           });
-          const available = level
-            ? Math.max(0, level.onHand - level.reserved)
-            : 0;
-          if (available < line.quantity) {
-            throw new FulfillmentUnavailableException({
-              message:
-                available <= 0
-                  ? `${line.productName} (size ${line.size}) sold out while checking out`
-                  : `${line.productName} (size ${line.size}): only ${available} left — bag has ${line.quantity}`,
-              unavailable: [
-                {
-                  key: line.key,
-                  variantId: line.variantId,
-                  productId: line.productId,
-                  productName: line.productName,
-                  imageUrl: line.imageUrl,
-                  size: line.size,
-                  quantity: line.quantity,
-                  code: available <= 0 ? 'OOS' : 'QTY_EXCEEDS_ATP',
-                  message:
-                    available <= 0
-                      ? 'Sold out'
-                      : available === 1
-                        ? `Only 1 left — bag has ${line.quantity}`
-                        : `Only ${available} left — bag has ${line.quantity}`,
-                  available,
-                },
-              ],
-              code: 'PLAN_STALE',
-            });
-          }
         }
-      }
 
-      for (const pack of plan.packs) {
-        await this.inventory.reserve(
-          tx,
-          pack.lines.map((l) => ({
-            variantId: l.variantId,
-            quantity: l.quantity,
-          })),
-          pack.warehouseId,
-        );
-      }
-
-      const whByKey = new Map<string, string>();
-      for (const pack of plan.packs) {
-        for (const line of pack.lines) {
-          whByKey.set(line.key, pack.warehouseId);
-        }
-      }
-
-      const created = await tx.order.create({
-        data: {
-          orderNumber,
-          userId: input.userId || null,
-          email,
-          phone: phone,
-          status: OrderStatus.PENDING_PAYMENT,
-          currency: presentmentCurrency,
-          marketId: market.id,
-          presentmentCurrency,
-          chargeCurrency: presentmentCurrency,
-          subtotalPaise,
-          shippingListPaise: plan.shippingListPaise,
-          shippingPaise: plan.shippingPaise,
-          shippingDiscountPaise: plan.shippingDiscountPaise,
-          discountPaise,
-          totalPaise: plan.totalPaise,
-          couponCode: appliedCode,
-          shippingName: shipping.name,
-          shippingLine1: shipping.line1,
-          shippingLine2: shipping.line2 ?? null,
-          shippingCity: shipping.city,
-          shippingState: shipping.state,
-          shippingPincode: shipping.pincode,
-          fulfillmentWarehouseId: plan.packs[0]?.warehouseId ?? null,
-          estimatedDeliveryDays: Math.max(
-            ...plan.packs.map((p) => p.estimatedDays),
-            0,
-          ),
-          fulfillmentPlanJson: {
-            ...(plan as unknown as Record<string, unknown>),
-            countryCode,
-            marketHandle: market.handle,
-            presentmentCurrency,
-          } as unknown as Prisma.InputJsonValue,
-          items: {
-            create: resolved.map((r) => ({
-              variantId: r.variantId,
-              productId: r.productId,
-              productName: r.productName,
-              imageUrl: r.imageUrl,
-              size: r.size,
-              quantity: r.quantity,
-              unitPaise: r.unitPaise,
-              compareAtPaise: r.compareAtPaise,
-              fulfillmentWarehouseId: whByKey.get(r.key) ?? null,
-            })),
-          },
-        },
-        include: { items: true },
-      });
-
-      const itemByKey = new Map(
-        created.items.map((i) => [
-          this.lineKey(i.productId || '', i.size),
-          i,
-        ]),
-      );
-
-      for (const pack of plan.packs) {
-        await tx.fulfillmentPack.create({
-          data: {
-            orderId: created.id,
-            sequence: pack.sequence,
-            warehouseId: pack.warehouseId,
-            status: 'PLANNED',
-            estimatedDays: pack.estimatedDays,
-            shippingListPaise: pack.shippingListPaise,
-            shippingPaise: pack.shippingPaise,
-            lines: {
-              create: pack.lines.map((l) => {
-                const item = itemByKey.get(l.key);
-                if (!item) {
-                  throw new BadRequestException(
-                    `Missing order item for ${l.key}`,
-                  );
-                }
-                return {
-                  orderItemId: item.id,
-                  quantity: l.quantity,
-                };
-              }),
-            },
-          },
+        return tx.order.findUniqueOrThrow({
+          where: { id: created.id },
+          include: this.orderItemInclude,
         });
-      }
-
-      return tx.order.findUniqueOrThrow({
-        where: { id: created.id },
-        include: this.orderItemInclude,
-      });
-    },
+      },
       {
         timeout: 20_000,
         maxWait: 10_000,
@@ -1444,9 +1466,8 @@ export class OrdersService {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       throw new BadRequestException('Valid email required');
     }
-    const countryCode = (
-      input.shipping.countryCode ?? 'IN'
-    ).trim().toUpperCase() || 'IN';
+    const countryCode =
+      (input.shipping.countryCode ?? 'IN').trim().toUpperCase() || 'IN';
     const shipping = this.assertShipping(input.shipping, countryCode);
     const phone = this.assertStaffPhone(input.phone);
     if (!phone) {
@@ -1457,10 +1478,7 @@ export class OrdersService {
 
     const user = await this.prisma.user.findFirst({
       where: {
-        OR: [
-          { email: { equals: email, mode: 'insensitive' } },
-          { phone },
-        ],
+        OR: [{ email: { equals: email, mode: 'insensitive' } }, { phone }],
       },
       select: { id: true },
     });
@@ -1573,6 +1591,8 @@ export class OrdersService {
         const created = await tx.order.create({
           data: {
             orderNumber,
+            paymentEnv: this.providerRuntime.current().envClass,
+            paymentMode: this.providerRuntime.current().payments.mode,
             userId: user?.id ?? null,
             email,
             phone,
@@ -1915,92 +1935,95 @@ export class OrdersService {
       razorpayOrderId?: string;
     } = {},
   ) {
-    const result = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`
         SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE
       `;
-      const order = await tx.order.findUnique({
-        where: { id: orderId },
-        include: this.orderItemInclude,
-      });
-      if (!order) {
-        throw new NotFoundException('Order not found');
-      }
-      if (
-        order.status === OrderStatus.PAID ||
-        order.status === OrderStatus.CONFIRMED ||
-        order.status === OrderStatus.PACKED ||
-        order.status === OrderStatus.PARTIALLY_SHIPPED ||
-        order.status === OrderStatus.SHIPPED ||
-        order.status === OrderStatus.DELIVERED
-      ) {
-        return { order, alreadyPaid: true };
-      }
+        const order = await tx.order.findUnique({
+          where: { id: orderId },
+          include: this.orderItemInclude,
+        });
+        if (!order) {
+          throw new NotFoundException('Order not found');
+        }
+        if (
+          order.status === OrderStatus.PAID ||
+          order.status === OrderStatus.CONFIRMED ||
+          order.status === OrderStatus.PACKED ||
+          order.status === OrderStatus.PARTIALLY_SHIPPED ||
+          order.status === OrderStatus.SHIPPED ||
+          order.status === OrderStatus.DELIVERED
+        ) {
+          return { order, alreadyPaid: true };
+        }
 
-      const paymentId = opts.razorpayPaymentId ?? order.razorpayPaymentId;
-      // Recover CANCELLED/FAILED when Razorpay already captured (cancel raced
-      // after success, or auto-timeout before settle finished).
-      const recoverableUnpaid =
-        (order.status === OrderStatus.CANCELLED ||
-          order.status === OrderStatus.FAILED_PAYMENT) &&
-        !!paymentId;
-      if (
-        order.status !== OrderStatus.PENDING_PAYMENT &&
-        !recoverableUnpaid
-      ) {
-        throw new BadRequestException(
-          `Cannot mark paid from status ${order.status}`,
-        );
-      }
-
-      await this.commitOrderStock(tx, order);
-      if (order.couponCode) {
-        try {
-          await this.promotions.incrementUsageByCode(tx, order.couponCode);
-        } catch (err) {
-          this.logger.error(
-            `Coupon usage increment failed after capture for ${order.orderNumber}: ${
-              err instanceof Error ? err.message : err
-            }`,
+        const paymentId = opts.razorpayPaymentId ?? order.razorpayPaymentId;
+        // Recover CANCELLED/FAILED when Razorpay already captured (cancel raced
+        // after success, or auto-timeout before settle finished).
+        const recoverableUnpaid =
+          (order.status === OrderStatus.CANCELLED ||
+            order.status === OrderStatus.FAILED_PAYMENT) &&
+          !!paymentId;
+        if (
+          order.status !== OrderStatus.PENDING_PAYMENT &&
+          !recoverableUnpaid
+        ) {
+          throw new BadRequestException(
+            `Cannot mark paid from status ${order.status}`,
           );
         }
-      }
 
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: OrderStatus.PAID,
-          paidAt: new Date(),
-          paymentMethod: opts.paymentMethod ?? order.paymentMethod,
-          razorpayPaymentId: paymentId,
-          razorpayOrderId: opts.razorpayOrderId ?? order.razorpayOrderId,
-          ...(recoverableUnpaid
-            ? {
-                notes: order.notes
-                  ? `${order.notes}\nRecovered: marked paid after Razorpay capture`
-                  : 'Recovered: marked paid after Razorpay capture',
-              }
-            : {}),
-        },
-      });
-      await this.recordStatusEvent(
-        tx,
-        order.id,
-        OrderStatus.PAID,
-        recoverableUnpaid
-          ? 'Payment captured (recovered from cancelled/failed)'
-          : 'Payment captured',
-      );
-      const updated = await tx.order.findUniqueOrThrow({
-        where: { id: order.id },
-        include: this.orderItemInclude,
-      });
-      return { order: updated, alreadyPaid: false };
-    }, {
-      // Neon + multi-pack stock commit + coupon lock can exceed default 5s
-      timeout: 20_000,
-      maxWait: 10_000,
-    });
+        await this.commitOrderStock(tx, order);
+        if (order.couponCode) {
+          try {
+            await this.promotions.incrementUsageByCode(tx, order.couponCode);
+          } catch (err) {
+            this.logger.error(
+              `Coupon usage increment failed after capture for ${order.orderNumber}: ${
+                err instanceof Error ? err.message : err
+              }`,
+            );
+          }
+        }
+
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: OrderStatus.PAID,
+            paidAt: new Date(),
+            paymentMethod: opts.paymentMethod ?? order.paymentMethod,
+            razorpayPaymentId: paymentId,
+            razorpayOrderId: opts.razorpayOrderId ?? order.razorpayOrderId,
+            ...(recoverableUnpaid
+              ? {
+                  notes: order.notes
+                    ? `${order.notes}\nRecovered: marked paid after Razorpay capture`
+                    : 'Recovered: marked paid after Razorpay capture',
+                }
+              : {}),
+          },
+        });
+        await this.recordStatusEvent(
+          tx,
+          order.id,
+          OrderStatus.PAID,
+          recoverableUnpaid
+            ? 'Payment captured (recovered from cancelled/failed)'
+            : 'Payment captured',
+        );
+        const updated = await tx.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: this.orderItemInclude,
+        });
+        return { order: updated, alreadyPaid: false };
+      },
+      {
+        // Neon + multi-pack stock commit + coupon lock can exceed default 5s
+        timeout: 20_000,
+        maxWait: 10_000,
+      },
+    );
 
     if (!result.alreadyPaid) {
       void this.notifications
@@ -2023,7 +2046,7 @@ export class OrdersService {
         })
         .catch(() => {});
       void this.ensureInvoice(result.order.id).catch(() => {});
-    void this.finance
+      void this.finance
         .postIn({
           amountPaise: result.order.totalPaise,
           label: `Payment · ${result.order.orderNumber}`,
@@ -2072,37 +2095,35 @@ export class OrdersService {
   }
 
   /** Generate invoice PDF, upload to S3, persist URL on order. */
-  private async invoicePayload(
-    order: {
-      orderNumber: string;
-      taxInvoiceNumber?: string | null;
-      email: string;
-      phone: string | null;
-      status: string;
-      paymentMethod: string | null;
-      razorpayPaymentId: string | null;
-      paidAt: Date | null;
-      createdAt: Date;
-      subtotalPaise: number;
-      shippingPaise: number;
-      discountPaise: number;
-      totalPaise: number;
-      couponCode: string | null;
-      shippingName: string | null;
-      shippingLine1: string | null;
-      shippingLine2: string | null;
-      shippingCity: string | null;
-      shippingState: string | null;
-      shippingPincode: string | null;
-      items: {
-        productId: string | null;
-        productName: string;
-        size: string;
-        quantity: number;
-        unitPaise: number;
-      }[];
-    },
-  ) {
+  private async invoicePayload(order: {
+    orderNumber: string;
+    taxInvoiceNumber?: string | null;
+    email: string;
+    phone: string | null;
+    status: string;
+    paymentMethod: string | null;
+    razorpayPaymentId: string | null;
+    paidAt: Date | null;
+    createdAt: Date;
+    subtotalPaise: number;
+    shippingPaise: number;
+    discountPaise: number;
+    totalPaise: number;
+    couponCode: string | null;
+    shippingName: string | null;
+    shippingLine1: string | null;
+    shippingLine2: string | null;
+    shippingCity: string | null;
+    shippingState: string | null;
+    shippingPincode: string | null;
+    items: {
+      productId: string | null;
+      productName: string;
+      size: string;
+      quantity: number;
+      unitPaise: number;
+    }[];
+  }) {
     const productIds = [
       ...new Set(
         order.items
@@ -2209,7 +2230,9 @@ export class OrdersService {
   async getInvoicePdf(orderNumber: string, email: string) {
     const proof = email?.trim();
     if (!proof) {
-      throw new UnauthorizedException('Email is required to download this invoice');
+      throw new UnauthorizedException(
+        'Email is required to download this invoice',
+      );
     }
     const order = await this.prisma.order.findUnique({
       where: { orderNumber },
@@ -2234,8 +2257,7 @@ export class OrdersService {
 
     const owns =
       order.userId === userId ||
-      (!!user.email &&
-        order.email.toLowerCase() === user.email.toLowerCase());
+      (!!user.email && order.email.toLowerCase() === user.email.toLowerCase());
     if (!owns) throw new NotFoundException('Order not found');
 
     return this.buildInvoicePdf(order);
@@ -2408,9 +2430,7 @@ export class OrdersService {
           ...(params.razorpayOrderId
             ? [{ razorpayOrderId: params.razorpayOrderId }]
             : []),
-          ...(params.orderNumber
-            ? [{ orderNumber: params.orderNumber }]
-            : []),
+          ...(params.orderNumber ? [{ orderNumber: params.orderNumber }] : []),
         ],
       },
       include: this.orderItemInclude,
@@ -2620,9 +2640,7 @@ export class OrdersService {
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [
-          ...(params.orderNumber
-            ? [{ orderNumber: params.orderNumber }]
-            : []),
+          ...(params.orderNumber ? [{ orderNumber: params.orderNumber }] : []),
           ...(params.razorpayOrderId
             ? [{ razorpayOrderId: params.razorpayOrderId }]
             : []),
@@ -2655,8 +2673,7 @@ export class OrdersService {
 
     const owns =
       order.userId === userId ||
-      (!!user.email &&
-        order.email.toLowerCase() === user.email.toLowerCase());
+      (!!user.email && order.email.toLowerCase() === user.email.toLowerCase());
     if (!owns) throw new NotFoundException('Order not found');
 
     await this.tracking.hydrateOrderShipments(order.id).catch(() => {});
@@ -2775,12 +2792,7 @@ export class OrdersService {
             where: {
               orderId: { in: orderIds },
               status: {
-                in: [
-                  'OPEN',
-                  'IN_PROGRESS',
-                  'AWAITING_SHIPMENT',
-                  'RECEIVED',
-                ],
+                in: ['OPEN', 'IN_PROGRESS', 'AWAITING_SHIPMENT', 'RECEIVED'],
               },
             },
             select: { orderId: true, type: true, category: true },
@@ -3058,7 +3070,9 @@ export class OrdersService {
       );
     }
     if (existing.fulfillmentWarehouseId === warehouseId) {
-      throw new BadRequestException('Order is already assigned to this warehouse');
+      throw new BadRequestException(
+        'Order is already assigned to this warehouse',
+      );
     }
     const wh = await this.prisma.warehouse.findFirst({
       where: { id: warehouseId, isActive: true },
@@ -3213,12 +3227,14 @@ export class OrdersService {
     });
   }
 
-  async counts(params: {
-    warehouseId?: string | null;
-    marketId?: string;
-    dateFrom?: string;
-    dateTo?: string;
-  } = {}) {
+  async counts(
+    params: {
+      warehouseId?: string | null;
+      marketId?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    } = {},
+  ) {
     const baseWhere = this.buildAdminOrderWhere({
       warehouseId: params.warehouseId,
       marketId: params.marketId,
@@ -3242,8 +3258,7 @@ export class OrdersService {
     map.readyToShip = n(OrderStatus.PACKED);
     map.paymentAttention =
       n(OrderStatus.PENDING_PAYMENT) + n(OrderStatus.FAILED_PAYMENT);
-    map.inTransit =
-      n(OrderStatus.PARTIALLY_SHIPPED) + n(OrderStatus.SHIPPED);
+    map.inTransit = n(OrderStatus.PARTIALLY_SHIPPED) + n(OrderStatus.SHIPPED);
     map.closed = n(OrderStatus.DELIVERED) + n(OrderStatus.CANCELLED);
     map.all = groups.reduce((sum, g) => sum + g._count, 0);
     return map;

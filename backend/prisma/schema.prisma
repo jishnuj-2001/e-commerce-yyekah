@@ -195,41 +195,41 @@ model ConsoleRole {
 }
 
 model User {
-  id          String    @id @default(cuid())
+  id                     String                 @id @default(cuid())
   /// Staff Cognito pool `sub` (console login)
-  cognitoSub  String?   @unique
+  cognitoSub             String?                @unique
   /// Customer Cognito pool `sub` (storefront email OTP); staff may shop on same row
-  customerCognitoSub String? @unique
-  email       String?   @unique
-  phone       String?   @unique
-  name        String?
-  role        StaffRole @default(CUSTOMER)
-  staffStatus StaffStatus @default(ACTIVE)
-  consoleRoleId String?
-  consoleRole   ConsoleRole? @relation(fields: [consoleRoleId], references: [id], onDelete: SetNull)
+  customerCognitoSub     String?                @unique
+  email                  String?                @unique
+  phone                  String?                @unique
+  name                   String?
+  role                   StaffRole              @default(CUSTOMER)
+  staffStatus            StaffStatus            @default(ACTIVE)
+  consoleRoleId          String?
+  consoleRole            ConsoleRole?           @relation(fields: [consoleRoleId], references: [id], onDelete: SetNull)
   /// Set when email is proven via OTP (login or profile link)
-  emailVerifiedAt DateTime?
+  emailVerifiedAt        DateTime?
   /// Set when phone is proven via OTP (login or profile link)
-  phoneVerifiedAt DateTime?
+  phoneVerifiedAt        DateTime?
   /// Marketing / announcement emails — default on
-  announceEmailOptIn Boolean @default(true)
+  announceEmailOptIn     Boolean                @default(true)
   /// Lifetime customer-initiated return requests (serial-returner signal)
-  returnRequestCount Int @default(0)
+  returnRequestCount     Int                    @default(0)
   /// Staff / auto flag: apply shorter window + fee bump from market policy
-  serialReturner Boolean @default(false)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  addresses       Address[]
-  orders          Order[]
-  supportTickets  SupportTicket[]
-  ticketMessages  SupportTicketMessage[]
-  expensesSubmitted Expense[] @relation("ExpenseSubmitter")
-  expensesApproved  Expense[] @relation("ExpenseApprover")
-  wishlistItems   WishlistItem[]
-  savedCartItems  SavedCartItem[]
+  serialReturner         Boolean                @default(false)
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+  addresses              Address[]
+  orders                 Order[]
+  supportTickets         SupportTicket[]
+  ticketMessages         SupportTicketMessage[]
+  expensesSubmitted      Expense[]              @relation("ExpenseSubmitter")
+  expensesApproved       Expense[]              @relation("ExpenseApprover")
+  wishlistItems          WishlistItem[]
+  savedCartItems         SavedCartItem[]
   announcementDeliveries AnnouncementDelivery[]
-  productQuestions ProductQuestion[]
-  productReviews   ProductReview[]
+  productQuestions       ProductQuestion[]
+  productReviews         ProductReview[]
 }
 
 model OpsAlert {
@@ -297,8 +297,8 @@ model Address {
 }
 
 model Product {
-  id               String        @id @default(cuid())
-  slug             String        @unique
+  id               String                  @id @default(cuid())
+  slug             String                  @unique
   name             String
   description      String
   category         String
@@ -311,40 +311,40 @@ model Product {
   /// Fit label (Regular, Relaxed, …) — from CatalogOption FIT
   fit              String?
   /// Multi-value taxonomy (primary scalars above stay in sync as [0])
-  categories       String[]      @default([])
-  collections      String[]      @default([])
-  occasions        String[]      @default([])
-  colors           String[]      @default([])
-  audiences        String[]      @default([])
-  fits             String[]      @default([])
-  fabrics          String[]      @default([])
+  categories       String[]                @default([])
+  collections      String[]                @default([])
+  occasions        String[]                @default([])
+  colors           String[]                @default([])
+  audiences        String[]                @default([])
+  fits             String[]                @default([])
+  fabrics          String[]                @default([])
   /// Deprecated — kept nullable for existing rows; not used in admin UI
   artisan          String?
   /// Deprecated — kept nullable for existing rows; not used in admin UI
   origin           String?
   badge            String?
   /// Stored overrides unused — ribbons NEW/BESTSELLER/SALE are computed on read
-  badges           String[]      @default([])
+  badges           String[]                @default([])
   care             String?
   measurementsJson Json?
   /// Unpublished edits while status is PUBLISHED (Collection-style draft/live)
   draftJson        Json?
   /// Ordered product ids for PDP “Complete the look” (string[] JSON)
   lookProductIds   Json?
-  isOriginal       Boolean       @default(false)
-  featuredRank     Int           @default(0)
-  status           ProductStatus @default(DRAFT)
+  isOriginal       Boolean                 @default(false)
+  featuredRank     Int                     @default(0)
+  status           ProductStatus           @default(DRAFT)
   pricePaise       Int
   compareAtPaise   Int?
   /// HSN for GST invoice lines (optional until filled)
   hsnCode          String?
   /// GST rate in basis points (e.g. 500 = 5%, 1200 = 12%). Default 5% apparel.
-  gstRateBps       Int           @default(500)
-  rating           Float         @default(0)
-  reviewCount      Int           @default(0)
+  gstRateBps       Int                     @default(500)
+  rating           Float                   @default(0)
+  reviewCount      Int                     @default(0)
   shadesJson       Json?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
   images           ProductImage[]
   variants         ProductVariant[]
   attributes       ProductAttribute[]
@@ -354,7 +354,7 @@ model Product {
   collectionLinks  CollectionProduct[]
   modelLinks       ProductModel[]
   badgeLinks       ProductBadge[]
-  interests         ProductInterest[]
+  interests        ProductInterest[]
   metaobjectLinks  ProductMetaobjectLink[]
   marketPrices     ProductMarketPrice[]
   questions        ProductQuestion[]
@@ -374,38 +374,38 @@ enum CollectionStatus {
 
 /// Seasonal drop / magazine collection (first-class merchandising)
 model Collection {
-  id              String           @id @default(cuid())
-  slug            String           @unique
-  title           String
-  subtitle        String?
-  status          CollectionStatus @default(DRAFT)
+  id                 String              @id @default(cuid())
+  slug               String              @unique
+  title              String
+  subtitle           String?
+  status             CollectionStatus    @default(DRAFT)
   /// Seasonal code e.g. AW26, SS25
-  periodCode      String?          @unique
+  periodCode         String?             @unique
   /// Staff-only storefront preview path (legacy; prefer editToken)
-  previewPath     String?          @unique
+  previewPath        String?             @unique
   /// Ephemeral edit-session preview code (valid while editing)
-  editToken       String?          @unique
-  editTokenAt     DateTime?
+  editToken          String?             @unique
+  editTokenAt        DateTime?
   /// Working copy while editing a LIVE magazine (public still serves sectionsJson)
-  draftJson       Json?
-  publishAt       DateTime?
+  draftJson          Json?
+  publishAt          DateTime?
   /// Inclusive season window (storefront past-season labels) — deprecated, prefer publishAt
-  startsAt        DateTime?
-  endsAt          DateTime?
-  featuredOnHome  Boolean          @default(false)
-  coverImageUrl   String?
-  heroImageUrl    String?
+  startsAt           DateTime?
+  endsAt             DateTime?
+  featuredOnHome     Boolean             @default(false)
+  coverImageUrl      String?
+  heroImageUrl       String?
   /// Phone full-screen hero (portrait / model crop); desktop uses heroImageUrl
   mobileHeroImageUrl String?
   /// Ordered magazine sections [{type, ...fields}]
-  sectionsJson    Json?
+  sectionsJson       Json?
   /// Look tokens: { accent, background, typography, ctaLabel, badgeStrip }
-  lookJson        Json?
-  navLabel        String?
-  sortOrder       Int              @default(0)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  products        CollectionProduct[]
+  lookJson           Json?
+  navLabel           String?
+  sortOrder          Int                 @default(0)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  products           CollectionProduct[]
 
   @@index([status, featuredOnHome])
   @@index([publishAt])
@@ -426,7 +426,7 @@ model CollectionProduct {
 
 /// Reusable storefront model (profile for PDP fit confidence)
 model ModelProfile {
-  id               String   @id @default(cuid())
+  id               String         @id @default(cuid())
   name             String
   imageUrl         String?
   description      String?
@@ -439,14 +439,14 @@ model ModelProfile {
   /// Extra profile: { chest, waist, hips, shoes, notes } (legacy)
   profileJson      Json?
   /// Show gender-neutral silhouette when no imageUrl (legacy)
-  useGenericAvatar Boolean @default(false)
+  useGenericAvatar Boolean        @default(false)
   /// Staff-defined [{ key, value }] rows
   customFieldsJson Json?
   /// Ops-only optional contact (not shown on storefront)
   contactEmail     String?
   contactPhone     String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
   products         ProductModel[]
 }
 
@@ -467,13 +467,13 @@ model ProductModel {
 
 /// Craft badges (handloom, natural dye, …)
 model BadgeDef {
-  id        String   @id @default(cuid())
-  slug      String   @unique
+  id        String         @id @default(cuid())
+  slug      String         @unique
   label     String
   iconUrl   String?
-  sortOrder Int      @default(0)
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
+  sortOrder Int            @default(0)
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now())
   products  ProductBadge[]
 }
 
@@ -546,20 +546,20 @@ enum ProductQuestionStatus {
 
 /// Customer product Q&A — email never returned on public storefront APIs
 model ProductQuestion {
-  id              String                @id @default(cuid())
+  id              String                 @id @default(cuid())
   productId       String
-  product         Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product         Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
   userId          String?
-  user            User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user            User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
   /// Staff-only contact — never expose on public GET
   email           String
   /// Optional first name for display ("Priya" / "Customer")
   displayName     String?
   body            String
-  status          ProductQuestionStatus @default(OPEN)
+  status          ProductQuestionStatus  @default(OPEN)
   attachmentsJson Json?
-  createdAt       DateTime              @default(now())
-  updatedAt       DateTime              @updatedAt
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
   answer          ProductQuestionAnswer?
 
   @@index([productId, status, createdAt])
@@ -604,35 +604,35 @@ model SavedCartItem {
 }
 
 model CatalogOption {
-  id        String           @id @default(cuid())
+  id        String            @id @default(cuid())
   type      CatalogOptionType
   label     String
   hex       String?
-  sortOrder Int              @default(0)
-  active    Boolean          @default(true)
-  createdAt DateTime         @default(now())
+  sortOrder Int               @default(0)
+  active    Boolean           @default(true)
+  createdAt DateTime          @default(now())
 
   @@unique([type, label])
   @@index([type, active])
 }
 
 model AttributeDefinition {
-  id            String               @id @default(cuid())
-  key           String               @unique
-  label         String
-  multi         Boolean              @default(true)
-  sortOrder     Int                  @default(0)
-  active        Boolean              @default(true)
-  filterable    Boolean              @default(true)
-  facetable     Boolean              @default(true)
-  showOnPdp     Boolean              @default(true)
-  showOnCard    Boolean              @default(false)
-  primaryFacet  Boolean              @default(false)
-  uiType        AttributeUiType      @default(MULTI_SELECT)
-  group         String?
-  createdAt     DateTime             @default(now())
-  attributes    ProductAttribute[]
-  options       AttributeOption[]
+  id           String             @id @default(cuid())
+  key          String             @unique
+  label        String
+  multi        Boolean            @default(true)
+  sortOrder    Int                @default(0)
+  active       Boolean            @default(true)
+  filterable   Boolean            @default(true)
+  facetable    Boolean            @default(true)
+  showOnPdp    Boolean            @default(true)
+  showOnCard   Boolean            @default(false)
+  primaryFacet Boolean            @default(false)
+  uiType       AttributeUiType    @default(MULTI_SELECT)
+  group        String?
+  createdAt    DateTime           @default(now())
+  attributes   ProductAttribute[]
+  options      AttributeOption[]
 }
 
 model AttributeOption {
@@ -667,17 +667,17 @@ model MetaobjectDefinition {
 }
 
 model Metaobject {
-  id           String              @id @default(cuid())
+  id           String                  @id @default(cuid())
   definitionId String
-  definition   MetaobjectDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+  definition   MetaobjectDefinition    @relation(fields: [definitionId], references: [id], onDelete: Cascade)
   handle       String
   title        String
   fieldsJson   Json?
   imageUrl     String?
-  sortOrder    Int                 @default(0)
-  active       Boolean             @default(true)
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
+  sortOrder    Int                     @default(0)
+  active       Boolean                 @default(true)
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
   products     ProductMetaobjectLink[]
 
   @@unique([definitionId, handle])
@@ -685,23 +685,23 @@ model Metaobject {
 }
 
 model ProductMetaobjectLink {
-  id            String     @id @default(cuid())
-  productId     String
-  product       Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
-  metaobjectId  String
-  metaobject    Metaobject @relation(fields: [metaobjectId], references: [id], onDelete: Cascade)
-  sortOrder     Int        @default(0)
+  id           String     @id @default(cuid())
+  productId    String
+  product      Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  metaobjectId String
+  metaobject   Metaobject @relation(fields: [metaobjectId], references: [id], onDelete: Cascade)
+  sortOrder    Int        @default(0)
 
   @@unique([productId, metaobjectId])
   @@index([metaobjectId])
 }
 
 model ProductAttribute {
-  id           String                 @id @default(cuid())
+  id           String                  @id @default(cuid())
   productId    String
-  product      Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product      Product                 @relation(fields: [productId], references: [id], onDelete: Cascade)
   definitionId String
-  definition   AttributeDefinition    @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+  definition   AttributeDefinition     @relation(fields: [definitionId], references: [id], onDelete: Cascade)
   /// JSON string array of values (cache for PDP)
   valuesJson   Json
   values       ProductAttributeValue[]
@@ -712,16 +712,16 @@ model ProductAttribute {
 
 /// Indexed equality rows for storefront attribute filters
 model ProductAttributeValue {
-  id          String           @id @default(cuid())
-  productId   String
-  attributeId String
-  attribute   ProductAttribute @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+  id           String           @id @default(cuid())
+  productId    String
+  attributeId  String
+  attribute    ProductAttribute @relation(fields: [attributeId], references: [id], onDelete: Cascade)
   definitionId String
-  value       String
+  value        String
 
+  @@unique([attributeId, value])
   @@index([definitionId, value])
   @@index([productId])
-  @@unique([attributeId, value])
 }
 
 /// Dynamic measurement columns (bust, waist, custom, …)
@@ -775,36 +775,36 @@ model ProductVariant {
 }
 
 model Warehouse {
-  id                   String       @id @default(cuid())
-  code                 String       @unique
-  name                 String
-  isActive             Boolean      @default(true)
-  isPrimary            Boolean      @default(false)
-  phone                String?
-  email                String?
-  line1                String
-  line2                String?
-  city                 String
-  state                String
-  pincode              String
-  country              String       @default("India")
+  id                         String                  @id @default(cuid())
+  code                       String                  @unique
+  name                       String
+  isActive                   Boolean                 @default(true)
+  isPrimary                  Boolean                 @default(false)
+  phone                      String?
+  email                      String?
+  line1                      String
+  line2                      String?
+  city                       String
+  state                      String
+  pincode                    String
+  country                    String                  @default("India")
   /// Delhivery registered pickup location name (case-sensitive). Field name kept for DB compat.
-  shiprocketPickupName String?      @unique
-  contactPersonName    String?
-  registeredName       String?
-  returnSameAsPickup   Boolean      @default(true)
-  returnLine1          String?
-  returnPincode        String?
-  returnCity           String?
-  returnState          String?
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
-  stockLevels          StockLevel[]
-  adjustments          InventoryAdjustment[]
-  orders               Order[]
-  shipments            Shipment[]
-  fulfillmentPacks     FulfillmentPack[]
-  orderItems           OrderItem[]  @relation("OrderItemWarehouse")
+  shiprocketPickupName       String?                 @unique
+  contactPersonName          String?
+  registeredName             String?
+  returnSameAsPickup         Boolean                 @default(true)
+  returnLine1                String?
+  returnPincode              String?
+  returnCity                 String?
+  returnState                String?
+  createdAt                  DateTime                @default(now())
+  updatedAt                  DateTime                @updatedAt
+  stockLevels                StockLevel[]
+  adjustments                InventoryAdjustment[]
+  orders                     Order[]
+  shipments                  Shipment[]
+  fulfillmentPacks           FulfillmentPack[]
+  orderItems                 OrderItem[]             @relation("OrderItemWarehouse")
   warehouseReassignmentsFrom WarehouseReassignment[] @relation("ReassignFrom")
   warehouseReassignmentsTo   WarehouseReassignment[] @relation("ReassignTo")
   inwardReceipts             InwardReceipt[]
@@ -863,22 +863,22 @@ enum InwardLineQa {
 
 /// Goods receipt / return inward with QA before stock post.
 model InwardReceipt {
-  id              String       @id @default(cuid())
-  number          String       @unique
-  source          InwardSource @default(PURCHASE)
-  status          InwardStatus @default(DRAFT)
+  id              String         @id @default(cuid())
+  number          String         @unique
+  source          InwardSource   @default(PURCHASE)
+  status          InwardStatus   @default(DRAFT)
   warehouseId     String
-  warehouse       Warehouse    @relation(fields: [warehouseId], references: [id])
+  warehouse       Warehouse      @relation(fields: [warehouseId], references: [id])
   supportTicketId String?
   supportTicket   SupportTicket? @relation(fields: [supportTicketId], references: [id], onDelete: SetNull)
   orderId         String?
-  order           Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  order           Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
   note            String?
   qaNote          String?
   qaBy            String?
   postedAt        DateTime?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
   lines           InwardLine[]
 
   @@index([status, source, createdAt])
@@ -888,14 +888,14 @@ model InwardReceipt {
 }
 
 model InwardLine {
-  id          String        @id @default(cuid())
+  id          String         @id @default(cuid())
   receiptId   String
-  receipt     InwardReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  receipt     InwardReceipt  @relation(fields: [receiptId], references: [id], onDelete: Cascade)
   variantId   String
   variant     ProductVariant @relation(fields: [variantId], references: [id])
   quantity    Int
   orderItemId String?
-  orderItem   OrderItem?    @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  orderItem   OrderItem?     @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
   qaResult    InwardLineQa?
   failReason  String?
 
@@ -913,24 +913,26 @@ enum ShipmentStatus {
 }
 
 model Shipment {
-  id                 String         @id @default(cuid())
+  id                 String                  @id @default(cuid())
   orderId            String
-  order              Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order              Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   warehouseId        String
-  warehouse          Warehouse      @relation(fields: [warehouseId], references: [id])
-  fulfillmentPackId  String?        @unique
-  fulfillmentPack    FulfillmentPack? @relation(fields: [fulfillmentPackId], references: [id], onDelete: SetNull)
-  provider           String         @default("simulator")
+  warehouse          Warehouse               @relation(fields: [warehouseId], references: [id])
+  fulfillmentPackId  String?                 @unique
+  fulfillmentPack    FulfillmentPack?        @relation(fields: [fulfillmentPackId], references: [id], onDelete: SetNull)
+  provider           String                  @default("simulator")
+  providerEnv        String?
+  providerMode       String?
   externalShipmentId String?
   awbCode            String?
   courierName        String?
   labelHtml          String?
-  status             ShipmentStatus @default(CREATED)
+  status             ShipmentStatus          @default(CREATED)
   pickupScheduledAt  DateTime?
   /// Delhivery pickup_id from /fm/request/new/
   pickupExternalId   String?
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
   scans              ShipmentScan[]
   simulationRuns     DeliverySimulationRun[]
 
@@ -976,15 +978,15 @@ model FulfillmentPack {
 }
 
 model PackLine {
-  id          String         @id @default(cuid())
+  id          String          @id @default(cuid())
   packId      String
   pack        FulfillmentPack @relation(fields: [packId], references: [id], onDelete: Cascade)
   orderItemId String
-  orderItem   OrderItem      @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  orderItem   OrderItem       @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   /// Original units on this pack. Shippable = quantity − failedQty.
   quantity    Int
   /// Units dropped at pick (refunded). Remaining units stay on this pack / AWB.
-  failedQty   Int            @default(0)
+  failedQty   Int             @default(0)
   failReason  String?
 
   @@unique([packId, orderItemId])
@@ -1038,83 +1040,85 @@ model DeliverySimulationRun {
 }
 
 model WarehouseReassignment {
-  id              String    @id @default(cuid())
+  id              String     @id @default(cuid())
   orderId         String
-  order           Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order           Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
   fromWarehouseId String?
   fromWarehouse   Warehouse? @relation("ReassignFrom", fields: [fromWarehouseId], references: [id], onDelete: SetNull)
   toWarehouseId   String
-  toWarehouse     Warehouse @relation("ReassignTo", fields: [toWarehouseId], references: [id])
+  toWarehouse     Warehouse  @relation("ReassignTo", fields: [toWarehouseId], references: [id])
   reason          String
   createdBy       String?
-  createdAt       DateTime  @default(now())
+  createdAt       DateTime   @default(now())
 
   @@index([orderId, createdAt])
 }
 
 model Order {
-  id                String      @id @default(cuid())
-  orderNumber       String      @unique
-  userId            String?
-  user              User?       @relation(fields: [userId], references: [id])
-  email             String
-  phone             String?
-  status            OrderStatus @default(PENDING_PAYMENT)
-  subtotalPaise     Int
+  id                     String                  @id @default(cuid())
+  orderNumber            String                  @unique
+  userId                 String?
+  user                   User?                   @relation(fields: [userId], references: [id])
+  email                  String
+  phone                  String?
+  status                 OrderStatus             @default(PENDING_PAYMENT)
+  subtotalPaise          Int
   /// Delhivery quoted delivery before free-shipping promo
-  shippingListPaise Int         @default(0)
-  shippingPaise     Int         @default(0)
+  shippingListPaise      Int                     @default(0)
+  shippingPaise          Int                     @default(0)
   /// Free delivery saving (shippingListPaise - shippingPaise)
-  shippingDiscountPaise Int     @default(0)
-  discountPaise     Int         @default(0)
-  totalPaise        Int
-  currency          String      @default("INR")
-  marketId          String?
-  market            Market?     @relation(fields: [marketId], references: [id], onDelete: SetNull)
-  presentmentCurrency String?
-  chargeCurrency    String?
-  fxRateUsed        Float?
-  shippingName      String?
-  shippingLine1     String?
-  shippingLine2     String?
-  shippingCity      String?
-  shippingState     String?
-  shippingPincode   String?
-  trackingNumber    String?
-  courier           String?
-  notes             String?
+  shippingDiscountPaise  Int                     @default(0)
+  discountPaise          Int                     @default(0)
+  totalPaise             Int
+  currency               String                  @default("INR")
+  marketId               String?
+  market                 Market?                 @relation(fields: [marketId], references: [id], onDelete: SetNull)
+  presentmentCurrency    String?
+  chargeCurrency         String?
+  fxRateUsed             Float?
+  shippingName           String?
+  shippingLine1          String?
+  shippingLine2          String?
+  shippingCity           String?
+  shippingState          String?
+  shippingPincode        String?
+  trackingNumber         String?
+  courier                String?
+  notes                  String?
   /// Latest Razorpay payment link short URL (staff create / resend)
-  paymentLinkUrl    String?
-  razorpayOrderId   String?     @unique
-  razorpayPaymentId String?
-  paymentMethod     String?
-  paidAt            DateTime?
-  couponCode        String?
-  invoiceUrl        String?
-  invoiceKey        String?
+  paymentLinkUrl         String?
+  razorpayOrderId        String?                 @unique
+  razorpayPaymentId      String?
+  paymentEnv             String?
+  paymentMode            String?
+  paymentMethod          String?
+  paidAt                 DateTime?
+  couponCode             String?
+  invoiceUrl             String?
+  invoiceKey             String?
   /// Sequential tax invoice no. (e.g. Y/2526/00042) allocated on first invoice
-  taxInvoiceNumber  String?     @unique
-  refundStatus      RefundStatus @default(NONE)
-  refundAmountPaise Int?
-  refundedAt        DateTime?
-  razorpayRefundId  String?
+  taxInvoiceNumber       String?                 @unique
+  refundStatus           RefundStatus            @default(NONE)
+  refundAmountPaise      Int?
+  refundedAt             DateTime?
+  razorpayRefundId       String?
   /// Set when status becomes DELIVERED — starts return-request window
-  deliveredAt       DateTime?
+  deliveredAt            DateTime?
   /// Primary / first pack warehouse (compat); prefer fulfillmentPacks for multi-pack.
   fulfillmentWarehouseId String?
-  fulfillmentWarehouse   Warehouse? @relation(fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
+  fulfillmentWarehouse   Warehouse?              @relation(fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
   estimatedDeliveryDays  Int?
   /// Snapshot of allocation at checkout (audit)
   fulfillmentPlanJson    Json?
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
-  items             OrderItem[]
-  statusEvents      OrderStatusEvent[]
-  supportTickets    SupportTicket[]
-  ledgerEntries     CashLedgerEntry[]
-  creditNotes       CreditNote[]
-  shipments         Shipment[]
-  fulfillmentPacks  FulfillmentPack[]
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  items                  OrderItem[]
+  statusEvents           OrderStatusEvent[]
+  supportTickets         SupportTicket[]
+  ledgerEntries          CashLedgerEntry[]
+  creditNotes            CreditNote[]
+  shipments              Shipment[]
+  fulfillmentPacks       FulfillmentPack[]
   warehouseReassignments WarehouseReassignment[]
   fulfillmentSessions    FulfillmentSession[]
   inwardReceipts         InwardReceipt[]
@@ -1128,25 +1132,25 @@ model Order {
 }
 
 model Market {
-  id            String       @id @default(cuid())
-  name          String
-  handle        String       @unique
-  status        MarketStatus @default(INACTIVE)
-  isPrimary     Boolean      @default(false)
-  countryCodes  String[]
-  currencyCode  String
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-  pricing       MarketPricingSettings?
-  tax           MarketTaxSettings?
-  delivery      MarketDeliverySettings?
-  commercePolicy MarketCommercePolicy?
-  productPrices ProductMarketPrice[]
+  id               String                  @id @default(cuid())
+  name             String
+  handle           String                  @unique
+  status           MarketStatus            @default(INACTIVE)
+  isPrimary        Boolean                 @default(false)
+  countryCodes     String[]
+  currencyCode     String
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  pricing          MarketPricingSettings?
+  tax              MarketTaxSettings?
+  delivery         MarketDeliverySettings?
+  commercePolicy   MarketCommercePolicy?
+  productPrices    ProductMarketPrice[]
   shippingProfiles ShippingProfile[]
-  orders        Order[]
-  coupons       Coupon[]
-  storeBackupFor StoreSettings[] @relation("StoreBackupMarket")
-  supportTickets SupportTicket[]
+  orders           Order[]
+  coupons          Coupon[]
+  storeBackupFor   StoreSettings[]         @relation("StoreBackupMarket")
+  supportTickets   SupportTicket[]
 
   @@index([status, isPrimary])
 }
@@ -1163,33 +1167,33 @@ model MarketDeliverySettings {
 
 /// Per-market cancel / return / reverse-pickup policy (StoreSettings is fallback).
 model MarketCommercePolicy {
-  id                              String           @id @default(cuid())
-  marketId                        String           @unique
-  market                          Market           @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  id                                 String            @id @default(cuid())
+  marketId                           String            @unique
+  market                             Market            @relation(fields: [marketId], references: [id], onDelete: Cascade)
   /// Highest status still eligible for customer cancel request (default CONFIRMED)
-  cancelUntilStatus               OrderStatus      @default(CONFIRMED)
-  cancelRefundMode                CancelRefundMode @default(FINANCE_APPROVAL)
+  cancelUntilStatus                  OrderStatus       @default(CONFIRMED)
+  cancelRefundMode                   CancelRefundMode  @default(FINANCE_APPROVAL)
   /// When AUTO_UNDER_LIMIT — optional future; unused while FINANCE_APPROVAL is locked
-  autoRefundMaxMinor              Int?
-  returnsEnabled                  Boolean          @default(true)
-  returnWindowDays                Int              @default(1)
-  returnShipBackDays              Int              @default(7)
-  reverseMode                     MarketReverseMode @default(RVP)
-  reversePickupFeeMinor           Int              @default(0)
+  autoRefundMaxMinor                 Int?
+  returnsEnabled                     Boolean           @default(true)
+  returnWindowDays                   Int               @default(1)
+  returnShipBackDays                 Int               @default(7)
+  reverseMode                        MarketReverseMode @default(RVP)
+  reversePickupFeeMinor              Int               @default(0)
   /// ReturnReason values that waive reverse fee (JSON string array)
-  freeReturnReasonsJson           Json             @default("[]")
-  refundOriginalShippingOnFullReturn Boolean       @default(true)
-  refundDuties                    Boolean          @default(false)
-  rvpQcEnabled                    Boolean          @default(true)
+  freeReturnReasonsJson              Json              @default("[]")
+  refundOriginalShippingOnFullReturn Boolean           @default(true)
+  refundDuties                       Boolean           @default(false)
+  rvpQcEnabled                       Boolean           @default(true)
   /// Prefer exchange messaging / REPL path for SIZE_FIT / WANT_EXCHANGE
-  exchangePreferred               Boolean          @default(true)
+  exchangePreferred                  Boolean           @default(true)
   /// Optional restocking fee (Phase 3; default off)
-  restockingFeeMinor              Int              @default(0)
+  restockingFeeMinor                 Int               @default(0)
   /// When customer is serialReturner — shorter window (null = use returnWindowDays)
-  serialReturnerWindowDays        Int?
+  serialReturnerWindowDays           Int?
   /// Extra reverse fee for serial returners (paise)
-  serialReturnerFeeBumpMinor      Int              @default(0)
-  updatedAt                       DateTime         @updatedAt
+  serialReturnerFeeBumpMinor         Int               @default(0)
+  updatedAt                          DateTime          @updatedAt
 }
 
 model MarketPricingSettings {
@@ -1206,14 +1210,14 @@ model MarketPricingSettings {
 }
 
 model ProductMarketPrice {
-  id              String   @id @default(cuid())
-  productId       String
-  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  marketId        String
-  market          Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
-  amountMinor     Int
-  compareAtMinor  Int?
-  updatedAt       DateTime @updatedAt
+  id             String   @id @default(cuid())
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  marketId       String
+  market         Market   @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  amountMinor    Int
+  compareAtMinor Int?
+  updatedAt      DateTime @updatedAt
 
   @@unique([productId, marketId])
   @@index([marketId])
@@ -1279,36 +1283,38 @@ model OrderStatusEvent {
 }
 
 model OrderItem {
-  id          String          @id @default(cuid())
-  orderId     String
-  order       Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  variantId   String?
-  variant     ProductVariant? @relation(fields: [variantId], references: [id])
-  productId   String?
-  productName String
-  imageUrl    String?
-  size        String
-  quantity    Int
-  unitPaise   Int
-  /** List / MRP at purchase (compare-at or catalog price). */
-  compareAtPaise Int?
+  id                     String          @id @default(cuid())
+  orderId                String
+  order                  Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId              String?
+  variant                ProductVariant? @relation(fields: [variantId], references: [id])
+  productId              String?
+  productName            String
+  imageUrl               String?
+  size                   String
+  quantity               Int
+  unitPaise              Int
+  /**
+   * List / MRP at purchase (compare-at or catalog price).
+   */
+  compareAtPaise         Int?
   fulfillmentWarehouseId String?
-  fulfillmentWarehouse   Warehouse? @relation("OrderItemWarehouse", fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
-  packLines   PackLine[]
-  inwardLines InwardLine[]
+  fulfillmentWarehouse   Warehouse?      @relation("OrderItemWarehouse", fields: [fulfillmentWarehouseId], references: [id], onDelete: SetNull)
+  packLines              PackLine[]
+  inwardLines            InwardLine[]
 
   @@index([fulfillmentWarehouseId])
 }
 
 model FulfillmentSession {
-  id        String          @id @default(cuid())
+  id        String                    @id @default(cuid())
   orderId   String
-  order     Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  packId    String          @unique
-  pack      FulfillmentPack @relation(fields: [packId], references: [id], onDelete: Cascade)
-  phase     String          @default("PICKING")
-  startedAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  order     Order                     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  packId    String                    @unique
+  pack      FulfillmentPack           @relation(fields: [packId], references: [id], onDelete: Cascade)
+  phase     String                    @default("PICKING")
+  startedAt DateTime                  @default(now())
+  updatedAt DateTime                  @updatedAt
   lines     FulfillmentLineProgress[]
 
   @@index([orderId])
@@ -1388,21 +1394,21 @@ model StorefrontAnnouncement {
 }
 
 model Banner {
-  id        String         @id @default(cuid())
+  id        String          @id @default(cuid())
   title     String
   subtitle  String?
   imageUrl  String
   ctaLabel  String?
   ctaHref   String?
-  sortOrder Int            @default(0)
-  active    Boolean        @default(true)
+  sortOrder Int             @default(0)
+  active    Boolean         @default(true)
   startsAt  DateTime?
   endsAt    DateTime?
   /// When set, storefront only shows this banner while the linked sale/coupon is live
   linkKind  BannerLinkKind?
   linkId    String?
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
 }
 
 enum BannerLinkKind {
@@ -1429,53 +1435,53 @@ model SaleWindow {
 }
 
 model SupportTicket {
-  id           String                @id @default(cuid())
-  ticketNumber String                @unique
-  userId       String
-  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  orderId      String
-  order        Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  type         SupportTicketType     @default(SUPPORT)
+  id                       String                  @id @default(cuid())
+  ticketNumber             String                  @unique
+  userId                   String
+  user                     User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId                  String
+  order                    Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  type                     SupportTicketType       @default(SUPPORT)
   /// Legacy / SUPPORT sub-category
-  category     SupportTicketCategory @default(OTHER)
-  returnReason ReturnReason?
+  category                 SupportTicketCategory   @default(OTHER)
+  returnReason             ReturnReason?
   /// Initial customer note (also first thread message)
-  message      String
+  message                  String
   /// [{ orderItemId, quantity }]
-  itemsJson       Json?
+  itemsJson                Json?
   /// [{ name, contentType, dataUrl }]
-  attachmentsJson Json?
-  status          SupportTicketStatus @default(OPEN)
-  approvedAt      DateTime?
-  shipByAt        DateTime?
-  receivedAt      DateTime?
-  inspectedAt     DateTime?
-  disposition     InspectDisposition?
-  refundAmountPaise Int?
+  attachmentsJson          Json?
+  status                   SupportTicketStatus     @default(OPEN)
+  approvedAt               DateTime?
+  shipByAt                 DateTime?
+  receivedAt               DateTime?
+  inspectedAt              DateTime?
+  disposition              InspectDisposition?
+  refundAmountPaise        Int?
   /// Coupon-aware breakup: merchandise / discount share / shipping / lines
-  refundBreakupJson Json?
+  refundBreakupJson        Json?
   /// Set when Finance successfully refunds this ticket (idempotency key)
-  razorpayRefundId String? @unique
+  razorpayRefundId         String?                 @unique
   /// Simulator prepaid return label AWB (not live courier) / RVP AWB
-  returnLabelAwb  String?
+  returnLabelAwb           String?
   /// Delhivery reverse shipment id when live RVP created
   returnShipmentExternalId String?
-  rvpStatus       RvpStatus @default(NONE)
+  rvpStatus                RvpStatus               @default(NONE)
   /// Deducted from refund estimate when reverse fee applies
-  reverseFeePaise Int?
-  marketId        String?
-  market          Market? @relation(fields: [marketId], references: [id], onDelete: SetNull)
+  reverseFeePaise          Int?
+  marketId                 String?
+  market                   Market?                 @relation(fields: [marketId], references: [id], onDelete: SetNull)
   /// Why this refund ticket exists (Finance source badge)
-  refundSource    RefundTicketSource?
-  relatedReturnId String?
-  relatedReturn   SupportTicket? @relation("ReturnToRefund", fields: [relatedReturnId], references: [id])
-  refundTickets   SupportTicket[] @relation("ReturnToRefund")
-  creditNote      CreditNote?
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
-  messages        SupportTicketMessage[]
-  inwardReceipts  InwardReceipt[]
-  simulationRuns  DeliverySimulationRun[]
+  refundSource             RefundTicketSource?
+  relatedReturnId          String?
+  relatedReturn            SupportTicket?          @relation("ReturnToRefund", fields: [relatedReturnId], references: [id])
+  refundTickets            SupportTicket[]         @relation("ReturnToRefund")
+  creditNote               CreditNote?
+  createdAt                DateTime                @default(now())
+  updatedAt                DateTime                @updatedAt
+  messages                 SupportTicketMessage[]
+  inwardReceipts           InwardReceipt[]
+  simulationRuns           DeliverySimulationRun[]
 
   @@index([userId, createdAt])
   @@index([orderId])
@@ -1522,41 +1528,41 @@ enum AnnouncementDeliveryStatus {
 }
 
 model AnnouncementCampaign {
-  id            String                      @id @default(cuid())
-  type          AnnouncementType
-  subject       String
-  bodyText      String
-  couponId      String?
-  saleWindowId  String?
-  collectionId  String?
-  ctaLabel      String?
-  ctaHref       String?
-  status        AnnouncementCampaignStatus  @default(DRAFT)
-  total         Int                         @default(0)
-  sent          Int                         @default(0)
-  succeeded     Int                         @default(0)
-  failed        Int                         @default(0)
-  createdBy     String?
-  startedAt     DateTime?
-  completedAt   DateTime?
-  createdAt     DateTime                    @default(now())
-  updatedAt     DateTime                    @updatedAt
-  deliveries    AnnouncementDelivery[]
+  id           String                     @id @default(cuid())
+  type         AnnouncementType
+  subject      String
+  bodyText     String
+  couponId     String?
+  saleWindowId String?
+  collectionId String?
+  ctaLabel     String?
+  ctaHref      String?
+  status       AnnouncementCampaignStatus @default(DRAFT)
+  total        Int                        @default(0)
+  sent         Int                        @default(0)
+  succeeded    Int                        @default(0)
+  failed       Int                        @default(0)
+  createdBy    String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime                   @default(now())
+  updatedAt    DateTime                   @updatedAt
+  deliveries   AnnouncementDelivery[]
 
   @@index([status, createdAt])
 }
 
 model AnnouncementDelivery {
-  id           String                      @id @default(cuid())
+  id           String                     @id @default(cuid())
   campaignId   String
-  campaign     AnnouncementCampaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign     AnnouncementCampaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   userId       String?
-  user         User?                       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user         User?                      @relation(fields: [userId], references: [id], onDelete: SetNull)
   email        String
-  status       AnnouncementDeliveryStatus  @default(PENDING)
+  status       AnnouncementDeliveryStatus @default(PENDING)
   errorMessage String?
   sentAt       DateTime?
-  createdAt    DateTime                    @default(now())
+  createdAt    DateTime                   @default(now())
 
   @@index([campaignId, status])
   @@index([email])
@@ -1602,16 +1608,16 @@ model CreditNote {
 }
 
 model BankAccount {
-  id            String            @id @default(cuid())
-  label         String
-  bankName      String?
-  accountLast4  String?
-  ifsc          String?
-  isPrimary     Boolean           @default(false)
-  active        Boolean           @default(true)
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
-  settlements   GatewaySettlement[]
+  id           String              @id @default(cuid())
+  label        String
+  bankName     String?
+  accountLast4 String?
+  ifsc         String?
+  isPrimary    Boolean             @default(false)
+  active       Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  settlements  GatewaySettlement[]
 
   @@index([active])
 }
@@ -1639,31 +1645,31 @@ model GatewaySettlement {
 }
 
 model Expense {
-  id              String           @id @default(cuid())
-  title           String
-  amountPaise     Int
-  note            String?
-  category        ExpenseCategory  @default(OTHER)
-  vendorName      String?
-  vendorGstin     String?
-  billNumber      String?
-  billDate        DateTime?
-  taxablePaise    Int?
-  cgstPaise       Int              @default(0)
-  sgstPaise       Int              @default(0)
-  igstPaise       Int              @default(0)
-  itcEligible     Boolean          @default(false)
-  billUrl         String?
-  status          ExpenseStatus    @default(SUBMITTED)
-  submittedById   String
-  submittedBy     User             @relation("ExpenseSubmitter", fields: [submittedById], references: [id])
-  approvedById    String?
-  approvedBy      User?            @relation("ExpenseApprover", fields: [approvedById], references: [id])
-  approvedAt      DateTime?
-  rejectedAt      DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  ledgerEntry     CashLedgerEntry?
+  id            String           @id @default(cuid())
+  title         String
+  amountPaise   Int
+  note          String?
+  category      ExpenseCategory  @default(OTHER)
+  vendorName    String?
+  vendorGstin   String?
+  billNumber    String?
+  billDate      DateTime?
+  taxablePaise  Int?
+  cgstPaise     Int              @default(0)
+  sgstPaise     Int              @default(0)
+  igstPaise     Int              @default(0)
+  itcEligible   Boolean          @default(false)
+  billUrl       String?
+  status        ExpenseStatus    @default(SUBMITTED)
+  submittedById String
+  submittedBy   User             @relation("ExpenseSubmitter", fields: [submittedById], references: [id])
+  approvedById  String?
+  approvedBy    User?            @relation("ExpenseApprover", fields: [approvedById], references: [id])
+  approvedAt    DateTime?
+  rejectedAt    DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  ledgerEntry   CashLedgerEntry?
 
   @@index([status, createdAt])
   @@index([category, createdAt])
@@ -1677,45 +1683,45 @@ model SiteContent {
 }
 
 model StoreSettings {
-  id                    String   @id @default("default")
-  storeName             String?  @default("YYEKAH")
-  supportEmail          String?
-  supportPhone          String?
-  gstin                 String?
-  freeShippingMinPaise  Int      @default(100000)
-  flatShippingPaise     Int      @default(9900)
-  announcement          String?
-  defaultCourier        String   @default("Delhivery")
+  id                          String   @id @default("default")
+  storeName                   String?  @default("YYEKAH")
+  supportEmail                String?
+  supportPhone                String?
+  gstin                       String?
+  freeShippingMinPaise        Int      @default(100000)
+  flatShippingPaise           Int      @default(9900)
+  announcement                String?
+  defaultCourier              String   @default("Delhivery")
   /// Days after delivery to raise a return request
-  returnWindowDays      Int      @default(7)
+  returnWindowDays            Int      @default(7)
   /// Days after RMA approval to ship the parcel back
-  returnShipBackDays    Int      @default(7)
-  legalEntityName       String?
-  registeredAddress     String?
-  pan                   String?
-  grievanceOfficerName  String?
+  returnShipBackDays          Int      @default(7)
+  legalEntityName             String?
+  registeredAddress           String?
+  pan                         String?
+  grievanceOfficerName        String?
   grievanceOfficerDesignation String?
-  grievanceOfficerEmail String?
-  grievanceOfficerPhone String?
+  grievanceOfficerEmail       String?
+  grievanceOfficerPhone       String?
   /// Comma-separated payment method labels shown on storefront (checkout + PDP)
-  paymentMethods        String   @default("UPI,Cards,Netbanking,Wallets")
+  paymentMethods              String   @default("UPI,Cards,Netbanking,Wallets")
   /// Brand accent hex (default ink black)
-  brandAccent           String   @default("#0A0A0A")
-  brandBackground       String   @default("#FFFFFF")
-  aboutBody             String?
+  brandAccent                 String   @default("#0A0A0A")
+  brandBackground             String   @default("#FFFFFF")
+  aboutBody                   String?
   /// JSON nav: [{href,label,enabled}]
-  navJson               Json?
-  maintenanceMode       Boolean  @default(false)
-  checkoutPaused        Boolean  @default(false)
-  awbPaused             Boolean  @default(false)
-  showInterestEnabled   Boolean  @default(true)
-  reviewsEnabled        Boolean  @default(true)
-  cookieBannerEnabled   Boolean  @default(false)
+  navJson                     Json?
+  maintenanceMode             Boolean  @default(false)
+  checkoutPaused              Boolean  @default(false)
+  awbPaused                   Boolean  @default(false)
+  showInterestEnabled         Boolean  @default(true)
+  reviewsEnabled              Boolean  @default(true)
+  cookieBannerEnabled         Boolean  @default(false)
   /// Next sequential tax invoice counter (FY-scoped display in util)
-  invoiceNextSeq        Int      @default(1)
-  backupMarketId        String?
-  backupMarket          Market?  @relation("StoreBackupMarket", fields: [backupMarketId], references: [id], onDelete: SetNull)
-  updatedAt             DateTime @updatedAt
+  invoiceNextSeq              Int      @default(1)
+  backupMarketId              String?
+  backupMarket                Market?  @relation("StoreBackupMarket", fields: [backupMarketId], references: [id], onDelete: SetNull)
+  updatedAt                   DateTime @updatedAt
 }
 
 model CustomerNote {
@@ -1760,9 +1766,26 @@ model EmailSettings {
 
 /// Console Infrastructure — alert % / latency cutoffs (plan caps come from vendors).
 model InfraSettings {
-  id          String   @id @default("default")
-  thresholds  Json     @default("{}")
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default("default")
+  thresholds Json     @default("{}")
+  updatedAt  DateTime @updatedAt
+}
+
+/// Immutable deployment class plus mutable, audited provider routing/circuits.
+model ProviderRuntimeSettings {
+  id               String   @id @default("default")
+  envClass         String
+  paymentsMode     String
+  paymentsEnabled  Boolean  @default(true)
+  shippingMode     String
+  shippingEnabled  Boolean  @default(true)
+  emailMode        String
+  emailEnabled     Boolean  @default(true)
+  authMode         String
+  authEnabled      Boolean  @default(true)
+  breakGlassReason String?
+  updatedBy        String?
+  updatedAt        DateTime @updatedAt
 }
 
 /// Polled provider usage snapshots (Resend, MSG91, Neon, AWS ECS/ALB).
@@ -1809,17 +1832,19 @@ enum ShippingRateType {
 }
 
 model EmailSendLog {
-  id         String           @id @default(cuid())
-  category   String
-  event      String
-  channel    String           @default("email")
-  outcome    EmailSendOutcome
-  toEmail    String
-  subject    String?
-  error      String?
-  providerId String?
-  meta       Json?
-  createdAt  DateTime         @default(now())
+  id           String           @id @default(cuid())
+  category     String
+  event        String
+  channel      String           @default("email")
+  outcome      EmailSendOutcome
+  toEmail      String
+  subject      String?
+  error        String?
+  providerId   String?
+  providerEnv  String?
+  providerMode String?
+  meta         Json?
+  createdAt    DateTime         @default(now())
 
   @@index([category, event, createdAt])
   @@index([channel, createdAt])

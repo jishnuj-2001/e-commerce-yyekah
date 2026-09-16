@@ -1,5 +1,7 @@
 # Operations runbook (small scale)
 
+> Historical pilot reference. For current releases, migrations, rollback, environment setup, and recovery use [release-runbook.md](./release-runbook.md), [rollback-runbook.md](./rollback-runbook.md), [environment-bootstrap.md](./environment-bootstrap.md), and [disaster-recovery.md](./disaster-recovery.md). Do not use the legacy `db push` or mutable-image instructions below.
+
 YYEKAH pilot ops: architecture, deploy, migrations, rollback, cost control, and failure playbooks. **Documentation only** — implementation improvements (SHA in health, `migrate deploy` in deploy script, WAF, zero-downtime) are listed under [Future improvements](#future-improvements).
 
 **Progress tracker:** [progress.md](./progress.md) — current vs planned infra changes by phase.

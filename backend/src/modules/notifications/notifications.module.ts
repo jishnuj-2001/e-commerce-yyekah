@@ -7,9 +7,10 @@ import { EmailRateLimitService } from './email-rate-limit.service';
 import { MailPublicController } from './mail-public.controller';
 import { NotificationsService } from './notifications.service';
 import { BrevoEmailService } from './brevo-email.service';
+import { ProviderRuntimeModule } from '../providers/provider-runtime.module';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, ProviderRuntimeModule],
   controllers: [
     AdminEmailController,
     AdminMessagesController,

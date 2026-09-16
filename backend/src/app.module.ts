@@ -30,6 +30,7 @@ import { ShippingModule } from './modules/shipping/shipping.module';
 import { AnnouncementsModule } from './modules/announcements/announcements.module';
 import { AlertsModule } from './modules/alerts/alerts.module';
 import { ProvidersModule } from './modules/providers/providers.module';
+import { ProviderRuntimeModule } from './modules/providers/provider-runtime.module';
 import { CollectionsModule } from './modules/collections/collections.module';
 import { StorefrontBarModule } from './modules/storefront-bar/storefront-bar.module';
 import { MarketsModule } from './modules/markets/markets.module';
@@ -44,6 +45,7 @@ import { StaffStatusGuard } from './common/auth/staff-status.guard';
       throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
     }),
     PrismaModule,
+    ProviderRuntimeModule,
     AuthModule,
     CustomerAuthModule,
     HealthModule,

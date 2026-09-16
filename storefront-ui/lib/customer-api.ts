@@ -5,9 +5,7 @@ import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
 import { CUSTOMER_IMAGE_MAX_COUNT } from "@/lib/customer-upload";
 import type { OtpEmailQuota } from "@/lib/signin-messages";
 import type { Product } from "@/types";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 /** Send HttpOnly session cookies on API requests (storefront ↔ backend). */
 export const API_CREDENTIALS = { credentials: "include" as RequestCredentials };
@@ -172,7 +170,7 @@ export function setStoredRefreshToken(_token: string | null) {
 export function clearStoredAuth() {
   clearLegacyTokenStorage();
   if (typeof window === "undefined") return;
-  void fetch(`${API_URL}/auth/logout`, {
+  void fetch(`${getApiUrl()}/auth/logout`, {
     method: "POST",
     ...API_CREDENTIALS,
   }).catch(() => {});
@@ -232,7 +230,7 @@ export async function refreshAccessToken(): Promise<{
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
-        const res = await fetch(`${API_URL}/auth/token/refresh`, {
+        const res = await fetch(`${getApiUrl()}/auth/token/refresh`, {
           method: "POST",
           headers: jsonHeaders(),
           ...API_CREDENTIALS,
@@ -265,7 +263,7 @@ export async function authedFetch(
 ): Promise<Response> {
   const { notifyOnExpired = true, ...req } = init ?? {};
   const doFetch = () =>
-    fetch(`${API_URL}${path}`, {
+    fetch(`${getApiUrl()}${path}`, {
       ...req,
       ...API_CREDENTIALS,
       headers: {
@@ -291,7 +289,7 @@ export async function authedFetch(
 }
 
 export async function requestOtp(input: { email?: string; phone?: string }) {
-  const res = await fetch(`${API_URL}/auth/otp/request`, {
+  const res = await fetch(`${getApiUrl()}/auth/otp/request`, {
     method: "POST",
     headers: jsonHeaders(),
     ...API_CREDENTIALS,
@@ -312,7 +310,7 @@ export async function requestOtp(input: { email?: string; phone?: string }) {
 }
 
 export async function peekOtpQuota(email: string) {
-  const res = await fetch(`${API_URL}/auth/otp/quota`, {
+  const res = await fetch(`${getApiUrl()}/auth/otp/quota`, {
     method: "POST",
     headers: jsonHeaders(),
     ...API_CREDENTIALS,
@@ -324,7 +322,7 @@ export async function peekOtpQuota(email: string) {
 
 /** Log a confirmed OTP email send (Brevo accepted), then return remaining quota. */
 export async function recordOtpEmailSent(email: string) {
-  const res = await fetch(`${API_URL}/auth/otp/sent`, {
+  const res = await fetch(`${getApiUrl()}/auth/otp/sent`, {
     method: "POST",
     headers: jsonHeaders(),
     ...API_CREDENTIALS,
@@ -340,7 +338,7 @@ export async function verifyOtp(input: {
   code: string;
 }) {
   clearLegacyTokenStorage();
-  const res = await fetch(`${API_URL}/auth/otp/verify`, {
+  const res = await fetch(`${getApiUrl()}/auth/otp/verify`, {
     method: "POST",
     headers: jsonHeaders(),
     ...API_CREDENTIALS,
@@ -369,7 +367,7 @@ export async function completeCognitoLogin(input: {
   refreshToken?: string;
 }) {
   clearLegacyTokenStorage();
-  const res = await fetch(`${API_URL}/auth/cognito/complete`, {
+  const res = await fetch(`${getApiUrl()}/auth/cognito/complete`, {
     method: "POST",
     headers: jsonHeaders(),
     ...API_CREDENTIALS,
@@ -900,7 +898,7 @@ export type PublicSale = {
 
 export async function fetchSales(): Promise<PublicSale[]> {
   try {
-    const res = await fetch(`${API_URL}/promotions/sales`, {
+    const res = await fetch(`${getApiUrl()}/promotions/sales`, {
       cache: "no-store",
     });
     if (!res.ok) return [];
@@ -1014,7 +1012,7 @@ export async function fetchBootstrap() {
     cookieBannerEnabled?: boolean;
     storefrontTestAuth?: boolean;
     navJson?: unknown;
-  }>(`${API_URL}/storefront/bootstrap`, { cache: "no-store" }).then((data) => {
+  }>(`${getApiUrl()}/storefront/bootstrap`, { cache: "no-store" }).then((data) => {
     if (data && typeof data.storefrontTestAuth === "boolean") {
       setRuntimeStorefrontTestAuth(data.storefrontTestAuth);
     }
@@ -1033,7 +1031,7 @@ export async function fetchMerch(): Promise<MerchPayload | null> {
     homeFeatured?: Parameters<typeof normalizeCatalogProduct>[0][];
     handpicked?: Parameters<typeof normalizeCatalogProduct>[0][];
     originalsHighlight?: Parameters<typeof normalizeCatalogProduct>[0][];
-  }>(`${API_URL}/storefront/merch`, { cache: "no-store", timeoutMs: 20_000 });
+  }>(`${getApiUrl()}/storefront/merch`, { cache: "no-store", timeoutMs: 20_000 });
   if (!data) return null;
   const mapList = (
     list: Parameters<typeof normalizeCatalogProduct>[0][] | undefined,
@@ -1050,7 +1048,7 @@ export async function fetchMerch(): Promise<MerchPayload | null> {
 }
 
 export async function fetchContentMap() {
-  const data = await fetchJson<Record<string, string>>(`${API_URL}/content`, {
+  const data = await fetchJson<Record<string, string>>(`${getApiUrl()}/content`, {
     cache: "no-store",
   });
   return data ?? {};
@@ -1068,7 +1066,7 @@ export type StorefrontBanner = {
 
 export async function fetchBanners() {
   const list = await fetchJson<StorefrontBanner[]>(
-    `${API_URL}/promotions/banners`,
+    `${getApiUrl()}/promotions/banners`,
     { cache: "no-store" },
   );
   const banners = Array.isArray(list) ? list : [];
@@ -1095,7 +1093,7 @@ export async function fetchOffers(ctx?: { marketId?: string }) {
     if (ctx?.marketId) qs.set("marketId", ctx.marketId);
     const suffix = qs.toString();
     const res = await fetch(
-      `${API_URL}/promotions/offers${suffix ? `?${suffix}` : ""}`,
+      `${getApiUrl()}/promotions/offers${suffix ? `?${suffix}` : ""}`,
       { cache: "no-store", ...API_CREDENTIALS },
     );
     if (!res.ok) return [] as PublicOffer[];
@@ -1132,7 +1130,7 @@ export async function quotePromotion(
   const qs = marketHandle
     ? `?market=${encodeURIComponent(marketHandle)}`
     : "";
-  const res = await fetch(`${API_URL}/promotions/quote${qs}`, {
+  const res = await fetch(`${getApiUrl()}/promotions/quote${qs}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...API_CREDENTIALS,

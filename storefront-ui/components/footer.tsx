@@ -13,6 +13,7 @@ import {
   parseStoreNav,
   type StoreNavLink,
 } from "@/lib/store-nav";
+import { getApiUrl, getAuthMode, getReleaseId } from "@/lib/runtime-config";
 
 const FALLBACK_TAGLINE = "Made once. Worn often.";
 const FALLBACK_BODY =
@@ -172,8 +173,13 @@ export default function Footer() {
         </div>
       </div>
 
-      <div className="container-site border-t border-white/10 py-6 text-xs text-white/35">
-        © {year} YYEKAH
+      <div className="container-site flex flex-wrap items-center justify-between gap-2 border-t border-white/10 py-6 text-xs text-white/35">
+        <span>© {year} YYEKAH</span>
+        {getReleaseId() ? (
+          <span title={`API: ${getApiUrl()} · Auth: ${getAuthMode()}`}>
+            Release {getReleaseId()}
+          </span>
+        ) : null}
       </div>
     </SectionReveal>
   );

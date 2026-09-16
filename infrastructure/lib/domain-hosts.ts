@@ -19,13 +19,16 @@ export interface EnvDomainHosts {
  * Nested non-prod: `{env}.root`, `console.{env}.root`, `api.{env}.root`.
  * Prod: `www.root`, `console.root`, `api.root` (apex left for later Alias).
  */
-export function hostsForEnv(envName: string, rootDomain: string): EnvDomainHosts {
-  const root = rootDomain.replace(/^\.+|\.+$/g, '').toLowerCase();
+export function hostsForEnv(
+  envName: string,
+  rootDomain: string,
+): EnvDomainHosts {
+  const root = rootDomain.replace(/^\.+|\.+$/g, "").toLowerCase();
   if (!root) {
-    throw new Error('rootDomain is empty');
+    throw new Error("rootDomain is empty");
   }
 
-  if (envName === 'prod') {
+  if (envName === "prod") {
     return {
       storefront: `www.${root}`,
       console: `console.${root}`,

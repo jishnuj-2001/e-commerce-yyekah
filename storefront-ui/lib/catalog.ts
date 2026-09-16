@@ -1,12 +1,7 @@
 import { Product } from "@/types";
 import { MOCK_PRODUCTS } from "@/lib/mock-data";
 import { getCatalogMarketHandle } from "@/lib/markets";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-const USE_API =
-  process.env.NEXT_PUBLIC_USE_API_CATALOG === "true" ||
-  process.env.NEXT_PUBLIC_USE_API_CATALOG === "1";
+import { getApiUrl, isApiCatalogConfigured } from "@/lib/runtime-config";
 
 /** In-memory catalog cache — speeds repeat navigations and reduces first-load flicker. */
 let catalogCache: { at: number; market?: string; products: Product[] } | null =
@@ -382,14 +377,14 @@ export async function getCatalogPage(
   const page = Math.max(1, params.page ?? 1);
   const pageSize = params.pageSize ?? 24;
 
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     const filtered = filterMockProducts(params);
     return paginateMock(filtered, page, pageSize, MOCK_PRODUCTS);
   }
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products${buildCatalogQuery({ ...params, page, pageSize })}`,
+      `${getApiUrl()}/catalog/products${buildCatalogQuery({ ...params, page, pageSize })}`,
       { cache: "no-store" },
     );
     if (!res.ok) {
@@ -414,7 +409,7 @@ export async function getCatalogPage(
 }
 
 export async function getCatalogProducts(market?: string): Promise<Product[]> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     return MOCK_PRODUCTS;
   }
 
@@ -460,13 +455,13 @@ export async function getCatalogProduct(
   id: string,
   market?: string,
 ): Promise<Product | undefined> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     return MOCK_PRODUCTS.find((p) => p.id === id);
   }
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${id}${catalogProductQuery(market)}`,
+      `${getApiUrl()}/catalog/products/${id}${catalogProductQuery(market)}`,
       { cache: "no-store" },
     );
     if (res.status === 404) return undefined;
@@ -485,7 +480,7 @@ export async function getRelatedProducts(
   limit = 4,
   market?: string,
 ): Promise<Product[]> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     const product = MOCK_PRODUCTS.find((p) => p.id === id);
     if (!product) return [];
     return MOCK_PRODUCTS.filter(
@@ -495,7 +490,7 @@ export async function getRelatedProducts(
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
@@ -511,7 +506,7 @@ export async function getCompleteTheLookProducts(
   limit = 6,
   market?: string,
 ): Promise<Product[]> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     const product = MOCK_PRODUCTS.find((p) => p.id === id);
     if (!product?.lookProductIds?.length) return [];
     return MOCK_PRODUCTS.filter((p) =>
@@ -521,7 +516,7 @@ export async function getCompleteTheLookProducts(
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/look?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(id)}/look?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
@@ -554,10 +549,10 @@ export type ProductReviewsPayload = {
 export async function getProductReviews(
   id: string,
 ): Promise<ProductReviewsPayload | null> {
-  if (!USE_API) return null;
+  if (!isApiCatalogConfigured()) return null;
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/reviews`,
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(id)}/reviews`,
       { cache: "no-store" },
     );
     if (!res.ok) return null;
@@ -593,14 +588,14 @@ export async function getProductQuestions(
   idOrSlug: string,
   params?: { page?: number; pageSize?: number },
 ): Promise<ProductQuestionsPayload | null> {
-  if (!USE_API) return null;
+  if (!isApiCatalogConfigured()) return null;
   try {
     const q = new URLSearchParams();
     if (params?.page) q.set("page", String(params.page));
     if (params?.pageSize) q.set("pageSize", String(params.pageSize));
     const suffix = q.toString() ? `?${q}` : "";
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(idOrSlug)}/questions${suffix}`,
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(idOrSlug)}/questions${suffix}`,
       { cache: "no-store", credentials: "include" },
     );
     if (!res.ok) return null;
@@ -621,11 +616,11 @@ export async function getFacetSchema(): Promise<{
     options: { value: string; label: string; hex?: string | null }[];
   }[];
 }> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     return { attributes: [] };
   }
   try {
-    const res = await fetch(`${API_URL}/catalog/facet-schema`, {
+    const res = await fetch(`${getApiUrl()}/catalog/facet-schema`, {
       cache: "no-store",
     });
     if (!res.ok) return { attributes: [] };
@@ -646,5 +641,5 @@ export async function getFacetSchema(): Promise<{
 }
 
 export function isApiCatalogEnabled() {
-  return USE_API;
+  return isApiCatalogConfigured();
 }

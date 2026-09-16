@@ -1,5 +1,7 @@
 # Infrastructure progress tracker
 
+> Historical pilot tracker retained for context; its release-branch and `db push` rows are superseded by [release-runbook.md](./release-runbook.md) and the immutable promotion workflows.
+
 Living checklist for **AWS/CDK, deploy, ops, and vendor wiring**. Update when infra or deploy behavior changes.
 
 **Current phase:** **0 — egg dev** (local + AWS `env=dev` dogfood)  

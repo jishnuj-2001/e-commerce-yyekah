@@ -1,5 +1,5 @@
+import { getAuthMode } from "@/lib/runtime-config";
+
 export function isCognitoAuthMode() {
-  return (
-    (process.env.NEXT_PUBLIC_AUTH_MODE || "mock").toLowerCase() === "cognito"
-  );
+  return getAuthMode() === "cognito";
 }

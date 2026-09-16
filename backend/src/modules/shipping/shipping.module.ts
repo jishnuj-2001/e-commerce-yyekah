@@ -13,6 +13,7 @@ import { ShiprocketSimulator } from './shiprocket.simulator';
 import { ShippingPublicController } from './shipping-public.controller';
 import { ShippingService } from './shipping.service';
 import { TrackingWebhookService } from './tracking-webhook.service';
+import { ProviderRuntimeModule } from '../providers/provider-runtime.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { TrackingWebhookService } from './tracking-webhook.service';
     SettingsModule,
     MarketsModule,
     InventoryModule,
+    ProviderRuntimeModule,
   ],
   controllers: [
     AdminShippingController,

@@ -1,19 +1,17 @@
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import {
+  getApiUrl,
+  getAuthMode,
+  getCognitoConfig,
+} from "@/lib/runtime-config";
 
 export const STAFF_CREDS = { credentials: "include" as RequestCredentials };
 
 export function isStaffCognitoPreview() {
-  const mode = (
-    process.env.NEXT_PUBLIC_STAFF_AUTH_MODE ||
-    process.env.NEXT_PUBLIC_AUTH_MODE ||
-    ""
-  ).toLowerCase();
-  return mode === "cognito";
+  return getAuthMode() === "cognito";
 }
 
 export async function staffMockLogin(role = "OWNER") {
-  const res = await fetch(`${API_URL}/admin/auth/mock-login`, {
+  const res = await fetch(`${getApiUrl()}/admin/auth/mock-login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...STAFF_CREDS,
@@ -26,7 +24,7 @@ export async function staffCognitoSession(input: {
   idToken: string;
   refreshToken?: string | null;
 }) {
-  const res = await fetch(`${API_URL}/admin/auth/session`, {
+  const res = await fetch(`${getApiUrl()}/admin/auth/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     ...STAFF_CREDS,
@@ -48,7 +46,7 @@ export async function staffCognitoSession(input: {
 
 export async function fetchCollectionPreview(id: string) {
   const res = await fetch(
-    `${API_URL}/admin/collections/${encodeURIComponent(id)}/preview`,
+    `${getApiUrl()}/admin/collections/${encodeURIComponent(id)}/preview`,
     { cache: "no-store", ...STAFF_CREDS },
   );
   if (res.status === 401 || res.status === 403) {
@@ -75,14 +73,7 @@ export async function staffCognitoPasswordLogin(
   const { CognitoIdentityProviderClient, InitiateAuthCommand } = await import(
     "@aws-sdk/client-cognito-identity-provider"
   );
-  const region =
-    process.env.NEXT_PUBLIC_COGNITO_REGION ||
-    process.env.NEXT_PUBLIC_STAFF_COGNITO_REGION ||
-    "ap-south-1";
-  const clientId =
-    process.env.NEXT_PUBLIC_STAFF_COGNITO_CLIENT_ID ||
-    process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID ||
-    "";
+  const { region, staffClientId: clientId } = getCognitoConfig();
   if (!clientId) {
     throw new Error("Staff Cognito client is not configured on the storefront");
   }

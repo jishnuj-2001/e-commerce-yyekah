@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Plus_Jakarta_Sans, IBM_Plex_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth-provider";
 import { ConfirmProvider } from "@/components/confirm-dialog";
@@ -50,6 +51,7 @@ export default function RootLayout({
   return (
     <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
+        <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <link rel="preload" href="/brand/logo-white-clear.png?v=5" as="image" />
         <link
           rel="preconnect"

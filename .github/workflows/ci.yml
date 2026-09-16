@@ -1,23 +1,10 @@
-# YYEKAH · CI
-# Lint/build checks for pull requests and pushes. Does not deploy.
-# Environment release branches: Release_Dev / Release_Staging / Release_Prod
 name: YYEKAH · CI
 
 on:
   pull_request:
-    branches:
-      - main
-      - master
-      - Release_Dev
-      - Release_Staging
-      - Release_Prod
+    branches: [main]
   push:
-    branches:
-      - main
-      - master
-      - Release_Dev
-      - Release_Staging
-      - Release_Prod
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -27,119 +14,219 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  NODE_VERSION: "22"
+
 jobs:
   backend:
-    name: Backend
+    name: Backend · lint, test, migrate, image
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: yyekah_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d yyekah_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: backend
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/yyekah_ci
+      EMAIL_TRANSPORT: mock
+      PAYMENTS_DISABLED: "true"
+      CUSTOMER_JWT_SECRET: ci-only-customer-jwt-secret
+      AWS_EC2_METADATA_DISABLED: "true"
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
         with:
-          node-version: "22"
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: backend/package-lock.json
-
       - name: Install
         run: npm ci
-
-      - name: Prisma generate
-        run: npx prisma generate
+      - name: Generate and validate Prisma client
+        run: npm run prisma:generate && npx prisma validate
+      - name: Enforce expand-contract migration policy
         env:
-          DATABASE_URL: postgresql://build:build@localhost:5432/build?sslmode=require
-
-      - name: Prisma validate
-        run: npx prisma validate
+          MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run prisma:migrate:check
+      - name: Apply migrations to disposable PostgreSQL
+        run: npm run prisma:migrate:deploy
+      - name: Baseline test lint
+        run: npm run lint:check
+      - name: Changed-line source lint ratchet
         env:
-          DATABASE_URL: postgresql://build:build@localhost:5432/build?sslmode=require
-
-      - name: Build
+          LINT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run lint:changed
+      - name: Non-mutating format check
+        run: npm run format:check
+      - name: Unit tests
+        run: npm test
+      - name: PostgreSQL integration smoke
+        run: npm run test:e2e
+      - name: Compile
         run: npm run build
+      - name: Production dependency audit
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - name: Build production image
+        run: docker build --tag yyekah-api:ci .
+      - name: Smoke production image
+        shell: bash
+        run: |
+          docker run --detach --name yyekah-api-ci --network host \
+            --env DATABASE_URL \
+            --env EMAIL_TRANSPORT \
+            --env PAYMENTS_DISABLED \
+            --env CUSTOMER_JWT_SECRET \
+            --env AWS_EC2_METADATA_DISABLED \
+            yyekah-api:ci
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4000/api/health/ready; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs yyekah-api-ci
+          exit 1
+      - name: Stop smoke container
+        if: always()
+        run: docker rm --force yyekah-api-ci 2>/dev/null || true
+      - name: Trivy production image scan
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: yyekah-api:ci
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
 
   storefront:
-    name: Storefront
+    name: Storefront · lint, build, browser smoke
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: storefront-ui
+    env:
+      NEXT_PUBLIC_API_URL: https://example.invalid/api
+      NEXT_PUBLIC_USE_API_CATALOG: "true"
+      NEXT_PUBLIC_STOREFRONT_TEST_AUTH: "true"
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: storefront-ui/package-lock.json
-
       - name: Install
         run: npm ci
-
-      - name: Build
-        run: npm run build
-        env:
-          NEXT_PUBLIC_API_URL: https://example.invalid/api
-          NEXT_PUBLIC_USE_API_CATALOG: "true"
-          # CI storefront UI uses the API OTP path; backend EMAIL_TRANSPORT=mock in real deploys only via CI env
-          NEXT_PUBLIC_STOREFRONT_TEST_AUTH: "true"
+      - name: Non-mutating lint
+        run: npm run lint
+      - name: Non-mutating format check
+        run: npm run format:check
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Build and test critical routes
+        run: npm run test:e2e
+      - name: Production dependency audit
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
 
   console:
-    name: Console
+    name: Console · lint and build
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: console-ui
+    env:
+      NEXT_PUBLIC_API_URL: https://example.invalid/api
+      NEXT_PUBLIC_AUTH_MODE: cognito
+      NEXT_PUBLIC_COGNITO_REGION: ap-south-1
+      NEXT_PUBLIC_COGNITO_USER_POOL_ID: ap-south-1_example
+      NEXT_PUBLIC_COGNITO_CLIENT_ID: exampleclientid
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: console-ui/package-lock.json
-
       - name: Install
         run: npm ci
-
-      - name: Build
+      - name: Non-mutating lint
+        run: npm run lint
+      - name: Non-mutating format check
+        run: npm run format:check
+      - name: Compile
         run: npm run build
-        env:
-          NEXT_PUBLIC_API_URL: https://example.invalid/api
-          NEXT_PUBLIC_AUTH_MODE: cognito
-          NEXT_PUBLIC_COGNITO_REGION: ap-south-1
-          NEXT_PUBLIC_COGNITO_USER_POOL_ID: ap-south-1_example
-          NEXT_PUBLIC_COGNITO_CLIENT_ID: exampleclientid
+      - name: Production dependency audit
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
 
   infrastructure:
-    name: Infrastructure
+    name: Infrastructure · test and synth
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: infrastructure
+    env:
+      CDK_DEFAULT_ACCOUNT: "000000000000"
+      CDK_DEFAULT_REGION: ap-south-1
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: infrastructure/package-lock.json
-
       - name: Install
         run: npm ci
-
-      - name: Test
+      - name: Non-mutating format check
+        run: npm run format:check
+      - name: Unit tests
         run: npm test
-
-      - name: Build
+      - name: Compile
         run: npm run build
+      - name: CDK synth
+        run: npm run synth
+      - name: Production dependency audit
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+  secrets:
+    name: Gitleaks · current tree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan tracked content
+        run: >-
+          docker run --rm
+          --volume "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.28.0
+          detect --source=/repo --no-git --redact --no-banner
+
+  filesystem-security:
+    name: Trivy · repository scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@0.33.1
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"

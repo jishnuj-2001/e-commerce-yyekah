@@ -1,10 +1,10 @@
-import * as cdk from 'aws-cdk-lib';
-import * as acm from 'aws-cdk-lib/aws-certificatemanager';
-import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
-import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
-import * as s3 from 'aws-cdk-lib/aws-s3';
-import { Construct } from 'constructs';
-import * as path from 'path';
+import * as cdk from "aws-cdk-lib";
+import * as acm from "aws-cdk-lib/aws-certificatemanager";
+import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
+import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
+import * as s3 from "aws-cdk-lib/aws-s3";
+import { Construct } from "constructs";
+import * as path from "path";
 
 export interface WebStackProps extends cdk.StackProps {
   envName: string;
@@ -28,7 +28,7 @@ const STOREFRONT_CSP = [
   "connect-src 'self' https://*.yyekah.com https://*.cloudfront.net https://cognito-idp.ap-south-1.amazonaws.com https://*.amazonaws.com https://api.razorpay.com https://lumberjack.razorpay.com",
   "frame-src https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com",
   "media-src 'self' blob: https://*.yyekah.com https://*.cloudfront.net",
-].join('; ');
+].join("; ");
 
 function commonSecurityHeaders(): cloudfront.ResponseSecurityHeadersBehavior {
   return {
@@ -61,18 +61,22 @@ function staticSite(
     certificate: acm.ICertificate;
     domainName: string;
   },
+  retain = false,
 ): { bucket: s3.Bucket; distribution: cloudfront.Distribution } {
   const bucket = new s3.Bucket(scope, `${id}Bucket`, {
     blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
     encryption: s3.BucketEncryption.S3_MANAGED,
     enforceSSL: true,
-    removalPolicy: cdk.RemovalPolicy.DESTROY,
-    autoDeleteObjects: true,
+    versioned: true,
+    removalPolicy: retain
+      ? cdk.RemovalPolicy.RETAIN
+      : cdk.RemovalPolicy.DESTROY,
+    autoDeleteObjects: !retain,
   });
 
   const distribution = new cloudfront.Distribution(scope, `${id}Cdn`, {
     comment,
-    defaultRootObject: 'index.html',
+    defaultRootObject: "index.html",
     ...(custom
       ? {
           domainNames: [custom.domainName],
@@ -97,13 +101,13 @@ function staticSite(
       {
         httpStatus: 403,
         responseHttpStatus: 200,
-        responsePagePath: '/index.html',
+        responsePagePath: "/index.html",
         ttl: cdk.Duration.minutes(1),
       },
       {
         httpStatus: 404,
         responseHttpStatus: 200,
-        responsePagePath: '/index.html',
+        responsePagePath: "/index.html",
         ttl: cdk.Duration.minutes(1),
       },
     ],
@@ -128,17 +132,17 @@ export class WebStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: WebStackProps) {
     super(scope, id, props);
 
-    const rewriteFn = new cloudfront.Function(this, 'SpaRewriteFn', {
+    const rewriteFn = new cloudfront.Function(this, "SpaRewriteFn", {
       functionName: `yyekah-spa-rewrite-${props.envName}`,
       code: cloudfront.FunctionCode.fromFile({
-        filePath: path.join(__dirname, 'static-spa-rewrite-fn.js'),
+        filePath: path.join(__dirname, "static-spa-rewrite-fn.js"),
       }),
       runtime: cloudfront.FunctionRuntime.JS_2_0,
     });
 
     const storefrontHeaders = new cloudfront.ResponseHeadersPolicy(
       this,
-      'StorefrontSecurityHeaders',
+      "StorefrontSecurityHeaders",
       {
         comment: `yyekah-storefront-headers-${props.envName}`,
         securityHeadersBehavior: {
@@ -151,11 +155,20 @@ export class WebStack extends cdk.Stack {
         customHeadersBehavior: {
           customHeaders: [
             {
-              header: 'Permissions-Policy',
+              header: "Permissions-Policy",
               value:
                 'camera=(), microphone=(), geolocation=(), payment=(self "https://api.razorpay.com")',
               override: true,
             },
+            ...(props.envName === "prod"
+              ? []
+              : [
+                  {
+                    header: "X-Robots-Tag",
+                    value: "noindex, nofollow, noarchive",
+                    override: true,
+                  },
+                ]),
           ],
         },
       },
@@ -163,15 +176,20 @@ export class WebStack extends cdk.Stack {
 
     const consoleHeaders = new cloudfront.ResponseHeadersPolicy(
       this,
-      'ConsoleSecurityHeaders',
+      "ConsoleSecurityHeaders",
       {
         comment: `yyekah-console-headers-${props.envName}`,
         securityHeadersBehavior: commonSecurityHeaders(),
         customHeadersBehavior: {
           customHeaders: [
             {
-              header: 'Permissions-Policy',
-              value: 'camera=(), microphone=(), geolocation=()',
+              header: "Permissions-Policy",
+              value: "camera=(), microphone=(), geolocation=()",
+              override: true,
+            },
+            {
+              header: "X-Robots-Tag",
+              value: "noindex, nofollow, noarchive",
               override: true,
             },
           ],
@@ -196,19 +214,21 @@ export class WebStack extends cdk.Stack {
 
     const storefront = staticSite(
       this,
-      'Storefront',
+      "Storefront",
       `yyekah-storefront-${props.envName}`,
       rewriteFn,
       storefrontHeaders,
       storefrontCustom,
+      props.envName === "prod",
     );
     const consoleSite = staticSite(
       this,
-      'Console',
+      "Console",
       `yyekah-console-${props.envName}`,
       rewriteFn,
       consoleHeaders,
       consoleCustom,
+      props.envName === "prod",
     );
 
     this.storefrontBucket = storefront.bucket;
@@ -223,28 +243,28 @@ export class WebStack extends cdk.Stack {
       ? `https://${props.consoleDomainName}`
       : `https://${this.consoleDistribution.distributionDomainName}`;
 
-    new cdk.CfnOutput(this, 'StorefrontBucketName', {
+    new cdk.CfnOutput(this, "StorefrontBucketName", {
       value: this.storefrontBucket.bucketName,
     });
-    new cdk.CfnOutput(this, 'StorefrontUrl', {
+    new cdk.CfnOutput(this, "StorefrontUrl", {
       value: this.storefrontUrl,
     });
-    new cdk.CfnOutput(this, 'StorefrontCloudFrontDomain', {
+    new cdk.CfnOutput(this, "StorefrontCloudFrontDomain", {
       value: this.storefrontDistribution.distributionDomainName,
     });
-    new cdk.CfnOutput(this, 'StorefrontDistributionId', {
+    new cdk.CfnOutput(this, "StorefrontDistributionId", {
       value: this.storefrontDistribution.distributionId,
     });
-    new cdk.CfnOutput(this, 'ConsoleBucketName', {
+    new cdk.CfnOutput(this, "ConsoleBucketName", {
       value: this.consoleBucket.bucketName,
     });
-    new cdk.CfnOutput(this, 'ConsoleUrl', {
+    new cdk.CfnOutput(this, "ConsoleUrl", {
       value: this.consoleUrl,
     });
-    new cdk.CfnOutput(this, 'ConsoleCloudFrontDomain', {
+    new cdk.CfnOutput(this, "ConsoleCloudFrontDomain", {
       value: this.consoleDistribution.distributionDomainName,
     });
-    new cdk.CfnOutput(this, 'ConsoleDistributionId', {
+    new cdk.CfnOutput(this, "ConsoleDistributionId", {
       value: this.consoleDistribution.distributionId,
     });
   }

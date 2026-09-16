@@ -23,9 +23,7 @@ import {
   parseAboutSections,
   type AboutSection,
 } from "@/lib/about-sections";
-
-const STOREFRONT_URL =
-  process.env.NEXT_PUBLIC_STOREFRONT_URL || "http://localhost:3000";
+import { getStorefrontUrl } from "@/lib/runtime-config";
 
 const PAGES: {
   key: string;
@@ -50,7 +48,7 @@ const PAGES: {
     key: "collections_intro",
     label: "Collections intro",
     group: "Copy",
-    preview: `${STOREFRONT_URL}/collections`,
+    preview: "/collections",
     helper: "Lede under the Collections heading.",
   },
   {
@@ -63,7 +61,7 @@ const PAGES: {
     key: "policy_returns",
     label: "Returns",
     group: "Policies",
-    preview: `${STOREFRONT_URL}/policies/returns`,
+    preview: "/policies/returns",
     helper:
       "One draft for all markets. Windows and pickup vs self-ship come from Markets. Tokens: {{return_window}} {{ship_back}} {{reverse_how}} {{support_email}}",
   },
@@ -71,7 +69,7 @@ const PAGES: {
     key: "policy_refunds",
     label: "Refunds",
     group: "Policies",
-    preview: `${STOREFRONT_URL}/policies/refunds`,
+    preview: "/policies/refunds",
     helper:
       "Say original payment method — not the gateway. Token: {{support_email}}",
   },
@@ -79,7 +77,7 @@ const PAGES: {
     key: "policy_shipping",
     label: "Shipping",
     group: "Policies",
-    preview: `${STOREFRONT_URL}/policies/shipping`,
+    preview: "/policies/shipping",
     helper:
       "Free-ship threshold follows the shopper’s market. Token: {{free_shipping}}. Do not name the courier.",
   },
@@ -87,7 +85,7 @@ const PAGES: {
     key: "policy_privacy",
     label: "Privacy",
     group: "Policies",
-    preview: `${STOREFRONT_URL}/policies/privacy`,
+    preview: "/policies/privacy",
     helper:
       "Describe what you collect and why. Do not name Cognito, AWS, or the ESP. Token: {{support_email}}",
   },
@@ -95,7 +93,7 @@ const PAGES: {
     key: "policy_terms",
     label: "Terms of use",
     group: "Policies",
-    preview: `${STOREFRONT_URL}/policies/terms`,
+    preview: "/policies/terms",
     helper:
       "Seller and tender types fill from Taxes + checkout. Tokens: {{payments}} {{seller}} {{legal_entity}} {{gstin}}",
   },
@@ -103,7 +101,7 @@ const PAGES: {
     key: "policy_grievance",
     label: "Grievance redressal",
     group: "Policies",
-    preview: `${STOREFRONT_URL}/policies/grievance`,
+    preview: "/policies/grievance",
     helper:
       "Process copy only. Officer name and email publish from Settings → Policies. Token: {{support_email}}",
   },
@@ -272,7 +270,7 @@ export default function SettingsContentPage() {
               <>
                 {current.preview ? (
                   <a
-                    href={current.preview}
+                    href={`${getStorefrontUrl()}${current.preview}`}
                     target="_blank"
                     rel="noopener noreferrer"
                   >

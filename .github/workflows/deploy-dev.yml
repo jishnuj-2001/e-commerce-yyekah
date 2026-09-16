@@ -1,169 +1,31 @@
-# YYEKAH · Deploy · Dev
-# Manual deploy into GitHub Environment `dev` (AWS CDK env=dev).
-# Source of truth: branch Release_Dev
-# Storefront: Cognito CUSTOM_AUTH + Brevo 6-digit OTP (STOREFRONT_TEST_AUTH=false)
-# Markets: activate/deactivate international markets in console (no build-time env flag)
-# Delivery (dev): Delhivery staging + DELHIVERY_SIM_PICKUP/AFTER_PICKUP via CDK (non-prod)
-# Console: always Cognito staff pool login
-name: YYEKAH · Deploy · Dev
+name: YYEKAH · Deploy · Dev (compatibility)
 
 on:
   workflow_dispatch:
     inputs:
-      git_ref:
-        description: "Git branch/ref to deploy (must be Release_Dev for env=dev)"
+      release_id:
+        description: Full commit SHA produced by Build immutable release
         type: string
-        default: "Release_Dev"
-      run_cdk:
-        description: "First deploy / infra changes — CDK (Cognito, ECS, S3, CloudFront; destroys YyekahSes)"
-        type: boolean
-        default: false
-      deploy_api:
-        description: "Build & push API image + restart ECS"
-        type: boolean
-        default: true
-      deploy_web:
-        description: "Build & sync storefront + console (Cognito env from stack outputs)"
-        type: boolean
-        default: true
-      seed_markets:
-        description: "First-time / empty env — create missing India + intl markets (does not overwrite console edits)"
-        type: boolean
-        default: false
+        required: true
+      release_digest:
+        description: OCI release digest (sha256:...) from the build
+        type: string
+        required: true
 
-concurrency:
-  group: yyekah-deploy-dev
-  cancel-in-progress: false
-
+# Compatibility entry point. Normal dev promotion is automatic from release.yml.
 permissions:
   contents: read
+  packages: read
   id-token: write
 
 jobs:
   deploy:
-    name: Deploy to AWS (dev)
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    environment:
-      name: dev
-      url: ${{ steps.urls.outputs.storefront_url }}
-    env:
-      ENV_NAME: dev
-      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '103731055251' }}
-      RUN_CDK: ${{ inputs.run_cdk }}
-      DEPLOY_API: ${{ inputs.deploy_api }}
-      DEPLOY_WEB: ${{ inputs.deploy_web }}
-      SEED_MARKETS: ${{ inputs.seed_markets == true && 'true' || 'false' }}
-      STOREFRONT_TEST_AUTH: "false"
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
-      RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
-      RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
-      DELHIVERY_API_TOKEN: ${{ secrets.DELHIVERY_API_TOKEN }}
-      BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
-
-    steps:
-      - name: Require Release_Dev
-        run: |
-          REF="${{ inputs.git_ref }}"
-          REF="${REF#refs/heads/}"
-          if [ "$REF" != "Release_Dev" ]; then
-            echo "::error::Deploy · Dev only deploys from branch Release_Dev (got: ${{ inputs.git_ref }})."
-            exit 1
-          fi
-
-      - name: Checkout Release_Dev
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.git_ref }}
-
-      - name: Validate Environment secrets
-        run: |
-          if [ -z "${DATABASE_URL}" ]; then
-            echo "::error::Missing secret DATABASE_URL on GitHub Environment \`dev\`"
-            exit 1
-          fi
-          if [ -z "${{ vars.AWS_ROLE_ARN }}" ] && [ -z "${{ secrets.AWS_ACCESS_KEY_ID }}" ]; then
-            echo "::error::Configure vars.AWS_ROLE_ARN (OIDC) or secrets.AWS_ACCESS_KEY_ID on Environment \`dev\`"
-            exit 1
-          fi
-
-      - name: Configure AWS credentials (OIDC)
-        if: ${{ vars.AWS_ROLE_ARN != '' }}
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-region: ${{ env.AWS_REGION }}
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          role-session-name: yyekah-gha-dev-${{ github.run_id }}
-
-      - name: Configure AWS credentials (access keys)
-        if: ${{ vars.AWS_ROLE_ARN == '' }}
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-region: ${{ env.AWS_REGION }}
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-
-      - name: Verify AWS identity
-        run: aws sts get-caller-identity --region "${AWS_REGION}"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: |
-            backend/package-lock.json
-            storefront-ui/package-lock.json
-            console-ui/package-lock.json
-            infrastructure/package-lock.json
-
-      - name: Setup Docker Buildx
-        if: ${{ inputs.deploy_api }}
-        uses: docker/setup-buildx-action@v3
-
-      - name: Deploy
-        run: |
-          chmod +x scripts/deploy-dev.sh
-          ./scripts/deploy-dev.sh
-
-      - name: Publish environment URL
-        id: urls
-        if: always()
-        run: |
-          if [ -f .deploy-out/urls.env ]; then
-            # shellcheck disable=SC1091
-            source .deploy-out/urls.env
-            echo "storefront_url=${STOREFRONT_URL}" >> "$GITHUB_OUTPUT"
-            {
-              echo "## YYEKAH · Dev deploy"
-              echo ""
-              echo "| Surface | URL |"
-              echo "|---------|-----|"
-              echo "| Storefront | ${STOREFRONT_URL} |"
-              echo "| Console | ${CONSOLE_URL} |"
-              echo "| API | ${API_PUBLIC} |"
-              if [ -n "${MEDIA_ASSETS_HOST:-}" ] && [ "${MEDIA_ASSETS_HOST}" != "None" ]; then
-                echo "| Assets | https://${MEDIA_ASSETS_HOST} |"
-              fi
-              echo ""
-              echo "Storefront auth: **Cognito email OTP via Brevo**"
-              echo "Markets: **console-controlled** (activate/deactivate in Console → Markets) · seed: \`${SEED_MARKETS}\`"
-              echo "Delivery: **Delhivery staging + simulator** (DELHIVERY_SIM_PICKUP / AFTER_PICKUP on for non-prod)"
-              echo "Console auth: **Cognito staff pool** (real login)"
-              echo ""
-              echo "Shop login: 6-digit code emailed by Brevo. Put \`BREVO_API_KEY\` on Environment \`dev\` and run CDK so secret \`yyekah/dev/brevo\` exists."
-              echo ""
-              echo "Razorpay webhook: **${API_PUBLIC%/}/webhooks/razorpay** (synced from CloudFront default if keys are in Secrets Manager)"
-              echo "Branch: \`Release_Dev\` · SHA: \`${{ github.sha }}\` · CDK: \`${RUN_CDK}\` · Region: \`${AWS_REGION}\`"
-              if [ -n "${MEDIA_CF_DOMAIN:-}" ] && [ "${MEDIA_CF_DOMAIN}" != "None" ]; then
-                echo ""
-                echo "First media CDN deploy: Hostinger CNAME \`assets.dev\` → \`${MEDIA_CF_DOMAIN}\` (no https://). ECS \`MEDIA_CDN_DOMAIN\` is \`${MEDIA_ASSETS_HOST:-assets.dev.yyekah.com}\`."
-              fi
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "storefront_url=" >> "$GITHUB_OUTPUT"
-          fi
+    uses: ./.github/workflows/_deploy-release.yml
+    with:
+      environment: dev
+      account_id: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+      role_arn: ${{ vars.DEV_AWS_ROLE_ARN }}
+      aws_region: ${{ vars.DEV_AWS_REGION }}
+      release_id: ${{ inputs.release_id }}
+      release_digest: ${{ inputs.release_digest }}
+      mode: promote

@@ -12,9 +12,10 @@ import { BrevoUsageService } from './brevo-usage.service';
 import { InfraSettingsService } from './infra-settings.service';
 import { RequestVolumeInterceptor } from './request-volume.interceptor';
 import { RequestVolumeService } from './request-volume.service';
+import { ProviderRuntimeModule } from './provider-runtime.module';
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, ProviderRuntimeModule],
   controllers: [AdminProvidersController],
   providers: [
     InfraSettingsService,
@@ -31,6 +32,6 @@ import { RequestVolumeService } from './request-volume.service';
       useClass: RequestVolumeInterceptor,
     },
   ],
-  exports: [ProvidersService, InfraSettingsService],
+  exports: [ProvidersService, InfraSettingsService, ProviderRuntimeModule],
 })
 export class ProvidersModule {}

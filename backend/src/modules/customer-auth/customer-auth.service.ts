@@ -20,7 +20,7 @@ import type { PackRefundBreakup } from '../orders/pack-refund.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EmailRateLimitService } from '../notifications/email-rate-limit.service';
 import { CustomerCognitoService } from '../../common/auth/customer-cognito.service';
-import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
+import { ProviderRuntimeService } from '../providers/provider-runtime.service';
 import {
   normalizeCountryCode,
   normalizePostalCode,
@@ -57,9 +57,7 @@ function formatCustomerRefundDetail(
   }
   if (parsed.length > 1) {
     const parts = parsed.map((b) => formatRefundBreakupText(b)).join('; ');
-    return amt
-      ? `Total ${amt}: ${parts}`
-      : parts;
+    return amt ? `Total ${amt}: ${parts}` : parts;
   }
   return null;
 }
@@ -87,7 +85,9 @@ function normalizePhone(raw: string): string {
   if (digits.length === 12 && /^91[6-9]\d{9}$/.test(digits)) {
     return `+${digits}`;
   }
-  throw new BadRequestException('Enter a valid mobile number with country code');
+  throw new BadRequestException(
+    'Enter a valid mobile number with country code',
+  );
 }
 
 function normalizeEmail(raw: string): string {
@@ -115,10 +115,12 @@ export class CustomerAuthService {
     private readonly emailRateLimit: EmailRateLimitService,
     private readonly customerCognito: CustomerCognitoService,
     private readonly markets: MarketResolutionService,
+    private readonly runtime: ProviderRuntimeService,
   ) {}
 
-  private isTestOtpMode(): boolean {
-    return isStorefrontTestAuth(this.config);
+  private async isTestOtpMode(): Promise<boolean> {
+    await this.runtime.assertEnabled('auth');
+    return this.runtime.current().auth.mode === 'test';
   }
 
   private sixDigitCode() {
@@ -231,7 +233,7 @@ export class CustomerAuthService {
   }
 
   async requestOtp(input: { email?: string }) {
-    if (!this.isTestOtpMode()) {
+    if (!(await this.isTestOtpMode())) {
       throw new BadRequestException(
         'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true only for the API OTP path',
       );
@@ -261,7 +263,9 @@ export class CustomerAuthService {
       );
     }
     if (result.skipped) {
-      throw new BadRequestException('Outbound email is paused — contact support.');
+      throw new BadRequestException(
+        'Outbound email is paused — contact support.',
+      );
     }
     const delivery: 'brevo' | 'mock' = result.mock ? 'mock' : 'brevo';
     this.logger.log(
@@ -293,12 +297,13 @@ export class CustomerAuthService {
   }
 
   async verifyOtp(input: { email?: string; code: string }) {
-    if (!this.isTestOtpMode()) {
+    if (!(await this.isTestOtpMode())) {
       throw new BadRequestException(
         'Storefront uses Cognito email OTP — set STOREFRONT_TEST_AUTH=true only for the API OTP path',
       );
     }
-    if (!input.email?.trim()) throw new BadRequestException('Email is required');
+    if (!input.email?.trim())
+      throw new BadRequestException('Email is required');
     const channel = 'email';
     const destination = normalizeEmail(input.email);
 
@@ -312,9 +317,7 @@ export class CustomerAuthService {
       );
     }
     if (challenge.attempts >= 5) {
-      throw new UnauthorizedException(
-        'Too many attempts. Request a new code.',
-      );
+      throw new UnauthorizedException('Too many attempts. Request a new code.');
     }
 
     await this.prisma.otpChallenge.update({
@@ -363,7 +366,15 @@ export class CustomerAuthService {
   private async resolveCustomerForCognitoLogin(
     sub: string,
     email: string | null,
-  ): Promise<{ user: { id: string; email: string | null; phone: string | null; name: string | null }; isNewUser: boolean }> {
+  ): Promise<{
+    user: {
+      id: string;
+      email: string | null;
+      phone: string | null;
+      name: string | null;
+    };
+    isNewUser: boolean;
+  }> {
     const byCustomerSub = await this.prisma.user.findFirst({
       where: { customerCognitoSub: sub },
     });
@@ -437,8 +448,11 @@ export class CustomerAuthService {
     }
   }
 
-  async completeCognitoLogin(input: { idToken: string; refreshToken?: string }) {
-    if (this.isTestOtpMode()) {
+  async completeCognitoLogin(input: {
+    idToken: string;
+    refreshToken?: string;
+  }) {
+    if (await this.isTestOtpMode()) {
       throw new BadRequestException(
         'Cognito login disabled when STOREFRONT_TEST_AUTH=true',
       );
@@ -476,7 +490,7 @@ export class CustomerAuthService {
       if (e instanceof UnauthorizedException) throw e;
     }
 
-    if (!this.isTestOtpMode()) {
+    if (!(await this.isTestOtpMode())) {
       const pair = await this.customerCognito.refreshSession(refreshToken);
       const idPayload = await this.customerCognito.verifyIdToken(
         pair.accessToken,
@@ -518,7 +532,9 @@ export class CustomerAuthService {
       announceEmailOptIn?: boolean;
     },
   ) {
-    const current = await this.prisma.user.findUnique({ where: { id: userId } });
+    const current = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
     if (!current) throw new UnauthorizedException('User not found');
 
     const patch: {
@@ -545,28 +561,33 @@ export class CustomerAuthService {
       );
     }
 
-    return this.prisma.user.update({
-      where: { id: userId },
-      data: patch,
-      include: { addresses: true },
-    }).then((user) => ({
-      id: user.id,
-      email: user.email,
-      phone: user.phone,
-      name: user.name,
-      emailVerified: Boolean(user.emailVerifiedAt),
-      announceEmailOptIn: user.announceEmailOptIn,
-      addresses: user.addresses,
-    }));
+    return this.prisma.user
+      .update({
+        where: { id: userId },
+        data: patch,
+        include: { addresses: true },
+      })
+      .then((user) => ({
+        id: user.id,
+        email: user.email,
+        phone: user.phone,
+        name: user.name,
+        emailVerified: Boolean(user.emailVerifiedAt),
+        announceEmailOptIn: user.announceEmailOptIn,
+        addresses: user.addresses,
+      }));
   }
 
   /** Authenticated: send OTP to a new email/phone before linking. */
   async requestContactOtp(userId: string, input: { email?: string }) {
-    if (!input.email?.trim()) throw new BadRequestException('Email is required');
+    if (!input.email?.trim())
+      throw new BadRequestException('Email is required');
 
     const destination = normalizeEmail(input.email);
 
-    const current = await this.prisma.user.findUnique({ where: { id: userId } });
+    const current = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
     if (!current) throw new UnauthorizedException('User not found');
 
     if (current.email === destination) {
@@ -587,7 +608,8 @@ export class CustomerAuthService {
     userId: string,
     input: { email?: string; code: string },
   ) {
-    if (!input.email?.trim()) throw new BadRequestException('Email is required');
+    if (!input.email?.trim())
+      throw new BadRequestException('Email is required');
     if (!input.code?.trim()) throw new BadRequestException('OTP is required');
 
     const destination = normalizeEmail(input.email);
@@ -602,9 +624,7 @@ export class CustomerAuthService {
       );
     }
     if (challenge.attempts >= 5) {
-      throw new UnauthorizedException(
-        'Too many attempts. Request a new code.',
-      );
+      throw new UnauthorizedException('Too many attempts. Request a new code.');
     }
 
     await this.prisma.otpChallenge.update({
@@ -886,7 +906,10 @@ export class CustomerAuthService {
         items: order.items.map((i) => ({
           id: i.id,
           productId:
-            i.productId || i.variant?.productId || i.variant?.product?.id || null,
+            i.productId ||
+            i.variant?.productId ||
+            i.variant?.product?.id ||
+            null,
           productName: i.productName,
           imageUrl: i.imageUrl || i.variant?.product?.images?.[0]?.url || null,
           size: i.size,

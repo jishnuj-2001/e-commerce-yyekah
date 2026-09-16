@@ -25,6 +25,11 @@ import { ROUTES } from "@/lib/routes";
 import { useNavLoading } from "@/components/navigation-loading";
 import { Spinner } from "@/components/loader";
 import { SETTINGS_SECTIONS } from "@/app/settings/settings-config";
+import {
+  getApiUrl,
+  getAuthMode,
+  getReleaseId,
+} from "@/lib/runtime-config";
 
 type NavItem = {
   href: string;
@@ -387,6 +392,7 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
   const [navQuery, setNavQuery] = useState("");
   const userMenuRef = useRef<HTMLDivElement>(null);
   const isLiveProd = useLiveProduction();
+  const releaseId = getReleaseId();
 
   useEffect(() => {
     try {
@@ -834,6 +840,14 @@ function ConsoleShellInner({ children }: { children: React.ReactNode }) {
               <span className="glass-chip hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-ink-soft sm:inline-flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-olive" />
                 Production
+              </span>
+            ) : null}
+            {releaseId ? (
+              <span
+                className="glass-chip hidden rounded-full px-2.5 py-1 font-mono text-[10px] text-muted lg:inline-flex"
+                title={`API: ${getApiUrl()} · Auth: ${getAuthMode()}`}
+              >
+                {releaseId}
               </span>
             ) : null}
 

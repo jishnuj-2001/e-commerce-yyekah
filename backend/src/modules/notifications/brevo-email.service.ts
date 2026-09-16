@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ProviderRuntimeService } from '../providers/provider-runtime.service';
 
 const BREVO_SMTP_URL = 'https://api.brevo.com/v3/smtp/email';
 const BREVO_SENDERS_URL = 'https://api.brevo.com/v3/senders';
@@ -50,7 +51,10 @@ export type BrevoDomain = {
 export class BrevoEmailService {
   private readonly logger = new Logger(BrevoEmailService.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly runtime: ProviderRuntimeService,
+  ) {}
 
   apiKey(): string {
     return (this.config.get<string>('BREVO_API_KEY') || '').trim();
@@ -61,6 +65,14 @@ export class BrevoEmailService {
   }
 
   resolveTransport(): EmailTransport {
+    const runtime = this.runtime.current().email;
+    if (
+      !runtime.enabled ||
+      runtime.mode === 'paused' ||
+      runtime.mode === 'sandbox'
+    ) {
+      return 'mock';
+    }
     const forced = (this.config.get<string>('EMAIL_TRANSPORT') || '')
       .trim()
       .toLowerCase();
@@ -94,10 +106,16 @@ export class BrevoEmailService {
     headers?: Record<string, string>;
     attachments?: { name: string; contentType: string; data: Buffer }[];
   }): Promise<BrevoSendResult> {
+    await this.runtime.get();
+    const runtime = this.runtime.current().email;
+    if (!runtime.enabled || runtime.mode === 'paused') {
+      return { ok: false, mock: true, error: 'Email provider is paused' };
+    }
     if (this.resolveTransport() === 'mock') {
       this.logger.log(`[email:mock] To=${params.to} Subject=${params.subject}`);
       return { ok: true, mock: true };
     }
+    await this.runtime.assertEnabled('email');
     const key = this.apiKey();
     const kindError = brevoKeyError(classifyBrevoKey(key));
     if (kindError) {
@@ -143,8 +161,7 @@ export class BrevoEmailService {
         code?: string;
       };
       if (!res.ok) {
-        const message =
-          json.message || `Brevo send failed (${res.status})`;
+        const message = json.message || `Brevo send failed (${res.status})`;
         this.logger.warn(message);
         return { ok: false, mock: false, error: message };
       }

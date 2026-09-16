@@ -1,0 +1,114 @@
+name: YYEKAH · Build immutable release
+
+on:
+  workflow_run:
+    workflows: ["YYEKAH · CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.api.outputs.digest }}
+      migrator: ${{ steps.migrator.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build API once
+        id: api
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          target: runner
+          push: true
+          tags: ghcr.io/${{ github.repository }}/api:${{ github.event.workflow_run.head_sha }}
+          labels: org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - name: Build migrator once
+        id: migrator
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          target: migrator
+          push: true
+          tags: ghcr.io/${{ github.repository }}/migrator:${{ github.event.workflow_run.head_sha }}
+          labels: org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha }}
+          cache-from: type=gha,scope=migrator
+          cache-to: type=gha,scope=migrator,mode=max
+
+  release:
+    needs: images
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.bundle.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            storefront-ui/package-lock.json
+            console-ui/package-lock.json
+      - uses: oras-project/setup-oras@v1
+      - uses: anchore/sbom-action/download-syft@v0
+      - name: Build deterministic web archives and manifest
+        env:
+          BUILD_ID: ${{ github.event.workflow_run.head_sha }}
+          API_IMAGE: ghcr.io/${{ github.repository }}/api@${{ needs.images.outputs.api }}
+          MIGRATOR_IMAGE: ghcr.io/${{ github.repository }}/migrator@${{ needs.images.outputs.migrator }}
+        run: scripts/release/build-release.sh
+      - name: Publish release bundle to private GHCR
+        id: bundle
+        run: |
+          echo "${{ github.token }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          oras push "ghcr.io/${{ github.repository }}/release:${{ github.event.workflow_run.head_sha }}" \
+            --format json \
+            --artifact-type application/vnd.yyekah.release.v1 \
+            .release/release.json:application/json \
+            .release/checksums.txt:text/plain \
+            .release/storefront.tar.gz:application/gzip \
+            .release/console.tar.gz:application/gzip \
+            .release/backend.spdx.json:application/spdx+json | tee .release/oci.json
+          echo "digest=$(jq -r .digest .release/oci.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.event.workflow_run.head_sha }}
+          path: .release/
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy-dev:
+    needs: release
+    uses: ./.github/workflows/_deploy-release.yml
+    with:
+      environment: dev
+      account_id: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+      role_arn: ${{ vars.DEV_AWS_ROLE_ARN }}
+      aws_region: ${{ vars.DEV_AWS_REGION }}
+      release_id: ${{ github.event.workflow_run.head_sha }}
+      release_digest: ${{ needs.release.outputs.digest }}
+      mode: promote

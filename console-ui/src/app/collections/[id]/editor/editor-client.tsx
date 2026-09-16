@@ -35,10 +35,7 @@ import {
 } from "@/lib/collection-editor-utils";
 import { type CollectionTemplateId } from "@/lib/collection-templates";
 import { formatINR } from "@/lib/mock-data";
-
-const STOREFRONT_URL = (
-  process.env.NEXT_PUBLIC_STOREFRONT_URL || "http://localhost:3000"
-).replace(/\/$/, "");
+import { getStorefrontUrl } from "@/lib/runtime-config";
 
 type MemberRow = {
   id: string;
@@ -335,7 +332,7 @@ function CollectionEditorInner({ id }: { id: string }) {
     try {
       await saveDraftQuiet();
       window.open(
-        `${STOREFRONT_URL}/staff/preview/collection/${encodeURIComponent(id)}`,
+        `${getStorefrontUrl()}/staff/preview/collection/${encodeURIComponent(id)}`,
         "_blank",
         "noopener,noreferrer",
       );

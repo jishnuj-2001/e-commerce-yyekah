@@ -1,5 +1,4 @@
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 export const MARKET_COOKIE = "yyekah_market";
 
@@ -147,7 +146,7 @@ export function applyMarketQueryFromLocation(): string | null {
 
 export async function fetchActiveMarkets(): Promise<MarketPublic[]> {
   try {
-    const res = await fetch(`${API_URL}/markets`, { cache: "no-store" });
+    const res = await fetch(`${getApiUrl()}/markets`, { cache: "no-store" });
     if (!res.ok) return [];
     const data = (await res.json()) as MarketPublic[];
     return Array.isArray(data) ? data : [];

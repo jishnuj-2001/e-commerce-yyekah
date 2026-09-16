@@ -9,8 +9,8 @@ export class CollectionsJobsService {
 
   constructor(private readonly collections: CollectionsService) {}
 
-  /** Promote due SCHEDULED collections → LIVE every minute. */
-  @Cron('* * * * *')
+  /** Promote due SCHEDULED collections → LIVE every five minutes. */
+  @Cron('4,9,14,19,24,29,34,39,44,49,54,59 * * * *')
   async promoteScheduled() {
     if (this.running) return;
     this.running = true;

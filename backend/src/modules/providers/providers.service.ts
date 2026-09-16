@@ -1,19 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  OrderStatus,
-  RefundStatus,
-  ShipmentStatus,
-} from '@prisma/client';
+import { OrderStatus, RefundStatus, ShipmentStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AlertsService } from '../alerts/alerts.service';
 import { EmailAdminService } from '../notifications/email-admin.service';
 import { EmailRateLimitService } from '../notifications/email-rate-limit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AwsUsageBundle, AwsUsageService } from './aws-usage.service';
-import {
-  BrevoUsageMetrics,
-  BrevoUsageService,
-} from './brevo-usage.service';
+import { BrevoUsageMetrics, BrevoUsageService } from './brevo-usage.service';
 import { InfraSettingsService } from './infra-settings.service';
 import type { InfraThresholds } from './infra-thresholds';
 import { NeonUsageService, NeonUsageMetrics } from './neon-usage.service';
@@ -26,6 +19,8 @@ import {
   buildProvidersOverview,
   type ProvidersOverview,
 } from './providers-overview';
+import { ProviderRuntimeService } from './provider-runtime.service';
+import type { ProviderRuntimePatch } from './provider-runtime.types';
 
 export type ProviderHistoryPoint = {
   polledAt: string;
@@ -78,6 +73,7 @@ export type CommerceDay = {
 
 export type ProvidersStatusResponse = {
   polledAt: string;
+  runtime: Awaited<ReturnType<ProviderRuntimeService['get']>>;
   aws: AwsUsageBundle;
   brevo: BrevoUsageMetrics & { severity: ProviderSeverity };
   neon: NeonUsageMetrics & { severity: ProviderSeverity };
@@ -122,6 +118,7 @@ export class ProvidersService {
     private readonly alerts: AlertsService,
     private readonly prisma: PrismaService,
     private readonly infra: InfraSettingsService,
+    private readonly runtime: ProviderRuntimeService,
   ) {}
 
   async snapshotHistory(limit = 24): Promise<{
@@ -179,20 +176,24 @@ export class ProvidersService {
         const ecs = nested(m, 'ecs');
         const alb = nested(m, 'alb');
         const s3 = nested(m, 's3');
-        const cognitoStaff =
-          nested(m, 'cognitoStaff') ?? nested(m, 'cognito');
+        const cognitoStaff = nested(m, 'cognitoStaff') ?? nested(m, 'cognito');
         const cognitoCustomer = nested(m, 'cognitoCustomer');
         const vol = nested(m, 'requestVolume');
-        const vol15 = vol ? nested(vol, 'last15m') ?? vol : undefined;
+        const vol15 = vol ? (nested(vol, 'last15m') ?? vol) : undefined;
         const cfList = Array.isArray(m.cloudfront)
           ? (m.cloudfront as Record<string, unknown>[])
           : [];
         const cf0 = cfList[0];
         const cfApi =
-          cfList.find((c) => String(c.label || '').toLowerCase() === 'api') ??
-          cf0;
+          cfList.find(
+            (c) =>
+              (typeof c.label === 'string' ? c.label : '').toLowerCase() ===
+              'api',
+          ) ?? cf0;
         const cfMedia = cfList.find((c) =>
-          String(c.label || '').toLowerCase().includes('media'),
+          (typeof c.label === 'string' ? c.label : '')
+            .toLowerCase()
+            .includes('media'),
         );
         point.ecsCpu = num(ecs?.cpuPct);
         point.ecsMem = num(ecs?.memoryPct);
@@ -203,7 +204,13 @@ export class ProvidersService {
         point.s3Requests = num(s3?.requests24h);
         point.s3SizeBytes = num(s3?.sizeBytes);
         if (Array.isArray(s3?.byPrefix)) {
-          point.s3ByPrefix = (s3.byPrefix as { prefix?: string; bytes?: number; objects?: number }[])
+          point.s3ByPrefix = (
+            s3.byPrefix as {
+              prefix?: string;
+              bytes?: number;
+              objects?: number;
+            }[]
+          )
             .filter((p) => p?.prefix)
             .map((p) => ({
               prefix: String(p.prefix),
@@ -415,16 +422,25 @@ export class ProvidersService {
   }
 
   async refreshAll(range = '24h'): Promise<ProvidersStatusResponse> {
-    const [awsBundle, brevoR, neonR, emailAnalytics, otpSendsLast24h, commerce, thresholds] =
-      await Promise.all([
-        this.aws.poll(),
-        this.brevo.poll(),
-        this.neon.poll(),
-        this.emailAdmin.analytics({ range }),
-        this.emailRateLimit.countOtpLast24h(),
-        this.commerceSnapshot(),
-        this.infra.resolved(),
-      ]);
+    const [
+      awsBundle,
+      brevoR,
+      neonR,
+      emailAnalytics,
+      otpSendsLast24h,
+      commerce,
+      thresholds,
+      runtime,
+    ] = await Promise.all([
+      this.aws.poll(),
+      this.brevo.poll(),
+      this.neon.poll(),
+      this.emailAdmin.analytics({ range }),
+      this.emailRateLimit.countOtpLast24h(),
+      this.commerceSnapshot(),
+      this.infra.resolved(),
+      this.runtime.get(),
+    ]);
 
     const emailByCategory = Object.fromEntries(
       (emailAnalytics.byCategory ?? []).map((c) => [c.category, c.sent]),
@@ -449,6 +465,7 @@ export class ProvidersService {
 
     const status: ProvidersStatusResponse = {
       polledAt: new Date().toISOString(),
+      runtime,
       aws: awsBundle,
       brevo: { ...brevoR.metrics, severity: brevoR.severity },
       neon: { ...neonR.metrics, severity: neonR.severity },
@@ -476,10 +493,24 @@ export class ProvidersService {
     return status;
   }
 
+  async refreshS3Inventory(): Promise<ProvidersStatusResponse> {
+    await this.aws.refreshS3Inventory();
+    return this.refreshAll('24h');
+  }
+
   async setOutboundPaused(paused: boolean) {
     await this.emailAdmin.updateSettings({ outboundPaused: paused });
     this.cachedStatus = null;
     return { outboundPaused: paused };
+  }
+
+  async updateRuntime(
+    patch: ProviderRuntimePatch,
+    actor: { id: string; email?: string },
+  ) {
+    const result = await this.runtime.update(patch, actor);
+    this.cachedStatus = null;
+    return result;
   }
 
   private async maybeEmitAlerts(input: {

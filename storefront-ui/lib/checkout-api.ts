@@ -4,12 +4,10 @@ import {
   refreshAccessToken,
 } from "@/lib/customer-api";
 import type { OrderDeliveryPack } from "@/components/order-delivery-packs";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 export function myOrderInvoiceUrl(orderNumber: string) {
-  return `${API_URL}/me/orders/${encodeURIComponent(orderNumber)}/invoice`;
+  return `${getApiUrl()}/me/orders/${encodeURIComponent(orderNumber)}/invoice`;
 }
 
 export async function downloadOrderInvoice(
@@ -106,7 +104,7 @@ export type CheckoutSessionResponse =
 
 async function checkoutFetch(path: string, init?: RequestInit) {
   const doFetch = () =>
-    fetch(`${API_URL}${path}`, {
+    fetch(`${getApiUrl()}${path}`, {
       ...init,
       ...API_CREDENTIALS,
       headers: {
@@ -258,7 +256,7 @@ export async function confirmRazorpayPayment(body: {
   razorpayPaymentId: string;
   razorpaySignature: string;
 }) {
-  const res = await fetch(`${API_URL}/payments/confirm`, {
+  const res = await fetch(`${getApiUrl()}/payments/confirm`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

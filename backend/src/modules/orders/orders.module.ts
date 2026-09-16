@@ -19,6 +19,7 @@ import { MeOrdersController } from './me-orders.controller';
 import { FulfillmentService } from './fulfillment.service';
 import { OrdersJobsService } from './orders-jobs.service';
 import { OrdersService } from './orders.service';
+import { ProviderRuntimeModule } from '../providers/provider-runtime.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { OrdersService } from './orders.service';
     FinanceModule,
     MarketsModule,
     forwardRef(() => SupportModule),
+    ProviderRuntimeModule,
   ],
   controllers: [
     CheckoutController,

@@ -6,10 +6,7 @@ import { Skeleton } from "@/components/skeletons";
 import { useAuthStore } from "@/store/auth";
 import { useMarketStore } from "@/store/market";
 import { safeStorefrontHref } from "@/lib/safe-href";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
-  "http://localhost:4000/api";
+import { getApiUrl } from "@/lib/runtime-config";
 
 const ROTATE_MS = 4000;
 const BAR_H = "h-5 sm:h-6";
@@ -23,7 +20,7 @@ async function fetchStorefrontBar(params: {
   if (params.marketId) qs.set("marketId", params.marketId);
   const suffix = qs.toString();
   const res = await fetch(
-    `${API_URL}/storefront/announcements${suffix ? `?${suffix}` : ""}`,
+    `${getApiUrl()}/storefront/announcements${suffix ? `?${suffix}` : ""}`,
     { cache: "no-store", credentials: "include" },
   );
   if (!res.ok) return [];

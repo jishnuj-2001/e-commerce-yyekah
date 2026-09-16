@@ -15,7 +15,19 @@ export class HealthController {
 
   @Public()
   @Get()
-  async check() {
+  check() {
+    return { status: 'ok' };
+  }
+
+  @Public()
+  @Get('live')
+  liveness() {
+    return { status: 'ok' };
+  }
+
+  @Public()
+  @Get('ready')
+  async readiness() {
     try {
       await this.prisma.$queryRaw`SELECT 1`;
     } catch {
@@ -70,8 +82,7 @@ export class HealthController {
       });
     }
 
-    const degraded =
-      checks.payments !== 'ok' || checks.customerJwt !== 'ok';
+    const degraded = checks.payments !== 'ok' || checks.customerJwt !== 'ok';
 
     return {
       status: degraded ? 'degraded' : 'ok',

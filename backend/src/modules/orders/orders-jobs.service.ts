@@ -9,7 +9,8 @@ export class OrdersJobsService {
 
   constructor(private readonly orders: OrdersService) {}
 
-  @Cron('*/5 * * * *')
+  /** Every 15 minutes, offset from other database-backed jobs. */
+  @Cron('2,17,32,47 * * * *')
   async sweepStalePending() {
     if (this.running) return;
     this.running = true;
