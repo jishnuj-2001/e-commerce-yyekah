@@ -99,7 +99,8 @@ Rollback: use a forward fix by default. Use Neon point-in-time restore only unde
 Required access: target infrastructure-deploy role.
 
 - [ ] Run CDK diff and review replacements, IAM changes, and deletion policies.
-- [ ] Deploy with `npx cdk deploy --all -c env=<dev|qa|prod> -c rootDomain=yyekah.com -c githubRepository=jishnuj-2001/e-commerce-yyekah`; this includes the account-local OIDC release role, certificate, web, auth, storage, and API stacks.
+- [ ] For the first deployment into an empty account, run `npx cdk deploy --all -c env=<dev|qa|prod> -c rootDomain=yyekah.com -c githubRepository=jishnuj-2001/e-commerce-yyekah -c bootstrapImage=true`; this includes a temporary healthy API bootstrap image plus the account-local OIDC release role, certificate, web, auth, storage, and API stacks.
+- [ ] After the first immutable release is promoted into account ECR, omit `bootstrapImage=true` on every later CDK deployment so infrastructure updates retain the established `latest` compatibility image until the release workflow installs a digest-pinned task definition.
 - [ ] Confirm production S3, ECR, Cognito, secrets, and logs use retention-safe policies.
 - [ ] Capture CloudFormation outputs for CloudFront distributions, buckets, Cognito pools/clients, ECR repositories, ECS cluster/service, and public URLs.
 - [ ] Do not deploy an application image until DNS and secrets pass preflight.

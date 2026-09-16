@@ -28,6 +28,9 @@ const githubRepository = (
   (app.node.tryGetContext("githubRepository") as string | undefined) ??
   process.env.GITHUB_REPOSITORY
 )?.trim();
+const bootstrapImage =
+  String(app.node.tryGetContext("bootstrapImage") ?? "false").toLowerCase() ===
+  "true";
 
 const customerPoolEmailFrom =
   (
@@ -108,6 +111,7 @@ new ApiStack(app, `YyekahApi-${envName}`, {
   env,
   crossRegionReferences: !!edgeCert,
   envName,
+  bootstrapImage,
   staffUserPool: auth.staffUserPool,
   customerUserPool: auth.customerUserPool,
   staffClientId: auth.consoleClient.userPoolClientId,

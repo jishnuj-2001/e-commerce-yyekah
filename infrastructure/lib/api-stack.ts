@@ -20,6 +20,7 @@ import { Construct } from "constructs";
 
 export interface ApiStackProps extends cdk.StackProps {
   envName: string;
+  bootstrapImage?: boolean;
   staffUserPool: cognito.IUserPool;
   customerUserPool: cognito.IUserPool;
   staffClientId: string;
@@ -280,16 +281,20 @@ export class ApiStack extends cdk.Stack {
     });
 
     const container = taskDef.addContainer("api", {
-      // A healthy public bootstrap task lets a new account create ECS before its
-      // first immutable application image has been promoted into account ECR.
-      image: ecs.ContainerImage.fromRegistry(
-        "public.ecr.aws/docker/library/busybox:1.36",
-      ),
-      command: [
-        "sh",
-        "-c",
-        'mkdir -p /www/api/health && echo \'{"status":"bootstrap"}\' > /www/api/health/live && httpd -f -p 4000 -h /www',
-      ],
+      image: props.bootstrapImage
+        ? ecs.ContainerImage.fromRegistry(
+            "public.ecr.aws/docker/library/busybox:1.36",
+          )
+        : ecs.ContainerImage.fromEcrRepository(this.repository, "latest"),
+      ...(props.bootstrapImage
+        ? {
+            command: [
+              "sh",
+              "-c",
+              'mkdir -p /www/api/health && echo \'{"status":"bootstrap"}\' > /www/api/health/live && httpd -f -p 4000 -h /www',
+            ],
+          }
+        : {}),
       logging: ecs.LogDrivers.awsLogs({
         streamPrefix: "api",
         logGroup,
