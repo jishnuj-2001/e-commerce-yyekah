@@ -1,7 +1,15 @@
 import { OrderStatus, RefundStatus } from '@prisma/client';
 
 export type TimelineEvent = {
-  status: OrderStatus | 'PLACED' | 'REFUND_PENDING' | 'REFUND_COMPLETED' | 'REFUND_FAILED';
+  status:
+    | OrderStatus
+    | 'PLACED'
+    | 'REFUND_PENDING'
+    | 'REFUND_COMPLETED'
+    | 'REFUND_FAILED'
+    | 'RETURN_REQUESTED'
+    | 'RVP_SCHEDULED'
+    | 'RETURN_RECEIVED';
   label: string;
   detail: string;
   at: string;
@@ -11,7 +19,9 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
   PENDING_PAYMENT: 'Awaiting payment',
   PAID: 'Paid',
   CONFIRMED: 'Confirmed',
+  CANCEL_REQUESTED: 'Cancel requested',
   PACKED: 'Packed',
+  PARTIALLY_SHIPPED: 'Partially shipped',
   SHIPPED: 'Shipped',
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
@@ -57,6 +67,7 @@ export function buildOrderTimeline(order: {
   refundStatus?: RefundStatus;
   refundAmountPaise?: number | null;
   refundedAt?: Date | null;
+  refundDetail?: string | null;
   trackingNumber?: string | null;
   courier?: string | null;
   statusEvents?: { status: OrderStatus; note: string | null; createdAt: Date }[];
@@ -142,6 +153,52 @@ export function buildOrderTimeline(order: {
   return events;
 }
 
+/** Append return / RVP milestones from open return tickets. */
+export function appendReturnCareEvents(
+  events: TimelineEvent[],
+  tickets: {
+    type: string;
+    status: string;
+    createdAt: Date;
+    approvedAt?: Date | null;
+    receivedAt?: Date | null;
+    returnLabelAwb?: string | null;
+    rvpStatus?: string | null;
+  }[],
+): TimelineEvent[] {
+  for (const t of tickets) {
+    if (t.type !== 'RETURN') continue;
+    events.push({
+      status: 'RETURN_REQUESTED',
+      label: 'Return requested',
+      detail: 'We received your return request.',
+      at: t.createdAt.toISOString(),
+    });
+    if (t.approvedAt) {
+      const self = t.returnLabelAwb?.startsWith('SELF-');
+      events.push({
+        status: 'RVP_SCHEDULED',
+        label: self ? 'Self-ship approved' : 'Reverse pickup scheduled',
+        detail: self
+          ? 'Ship the parcel back and share tracking on your ticket.'
+          : t.returnLabelAwb
+            ? `Courier pickup AWB ${t.returnLabelAwb}.`
+            : 'Courier will collect your return.',
+        at: t.approvedAt.toISOString(),
+      });
+    }
+    if (t.receivedAt || t.status === 'RECEIVED' || t.rvpStatus === 'DELIVERED_TO_WAREHOUSE') {
+      events.push({
+        status: 'RETURN_RECEIVED',
+        label: 'Return received',
+        detail: 'Parcel received at warehouse — inspection pending.',
+        at: (t.receivedAt ?? t.approvedAt ?? t.createdAt).toISOString(),
+      });
+    }
+  }
+  return events;
+}
+
 function appendRefundEvents(
   events: TimelineEvent[],
   order: {
@@ -149,6 +206,8 @@ function appendRefundEvents(
     refundAmountPaise?: number | null;
     refundedAt?: Date | null;
     updatedAt: Date;
+    /** Optional coupon-aware detail line(s) for the customer timeline. */
+    refundDetail?: string | null;
   },
 ) {
   const rs = order.refundStatus ?? RefundStatus.NONE;
@@ -156,26 +215,34 @@ function appendRefundEvents(
 
   const amt =
     order.refundAmountPaise != null
-      ? `₹${(order.refundAmountPaise / 100).toFixed(0)}`
+      ? `₹${(order.refundAmountPaise / 100).toLocaleString('en-IN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`
       : '';
   const at = (order.refundedAt ?? order.updatedAt).toISOString();
+  const extra = order.refundDetail?.trim();
 
   if (rs === RefundStatus.PENDING || rs === RefundStatus.PROCESSING) {
     events.push({
       status: 'REFUND_PENDING',
       label: REFUND_LABEL[rs],
-      detail: amt
-        ? `We're processing your ${amt} refund to the original payment method.`
-        : 'Refund initiated to your original payment method.',
+      detail: extra
+        ? extra
+        : amt
+          ? `We're processing your ${amt} refund to the original payment method.`
+          : 'Refund initiated to your original payment method.',
       at,
     });
   } else if (rs === RefundStatus.COMPLETED) {
     events.push({
       status: 'REFUND_COMPLETED',
       label: REFUND_LABEL.COMPLETED,
-      detail: amt
-        ? `${amt} refunded to your original payment method.`
-        : 'Refund completed to your original payment method.',
+      detail: extra
+        ? extra
+        : amt
+          ? `${amt} refunded to your original payment method.`
+          : 'Refund completed to your original payment method.',
       at,
     });
   } else if (rs === RefundStatus.FAILED) {
@@ -193,11 +260,13 @@ function defaultDetail(
   order: { trackingNumber?: string | null; courier?: string | null },
 ): string {
   if (status === OrderStatus.SHIPPED && order.trackingNumber) {
-    const courier = order.courier ? ` via ${order.courier}` : '';
-    return `AWB ${order.trackingNumber}${courier}.`;
+    return `Tracking no. ${order.trackingNumber}. On the way to you.`;
   }
-  if (status === OrderStatus.PACKED) return 'Quality check done. Ready for dispatch.';
-  if (status === OrderStatus.CONFIRMED) return 'Atelier assigned your piece for fulfilment.';
+  if (status === OrderStatus.PACKED) return 'Packed and ready to ship.';
+  if (status === OrderStatus.CONFIRMED)
+    return 'We’re preparing your order for dispatch.';
+  if (status === OrderStatus.PARTIALLY_SHIPPED)
+    return 'Some packs have shipped; others are still preparing.';
   if (status === OrderStatus.DELIVERED) return 'Handed over successfully.';
   return STATUS_LABEL[status] ?? status;
 }

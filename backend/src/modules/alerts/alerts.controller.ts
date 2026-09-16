@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -22,21 +14,28 @@ export class AlertsController {
   constructor(private readonly alerts: AlertsService) {}
 
   @Get()
-  async list(@Query('unread') unread?: string) {
-    const [items, unreadCount] = await Promise.all([
-      this.alerts.list({ unreadOnly: unread === '1' }),
-      this.alerts.unreadCount(),
-    ]);
-    return { items, unreadCount };
-  }
-
-  @Post(':id/read')
-  markRead(@Param('id') id: string) {
-    return this.alerts.markRead(id);
+  list(
+    @Query('cursor') cursor?: string,
+    @Query('take') take?: string,
+    @Query('unread') unread?: string,
+    @Query('category') category?: string,
+  ) {
+    const parsed = Number.parseInt(take ?? '', 10);
+    return this.alerts.listPage({
+      cursor,
+      take: Number.isFinite(parsed) ? parsed : undefined,
+      unreadOnly: unread === '1',
+      category,
+    });
   }
 
   @Post('read-all')
   markAll() {
     return this.alerts.markAllRead();
+  }
+
+  @Post(':id/read')
+  markRead(@Param('id') id: string) {
+    return this.alerts.markRead(id);
   }
 }

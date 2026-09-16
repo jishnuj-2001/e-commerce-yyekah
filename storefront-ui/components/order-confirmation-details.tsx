@@ -1,156 +1,153 @@
 "use client";
 
-import Image from "next/image";
-import { useState } from "react";
-import { formatINR } from "@/lib/format";
-import { downloadOrderInvoice } from "@/lib/checkout-api";
-import type { ConfirmedOrder, PendingPayment } from "@/lib/last-order";
-import type { TrackingEvent } from "@/lib/mock-tracking";
-import { formatTrackWhen } from "@/lib/mock-tracking";
-import { getDeliveryEstimate } from "@/lib/delivery-estimate";
+import type { ConfirmedOrder } from "@/lib/last-order";
 import { OrderConfirmationSkeleton } from "@/components/skeletons";
-import { BusyContent } from "@/components/loader";
-import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
+import { OrderPriceDetails } from "@/components/order-price-details";
+import { workingDayEddLabel } from "@/components/order-delivery-packs";
+import {
+  OrderEyebrow,
+  OrderItemRow,
+  OrderStatusPill,
+  orderSurface,
+} from "@/components/order-ui";
+import { FulfillmentPipeline } from "@/components/pack-tracking-ui";
+import { getOrderFulfillmentCopy } from "@/lib/mock-tracking";
 
 export function OrderConfirmationDetails({
   order,
-  timeline = [],
   loading = false,
+  animate = true,
 }: {
   order?: ConfirmedOrder | null;
-  timeline?: TrackingEvent[];
   loading?: boolean;
+  /** First reveal only — avoids re-stagger glitch after payment confirms */
+  animate?: boolean;
 }) {
-  const { flatShippingPaise } = useNavTaxonomy();
-
-  if (loading && !order) {
+  if (loading || !order) {
     return <OrderConfirmationSkeleton />;
   }
 
-  if (!order) return null;
-
-  const deliveryEstimate =
-    order.shipping?.pincode ? getDeliveryEstimate(order.shipping.pincode) : null;
-  const nextEvent = timeline.find((e) => !e.done) || timeline[timeline.length - 1];
-  const shipping = (order.shippingPaise ?? 0) / 100;
-  const flatShip = flatShippingPaise / 100;
-  const deliverySaving = shipping === 0 && flatShip > 0 ? flatShip : 0;
-  const discount = (order.discountPaise ?? 0) / 100;
-  const subtotal = (order.subtotalPaise ?? order.totalPaise) / 100;
-
-  const paid =
-    order.status &&
-    order.status !== "PENDING_PAYMENT" &&
-    order.status !== "CANCELLED" &&
-    order.status !== "FAILED_PAYMENT";
+  const packs = order.packs ?? [];
+  const copy = getOrderFulfillmentCopy({
+    status: order.status || "PAID",
+    packs,
+  });
+  const packDays = packs
+    .map((p) => p.estimatedDays)
+    .filter((d): d is number => d != null && d > 0);
+  const etaDays =
+    order.estimatedDeliveryDays ??
+    (packDays.length ? Math.max(...packDays) : null);
+  const etaLabel =
+    etaDays && etaDays > 0 ? `Arrives by ${workingDayEddLabel(etaDays)}` : null;
+  const placedOn = order.createdAt
+    ? new Date(order.createdAt).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "Thank you";
 
   return (
-    <div className="stagger-children mt-8 space-y-6">
-      {paid ? (
-        <InvoiceDownloadBar order={order} />
-      ) : null}
-      <ul className="divide-y divide-line border border-line bg-white">
-        {order.items.map((item, i) => (
-          <li
-            key={`${item.productName}-${item.size}-${i}`}
-            className="flex gap-3 px-4 py-3"
-          >
-            <div className="relative h-16 w-12 shrink-0 overflow-hidden bg-cream-muted">
-              {item.imageUrl ? (
-                <Image
-                  src={item.imageUrl}
-                  alt=""
-                  fill
-                  className="object-cover"
-                  sizes="48px"
-                />
-              ) : null}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-serif text-base">{item.productName}</p>
-              <p className="text-xs text-muted">
-                Size {item.size} · Qty {item.quantity}
-              </p>
-            </div>
-            <p className="shrink-0 text-sm tabular-nums">
-              {formatINR((item.unitPaise * item.quantity) / 100)}
+    <div
+      className={`mt-4 min-w-0 space-y-6 overflow-x-clip sm:mt-6 ${animate ? "order-details-enter" : ""}`}
+    >
+      <header className="border border-ink/10 bg-white px-4 py-6 sm:px-6 sm:py-8">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink/40">
+              {placedOn}
+              {packs.length > 1 ? ` · ${packs.length} deliveries` : ""}
             </p>
-          </li>
-        ))}
-      </ul>
+            <h1 className="mt-2 font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.5rem]">
+              {copy.label}
+            </h1>
+            <p className="mt-3 max-w-xl text-[14px] leading-relaxed text-ink/55">
+              {copy.headline}
+            </p>
+            <p className="mt-2 font-mono text-[12px] text-ink/40">
+              {order.orderNumber}
+            </p>
+          </div>
+          <OrderStatusPill label={copy.label} tone="active" />
+        </div>
 
-      <section className="border border-line bg-white px-4 py-4 text-sm sm:px-5">
-        <p className="text-[10px] uppercase tracking-[0.16em] text-muted">
-          Price details
-        </p>
-
-        {discount > 0 || deliverySaving > 0 ? (
-          <p className="mt-2 border border-sage/25 bg-sage/5 px-3 py-2 text-xs font-medium text-sage">
-            You save {formatINR(discount + deliverySaving)} on this order
+        {etaLabel || order.paymentLabel ? (
+          <p className="mt-5 text-[13px] text-ink/50">
+            {[etaLabel, order.paymentLabel].filter(Boolean).join(" · ")}
+            {order.shipping?.pincode ? ` · PIN ${order.shipping.pincode}` : ""}
           </p>
         ) : null}
 
-        <dl className="mt-3 space-y-2">
-          <div className="flex justify-between text-muted">
-            <dt>Subtotal</dt>
-            <dd className="tabular-nums">{formatINR(subtotal)}</dd>
-          </div>
-
-          {discount > 0 ? (
-            <div className="flex justify-between text-terracotta">
-              <dt>Discount</dt>
-              <dd className="tabular-nums">−{formatINR(discount)}</dd>
-            </div>
-          ) : null}
-
-          <div className="flex justify-between text-muted">
-            <dt>
-              Delivery
-              {deliverySaving > 0 ? (
-                <span className="mt-0.5 block text-[10px] text-muted line-through">
-                  {formatINR(flatShip)}
+        {packs.length > 1 ? (
+          <ul className="mt-6 grid gap-2 sm:grid-cols-2">
+            {packs.map((pack) => (
+              <li
+                key={pack.id}
+                className="flex items-center gap-3 border border-ink/10 bg-white px-3 py-2.5"
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full bg-[color:var(--brass)]/55"
+                  aria-hidden
+                />
+                <span className="min-w-0 text-[13px] text-ink">
+                  <span className="font-medium">
+                    {pack.label || `Shipment ${pack.sequence}`}
+                  </span>
+                  <span className="text-ink/45">
+                    {" "}
+                    · {packStatusLabel(pack.status)}
+                  </span>
                 </span>
-              ) : null}
-            </dt>
-            <dd
-              className={`tabular-nums ${shipping === 0 ? "font-medium text-sage" : ""}`}
-            >
-              {shipping === 0 ? "FREE" : formatINR(shipping)}
-            </dd>
-          </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <FulfillmentPipeline
+            status={packs[0]?.status || order.status || "PAID"}
+          />
+        )}
+      </header>
 
-          {deliverySaving > 0 ? (
-            <div className="flex justify-between text-sage">
-              <dt>Delivery saving</dt>
-              <dd className="tabular-nums">−{formatINR(deliverySaving)}</dd>
-            </div>
-          ) : null}
-
-          {deliveryEstimate ? (
-            <div className="border border-line bg-cream-muted/30 px-3 py-2 text-xs text-ink">
-              <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
-                Estimated delivery
-                {order.shipping.pincode ? ` · ${order.shipping.pincode}` : ""}
-              </p>
-              <p className="mt-1 font-medium">{deliveryEstimate.deliveryLabel}</p>
-              <p className="mt-0.5 text-muted">{deliveryEstimate.dispatchLabel}</p>
-            </div>
-          ) : null}
-
-          <div className="flex justify-between border-t border-cream-dark pt-2 font-serif text-lg text-ink">
-            <dt>Total</dt>
-            <dd className="tabular-nums text-terracotta">
-              {formatINR(order.totalPaise / 100)}
-            </dd>
-          </div>
-        </dl>
-        <p className="pt-2 text-[11px] text-muted">Inclusive of all taxes</p>
+      <section className={orderSurface}>
+        <div className="border-b border-ink/10 px-4 py-4 sm:px-5">
+          <OrderEyebrow>Items</OrderEyebrow>
+          <h2 className="mt-1 font-serif text-xl tracking-tight text-ink">
+            {order.items.length}{" "}
+            {order.items.length === 1 ? "piece" : "pieces"}
+          </h2>
+        </div>
+        <ul className="divide-y divide-ink/10 px-4 sm:px-5">
+          {order.items.map((item, i) => (
+            <OrderItemRow
+              key={`${item.productName}-${item.size}-${i}`}
+              item={item}
+              compact
+            />
+          ))}
+        </ul>
       </section>
 
+      <OrderPriceDetails
+        order={{
+          status: order.status,
+          totalPaise: order.totalPaise,
+          subtotalPaise: order.subtotalPaise,
+          shippingPaise: order.shippingPaise,
+          shippingListPaise: order.shippingListPaise,
+          shippingDiscountPaise: order.shippingDiscountPaise,
+          discountPaise: order.discountPaise,
+          couponCode: order.couponCode,
+          packCount: packs.length,
+          items: order.items,
+        }}
+      />
+
       {order.shipping?.line1 ? (
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <h2 className="font-serif text-xl">Delivery address</h2>
-          <p className="mt-3 text-sm leading-relaxed text-ink/80">
+        <section className={`${orderSurface} px-4 py-5 sm:px-5`}>
+          <OrderEyebrow>Ship to</OrderEyebrow>
+          <h2 className="mt-1 font-serif text-xl text-ink">Delivery address</h2>
+          <p className="mt-3 text-[13px] leading-relaxed text-ink/75">
             {order.shipping.name}
             <br />
             {order.shipping.line1}
@@ -164,100 +161,35 @@ export function OrderConfirmationDetails({
             {order.shipping.city}, {order.shipping.state}{" "}
             {order.shipping.pincode}
           </p>
-        </section>
-      ) : null}
-
-      {timeline.length > 0 ? (
-        <section className="border border-line bg-white px-4 py-4 sm:px-5 sm:py-5">
-          <h2 className="font-serif text-xl">What happens next</h2>
-
-          {nextEvent ? (
-            <p className="mt-3 text-sm text-muted">
-              Next: <span className="font-medium text-ink">{nextEvent.title}</span>
+          {order.email ? (
+            <p className="mt-4 text-[12px] text-ink/45">
+              Updates · <span className="text-ink/70">{order.email}</span>
             </p>
           ) : null}
-
-          <ol className="mt-4 space-y-4">
-            {timeline.map((event, i) => (
-              <li key={event.id} className="flex gap-3">
-                <span
-                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full transition duration-300 ${
-                    event.done || event.current
-                      ? "bg-terracotta"
-                      : "bg-cream-dark"
-                  }`}
-                />
-                <div className="min-w-0">
-                  <p
-                    className={`text-sm ${
-                      event.done || event.current
-                        ? "font-medium text-ink"
-                        : "text-muted"
-                    }`}
-                  >
-                    {event.title}
-                  </p>
-                  <p className="text-xs text-muted">
-                    {i === 0 ? formatTrackWhen(event.at) : event.detail}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ol>
         </section>
       ) : null}
     </div>
   );
 }
 
-export function pendingToConfirmed(pending: PendingPayment): ConfirmedOrder {
-  return {
-    orderNumber: pending.orderNumber,
-    email: pending.email,
-    status: "PENDING_PAYMENT",
-    totalPaise: pending.totalPaise,
-    items: pending.items,
-    shipping: pending.shipping,
-  };
-}
-
-function InvoiceDownloadBar({ order }: { order: ConfirmedOrder }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function download() {
-    setBusy(true);
-    setErr(null);
-    try {
-      await downloadOrderInvoice(order.orderNumber, { email: order.email });
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+function packStatusLabel(status?: string) {
+  switch (status) {
+    case "SHIPPED":
+      return "On the way";
+    case "DELIVERED":
+      return "Delivered";
+    case "PACKED":
+    case "LABELLED":
+      return "Ready to ship";
+    case "EXCEPTION":
+      return "Couldn't ship";
+    case "CANCELLED":
+      return "Cancelled";
+    case "PLANNED":
+    case "PICKING":
+    case "PACKING":
+      return "Being prepared";
+    default:
+      return "Being prepared";
   }
-
-  return (
-    <section className="border border-line bg-white px-4 py-4 sm:px-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-xl">Payment invoice</h2>
-          <p className="mt-1 text-sm text-muted">
-            Download your tax invoice for this order.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn-outline !min-h-10"
-          disabled={busy}
-          onClick={() => void download()}
-        >
-          <BusyContent busy={busy} spinnerClassName="h-3.5 w-3.5">
-            Download invoice
-          </BusyContent>
-        </button>
-      </div>
-      {err ? <p className="mt-2 text-xs text-terracotta">{err}</p> : null}
-    </section>
-  );
 }

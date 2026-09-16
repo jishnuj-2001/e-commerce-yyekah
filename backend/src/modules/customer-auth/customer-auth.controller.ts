@@ -7,13 +7,22 @@ import {
   Patch,
   Post,
   Put,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
+import type { Request, Response } from 'express';
 import { Public } from '../../common/auth/public.decorator';
 import { CustomerAuthGuard } from '../../common/auth/customer-auth.guard';
+import {
+  clearCustomerAuthCookies,
+  readCustomerRefreshToken,
+  setCustomerAuthCookies,
+} from '../../common/auth/session-cookies';
 import { CurrentCustomer } from '../../common/auth/current-customer.decorator';
 import type { CustomerUser } from '../../common/auth/current-customer.decorator';
 import { CustomerAuthService } from './customer-auth.service';
@@ -21,7 +30,7 @@ import { CustomerSavedService } from './customer-saved.service';
 
 class RequestOtpDto {
   @IsOptional()
-  @IsString()
+  @IsEmail({}, { message: 'Enter a valid email address' })
   email?: string;
 
   @IsOptional()
@@ -31,7 +40,7 @@ class RequestOtpDto {
 
 class VerifyOtpDto {
   @IsOptional()
-  @IsString()
+  @IsEmail({}, { message: 'Enter a valid email address' })
   email?: string;
 
   @IsOptional()
@@ -43,10 +52,14 @@ class VerifyOtpDto {
   code!: string;
 }
 
-class RefreshTokenDto {
+class CognitoCompleteDto {
   @IsString()
   @MinLength(10)
-  refreshToken!: string;
+  idToken!: string;
+
+  @IsOptional()
+  @IsString()
+  refreshToken?: string;
 }
 
 class UpdateProfileDto {
@@ -96,6 +109,10 @@ class AddressDto {
 
   @IsOptional()
   @IsString()
+  countryCode?: string;
+
+  @IsOptional()
+  @IsString()
   type?: string;
 
   @IsOptional()
@@ -133,7 +150,22 @@ export class CustomerAuthController {
   constructor(
     private readonly auth: CustomerAuthService,
     private readonly saved: CustomerSavedService,
+    private readonly config: ConfigService,
   ) {}
+
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Post('auth/otp/quota')
+  peekOtpQuota(@Body() body: RequestOtpDto) {
+    return this.auth.peekOtpQuota(body);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Post('auth/otp/sent')
+  recordOtpEmailSent(@Body() body: RequestOtpDto) {
+    return this.auth.recordOtpEmailSent(body);
+  }
 
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
@@ -144,15 +176,60 @@ export class CustomerAuthController {
 
   @Public()
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @Post('auth/otp/verify')
-  verifyOtp(@Body() body: VerifyOtpDto) {
-    return this.auth.verifyOtp(body);
+  @Post('auth/cognito/complete')
+  async completeCognito(
+    @Body() body: CognitoCompleteDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.completeCognitoLogin(body);
+    setCustomerAuthCookies(res, this.config, {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+    });
+    return {
+      ok: true,
+      user: result.user,
+      isNewUser: result.isNewUser,
+    };
   }
 
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('auth/otp/verify')
+  async verifyOtp(
+    @Body() body: VerifyOtpDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.verifyOtp(body);
+    setCustomerAuthCookies(res, this.config, {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+    });
+    return {
+      ok: true,
+      user: result.user,
+      isNewUser: result.isNewUser,
+    };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @Post('auth/token/refresh')
-  refreshToken(@Body() body: RefreshTokenDto) {
-    return this.auth.refreshSession(body.refreshToken);
+  async refreshToken(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const refresh = readCustomerRefreshToken(req) || '';
+    const pair = await this.auth.refreshSession(refresh);
+    setCustomerAuthCookies(res, this.config, pair);
+    return { ok: true };
+  }
+
+  @Public()
+  @Post('auth/logout')
+  logout(@Res({ passthrough: true }) res: Response) {
+    clearCustomerAuthCookies(res, this.config);
+    return { ok: true };
   }
 
   @Public()
@@ -174,6 +251,7 @@ export class CustomerAuthController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('me/contact/otp/request')
   requestContactOtp(
     @CurrentCustomer() customer: CustomerUser,
@@ -184,6 +262,7 @@ export class CustomerAuthController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('me/contact/otp/verify')
   verifyContactOtp(
     @CurrentCustomer() customer: CustomerUser,
@@ -194,19 +273,16 @@ export class CustomerAuthController {
 
   @Public()
   @UseGuards(CustomerAuthGuard)
-  @Get('me/orders')
-  myOrders(@CurrentCustomer() customer: CustomerUser) {
-    return this.auth.listOrders(customer.userId);
+  @Get('me/hints')
+  engagementHints(@CurrentCustomer() customer: CustomerUser) {
+    return this.auth.getEngagementHints(customer.userId);
   }
 
   @Public()
   @UseGuards(CustomerAuthGuard)
-  @Get('me/orders/:orderNumber')
-  myOrder(
-    @CurrentCustomer() customer: CustomerUser,
-    @Param('orderNumber') orderNumber: string,
-  ) {
-    return this.auth.getOrder(customer.userId, orderNumber);
+  @Get('me/orders')
+  myOrders(@CurrentCustomer() customer: CustomerUser) {
+    return this.auth.listOrders(customer.userId);
   }
 
   @Public()

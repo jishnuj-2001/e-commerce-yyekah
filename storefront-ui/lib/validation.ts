@@ -43,6 +43,20 @@ export function isValidIndianPincode(raw: string): boolean {
   return /^[1-9]\d{5}$/.test(digitsOnly(raw));
 }
 
+/** Country-aware postal validation — India uses 6-digit PIN; others allow common formats. */
+export function isValidPostalCode(countryCode: string, raw: string): boolean {
+  const country = (countryCode || "IN").toUpperCase();
+  const value = raw.trim();
+  if (country === "IN") return isValidIndianPincode(value);
+  return /^[A-Z0-9][A-Z0-9\s-]{2,11}$/i.test(value);
+}
+
+export function postalCodeLabel(countryCode: string): string {
+  return (countryCode || "IN").toUpperCase() === "IN"
+    ? "PIN code"
+    : "Postal code";
+}
+
 export function loginIdentityError(
   tab: "phone" | "email",
   phone: string,
@@ -86,6 +100,12 @@ export function profileFormError(input: {
   return null;
 }
 
+export function isValidE164OrIndianMobile(raw: string): boolean {
+  const compact = raw.trim().replace(/[\s()-]/g, '');
+  if (/^\+[1-9]\d{7,14}$/.test(compact)) return true;
+  return isValidIndianMobile(raw);
+}
+
 export function addressFormError(input: {
   fullName: string;
   phone: string;
@@ -94,19 +114,31 @@ export function addressFormError(input: {
   city: string;
   state: string;
   pincode: string;
+  countryCode?: string;
 }): string | null {
   if (!input.fullName.trim()) return "Full name is required";
-  const dial = input.phoneDial || "91";
-  if (!isValidMobileForDial(dial, input.phone)) {
-    return dial === "91"
+  const country = (input.countryCode || "IN").toUpperCase();
+  // Inline form passes national + dial; saved addresses store E.164 (+…).
+  if (input.phoneDial) {
+    if (!isValidMobileForDial(input.phoneDial, input.phone)) {
+      return input.phoneDial.replace(/\D/g, "") === "91"
+        ? "Enter a valid 10-digit Indian mobile number"
+        : "Enter a valid mobile number";
+    }
+  } else if (!isValidE164OrIndianMobile(input.phone)) {
+    return country === "IN"
       ? "Enter a valid 10-digit Indian mobile number"
       : "Enter a valid mobile number";
   }
   if (!input.addressLine1.trim()) return "Address line 1 is required";
   if (!input.city.trim()) return "City is required";
-  if (!input.state.trim()) return "State is required";
-  if (!isValidIndianPincode(input.pincode)) {
-    return "Enter a valid 6-digit PIN code";
+  if (!input.state.trim()) {
+    return country === "IN" ? "State is required" : "State / region is required";
+  }
+  if (!isValidPostalCode(country, input.pincode)) {
+    return country === "IN"
+      ? "Enter a valid 6-digit PIN code"
+      : "Enter a valid postal code";
   }
   return null;
 }

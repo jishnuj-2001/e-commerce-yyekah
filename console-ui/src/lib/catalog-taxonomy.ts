@@ -6,7 +6,7 @@ export const COMPUTED_RIBBONS = [
 ] as const;
 
 /**
- * Fallback size labels when master-data SIZE options are not loaded yet.
+ * Fallback size labels when SIZE CatalogOption options are not loaded yet.
  * Prefer CatalogOption type=SIZE from the API.
  */
 export const DEFAULT_SIZE_LABELS = [
@@ -21,12 +21,6 @@ export const DEFAULT_SIZE_LABELS = [
   "XXL",
   "XXXL",
 ] as const;
-
-/** @deprecated use DEFAULT_SIZE_LABELS / API SIZE options */
-export const PRODUCT_SIZES = DEFAULT_SIZE_LABELS;
-
-/** @deprecated promo chips removed from form */
-export const PROMO_BADGES = COMPUTED_RIBBONS;
 
 export type PromoBadgeValue = (typeof COMPUTED_RIBBONS)[number]["value"];
 

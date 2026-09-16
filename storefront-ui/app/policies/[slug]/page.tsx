@@ -1,5 +1,3 @@
-import PolicyView from "./policy-view";
-
 export function generateStaticParams() {
   return [
     { slug: "returns" },
@@ -12,5 +10,5 @@ export function generateStaticParams() {
 }
 
 export default function PolicyPage() {
-  return <PolicyView />;
+  return null;
 }

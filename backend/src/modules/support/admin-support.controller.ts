@@ -11,6 +11,7 @@ import {
 import {
   InspectDisposition,
   StaffRole,
+  SupportTicketCategory,
   SupportTicketStatus,
   SupportTicketType,
   TicketMessageAuthor,
@@ -29,6 +30,7 @@ import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { SupportService } from './support.service';
+import { CancelWorkflowService } from './cancel-workflow.service';
 
 class ReplyDto {
   @IsString()
@@ -64,15 +66,23 @@ class InspectDto {
   note?: string;
 }
 
-class UpdateStaffRoleDto {
-  @IsEnum(StaffRole)
-  role!: StaffRole;
+class UpdateStatusDto {
+  @IsEnum(SupportTicketStatus)
+  status!: SupportTicketStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
 }
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AdminSupportController {
-  constructor(private readonly support: SupportService) {}
+  constructor(
+    private readonly support: SupportService,
+    private readonly cancelWorkflow: CancelWorkflowService,
+  ) {}
 
   @Get('support/tickets')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
@@ -80,16 +90,35 @@ export class AdminSupportController {
   list(
     @Query('type') type?: SupportTicketType,
     @Query('status') status?: SupportTicketStatus,
+    @Query('statusIn') statusIn?: string,
+    @Query('category') category?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('marketId') marketId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('refundSource') refundSource?: string,
   ) {
     return this.support.listAdmin({
       type,
       status,
+      statuses: statusIn
+        ? (statusIn
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean) as SupportTicketStatus[])
+        : undefined,
+      category: category as SupportTicketCategory | undefined,
       q,
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 30,
+      marketId,
+      dateFrom,
+      dateTo,
+      refundSource: refundSource as
+        | import('@prisma/client').RefundTicketSource
+        | undefined,
     });
   }
 
@@ -181,8 +210,24 @@ export class AdminSupportController {
     });
   }
 
+  @Post('support/tickets/:id/confirm-cancel')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('support')
+  async confirmCancel(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const staff = await this.support.resolveStaffUser(user);
+    return this.cancelWorkflow.confirmCancel({
+      ticketId: id,
+      staffUserId: staff.id,
+      staffLabel: user.email || user.sub,
+    });
+  }
+
   @Post('support/tickets/:id/approve-refund')
   @Roles(StaffRole.OWNER, StaffRole.ADMIN)
+  @RequirePermission('finance')
   async approveRefund(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
@@ -195,23 +240,20 @@ export class AdminSupportController {
     });
   }
 
-  @Get('staff')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
-  listStaff() {
-    return this.support.listStaff();
-  }
-
-  @Patch('staff/:id/role')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN)
-  updateStaffRole(
+  @Patch('support/tickets/:id/status')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('support')
+  async updateStatus(
     @Param('id') id: string,
-    @Body() body: UpdateStaffRoleDto,
+    @Body() body: UpdateStatusDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.support.updateStaffRole({
-      userId: id,
-      role: body.role,
-      actorRole: user.role,
+    const staff = await this.support.resolveStaffUser(user);
+    return this.support.updateTicketStatus({
+      ticketId: id,
+      status: body.status,
+      note: body.note,
+      staffUserId: staff.id,
     });
   }
 }

@@ -4,6 +4,7 @@ import {
   OrderStatus,
   StaffRole,
   SupportTicketStatus,
+  SupportTicketType,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -82,6 +83,22 @@ export class DashboardService {
         start = new Date(end);
         start.setDate(start.getDate() - 364);
       }
+    } else if (range === '24h') {
+      const endExclusive = new Date();
+      endExclusive.setMinutes(0, 0, 0);
+      endExclusive.setHours(endExclusive.getHours() + 1);
+      const startHour = new Date(endExclusive);
+      startHour.setHours(startHour.getHours() - 24);
+      const endDay = new Date(endExclusive);
+      endDay.setHours(0, 0, 0, 0);
+      endDay.setDate(endDay.getDate() - 1);
+      return {
+        start: startHour,
+        end: endDay,
+        endExclusive,
+        days: 1,
+        granularity: 'hour' as const,
+      };
     } else {
       const days = range === '7' ? 7 : range === '90' ? 90 : 30;
       end = new Date();
@@ -94,7 +111,8 @@ export class DashboardService {
     const days = Math.round(
       (endExclusive.getTime() - start!.getTime()) / 86_400_000,
     );
-    return { start: start!, end: end!, endExclusive, days };
+    const granularity = days <= 2 ? ('hour' as const) : ('day' as const);
+    return { start: start!, end: end!, endExclusive, days, granularity };
   }
 
   isoDay(d: Date) {
@@ -104,12 +122,32 @@ export class DashboardService {
     return `${y}-${m}-${day}`;
   }
 
+  isoHour(d: Date) {
+    const h = String(d.getHours()).padStart(2, '0');
+    return `${this.isoDay(d)}T${h}:00`;
+  }
+
   eachDay(start: Date, endInclusive: Date) {
     const out: Date[] = [];
     const cursor = new Date(start);
-    while (cursor <= endInclusive) {
+    cursor.setHours(0, 0, 0, 0);
+    const end = new Date(endInclusive);
+    end.setHours(0, 0, 0, 0);
+    while (cursor <= end) {
       out.push(new Date(cursor));
       cursor.setDate(cursor.getDate() + 1);
+    }
+    return out;
+  }
+
+  eachHour(start: Date, endExclusive: Date) {
+    const out: Date[] = [];
+    const cursor = new Date(start);
+    cursor.setMinutes(0, 0, 0);
+    const cap = new Date(Math.min(endExclusive.getTime(), Date.now() + 3_600_000));
+    while (cursor < cap) {
+      out.push(new Date(cursor));
+      cursor.setHours(cursor.getHours() + 1);
     }
     return out;
   }
@@ -324,14 +362,16 @@ export class DashboardService {
   }
 
   async analytics(range?: string, from?: string, to?: string) {
-    const { start: since, end, endExclusive, days } = this.resolveWindow(
-      range,
-      from,
-      to,
-    );
+    const {
+      start: since,
+      end,
+      endExclusive,
+      days,
+      granularity,
+    } = this.resolveWindow(range, from, to);
     const inRange = { gte: since, lt: endExclusive };
     const prevStart = new Date(since);
-    prevStart.setDate(prevStart.getDate() - days);
+    prevStart.setTime(prevStart.getTime() - (endExclusive.getTime() - since.getTime()));
     const prevRange = { gte: prevStart, lt: since };
 
     const paidOrders = (await this.prisma.order.findMany({
@@ -383,6 +423,9 @@ export class DashboardService {
       statusRows,
       tickets,
       newUsers,
+      createdOrders,
+      cancelledOrders,
+      returnTickets,
     ] = await Promise.all([
       this.prisma.order.count({
         where: { status: { in: [OrderStatus.PAID, OrderStatus.CONFIRMED] } },
@@ -445,6 +488,32 @@ export class DashboardService {
         where: { role: StaffRole.CUSTOMER, createdAt: inRange },
         select: { createdAt: true },
       }),
+      this.prisma.order.findMany({
+        where: { createdAt: inRange },
+        select: {
+          status: true,
+          items: { select: { id: true, size: true, quantity: true } },
+        },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          createdAt: inRange,
+          status: {
+            in: [OrderStatus.CANCELLED, OrderStatus.CANCEL_REQUESTED],
+          },
+        },
+        select: {
+          items: { select: { size: true, quantity: true } },
+        },
+      }),
+      this.prisma.supportTicket.findMany({
+        where: {
+          type: SupportTicketType.RETURN,
+          createdAt: inRange,
+          status: { not: SupportTicketStatus.REJECTED },
+        },
+        select: { itemsJson: true },
+      }),
     ]);
 
     const lowStockRows = variants
@@ -459,34 +528,94 @@ export class DashboardService {
       }))
       .slice(0, 25);
 
-    const dayStarts = this.eachDay(since, end);
-    const revenueByDay = dayStarts.map((d) => {
-      const next = new Date(d);
-      next.setDate(next.getDate() + 1);
-      const dayOrders = paidOrders.filter(
-        (o) => o.createdAt >= d && o.createdAt < next,
-      );
-      const dayExpense = ledgerOut
-        .filter((e) => e.createdAt >= d && e.createdAt < next)
-        .reduce((s, e) => s + e.amountPaise, 0);
-      return {
-        date: this.isoDay(d),
-        revenuePaise: dayOrders.reduce((s, o) => s + o.totalPaise, 0),
-        orders: dayOrders.length,
-        expensePaise: dayExpense,
-      };
-    });
+    type BucketRow = {
+      date: string;
+      revenuePaise: number;
+      orders: number;
+      expensePaise: number;
+    };
+    type UserBucket = { date: string; newCustomers: number };
+    type TicketBucket = { date: string; count: number };
 
-    const usersByDay = dayStarts.map((d) => {
-      const next = new Date(d);
-      next.setDate(next.getDate() + 1);
-      return {
-        date: this.isoDay(d),
-        newCustomers: newUsers.filter(
-          (u) => u.createdAt >= d && u.createdAt < next,
-        ).length,
-      };
-    });
+    let revenueByDay: BucketRow[];
+    let usersByDay: UserBucket[];
+    let ticketTrend: TicketBucket[];
+
+    if (granularity === 'hour') {
+      const hours = this.eachHour(since, endExclusive);
+      revenueByDay = hours.map((d) => {
+        const next = new Date(d);
+        next.setHours(next.getHours() + 1);
+        const dayOrders = paidOrders.filter(
+          (o) => o.createdAt >= d && o.createdAt < next,
+        );
+        const dayExpense = ledgerOut
+          .filter((e) => e.createdAt >= d && e.createdAt < next)
+          .reduce((s, e) => s + e.amountPaise, 0);
+        return {
+          date: this.isoHour(d),
+          revenuePaise: dayOrders.reduce((s, o) => s + o.totalPaise, 0),
+          orders: dayOrders.length,
+          expensePaise: dayExpense,
+        };
+      });
+      usersByDay = hours.map((d) => {
+        const next = new Date(d);
+        next.setHours(next.getHours() + 1);
+        return {
+          date: this.isoHour(d),
+          newCustomers: newUsers.filter(
+            (u) => u.createdAt >= d && u.createdAt < next,
+          ).length,
+        };
+      });
+      ticketTrend = hours.map((d) => {
+        const next = new Date(d);
+        next.setHours(next.getHours() + 1);
+        return {
+          date: this.isoHour(d),
+          count: tickets.filter((t) => t.createdAt >= d && t.createdAt < next)
+            .length,
+        };
+      });
+    } else {
+      const dayStarts = this.eachDay(since, end);
+      revenueByDay = dayStarts.map((d) => {
+        const next = new Date(d);
+        next.setDate(next.getDate() + 1);
+        const dayOrders = paidOrders.filter(
+          (o) => o.createdAt >= d && o.createdAt < next,
+        );
+        const dayExpense = ledgerOut
+          .filter((e) => e.createdAt >= d && e.createdAt < next)
+          .reduce((s, e) => s + e.amountPaise, 0);
+        return {
+          date: this.isoDay(d),
+          revenuePaise: dayOrders.reduce((s, o) => s + o.totalPaise, 0),
+          orders: dayOrders.length,
+          expensePaise: dayExpense,
+        };
+      });
+      usersByDay = dayStarts.map((d) => {
+        const next = new Date(d);
+        next.setDate(next.getDate() + 1);
+        return {
+          date: this.isoDay(d),
+          newCustomers: newUsers.filter(
+            (u) => u.createdAt >= d && u.createdAt < next,
+          ).length,
+        };
+      });
+      ticketTrend = dayStarts.map((d) => {
+        const next = new Date(d);
+        next.setDate(next.getDate() + 1);
+        return {
+          date: this.isoDay(d),
+          count: tickets.filter((t) => t.createdAt >= d && t.createdAt < next)
+            .length,
+        };
+      });
+    }
 
     const payerCounts = new Map<string, number>();
     for (const o of paidOrders) {
@@ -521,7 +650,14 @@ export class DashboardService {
     >();
     const sizeMap = new Map<
       string,
-      { name: string; units: number; revenuePaise: number }
+      {
+        name: string;
+        units: number;
+        revenuePaise: number;
+        ordered: number;
+        cancelled: number;
+        returned: number;
+      }
     >();
     const bandMap = new Map<
       string,
@@ -530,6 +666,23 @@ export class DashboardService {
     for (const band of PRICE_BANDS) {
       bandMap.set(band.key, { name: band.label, units: 0, revenuePaise: 0 });
     }
+
+    const ensureSize = (sizeKey: string) => {
+      const key = sizeKey || '—';
+      let row = sizeMap.get(key);
+      if (!row) {
+        row = {
+          name: key,
+          units: 0,
+          revenuePaise: 0,
+          ordered: 0,
+          cancelled: 0,
+          returned: 0,
+        };
+        sizeMap.set(key, row);
+      }
+      return row;
+    };
 
     const productIds = new Set<string>();
     for (const o of paidOrders) {
@@ -550,15 +703,9 @@ export class DashboardService {
         productMap.set(key, prev);
         if (item.productId) productIds.add(item.productId);
 
-        const sizeKey = item.size || '—';
-        const sizePrev = sizeMap.get(sizeKey) || {
-          name: sizeKey,
-          units: 0,
-          revenuePaise: 0,
-        };
+        const sizePrev = ensureSize(item.size || '—');
         sizePrev.units += item.quantity;
         sizePrev.revenuePaise += line;
-        sizeMap.set(sizeKey, sizePrev);
 
         const band =
           PRICE_BANDS.find((b) => item.unitPaise < b.max) ??
@@ -568,6 +715,60 @@ export class DashboardService {
         bPrev.revenuePaise += line;
       }
     }
+
+    for (const o of createdOrders) {
+      for (const item of o.items) {
+        ensureSize(item.size || '—').ordered += item.quantity;
+      }
+    }
+    for (const o of cancelledOrders) {
+      for (const item of o.items) {
+        ensureSize(item.size || '—').cancelled += item.quantity;
+      }
+    }
+
+    const returnLines = returnTickets.flatMap((t) => {
+      const raw = t.itemsJson;
+      return Array.isArray(raw) ? raw : [];
+    }) as { orderItemId?: string; quantity?: number }[];
+    const returnItemIds = Array.from(
+      new Set(
+        returnLines
+          .map((l) => l.orderItemId)
+          .filter((id): id is string => typeof id === 'string' && !!id),
+      ),
+    );
+    const returnItemRows = returnItemIds.length
+      ? await this.prisma.orderItem.findMany({
+          where: { id: { in: returnItemIds } },
+          select: { id: true, size: true },
+        })
+      : [];
+    const returnSizeByItem = new Map(
+      returnItemRows.map((r) => [r.id, r.size || '—']),
+    );
+    for (const line of returnLines) {
+      if (!line.orderItemId) continue;
+      const qty = Math.max(0, Number(line.quantity) || 0);
+      if (!qty) continue;
+      const size = returnSizeByItem.get(line.orderItemId) || '—';
+      ensureSize(size).returned += qty;
+    }
+
+    const totalOrdered = Array.from(sizeMap.values()).reduce(
+      (s, r) => s + r.ordered,
+      0,
+    );
+    const totalCancelled = Array.from(sizeMap.values()).reduce(
+      (s, r) => s + r.cancelled,
+      0,
+    );
+    const totalReturned = Array.from(sizeMap.values()).reduce(
+      (s, r) => s + r.returned,
+      0,
+    );
+    const pct = (n: number, den: number) =>
+      den > 0 ? Math.round((n / den) * 1000) / 10 : 0;
 
     // Coalesce legacy lines (no productId) with catalog lines of the same name
     const coalesced = new Map<
@@ -630,22 +831,27 @@ export class DashboardService {
       'collection',
     );
     const byOccasion = this.rollupTaxonomy(paidOrders, productTax, 'occasion');
-    const bySize = [...sizeMap.values()].sort((a, b) => b.units - a.units);
+    const bySize = Array.from(sizeMap.values())
+      .map((r) => ({
+        name: r.name,
+        units: r.units,
+        revenuePaise: r.revenuePaise,
+        ordered: r.ordered,
+        cancelled: r.cancelled,
+        returned: r.returned,
+        orderedPct: pct(r.ordered, totalOrdered),
+        cancelledPct: pct(r.cancelled, totalCancelled),
+        returnedPct: pct(r.returned, totalReturned),
+      }))
+      .sort(
+        (a, b) =>
+          b.ordered + b.cancelled + b.returned - (a.ordered + a.cancelled + a.returned),
+      );
     const byPriceBand = PRICE_BANDS.map((b) => bandMap.get(b.key)!);
 
     const topProducts = [...productMap.values()]
       .sort((a, b) => b.revenuePaise - a.revenuePaise)
       .slice(0, 10);
-
-    const ticketTrend = dayStarts.map((d) => {
-      const next = new Date(d);
-      next.setDate(next.getDate() + 1);
-      return {
-        date: this.isoDay(d),
-        count: tickets.filter((t) => t.createdAt >= d && t.createdAt < next)
-          .length,
-      };
-    });
 
     const highValue = await this.prisma.order.findMany({
       where: { status: { in: PAID }, createdAt: inRange },
@@ -696,9 +902,9 @@ export class DashboardService {
     if (bySize.length >= 2) {
       const top = bySize[0];
       const bottom = bySize[bySize.length - 1];
-      if (bottom.units > 0 && top.units >= bottom.units * 3) {
+      if (bottom.ordered > 0 && top.ordered >= bottom.ordered * 3) {
         insights.push(
-          `${top.name} sells ${Math.round(top.units / Math.max(1, bottom.units))}× ${bottom.name} — restock ${top.name}`,
+          `${top.name} is ${top.orderedPct}% of ordered units vs ${bottom.name} at ${bottom.orderedPct}%`,
         );
       }
     }
@@ -716,11 +922,11 @@ export class DashboardService {
       insights.push(`Repeat rate ${repeatRatePct}% of paying customers`);
     }
 
-    const prevEndInclusive = new Date(since);
-    prevEndInclusive.setDate(prevEndInclusive.getDate() - 1);
+    const prevEndInclusive = new Date(since.getTime() - 1);
 
     return {
       rangeDays: days,
+      granularity,
       from: this.isoDay(since),
       to: this.isoDay(end),
       previous: {

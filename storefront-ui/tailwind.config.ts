@@ -9,29 +9,39 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // Black / white storefront. Legacy cream/terracotta/sage map to grayscale.
         cream: {
-          DEFAULT: "#F7F1E8",
-          muted: "#EFE6D8",
-          dark: "#E5DFD6",
+          DEFAULT: "#FFFFFF",
+          muted: "#F5F5F5",
+          dark: "#E5E5E5",
+        },
+        paper: {
+          DEFAULT: "#FFFFFF",
+          muted: "#F5F5F5",
+          deep: "#E5E5E5",
         },
         ink: {
-          DEFAULT: "#1A2332",
-          soft: "#3A4658",
+          DEFAULT: "#0A0A0A",
+          soft: "#2A2A2A",
         },
         terracotta: {
-          DEFAULT: "#C45C3E",
-          light: "#D4785C",
+          DEFAULT: "#0A0A0A",
+          light: "#525252",
+        },
+        sage: {
+          DEFAULT: "#737373",
+          deep: "#0A0A0A",
+          muted: "#A3A3A3",
         },
         gold: {
-          DEFAULT: "#B08D57",
-          dim: "#967544",
+          DEFAULT: "#525252",
+          dim: "#404040",
         },
-        olive: "#5C6B4A",
-        sage: "#8A9A90",
-        indigo: "#1A2332",
-        transit: "#C45C3E",
-        muted: "#6E5F54",
-        line: "rgba(26, 35, 50, 0.12)",
+        olive: "#404040",
+        indigo: "#0A0A0A",
+        transit: "#525252",
+        muted: "#737373",
+        line: "rgba(0, 0, 0, 0.12)",
       },
       fontFamily: {
         serif: ["var(--font-display)", "Georgia", "serif"],
@@ -41,7 +51,7 @@ const config: Config = {
         site: "100%",
       },
       boxShadow: {
-        card: "0 10px 28px rgba(26, 35, 50, 0.08)",
+        card: "0 10px 28px rgba(0, 0, 0, 0.08)",
       },
     },
   },

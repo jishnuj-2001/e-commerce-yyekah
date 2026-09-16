@@ -1,93 +1,16 @@
 import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CatalogOptionType, StaffRole } from '@prisma/client';
-import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { Public } from '../../common/auth/public.decorator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
+import { isStorefrontTestAuth } from '../../common/auth/storefront-auth.util';
 import { CatalogService } from '../catalog/catalog.service';
 import { ContentService } from '../content/content.service';
+import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { SettingsService } from './settings.service';
-
-class UpdateSettingsDto {
-  @IsOptional()
-  @IsString()
-  supportEmail?: string | null;
-
-  @IsOptional()
-  @IsString()
-  supportPhone?: string | null;
-
-  @IsOptional()
-  @IsString()
-  gstin?: string | null;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  freeShippingMinPaise?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  flatShippingPaise?: number;
-
-  @IsOptional()
-  @IsString()
-  announcement?: string | null;
-
-  @IsOptional()
-  @IsString()
-  defaultCourier?: string;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  returnWindowDays?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  returnShipBackDays?: number;
-
-  @IsOptional()
-  @IsString()
-  legalEntityName?: string | null;
-
-  @IsOptional()
-  @IsString()
-  registeredAddress?: string | null;
-
-  @IsOptional()
-  @IsString()
-  pan?: string | null;
-
-  @IsOptional()
-  @IsString()
-  grievanceOfficerName?: string | null;
-
-  @IsOptional()
-  @IsString()
-  grievanceOfficerDesignation?: string | null;
-
-  @IsOptional()
-  @IsString()
-  grievanceOfficerEmail?: string | null;
-
-  @IsOptional()
-  @IsString()
-  grievanceOfficerPhone?: string | null;
-
-  @IsOptional()
-  @IsString()
-  paymentMethods?: string | null;
-}
 
 @Controller()
 export class SettingsController {
@@ -95,24 +18,30 @@ export class SettingsController {
     private readonly settings: SettingsService,
     private readonly catalog: CatalogService,
     private readonly content: ContentService,
+    private readonly config: ConfigService,
   ) {}
 
   @Public()
   @Get('storefront/bootstrap')
   async bootstrap() {
-    const [s, categoryOpts, collectionOpts] = await Promise.all([
+    const [s, categoryOpts, seasonal, commerce] = await Promise.all([
       this.settings.get(),
       this.catalog.listOptions(CatalogOptionType.CATEGORY),
-      this.catalog.listOptions(CatalogOptionType.COLLECTION),
+      this.catalog.listSeasonalFilterOptions(),
+      this.settings.getPublicCommercePolicy(),
     ]);
-    return {
+    const payload = {
       announcement: s.announcement,
       freeShippingMinPaise: s.freeShippingMinPaise,
       flatShippingPaise: s.flatShippingPaise,
       supportEmail: s.supportEmail,
       supportPhone: s.supportPhone,
-      returnWindowDays: s.returnWindowDays,
-      returnShipBackDays: s.returnShipBackDays,
+      returnWindowDays: commerce.returnWindowDays,
+      returnShipBackDays: commerce.returnShipBackDays,
+      reverseMode: commerce.reverseMode,
+      returnsEnabled: commerce.returnsEnabled,
+      exchangePreferred: commerce.exchangePreferred,
+      reversePickupFeeMinor: commerce.reversePickupFeeMinor,
       gstin: s.gstin,
       legalEntityName: s.legalEntityName,
       registeredAddress: s.registeredAddress,
@@ -120,15 +49,30 @@ export class SettingsController {
       grievanceOfficerDesignation: s.grievanceOfficerDesignation,
       grievanceOfficerEmail: s.grievanceOfficerEmail,
       grievanceOfficerPhone: s.grievanceOfficerPhone,
-      paymentMethods: (s as { paymentMethods?: string }).paymentMethods
-        ? String((s as { paymentMethods?: string }).paymentMethods)
-            .split(",")
+      storeName: s.storeName,
+      brandAccent: s.brandAccent,
+      brandBackground: s.brandBackground,
+      aboutBody: s.aboutBody,
+      navJson: s.navJson,
+      maintenanceMode: s.maintenanceMode,
+      checkoutPaused: s.checkoutPaused,
+      showInterestEnabled: s.showInterestEnabled,
+      reviewsEnabled: s.reviewsEnabled,
+      cookieBannerEnabled: s.cookieBannerEnabled,
+      storefrontTestAuth: isStorefrontTestAuth(this.config),
+      paymentMethods: s.paymentMethods
+        ? String(s.paymentMethods)
+            .split(',')
             .map((m) => m.trim())
             .filter(Boolean)
-        : ["UPI", "Cards", "Netbanking", "Wallets"],
+        : ['UPI', 'Cards', 'Netbanking', 'Wallets'],
       categories: categoryOpts.map((o) => o.label),
-      collections: collectionOpts.map((o) => o.label),
+      /** Seasonal edition filter values (period codes) */
+      collections: seasonal.map((c) => c.value),
+      /** Labels for shop filter chips */
+      collectionOptions: seasonal,
     };
+    return payload;
   }
 
   @Public()

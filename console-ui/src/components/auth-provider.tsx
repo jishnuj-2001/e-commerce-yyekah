@@ -12,31 +12,34 @@ import {
   StaffRole,
   SessionUser,
   SESSION_UPDATED_EVENT,
-  clearSession,
   ensureFreshSession,
+  establishCognitoSession,
+  establishMockSession,
   loadSession,
+  logoutConsoleSession,
   saveSession,
-  fetchAdminMe,
+  profileFromMe,
 } from "@/lib/auth";
-import { cognitoPasswordLogin, isCognitoAuthMode } from "@/lib/cognito";
+import { isCognitoAuthMode } from "@/lib/auth-mode";
+
+type CognitoLoginResult =
+  | { ok: true }
+  | { ok: false; needsNewPassword: true; session: string; email: string };
 
 type AuthContextValue = {
   user: SessionUser | null;
   ready: boolean;
   authMode: "mock" | "cognito";
   loginMock: (role: StaffRole) => Promise<void>;
-  loginCognito: (email: string, password: string) => Promise<void>;
+  loginCognito: (
+    email: string,
+    password: string,
+    opts?: { newPassword?: string; session?: string },
+  ) => Promise<CognitoLoginResult>;
   logout: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-const NAMES: Record<StaffRole, string> = {
-  OWNER: "Founder",
-  ADMIN: "Studio Admin",
-  OPS: "Packing Desk",
-  VIEWER: "Observer",
-};
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -48,9 +51,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => {
     let cancelled = false;
     (async () => {
-      await ensureFreshSession();
+      const session = await ensureFreshSession();
       if (!cancelled) {
-        setUser(loadSession());
+        setUser(session ?? loadSession());
         setReady(true);
       }
     })();
@@ -64,39 +67,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loginMock = useCallback(async (role: StaffRole) => {
-    const me = await fetchAdminMe({ role });
-    const next: SessionUser = {
-      sub: me.sub || "local-mock",
-      email: me.email || `${role.toLowerCase()}@yyekah.local`,
-      name: NAMES[role],
-      role: me.role || role,
-      permissions: me.permissions,
-      staffStatus: me.staffStatus,
-    };
+    const me = await establishMockSession(role);
+    const next = profileFromMe(me);
     saveSession(next);
     setUser(next);
   }, []);
 
-  const loginCognito = useCallback(async (email: string, password: string) => {
-    const tokens = await cognitoPasswordLogin(email, password);
-    const me = await fetchAdminMe({ idToken: tokens.idToken });
-    const next: SessionUser = {
-      sub: me.sub || tokens.sub,
-      email: me.email || tokens.email,
-      name: tokens.name,
-      role: me.role || tokens.role,
-      permissions: me.permissions,
-      staffStatus: me.staffStatus,
-      idToken: tokens.idToken,
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    };
-    saveSession(next);
-    setUser(next);
-  }, []);
+  const loginCognito = useCallback(
+    async (
+      email: string,
+      password: string,
+      opts?: { newPassword?: string; session?: string },
+    ): Promise<CognitoLoginResult> => {
+      const { cognitoPasswordLogin } = await import("@/lib/cognito");
+      const result = await cognitoPasswordLogin(email, password, opts);
+      if (result.needsNewPassword) {
+        return {
+          ok: false,
+          needsNewPassword: true,
+          session: result.session,
+          email: result.email,
+        };
+      }
+      const me = await establishCognitoSession({
+        idToken: result.idToken,
+        refreshToken: result.refreshToken,
+      });
+      const next: SessionUser = {
+        ...profileFromMe(me),
+        email: me.email || result.email,
+      };
+      saveSession(next);
+      setUser(next);
+      return { ok: true };
+    },
+    [],
+  );
 
   const logout = useCallback(() => {
-    clearSession();
+    void logoutConsoleSession();
     setUser(null);
   }, []);
 

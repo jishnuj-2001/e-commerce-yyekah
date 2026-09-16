@@ -1,5 +1,7 @@
 *.js
 !jest.config.js
+!lib/static-spa-rewrite-fn.js
+!lambda/customer-otp/*.js
 *.d.ts
 node_modules
 

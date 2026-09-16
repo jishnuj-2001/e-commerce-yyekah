@@ -9,7 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { CouponType, StaffRole } from '@prisma/client';
+import { CouponAppliesTo, CouponType, StaffRole } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -18,7 +18,9 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Max,
   Min,
+  ValidateIf,
 } from 'class-validator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -40,6 +42,7 @@ class CreateCouponDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   value!: number;
 
   @IsOptional()
@@ -49,15 +52,19 @@ class CreateCouponDto {
   minSubtotalPaise?: number;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null)
   @Type(() => Number)
   @IsInt()
-  usageLimit?: number;
+  @Min(1)
+  usageLimit?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   startsAt?: string;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   endsAt?: string;
 
@@ -68,6 +75,19 @@ class CreateCouponDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsEnum(CouponAppliesTo)
+  appliesTo?: CouponAppliesTo;
+
+  @IsOptional()
+  @IsString({ each: true })
+  targetIds?: string[];
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsString()
+  marketId?: string | null;
 }
 
 class UpdateCouponDto {
@@ -83,23 +103,29 @@ class UpdateCouponDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   value?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(0)
   minSubtotalPaise?: number;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null)
   @Type(() => Number)
   @IsInt()
+  @Min(1)
   usageLimit?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   startsAt?: string | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
   @IsString()
   endsAt?: string | null;
 
@@ -110,6 +136,19 @@ class UpdateCouponDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsEnum(CouponAppliesTo)
+  appliesTo?: CouponAppliesTo;
+
+  @IsOptional()
+  @IsString({ each: true })
+  targetIds?: string[];
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsString()
+  marketId?: string | null;
 }
 
 class CreateBannerDto {
@@ -147,6 +186,16 @@ class CreateBannerDto {
   @IsOptional()
   @IsString()
   endsAt?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsIn(['SALE', 'COUPON'])
+  linkKind?: 'SALE' | 'COUPON' | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  linkId?: string | null;
 }
 
 class UpdateBannerDto {
@@ -186,6 +235,16 @@ class UpdateBannerDto {
   @IsOptional()
   @IsString()
   endsAt?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsIn(['SALE', 'COUPON'])
+  linkKind?: 'SALE' | 'COUPON' | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  linkId?: string | null;
 }
 
 class CreateSaleDto {
@@ -196,8 +255,8 @@ class CreateSaleDto {
   @IsString()
   label?: string;
 
-  @IsIn(['ALL', 'COLLECTION', 'CATEGORY'])
-  scope!: 'ALL' | 'COLLECTION' | 'CATEGORY';
+  @IsIn(['ALL', 'COLLECTION', 'CATEGORY', 'OCCASION'])
+  scope!: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
 
   @IsOptional()
   @IsString()
@@ -206,6 +265,7 @@ class CreateSaleDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(90)
   percentOff!: number;
 
   @IsOptional()
@@ -231,8 +291,8 @@ class UpdateSaleDto {
   label?: string | null;
 
   @IsOptional()
-  @IsIn(['ALL', 'COLLECTION', 'CATEGORY'])
-  scope?: 'ALL' | 'COLLECTION' | 'CATEGORY';
+  @IsIn(['ALL', 'COLLECTION', 'CATEGORY', 'OCCASION'])
+  scope?: 'ALL' | 'COLLECTION' | 'CATEGORY' | 'OCCASION';
 
   @IsOptional()
   @IsString()
@@ -242,6 +302,7 @@ class UpdateSaleDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(90)
   percentOff?: number;
 
   @IsOptional()

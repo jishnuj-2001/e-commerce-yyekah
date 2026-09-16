@@ -1,54 +1,91 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 
-const STEPS = ["Bag", "Details", "Payment", "Done"] as const;
+/** Pre-pay is one Bag step (items + address + coupons), then payment, then done. */
+const STEPS = ["Bag", "Payment", "Done"] as const;
 
-export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 | 4 }) {
+function scrollTrainToTop() {
+  window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+}
+
+export default function CheckoutStepper({
+  current,
+  scrollOnMount = true,
+}: {
+  current: 1 | 2 | 3;
+  /** Bag checkout is already at the right place; Razorpay must not yank it. */
+  scrollOnMount?: boolean;
+}) {
+  useEffect(() => {
+    if (!scrollOnMount) return;
+    scrollTrainToTop();
+  }, [current, scrollOnMount]);
+
   return (
-    <ol className="mx-auto mb-8 flex max-w-xl items-center justify-center gap-2 md:mb-10 md:gap-4">
-      {STEPS.map((label, i) => {
-        const n = i + 1;
-        const done = n < current;
-        const active = n === current;
-        return (
-          <li
-            key={label}
-            className="flex items-center gap-2 transition duration-300"
-          >
-            {n === 1 ? (
-              <Link href="/cart" className="flex items-center gap-2">
-                <StepDot n={n} done={done} active={active} />
-                <span
-                  className={`text-xs transition duration-300 ${
-                    active ? "text-terracotta" : "text-muted"
-                  }`}
+    <nav
+      aria-label="Checkout progress"
+      className="mb-8 flex max-w-full justify-center overflow-x-clip px-1 sm:mb-10"
+    >
+      <ol className="inline-flex max-w-full shrink items-center">
+        {STEPS.map((label, i) => {
+          const n = i + 1;
+          const done = n < current;
+          const active = n === current;
+          return (
+            <li key={label} className="flex items-center">
+              {n === 1 ? (
+                <Link
+                  href="/cart"
+                  aria-label={label}
+                  className="flex items-center gap-1.5 sm:gap-2"
                 >
-                  {label}
-                </span>
-              </Link>
-            ) : (
-              <>
-                <StepDot n={n} done={done} active={active} />
-                <span
-                  className={`hidden text-xs transition duration-300 sm:inline ${
-                    active ? "text-terracotta" : "text-muted"
-                  }`}
+                  <StepMark n={n} done={done} active={active} />
+                  <span
+                    className={`hidden text-[10px] font-medium uppercase tracking-[0.16em] sm:inline ${
+                      active
+                        ? "text-[color:var(--madder)]"
+                        : done
+                          ? "text-ink"
+                          : "text-ink/35"
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </Link>
+              ) : (
+                <div
+                  className="flex items-center gap-1.5 sm:gap-2"
+                  aria-label={label}
                 >
-                  {label}
-                </span>
-              </>
-            )}
-            {n < 4 && (
-              <span
-                className={`mx-1 h-px w-6 transition-[background-color,width] duration-500 md:w-10 ${
-                  done ? "bg-sage" : "bg-cream-dark"
-                }`}
-              />
-            )}
-          </li>
-        );
-      })}
-    </ol>
+                  <StepMark n={n} done={done} active={active} />
+                  <span
+                    className={`hidden text-[10px] font-medium uppercase tracking-[0.16em] sm:inline ${
+                      active
+                        ? "text-[color:var(--madder)]"
+                        : done
+                          ? "text-ink"
+                          : "text-ink/35"
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </div>
+              )}
+              {i < STEPS.length - 1 ? (
+                <span
+                  className={`mx-2 h-px w-6 shrink-0 sm:mx-4 sm:w-14 ${
+                    n < current ? "bg-[color:var(--sage)]" : "bg-ink/12"
+                  }`}
+                  aria-hidden
+                />
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 
@@ -56,13 +93,22 @@ export default function CheckoutStepper({ current }: { current: 1 | 2 | 3 | 4 })
 export function PostPaymentShell({
   step,
   children,
+  wide = false,
 }: {
-  step: 3 | 4;
+  step: 2 | 3;
   children: ReactNode;
+  /** Paid confirmation matches order-details column width. */
+  wide?: boolean;
 }) {
+  useEffect(() => {
+    scrollTrainToTop();
+  }, [step]);
+
   return (
-    <div className="container-site py-6 md:py-10">
-      <div className="confirm-reveal mx-auto max-w-lg">
+    <div className="container-site page-enter overflow-x-clip py-8 md:py-12">
+      <div
+        className={`mx-auto min-w-0 overflow-x-clip ${wide ? "max-w-2xl" : "max-w-lg"}`}
+      >
         <CheckoutStepper current={step} />
         {children}
       </div>
@@ -70,16 +116,25 @@ export function PostPaymentShell({
   );
 }
 
-function StepDot({ n, done, active }: { n: number; done: boolean; active: boolean }) {
+function StepMark({
+  n,
+  done,
+  active,
+}: {
+  n: number;
+  done: boolean;
+  active: boolean;
+}) {
   return (
     <span
-      className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] transition duration-500 ${
+      className={`flex h-5 w-5 shrink-0 items-center justify-center text-[9px] tabular-nums ${
         done
-          ? "scale-100 bg-sage text-white"
+          ? "bg-[color:var(--sage)] text-white"
           : active
-            ? "scale-110 bg-terracotta text-white shadow-[0_0_0_4px_rgba(197,112,78,0.18)]"
-            : "bg-cream-dark text-muted"
+            ? "bg-[color:var(--madder)] text-white sf-pipeline-current"
+            : "text-ink/30"
       }`}
+      aria-current={active ? "step" : undefined}
     >
       {done ? "✓" : n}
     </span>

@@ -1,12 +1,32 @@
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import cookieParser from 'cookie-parser';
+import { json, urlencoded, type Request } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { allowedCorsOrigins } from './common/http/cors-origins';
+
+/** JSON bodies are small now — photos upload to S3, not as data-URLs. */
+const BODY_LIMIT = '1mb';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create(AppModule, {
+    rawBody: true,
+    bodyParser: false,
+  });
   const config = app.get(ConfigService);
+
+  app.use(
+    json({
+      limit: BODY_LIMIT,
+      verify: (req: Request, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
+  app.use(urlencoded({ extended: true, limit: BODY_LIMIT }));
+  app.use(cookieParser());
 
   app.use(
     helmet({
@@ -15,13 +35,23 @@ async function bootstrap() {
     }),
   );
 
-  const origins = (config.get<string>('CORS_ORIGINS') || '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
+  const origins = allowedCorsOrigins(config);
 
   app.enableCors({
-    origin: origins.length ? origins : true,
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allow?: boolean) => void,
+    ) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (origins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Mock-Role'],
   });

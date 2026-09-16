@@ -26,7 +26,6 @@ export default function InlineEmailVerify({
   const [email, setEmail] = useState(initialEmail || "");
   const [contactPending, setContactPending] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
-  const [devHint, setDevHint] = useState<string | null>(null);
   const [otpDigits, setOtpDigits] = useState<string[]>(
     Array(OTP_LEN).fill(""),
   );
@@ -53,8 +52,7 @@ export default function InlineEmailVerify({
       const res = await requestContactOtp({ email: email.trim() });
       setOtpSent(true);
       setOtpDigits(Array(OTP_LEN).fill(""));
-      setDevHint(res.devHint || null);
-      toast(`OTP sent to ${res.destination}`, "success");
+      toast(`OTP emailed to ${res.destination}`, "success");
     } catch (e) {
       const msg = (e as Error).message;
       setError(msg);
@@ -73,7 +71,6 @@ export default function InlineEmailVerify({
       await refresh();
       setOtpSent(false);
       setOtpDigits(Array(OTP_LEN).fill(""));
-      setDevHint(null);
       toast("Email verified", "success");
       onVerified?.(email.trim());
     } catch (e) {
@@ -101,7 +98,6 @@ export default function InlineEmailVerify({
             setError(null);
             if (otpSent) {
               setOtpSent(false);
-              setDevHint(null);
             }
           }}
           autoComplete="email"
@@ -111,7 +107,7 @@ export default function InlineEmailVerify({
       {showVerify && !otpSent ? (
         <button
           type="button"
-          className="btn-primary text-[11px] disabled:opacity-60"
+          className="cta-link text-[11px] disabled:opacity-60"
           disabled={contactPending}
           onClick={() => void sendOtp()}
         >
@@ -121,16 +117,11 @@ export default function InlineEmailVerify({
         </button>
       ) : null}
       {otpSent ? (
-        <div className="border border-line bg-cream-muted/40 p-4">
+        <div className="border border-line bg-paper-muted/40 p-4">
           <p className="text-sm text-ink">
             Enter the code sent to{" "}
             <span className="font-medium">{email.trim()}</span>
           </p>
-          {devHint ? (
-            <p className="mt-2 text-xs text-ink/80">
-              Dev: test code <strong>000000</strong>
-            </p>
-          ) : null}
           <div
             className="mt-3 flex justify-between gap-2"
             role="group"
@@ -139,7 +130,7 @@ export default function InlineEmailVerify({
             {otpDigits.map((d, i) => (
               <input
                 key={i}
-                className="h-11 w-10 border border-line bg-white text-center text-lg tabular-nums outline-none focus:border-terracotta sm:w-11"
+                className="h-11 w-10 border border-line bg-white text-center text-lg tabular-nums outline-none focus:border-ink sm:w-11"
                 inputMode="numeric"
                 maxLength={1}
                 value={d}
@@ -176,7 +167,7 @@ export default function InlineEmailVerify({
           </div>
           <button
             type="button"
-            className="mt-3 text-[11px] font-medium uppercase tracking-[0.14em] text-terracotta hover:underline disabled:opacity-60"
+            className="mt-3 text-[11px] font-medium uppercase tracking-[0.14em] text-ink hover:underline disabled:opacity-60"
             disabled={contactPending}
             onClick={() => void sendOtp()}
           >
@@ -184,7 +175,7 @@ export default function InlineEmailVerify({
           </button>
         </div>
       ) : null}
-      {error ? <p className="text-sm text-terracotta">{error}</p> : null}
+      {error ? <p className="text-sm text-ink">{error}</p> : null}
     </div>
   );
 }

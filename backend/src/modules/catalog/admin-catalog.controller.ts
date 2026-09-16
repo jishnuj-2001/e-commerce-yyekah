@@ -10,7 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { CatalogOptionType, ProductStatus, StaffRole } from '@prisma/client';
+import { CatalogOptionType, ProductQuestionStatus, ProductStatus, StaffRole } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
@@ -21,13 +21,19 @@ import {
   IsOptional,
   IsString,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
+import {
+  CurrentUser,
+  type AuthUser,
+} from '../../common/auth/current-user.decorator';
 import { AdminCatalogService } from './admin-catalog.service';
+import { ProductQuestionsService } from './product-questions.service';
 
 class ImageDto {
   @IsString()
@@ -74,6 +80,24 @@ class AttributeDto {
   @IsArray()
   @IsString({ each: true })
   values!: string[];
+}
+
+class ModelLinkDto {
+  @IsString()
+  modelId!: string;
+
+  @IsOptional()
+  @IsString()
+  wearingSize?: string | null;
+
+  @IsOptional()
+  @IsString()
+  fitNote?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  sortOrder?: number;
 }
 
 class CreateProductDto {
@@ -143,6 +167,11 @@ class CreateProductDto {
   measurementsJson?: unknown;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  lookProductIds?: string[];
+
+  @IsOptional()
   @IsBoolean()
   isOriginal?: boolean;
 
@@ -190,6 +219,27 @@ class CreateProductDto {
   @ValidateNested({ each: true })
   @Type(() => AttributeDto)
   attributes?: AttributeDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ModelLinkDto)
+  modelLinks?: ModelLinkDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  badgeIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  metaobjectIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  editionIds?: string[];
 }
 
 class UpdateProductDto {
@@ -262,6 +312,11 @@ class UpdateProductDto {
   measurementsJson?: unknown;
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  lookProductIds?: string[] | null;
+
+  @IsOptional()
   @IsBoolean()
   isOriginal?: boolean;
 
@@ -298,6 +353,27 @@ class UpdateProductDto {
   @ValidateNested({ each: true })
   @Type(() => AttributeDto)
   attributes?: AttributeDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ModelLinkDto)
+  modelLinks?: ModelLinkDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  badgeIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  metaobjectIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  editionIds?: string[];
 }
 
 class SetImagesDto {
@@ -305,6 +381,14 @@ class SetImagesDto {
   @ValidateNested({ each: true })
   @Type(() => ImageDto)
   images!: ImageDto[];
+}
+
+class SaveProductDraftDto extends UpdateProductDto {
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ImageDto)
+  imageUrls?: ImageDto[];
 }
 
 class CreateOptionDto {
@@ -526,12 +610,35 @@ class BulkStatusDto {
   status!: ProductStatus;
 }
 
+class AnswerProductQuestionDto {
+  @IsString()
+  @MinLength(1)
+  body!: string;
+
+  @IsOptional()
+  @IsArray()
+  attachments?: {
+    name: string;
+    contentType: string;
+    dataUrl: string;
+  }[];
+}
+
+class ConvertProductQuestionDto {
+  @IsString()
+  @MinLength(3)
+  orderNumber!: string;
+}
+
 @Controller('admin/catalog')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(StaffRole.OWNER, StaffRole.ADMIN)
 @RequirePermission('catalog')
 export class AdminCatalogController {
-  constructor(private readonly catalog: AdminCatalogService) {}
+  constructor(
+    private readonly catalog: AdminCatalogService,
+    private readonly questions: ProductQuestionsService,
+  ) {}
 
   @RequirePermission('master_data')
   @Get('options')
@@ -680,7 +787,7 @@ export class AdminCatalogController {
   }
 
   @Get('reviews')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  @RequirePermission('reviews')
   listReviews(
     @Query('q') q?: string,
     @Query('hidden') hidden?: string,
@@ -697,12 +804,61 @@ export class AdminCatalogController {
   }
 
   @Patch('reviews/:id')
-  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  @RequirePermission('reviews')
   setReviewHidden(
     @Param('id') id: string,
     @Body() body: { hidden: boolean },
   ) {
     return this.catalog.setReviewHidden(id, Boolean(body.hidden));
+  }
+
+  @Get('product-questions')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS, StaffRole.VIEWER)
+  listProductQuestions(
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const parsed =
+      status &&
+      ['OPEN', 'ANSWERED', 'REJECTED'].includes(status.toUpperCase())
+        ? (status.toUpperCase() as ProductQuestionStatus)
+        : undefined;
+    return this.questions.listAdmin({
+      status: parsed,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
+  }
+
+  @Post('product-questions/:id/answer')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  async answerProductQuestion(
+    @Param('id') id: string,
+    @Body() body: AnswerProductQuestionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    const staff = await this.questions.resolveStaffUser(user);
+    return this.questions.answer(id, {
+      body: body.body,
+      attachments: body.attachments,
+      staffUserId: staff.id,
+    });
+  }
+
+  @Post('product-questions/:id/reject')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  rejectProductQuestion(@Param('id') id: string) {
+    return this.questions.reject(id);
+  }
+
+  @Post('product-questions/:id/convert-to-support')
+  @Roles(StaffRole.OWNER, StaffRole.ADMIN, StaffRole.OPS)
+  convertProductQuestion(
+    @Param('id') id: string,
+    @Body() body: ConvertProductQuestionDto,
+  ) {
+    return this.questions.convertToSupport(id, body.orderNumber);
   }
 
   @Post('products/bulk-status')
@@ -726,14 +882,37 @@ export class AdminCatalogController {
     return this.catalog.update(id, body);
   }
 
+  @Post('products/:id/draft')
+  saveDraft(@Param('id') id: string, @Body() body: SaveProductDraftDto) {
+    return this.catalog.saveDraft(id, body);
+  }
+
+  @Post('products/:id/publish')
+  publishDraft(@Param('id') id: string) {
+    return this.catalog.publishDraft(id);
+  }
+
+  @Post('products/:id/draft/reset')
+  resetDraft(@Param('id') id: string) {
+    return this.catalog.resetDraft(id);
+  }
+
   @Delete('products/:id')
-  archive(@Param('id') id: string) {
-    return this.catalog.archive(id);
+  hardDelete(@Param('id') id: string) {
+    return this.catalog.hardDelete(id);
   }
 
   @Post('products/:id/variants')
   upsertVariant(@Param('id') id: string, @Body() body: VariantDto) {
     return this.catalog.upsertVariant(id, body);
+  }
+
+  @Delete('products/:id/variants/:variantId')
+  deleteVariant(
+    @Param('id') id: string,
+    @Param('variantId') variantId: string,
+  ) {
+    return this.catalog.deleteVariant(id, variantId);
   }
 
   @Put('products/:id/images')

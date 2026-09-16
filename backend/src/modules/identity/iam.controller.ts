@@ -21,7 +21,6 @@ import {
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthUser } from '../../common/auth/current-user.decorator';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { Roles } from '../../common/auth/roles.decorator';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { RequirePermission } from '../../common/auth/require-permission.decorator';
 import { AuditService } from '../alerts/alerts.service';
@@ -75,9 +74,21 @@ class UpdateStaffDto {
   staffStatus?: StaffStatus;
 }
 
+class CreateStaffDto {
+  @IsString()
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @IsString()
+  consoleRoleId!: string;
+}
+
 @Controller('admin/iam')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
 @RequirePermission('iam')
 export class IamController {
   constructor(private readonly iam: IamService) {}
@@ -116,6 +127,11 @@ export class IamController {
     return this.iam.listUsers();
   }
 
+  @Post('users')
+  createUser(@Body() body: CreateStaffDto, @CurrentUser() actor: AuthUser) {
+    return this.iam.createStaff({ ...body, actor });
+  }
+
   @Patch('users/:id')
   updateUser(
     @Param('id') id: string,
@@ -128,7 +144,6 @@ export class IamController {
 
 @Controller('admin/audit')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(StaffRole.OWNER, StaffRole.ADMIN)
 @RequirePermission('audit')
 export class AuditController {
   constructor(private readonly audit: AuditService) {}

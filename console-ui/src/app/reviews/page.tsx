@@ -15,6 +15,7 @@ import { useToast } from "@/components/toast";
 import { useConfirm } from "@/components/confirm-dialog";
 import { consoleApi } from "@/lib/api";
 import { formatDate } from "@/lib/mock-data";
+import { Thumb } from "@/components/thumb";
 
 type ReviewRow = {
   id: string;
@@ -24,7 +25,13 @@ type ReviewRow = {
   body: string;
   hidden: boolean;
   createdAt: string;
-  product: { id: string; name: string; slug: string };
+  product: {
+    id: string;
+    name: string;
+    slug: string;
+    images?: { url: string; alt?: string | null }[];
+  };
+  images?: { id?: string; url: string; alt?: string | null }[];
 };
 
 export default function ReviewsPage() {
@@ -82,30 +89,41 @@ export default function ReviewsPage() {
   }
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN", "OPS", "VIEWER"]}>
+    <RequireRole permission="reviews">
       <PageHeader
         eyebrow="Catalog"
         title="Reviews"
         description="Moderate product reviews. Hidden reviews disappear from the storefront and stop counting toward rating."
       />
-      <div className="mb-4 max-w-md">
-        <ListSearch value={q} onChange={setQ} placeholder="Search reviews…" />
-      </div>
-      <Panel>
+      <Panel flush className="overflow-hidden">
+        <div className="sticky top-0 z-[1] border-b border-line bg-[var(--paper-deep)]/95 backdrop-blur-sm">
+          <div className="px-3 py-2">
+            <ListSearch value={q} onChange={setQ} placeholder="Search reviews…" />
+          </div>
+        </div>
         {loading ? (
-          <TableSkeleton rows={6} />
+          <div className="p-4">
+            <TableSkeleton rows={6} />
+          </div>
         ) : items.length === 0 ? (
-          <EmptyState
-            title="No reviews yet"
-            description="Customer reviews will appear here for moderation."
-          />
+          <div className="p-6">
+            <EmptyState
+              title="No reviews yet"
+              description="Customer reviews will appear here for moderation."
+            />
+          </div>
         ) : (
-          <ul className="divide-y divide-line">
+          <ul className="divide-y divide-line px-4">
             {items.map((row) => (
               <li
                 key={row.id}
                 className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between"
               >
+                <Thumb
+                  src={row.product.images?.[0]?.url}
+                  alt=""
+                  className="h-14 w-11"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="font-medium text-ink">{row.product.name}</p>
@@ -123,6 +141,26 @@ export default function ReviewsPage() {
                     {row.title ? ` · ${row.title}` : ""}
                   </p>
                   <p className="mt-1 text-sm text-ink/80">{row.body}</p>
+                  {row.images && row.images.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {row.images.map((img, i) => (
+                        <a
+                          key={img.id || `${row.id}-${i}`}
+                          href={img.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="relative block h-12 w-12 overflow-hidden rounded border border-line bg-[rgba(148,163,184,0.12)]"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={img.url}
+                            alt={img.alt || ""}
+                            className="h-full w-full object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
                 <Button
                   size="sm"

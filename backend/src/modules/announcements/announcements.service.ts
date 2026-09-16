@@ -7,12 +7,18 @@ import {
   AnnouncementCampaignStatus,
   AnnouncementDeliveryStatus,
   AnnouncementType,
-  CouponType,
+  CouponAppliesTo,
   StaffRole,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { safeCampaignHref } from '../../common/http/safe-href';
 import { AlertsService } from '../alerts/alerts.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { absoluteStorefrontHref } from '../notifications/email-layout';
+import {
+  formatCouponOfferCopy,
+  shopCtaForCoupon,
+} from '../promotions/coupon-copy';
 
 @Injectable()
 export class AnnouncementsService {
@@ -21,6 +27,203 @@ export class AnnouncementsService {
     private readonly notifications: NotificationsService,
     private readonly alerts: AlertsService,
   ) {}
+
+  /**
+   * Shopper audience: CUSTOMER accounts, plus any account that has placed orders
+   * (staff who also shop on the same User row — e.g. OWNER with a storefront login).
+   */
+  private shopperAudienceWhere() {
+    return {
+      OR: [
+        { role: StaffRole.CUSTOMER },
+        { orders: { some: {} } },
+      ],
+    };
+  }
+
+  /**
+   * Opted-in shoppers with a verified profile email (not checkout email).
+   */
+  private async listOptedInRecipients(): Promise<
+    { userId: string; email: string }[]
+  > {
+    const shoppers = await this.prisma.user.findMany({
+      where: {
+        AND: [
+          this.shopperAudienceWhere(),
+          {
+            announceEmailOptIn: true,
+            emailVerifiedAt: { not: null },
+            email: { not: null },
+          },
+        ],
+      },
+      select: { id: true, email: true },
+    });
+
+    const byEmail = new Map<string, { userId: string; email: string }>();
+    for (const u of shoppers) {
+      const email = u.email?.trim().toLowerCase();
+      if (!email?.includes('@')) continue;
+      if (byEmail.has(email)) continue;
+      byEmail.set(email, { userId: u.id, email });
+    }
+    return [...byEmail.values()];
+  }
+
+  async resolveSendAudience(
+    requested?: string[],
+    opts?: { couponId?: string },
+  ): Promise<{
+    customers: number;
+    optedIn: number;
+    optedInWithEmail: number;
+    optedInNoEmail: number;
+    optedOut: number;
+    override: boolean;
+    audienceLabel: string;
+    eligible: { userId: string; email: string }[];
+    skipped: { email: string; reason: string }[];
+  }> {
+    const stats = await this.audienceStats();
+    let pool = await this.listOptedInRecipients();
+    let audienceLabel = `${pool.length} opted-in`;
+
+    if (opts?.couponId) {
+      const coupon = await this.prisma.coupon.findUnique({
+        where: { id: opts.couponId },
+        select: { appliesTo: true, targetIds: true },
+      });
+      if (coupon?.appliesTo === CouponAppliesTo.CUSTOMERS) {
+        const targets = new Set(
+          coupon.targetIds.map((t) => t.trim().toLowerCase()),
+        );
+        pool = pool.filter(
+          (r) => targets.has(r.email) || targets.has(r.userId.toLowerCase()),
+        );
+        audienceLabel = `${pool.length} customers on this offer`;
+      }
+    }
+
+    const wanted = [
+      ...new Set(
+        (requested ?? [])
+          .map((e) => e.trim().toLowerCase())
+          .filter((e) => e.includes('@')),
+      ),
+    ];
+    if (!wanted.length) {
+      return {
+        ...stats,
+        override: false,
+        optedInWithEmail: pool.length,
+        audienceLabel,
+        eligible: pool,
+        skipped: [],
+      };
+    }
+
+    const optedByEmail = new Map(pool.map((r) => [r.email, r]));
+    const eligible: { userId: string; email: string }[] = [];
+    const skipped: { email: string; reason: string }[] = [];
+
+    const shoppers = await this.prisma.user.findMany({
+      where: {
+        AND: [
+          this.shopperAudienceWhere(),
+          {
+            OR: wanted.map((email) => ({
+              email: { equals: email, mode: 'insensitive' as const },
+            })),
+          },
+        ],
+      },
+      select: {
+        email: true,
+        emailVerifiedAt: true,
+        announceEmailOptIn: true,
+      },
+    });
+    const byEmail = new Map(
+      shoppers
+        .filter((u) => u.email?.includes('@'))
+        .map((u) => [u.email!.trim().toLowerCase(), u]),
+    );
+
+    for (const email of wanted) {
+      const hit = optedByEmail.get(email);
+      if (hit) {
+        eligible.push(hit);
+        continue;
+      }
+      const row = byEmail.get(email);
+      let reason = 'Not a storefront customer';
+      if (row) {
+        const verified = Boolean(
+          row.emailVerifiedAt && row.email?.includes('@'),
+        );
+        if (!row.announceEmailOptIn) {
+          reason = 'Opted out of offers emails';
+        } else if (!verified) reason = 'No verified profile email';
+        else if (opts?.couponId && !optedByEmail.has(email)) {
+          reason = 'Not on this offer';
+        } else reason = 'Not eligible';
+      }
+      skipped.push({ email, reason });
+    }
+
+    return {
+      ...stats,
+      override: true,
+      optedInWithEmail: eligible.length,
+      audienceLabel: `${eligible.length} selected`,
+      eligible,
+      skipped,
+    };
+  }
+
+  async audienceStats() {
+    const shoppers = await this.prisma.user.findMany({
+      where: this.shopperAudienceWhere(),
+      select: {
+        email: true,
+        emailVerifiedAt: true,
+        announceEmailOptIn: true,
+      },
+    });
+
+    let optedIn = 0;
+    let optedInNoEmail = 0;
+    let optedOut = 0;
+    const emails = new Set<string>();
+
+    for (const u of shoppers) {
+      const email = u.email?.trim().toLowerCase();
+      const verified = Boolean(u.emailVerifiedAt && email?.includes('@'));
+      // Eligible for announcements only when BOTH opt-in and verified profile email
+      if (u.announceEmailOptIn && verified) {
+        optedIn += 1;
+        emails.add(email!);
+        continue;
+      }
+      if (u.announceEmailOptIn && !verified) {
+        optedInNoEmail += 1;
+        continue;
+      }
+      optedOut += 1;
+    }
+
+    return {
+      customers: shoppers.length,
+      /** Opt-in + verified profile email (both required) */
+      optedIn,
+      /** Distinct emails we will send to (same gate as optedIn) */
+      optedInWithEmail: emails.size,
+      /** Toggle on but no verified profile email — not counted as “on” */
+      optedInNoEmail,
+      optedOut,
+    };
+  }
 
   listCampaigns() {
     return this.prisma.announcementCampaign.findMany({
@@ -54,6 +257,7 @@ export class AnnouncementsService {
     type: AnnouncementType;
     couponId?: string;
     saleWindowId?: string;
+    collectionId?: string;
   }) {
     if (params.type === AnnouncementType.COUPON) {
       if (!params.couponId) {
@@ -61,17 +265,87 @@ export class AnnouncementsService {
       }
       const coupon = await this.prisma.coupon.findUnique({
         where: { id: params.couponId },
+        include: { market: { select: { name: true } } },
       });
       if (!coupon) throw new NotFoundException('Coupon not found');
-      const off =
-        coupon.type === CouponType.PERCENT
-          ? `${coupon.value}% off`
-          : `₹${(coupon.value / 100).toFixed(0)} off`;
+      let collectionTitles: string[] = [];
+      let productNames: string[] = [];
+      if (
+        coupon.appliesTo === CouponAppliesTo.COLLECTION &&
+        coupon.targetIds.length
+      ) {
+        collectionTitles = (
+          await this.prisma.collection.findMany({
+            where: { id: { in: coupon.targetIds } },
+            select: { title: true },
+          })
+        ).map((x) => x.title);
+      }
+      if (
+        coupon.appliesTo === CouponAppliesTo.PRODUCTS &&
+        coupon.targetIds.length
+      ) {
+        productNames = (
+          await this.prisma.product.findMany({
+            where: { id: { in: coupon.targetIds } },
+            select: { name: true },
+          })
+        ).map((x) => x.name);
+      }
+      const copy = formatCouponOfferCopy({
+        code: coupon.code,
+        label: coupon.label,
+        type: coupon.type,
+        value: coupon.value,
+        minSubtotalPaise: coupon.minSubtotalPaise,
+        usageLimit: coupon.usageLimit,
+        startsAt: coupon.startsAt,
+        endsAt: coupon.endsAt,
+        appliesTo: coupon.appliesTo,
+        autoApply: coupon.autoApply,
+        marketName: coupon.market?.name,
+        collectionTitles,
+        productNames,
+      });
+      const cta = this.ctaForCoupon(coupon);
       return {
-        subject: `${coupon.code} — ${off} at YYEKAH`,
-        bodyText: `Hello,\n\nUse code ${coupon.code} for ${off} on your next order at YYEKAH.\n\nShop now and treat yourself to something lasting.\n\n— YYEKAH`,
+        subject: copy.emailSubject,
+        bodyText: copy.emailBody,
         couponId: coupon.id,
         saleWindowId: null,
+        collectionId: null,
+        ctaLabel: cta.ctaLabel,
+        ctaHref: cta.ctaHref,
+      };
+    }
+    if (params.type === AnnouncementType.COLLECTION) {
+      if (!params.collectionId) {
+        throw new BadRequestException('collectionId required');
+      }
+      const collection = await this.prisma.collection.findUnique({
+        where: { id: params.collectionId },
+        select: {
+          id: true,
+          title: true,
+          periodCode: true,
+          slug: true,
+          subtitle: true,
+          status: true,
+        },
+      });
+      if (!collection) throw new NotFoundException('Collection not found');
+      const token = collection.periodCode || collection.slug;
+      const period = collection.periodCode ? ` (${collection.periodCode})` : '';
+      return {
+        subject: `${collection.title}${period} at YYEKAH`,
+        bodyText: `Hello,\n\n${collection.title} is live${
+          collection.subtitle ? ` — ${collection.subtitle}` : ''
+        }.\n\nExplore the collection while it lasts.\n\n— YYEKAH`,
+        couponId: null,
+        saleWindowId: null,
+        collectionId: collection.id,
+        ctaLabel: 'Shop the collection',
+        ctaHref: `/shop?collection=${encodeURIComponent(token)}`,
       };
     }
     if (params.type === AnnouncementType.SALE) {
@@ -88,6 +362,9 @@ export class AnnouncementsService {
         bodyText: `Hello,\n\n${sale.name} is on — enjoy ${pct} savings on selected pieces.\n\nVisit the shop while it lasts.\n\n— YYEKAH`,
         couponId: null,
         saleWindowId: sale.id,
+        collectionId: null,
+        ctaLabel: 'Shop the offer',
+        ctaHref: '/shop?offer=1',
       };
     }
     return {
@@ -96,7 +373,17 @@ export class AnnouncementsService {
         'Hello,\n\nWe have something new for you from the atelier.\n\n— YYEKAH',
       couponId: null,
       saleWindowId: null,
+      collectionId: null,
+      ctaLabel: 'Shop',
+      ctaHref: '/shop',
     };
+  }
+
+  private ctaForCoupon(coupon: {
+    code: string;
+    appliesTo: CouponAppliesTo;
+  }): { ctaLabel: string; ctaHref: string } {
+    return shopCtaForCoupon(coupon);
   }
 
   async createAndSend(params: {
@@ -105,23 +392,40 @@ export class AnnouncementsService {
     bodyText: string;
     couponId?: string | null;
     saleWindowId?: string | null;
+    collectionId?: string | null;
+    ctaLabel?: string | null;
+    ctaHref?: string | null;
+    emails?: string[] | null;
     createdBy?: string;
   }) {
     if (!params.subject.trim() || !params.bodyText.trim()) {
       throw new BadRequestException('Subject and body are required');
     }
 
-    const audience = await this.prisma.user.findMany({
-      where: {
-        role: StaffRole.CUSTOMER,
-        announceEmailOptIn: true,
-        email: { not: null },
-      },
-      select: { id: true, email: true },
+    const ctaLabel = params.ctaLabel?.trim() || null;
+    const ctaHrefRaw = params.ctaHref?.trim() || null;
+    if ((ctaLabel && !ctaHrefRaw) || (!ctaLabel && ctaHrefRaw)) {
+      throw new BadRequestException(
+        'CTA label and URL must both be set, or both left empty',
+      );
+    }
+    const ctaHref = ctaHrefRaw ? safeCampaignHref(ctaHrefRaw) : null;
+    if (ctaHrefRaw && !ctaHref) {
+      throw new BadRequestException(
+        'CTA URL must be a /path or https://*.yyekah.com',
+      );
+    }
+
+    const audience = await this.resolveSendAudience(params.emails ?? undefined, {
+      couponId: params.couponId || undefined,
     });
-    const recipients = audience.filter(
-      (u): u is { id: string; email: string } => !!u.email?.includes('@'),
-    );
+    const recipients = audience.eligible;
+
+    if (!recipients.length) {
+      throw new BadRequestException(
+        'No customers to email. Need shoppers with announcement emails on and a verified profile email (both required). Checkout email is only used for order receipts.',
+      );
+    }
 
     const campaign = await this.prisma.announcementCampaign.create({
       data: {
@@ -130,14 +434,17 @@ export class AnnouncementsService {
         bodyText: params.bodyText.trim(),
         couponId: params.couponId || null,
         saleWindowId: params.saleWindowId || null,
+        collectionId: params.collectionId || null,
+        ctaLabel,
+        ctaHref,
         status: AnnouncementCampaignStatus.SENDING,
         total: recipients.length,
         createdBy: params.createdBy,
         startedAt: new Date(),
         deliveries: {
           create: recipients.map((r) => ({
-            userId: r.id,
-            email: r.email.trim().toLowerCase(),
+            userId: r.userId,
+            email: r.email,
             status: AnnouncementDeliveryStatus.PENDING,
           })),
         },
@@ -168,8 +475,13 @@ export class AnnouncementsService {
         to: row.email,
         subject: campaign.subject,
         bodyText: campaign.bodyText,
+        campaignId: campaign.id,
+        ctaLabel: campaign.ctaLabel,
+        ctaHref: campaign.ctaHref
+          ? absoluteStorefrontHref(campaign.ctaHref)
+          : null,
       });
-      if (result.ok) {
+      if (result.ok && !result.skipped) {
         await this.prisma.announcementDelivery.update({
           where: { id: row.id },
           data: {
@@ -190,7 +502,9 @@ export class AnnouncementsService {
           where: { id: row.id },
           data: {
             status: AnnouncementDeliveryStatus.FAILED,
-            errorMessage: result.error || 'Send failed',
+            errorMessage: result.skipped
+              ? 'Announcement email disabled in Console → Email'
+              : result.error || 'Send failed',
             sentAt: new Date(),
           },
         });
@@ -206,7 +520,7 @@ export class AnnouncementsService {
             type: 'announcement.failed',
             severity: 'danger',
             title: `Announcement failed · ${row.email}`,
-            href: '/announcements',
+            href: '/experience/campaigns',
             payload: { campaignId, deliveryId: row.id },
           })
           .catch(() => {});

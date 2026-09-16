@@ -2,7 +2,9 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/http/app-throttler.guard';
+import { OriginCsrfGuard } from './common/http/origin-csrf.guard';
 import { AuthModule } from './common/auth/auth.module';
 import { JwtAuthGuard } from './common/auth/jwt-auth.guard';
 import { AllExceptionsFilter } from './common/errors/http-exception.filter';
@@ -27,6 +29,11 @@ import { WarehousesModule } from './modules/warehouses/warehouses.module';
 import { ShippingModule } from './modules/shipping/shipping.module';
 import { AnnouncementsModule } from './modules/announcements/announcements.module';
 import { AlertsModule } from './modules/alerts/alerts.module';
+import { ProvidersModule } from './modules/providers/providers.module';
+import { ProviderRuntimeModule } from './modules/providers/provider-runtime.module';
+import { CollectionsModule } from './modules/collections/collections.module';
+import { StorefrontBarModule } from './modules/storefront-bar/storefront-bar.module';
+import { MarketsModule } from './modules/markets/markets.module';
 import { PermissionsGuard } from './common/auth/permissions.guard';
 import { StaffStatusGuard } from './common/auth/staff-status.guard';
 
@@ -38,6 +45,7 @@ import { StaffStatusGuard } from './common/auth/staff-status.guard';
       throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
     }),
     PrismaModule,
+    ProviderRuntimeModule,
     AuthModule,
     CustomerAuthModule,
     HealthModule,
@@ -59,6 +67,10 @@ import { StaffStatusGuard } from './common/auth/staff-status.guard';
     ShippingModule,
     AnnouncementsModule,
     AlertsModule,
+    ProvidersModule,
+    CollectionsModule,
+    MarketsModule,
+    StorefrontBarModule,
   ],
   providers: [
     {
@@ -67,7 +79,11 @@ import { StaffStatusGuard } from './common/auth/staff-status.guard';
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: OriginCsrfGuard,
     },
     {
       provide: APP_GUARD,

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Plus_Jakarta_Sans, IBM_Plex_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth-provider";
 import { ConfirmProvider } from "@/components/confirm-dialog";
@@ -29,11 +30,16 @@ export const metadata: Metadata = {
   applicationName: "YYEKAH Console",
   icons: {
     icon: [
-      { url: "/brand/favicon-32.png?v=5", sizes: "32x32", type: "image/png" },
-      { url: "/brand/favicon.png?v=5", sizes: "180x180", type: "image/png" },
+      { url: "/favicon.ico", sizes: "any" },
+      {
+        url: "/brand/favicon-512-console.png?v=8",
+        sizes: "512x512",
+        type: "image/png",
+      },
+      { url: "/brand/favicon-32.png?v=8", sizes: "32x32", type: "image/png" },
     ],
-    apple: [{ url: "/brand/apple-touch-icon.png?v=5", sizes: "180x180" }],
-    shortcut: ["/brand/favicon-32.png?v=5"],
+    apple: [{ url: "/brand/favicon-512-console.png?v=8", sizes: "512x512" }],
+    shortcut: ["/favicon.ico"],
   },
 };
 
@@ -45,7 +51,14 @@ export default function RootLayout({
   return (
     <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
+        <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <link rel="preload" href="/brand/logo-white-clear.png?v=5" as="image" />
+        <link
+          rel="preconnect"
+          href="https://assets.dev.yyekah.com"
+          crossOrigin="anonymous"
+        />
+        <link rel="dns-prefetch" href="https://assets.dev.yyekah.com" />
         <link
           rel="preconnect"
           href="https://d2efygl3g5pghj.cloudfront.net"

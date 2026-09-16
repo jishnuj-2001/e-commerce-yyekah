@@ -22,6 +22,14 @@ const nextConfig = {
         protocol: 'https',
         hostname: 'd2efygl3g5pghj.cloudfront.net',
       },
+      {
+        protocol: 'https',
+        hostname: 'assets.dev.yyekah.com',
+      },
+      {
+        protocol: 'https',
+        hostname: 'assets.yyekah.com',
+      },
     ],
   },
 }

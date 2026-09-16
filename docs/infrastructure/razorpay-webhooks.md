@@ -14,6 +14,9 @@ Webhook handling is idempotent via `ProcessedWebhookEvent` (`event:paymentId`). 
 Endpoint: `POST /api/webhooks/razorpay`  
 Requires raw body + header `X-Razorpay-Signature` (Nest `rawBody: true` in `main.ts`).
 
+**Dev (custom domain):** `https://api.dev.yyekah.com/api/webhooks/razorpay`  
+Do not leave the webhook on the CloudFront default host (`*.cloudfront.net`) after DNS is live. **Deploy · Dev** runs `scripts/sync-razorpay-webhook.mjs` against that URL.
+
 ## Local with ngrok
 
 ```bash

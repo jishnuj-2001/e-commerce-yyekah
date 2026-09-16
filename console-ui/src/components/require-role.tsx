@@ -9,7 +9,7 @@ export function RequireRole({
   permission,
   children,
 }: {
-  roles: StaffRole[] | "staff";
+  roles?: StaffRole[] | "staff";
   permission?: string;
   children: React.ReactNode;
 }) {
@@ -21,12 +21,17 @@ export function RequireRole({
     router.replace("/login");
     return null;
   }
-  if (!canAccess(user.role, roles) || (permission && !canPermission(user, permission))) {
+
+  const allowed = permission
+    ? canPermission(user, permission)
+    : !roles || roles === "staff" || canAccess(user.role, roles);
+
+  if (!allowed) {
     return (
-      <div className="animate-fade-up rounded-sm border border-terracotta/25 bg-terracotta/5 p-6">
+      <div className="animate-fade-up rounded-[10px] border border-line bg-surface-solid p-6">
         <p className="text-lg font-semibold text-ink">Access limited</p>
         <p className="mt-2 text-sm text-muted">
-          Your role ({user.role}) cannot open this section.
+          Your role cannot open this section.
         </p>
       </div>
     );
@@ -42,7 +47,7 @@ export function RequirePermission({
   children: React.ReactNode;
 }) {
   return (
-    <RequireRole roles="staff" permission={permission}>
+    <RequireRole permission={permission}>
       {children}
     </RequireRole>
   );

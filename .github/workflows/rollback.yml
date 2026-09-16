@@ -1,0 +1,70 @@
+name: YYEKAH · Roll back release
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [dev, qa, prod]
+        required: true
+      release_id:
+        description: Previously deployed full commit SHA
+        type: string
+        required: true
+      release_digest:
+        description: Previously deployed OCI release digest (sha256:...)
+        type: string
+        required: true
+      confirm_account_id:
+        description: Type the target AWS account ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+  id-token: write
+
+jobs:
+  select-target:
+    runs-on: ubuntu-latest
+    outputs:
+      account_id: ${{ steps.target.outputs.account_id }}
+      role_arn: ${{ steps.target.outputs.role_arn }}
+      region: ${{ steps.target.outputs.region }}
+    steps:
+      - id: target
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          CONFIRM: ${{ inputs.confirm_account_id }}
+          DEV_ACCOUNT: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+          DEV_ROLE: ${{ vars.DEV_AWS_ROLE_ARN }}
+          DEV_REGION: ${{ vars.DEV_AWS_REGION }}
+          QA_ACCOUNT: ${{ vars.QA_AWS_ACCOUNT_ID }}
+          QA_ROLE: ${{ vars.QA_AWS_ROLE_ARN }}
+          QA_REGION: ${{ vars.QA_AWS_REGION }}
+          PROD_ACCOUNT: ${{ vars.PROD_AWS_ACCOUNT_ID }}
+          PROD_ROLE: ${{ vars.PROD_AWS_ROLE_ARN }}
+          PROD_REGION: ${{ vars.PROD_AWS_REGION }}
+        run: |
+          prefix="$(echo "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')"
+          eval "account=\${${prefix}_ACCOUNT}"
+          eval "role=\${${prefix}_ROLE}"
+          eval "region=\${${prefix}_REGION}"
+          [[ "$CONFIRM" == "$account" ]] || { echo "::error::Account confirmation mismatch"; exit 1; }
+          [[ "$account" =~ ^[0-9]{12}$ && -n "$role" && -n "$region" ]] || exit 1
+          echo "account_id=$account" >> "$GITHUB_OUTPUT"
+          echo "role_arn=$role" >> "$GITHUB_OUTPUT"
+          echo "region=$region" >> "$GITHUB_OUTPUT"
+
+  rollback:
+    needs: select-target
+    uses: ./.github/workflows/_deploy-release.yml
+    with:
+      environment: ${{ inputs.environment }}
+      account_id: ${{ needs.select-target.outputs.account_id }}
+      role_arn: ${{ needs.select-target.outputs.role_arn }}
+      aws_region: ${{ needs.select-target.outputs.region }}
+      release_id: ${{ inputs.release_id }}
+      release_digest: ${{ inputs.release_digest }}
+      mode: rollback

@@ -19,7 +19,7 @@ export default function Breadcrumbs({ items }: { items: Crumb[] }) {
               {item.href && !last ? (
                 <Link
                   href={item.href}
-                  className="transition hover:text-terracotta"
+                  className="transition hover:text-ink"
                 >
                   {item.label}
                 </Link>

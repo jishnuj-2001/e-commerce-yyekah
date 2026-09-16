@@ -52,6 +52,15 @@ export class WebhookController {
             id?: string;
             order_id?: string;
             status?: string;
+            notes?: Record<string, string>;
+          };
+        };
+        payment_link?: {
+          entity?: {
+            id?: string;
+            status?: string;
+            notes?: Record<string, string>;
+            order_id?: string;
           };
         };
       };
@@ -64,7 +73,8 @@ export class WebhookController {
 
     const event = payload.event;
     const payment = payload.payload?.payment?.entity;
-    const paymentId = payment?.id;
+    const paymentLink = payload.payload?.payment_link?.entity;
+    const paymentId = payment?.id || paymentLink?.id;
     const eventKey =
       event && paymentId
         ? `${event}:${paymentId}`
@@ -91,6 +101,25 @@ export class WebhookController {
         await this.orders.markPaidByRazorpayOrderId({
           razorpayOrderId: payment.order_id,
           razorpayPaymentId: payment.id,
+        });
+      } else if (
+        (event === 'payment_link.paid' || event === 'payment_link.partially_paid') &&
+        paymentLink?.notes?.orderId
+      ) {
+        await this.orders.markPaidByOrderId({
+          orderId: paymentLink.notes.orderId,
+          razorpayPaymentId: payment?.id,
+          paymentMethod: 'razorpay_link',
+        });
+      } else if (
+        event === 'payment.captured' &&
+        payment?.notes?.orderId &&
+        payment?.id
+      ) {
+        await this.orders.markPaidByOrderId({
+          orderId: payment.notes.orderId,
+          razorpayPaymentId: payment.id,
+          paymentMethod: 'razorpay',
         });
       } else if (event === 'payment.failed' && payment?.order_id) {
         try {

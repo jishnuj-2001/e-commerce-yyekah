@@ -5,24 +5,47 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { StaffRole } from '@prisma/client';
+import { StaffRole, Prisma } from '@prisma/client';
 import * as jwt from 'jsonwebtoken';
+import type { Request } from 'express';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { CustomerCognitoService } from './customer-cognito.service';
+import { readCustomerAccessToken } from './session-cookies';
+import { isStorefrontTestAuth } from './storefront-auth.util';
 import { CustomerUser } from './current-customer.decorator';
 
 @Injectable()
 export class CustomerAuthGuard implements CanActivate {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly customerCognito: CustomerCognitoService,
+    private readonly prisma: PrismaService,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean {
-    const req = context.switchToHttp().getRequest<{
-      headers: { authorization?: string };
-      customer?: CustomerUser;
-    }>();
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const req = context.switchToHttp().getRequest<
+      Request & { customer?: CustomerUser }
+    >();
     const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) {
+    const token =
+      (header?.startsWith('Bearer ') ? header.slice(7) : undefined) ||
+      readCustomerAccessToken(req);
+    if (!token) {
       throw new UnauthorizedException('Sign in required');
     }
-    const token = header.slice(7);
+
+    if (this.tryCustomJwt(req, token)) return true;
+    if (isStorefrontTestAuth(this.config)) {
+      throw new UnauthorizedException('Invalid or expired session');
+    }
+    return this.verifyCognitoJwt(req, token);
+  }
+
+  /** Compact app JWT issued after OTP / Cognito complete. */
+  private tryCustomJwt(
+    req: Request & { customer?: CustomerUser },
+    token: string,
+  ): boolean {
     const secret =
       this.config.get<string>('CUSTOMER_JWT_SECRET') ||
       'yyekah-dev-customer-secret-change-me';
@@ -31,12 +54,9 @@ export class CustomerAuthGuard implements CanActivate {
         sub: string;
         email?: string;
         phone?: string;
-        role?: string;
         typ?: string;
       };
-      if (payload.typ && payload.typ !== 'customer') {
-        throw new UnauthorizedException('Invalid token type');
-      }
+      if (payload.typ !== 'customer' || !payload.sub) return false;
       req.customer = {
         userId: payload.sub,
         email: payload.email,
@@ -45,6 +65,36 @@ export class CustomerAuthGuard implements CanActivate {
       };
       return true;
     } catch {
+      return false;
+    }
+  }
+
+  private async verifyCognitoJwt(
+    req: Request & { customer?: CustomerUser },
+    token: string,
+  ): Promise<boolean> {
+    try {
+      const payload = await this.customerCognito.verifyIdToken(token);
+      const or: Prisma.UserWhereInput[] = [
+        { customerCognitoSub: payload.sub },
+        { cognitoSub: payload.sub, role: StaffRole.CUSTOMER },
+      ];
+      if (payload.email) {
+        or.push({ email: payload.email, role: StaffRole.CUSTOMER });
+      }
+      const user = await this.prisma.user.findFirst({ where: { OR: or } });
+      if (!user || user.role !== StaffRole.CUSTOMER) {
+        throw new UnauthorizedException('Sign in required');
+      }
+      req.customer = {
+        userId: user.id,
+        email: user.email ?? payload.email,
+        phone: user.phone ?? undefined,
+        role: StaffRole.CUSTOMER,
+      };
+      return true;
+    } catch (e) {
+      if (e instanceof UnauthorizedException) throw e;
       throw new UnauthorizedException('Invalid or expired session');
     }
   }

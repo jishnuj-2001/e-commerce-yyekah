@@ -7,6 +7,7 @@ import PlpLayout from "@/components/plp-layout";
 import DocumentTitle from "@/components/document-title";
 import { useCatalogPage } from "@/lib/use-catalog";
 import { fetchBootstrap } from "@/lib/customer-api";
+import { useMinHold } from "@/lib/await-at-least";
 
 function decodeCategorySlug(slug: string) {
   try {
@@ -48,6 +49,8 @@ export default function CategoryView() {
     category: categoryName,
     pageSize: 24,
   });
+  const holding = useMinHold(!loading);
+  const showSkel = loading || holding;
 
   return (
     <main className="page-enter">
@@ -61,14 +64,14 @@ export default function CategoryView() {
         eyebrow="Category"
         title={categoryName}
         subtitle={`Handcrafted ${categoryName.toLowerCase()} from the atelier.`}
-        chromeLoading={loading}
+        chromeLoading={showSkel}
         count={
-          !loading ? `${total} ${total === 1 ? "piece" : "pieces"}` : null
+          !showSkel ? `${total} ${total === 1 ? "piece" : "pieces"}` : null
         }
       >
         <ProductGrid
           products={items}
-          loading={loading}
+          loading={showSkel}
           emptyTitle={`No ${categoryName} pieces yet.`}
           emptyBody="Browse the full shop for other handcrafted pieces."
         />

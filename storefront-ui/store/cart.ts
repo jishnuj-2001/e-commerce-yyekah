@@ -1,13 +1,12 @@
 "use client";
 
 import { create } from "zustand";
+import { productAvailableFor } from "@/lib/product-stock";
 import { scheduleCartSync } from "@/lib/saved-items-sync";
 import { CartItem, Product } from "@/types";
 
 function availableFor(product: Product, size: string): number {
-  const n = product.stock?.[size];
-  if (typeof n !== "number" || Number.isNaN(n)) return Number.POSITIVE_INFINITY;
-  return Math.max(0, Math.floor(n));
+  return productAvailableFor(product, size);
 }
 
 function clampQty(desired: number, max: number): number {
@@ -32,10 +31,15 @@ interface CartStore {
     size: string,
     quantity: number,
   ) => { ok: boolean; clamped?: boolean };
-  syncStockFromProducts: (products: Product[]) => {
+  syncStockFromProducts: (
+    products: Product[],
+    opts?: { removeMissing?: boolean },
+  ) => {
     clamped: boolean;
     removed: boolean;
     priceChanged: boolean;
+    removedItems: { name: string; size: string }[];
+    clampedItems: { name: string; size: string; available: number }[];
   };
   clearCart: () => void;
   clearLocal: () => void;
@@ -141,16 +145,27 @@ export const useCartStore = create<CartStore>()((set, get) => ({
     return { ok: true, clamped };
   },
 
-  syncStockFromProducts: (products) => {
+  syncStockFromProducts: (products, opts) => {
     const byId = new Map(products.map((p) => [p.id, p]));
     let clamped = false;
     let removed = false;
     let priceChanged = false;
+    const removedItems: { name: string; size: string }[] = [];
+    const clampedItems: { name: string; size: string; available: number }[] =
+      [];
     const next: CartItem[] = [];
 
     for (const item of get().items) {
       const fresh = byId.get(item.productId);
       if (!fresh) {
+        if (opts?.removeMissing) {
+          removed = true;
+          removedItems.push({
+            name: item.product.name,
+            size: item.size,
+          });
+          continue;
+        }
         next.push(item);
         continue;
       }
@@ -158,13 +173,30 @@ export const useCartStore = create<CartStore>()((set, get) => ({
       const available = availableFor(fresh, item.size);
       if (available <= 0) {
         removed = true;
+        removedItems.push({
+          name: fresh.name || item.product.name,
+          size: item.size,
+        });
         continue;
       }
       const qty = Math.min(item.quantity, available);
-      if (qty < item.quantity) clamped = true;
+      if (qty < item.quantity) {
+        clamped = true;
+        clampedItems.push({
+          name: fresh.name || item.product.name,
+          size: item.size,
+          available,
+        });
+      }
       if (
         typeof fresh.price === "number" &&
         fresh.price !== item.product.price
+      ) {
+        priceChanged = true;
+      }
+      if (
+        (fresh.currencyCode || "").toUpperCase() !==
+        (item.product.currencyCode || "").toUpperCase()
       ) {
         priceChanged = true;
       }
@@ -182,7 +214,7 @@ export const useCartStore = create<CartStore>()((set, get) => ({
 
     set({ items: next });
     if (clamped || removed || priceChanged) scheduleCartSync();
-    return { clamped, removed, priceChanged };
+    return { clamped, removed, priceChanged, removedItems, clampedItems };
   },
 
   clearCart: () => {

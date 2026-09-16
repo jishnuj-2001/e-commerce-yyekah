@@ -4,12 +4,14 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { StaffRole } from '@prisma/client';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { AuthUser } from './current-user.decorator';
+import { readStaffAccessToken } from './session-cookies';
+import { StaffAuthService } from './staff-auth.service';
+import { ProviderRuntimeService } from '../../modules/providers/provider-runtime.service';
 
 const ROLE_HEADER = 'x-mock-role';
 
@@ -25,7 +27,8 @@ function parseRole(value?: string): StaffRole {
 export class JwtAuthGuard extends AuthGuard('jwt') implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly config: ConfigService,
+    private readonly staffAuth: StaffAuthService,
+    private readonly runtime: ProviderRuntimeService,
   ) {
     super();
   }
@@ -39,11 +42,29 @@ export class JwtAuthGuard extends AuthGuard('jwt') implements CanActivate {
       return true;
     }
 
-    if (this.config.get<string>('AUTH_DISABLED') === 'true') {
+    const auth = this.runtime.current().auth;
+    if (!auth.enabled) {
+      throw new UnauthorizedException('Authentication provider is paused');
+    }
+    if (auth.mode === 'test') {
       const req = context.switchToHttp().getRequest<{
         headers: Record<string, string | undefined>;
+        cookies?: Record<string, string>;
         user?: AuthUser;
       }>();
+      const cookieToken = readStaffAccessToken(req as never);
+      if (cookieToken) {
+        const mock = this.staffAuth.verifyMockAccessToken(cookieToken);
+        if (mock) {
+          req.user = {
+            sub: mock.sub,
+            email: mock.email,
+            role: mock.role,
+            groups: mock.groups,
+          };
+          return true;
+        }
+      }
       const role = parseRole(req.headers[ROLE_HEADER]);
       req.user = {
         sub: `local-mock-${role}`,

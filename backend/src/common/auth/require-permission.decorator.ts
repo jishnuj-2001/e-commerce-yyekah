@@ -2,6 +2,6 @@ import { SetMetadata } from '@nestjs/common';
 
 export const PERMISSION_KEY = 'console_permission';
 
-/** Feature key checked by PermissionsGuard. OWNER/ADMIN always pass. */
-export const RequirePermission = (permission: string) =>
+/** Feature key(s) checked by PermissionsGuard. OWNER (`*`) always passes. Array = any-of. */
+export const RequirePermission = (permission: string | string[]) =>
   SetMetadata(PERMISSION_KEY, permission);

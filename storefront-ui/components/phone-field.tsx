@@ -1,39 +1,24 @@
 "use client";
 
+import { useEffect, useMemo } from "react";
 import { digitsOnly } from "@/lib/validation";
+import {
+  DEFAULT_PHONE_COUNTRY,
+  PHONE_COUNTRIES,
+  countryByDial,
+  dialOptionsForMarket,
+  marketHasUnsupportedPhoneCountries,
+  type PhoneCountry,
+} from "@/lib/phone-countries";
+import { useMarketStore } from "@/store/market";
+import { isMarketsEnabled } from "@/lib/markets";
 
-export type PhoneCountry = {
-  iso: string;
-  dial: string;
-  label: string;
-  /** Max national significant digits (approx). */
-  maxLen: number;
-};
-
-/** Known dial codes — used for length hints / E.164 split; dial itself is free-typed. */
-export const PHONE_COUNTRIES: PhoneCountry[] = [
-  { iso: "IN", dial: "91", label: "India", maxLen: 10 },
-  { iso: "AE", dial: "971", label: "UAE", maxLen: 9 },
-  { iso: "US", dial: "1", label: "USA", maxLen: 10 },
-  { iso: "GB", dial: "44", label: "UK", maxLen: 10 },
-  { iso: "SG", dial: "65", label: "Singapore", maxLen: 8 },
-  { iso: "AU", dial: "61", label: "Australia", maxLen: 9 },
-];
-
-export const DEFAULT_PHONE_COUNTRY =
-  PHONE_COUNTRIES.find((c) => c.iso === "IN") ?? PHONE_COUNTRIES[0];
-
-export function countryByDial(dial: string): PhoneCountry {
-  const d = dial.replace(/\D/g, "");
-  return (
-    PHONE_COUNTRIES.find((c) => c.dial === d) ?? {
-      iso: "XX",
-      dial: d || DEFAULT_PHONE_COUNTRY.dial,
-      label: "Other",
-      maxLen: 15,
-    }
-  );
-}
+export type { PhoneCountry };
+export {
+  PHONE_COUNTRIES,
+  DEFAULT_PHONE_COUNTRY,
+  countryByDial,
+} from "@/lib/phone-countries";
 
 /** Split stored E.164 (+91XXXXXXXXXX) into dial + national digits. */
 export function splitPhoneE164(e164: string | null | undefined): {
@@ -58,7 +43,6 @@ export function splitPhoneE164(e164: string | null | undefined): {
   if (digits.length === 10) {
     return { dial: "91", national: digits };
   }
-  // Unknown country: keep first 1–3 digits as dial, rest as national
   const dialLen = Math.min(3, Math.max(1, digits.length - 6));
   return {
     dial: digits.slice(0, dialLen),
@@ -80,6 +64,8 @@ type PhoneFieldProps = {
   disabled?: boolean;
   id?: string;
   className?: string;
+  /** ISO country codes for the active market (defaults to store market). */
+  preferredCountryCodes?: string[];
 };
 
 export default function PhoneField({
@@ -90,46 +76,81 @@ export default function PhoneField({
   disabled,
   id,
   className = "",
+  preferredCountryCodes,
 }: PhoneFieldProps) {
-  const country = countryByDial(dial || DEFAULT_PHONE_COUNTRY.dial);
-  const dialDigits = dial.replace(/\D/g, "");
-  const maxNational = country.maxLen;
+  const marketCodes = useMarketStore((s) => s.market?.countryCodes);
+  const codes =
+    preferredCountryCodes ??
+    (isMarketsEnabled() ? marketCodes : undefined) ??
+    ["IN"];
+
+  const options = useMemo(() => dialOptionsForMarket(codes), [codes]);
+  const phoneFallbackWarning = useMemo(
+    () => marketHasUnsupportedPhoneCountries(codes),
+    [codes],
+  );
+
+  const dialDigits = dial.replace(/\D/g, "") || DEFAULT_PHONE_COUNTRY.dial;
+  const knownOption = options.find((o) => o.value === dialDigits);
+  const selectValue = knownOption?.value ?? options[0]?.value ?? dialDigits;
+  const maxNational =
+    options.find((o) => o.value === selectValue)?.maxLen ??
+    countryByDial(selectValue).maxLen;
+
+  // Snap dial into market options when outside (e.g. saved +44 on US market).
+  useEffect(() => {
+    if (!options.length) return;
+    const current = dial.replace(/\D/g, "");
+    if (!options.some((o) => o.value === current)) {
+      onDialChange(options[0].value);
+    }
+  }, [options, dial, onDialChange]);
 
   return (
+    <>
     <div
-      className={`flex border border-line bg-white focus-within:border-terracotta focus-within:shadow-[0_0_0_3px_rgba(196,92,62,0.12)] ${className}`}
+      className={`phone-field-glass flex border border-line focus-within:border-ink focus-within:shadow-[0_0_0_3px_rgba(10,10,10,0.08)] ${className}`}
     >
       <label className="sr-only" htmlFor={id ? `${id}-cc` : undefined}>
         Country code
       </label>
-      <div className="flex shrink-0 items-center border-r border-line bg-cream-muted px-2.5">
-        <span className="select-none text-sm text-muted" aria-hidden>
-          +
-        </span>
-        <input
-          id={id ? `${id}-cc` : undefined}
-          disabled={disabled}
-          value={dial.replace(/\D/g, "")}
-          onChange={(e) => {
-            onDialChange(digitsOnly(e.target.value).slice(0, 4));
-          }}
-          onBlur={() => {
-            if (!dial.replace(/\D/g, "")) {
-              onDialChange(DEFAULT_PHONE_COUNTRY.dial);
-            }
-          }}
-          className="w-[2.75rem] border-0 bg-transparent py-3 pl-0.5 text-sm tabular-nums text-ink outline-none disabled:opacity-60"
-          inputMode="numeric"
-          maxLength={4}
-          aria-label="Country code"
-          autoComplete="tel-country-code"
-        />
+      <div className="flex shrink-0 items-center border-r border-white/40 bg-white/20">
+        {options.length <= 1 ? (
+          <span
+            id={id ? `${id}-cc` : undefined}
+            className="px-2.5 py-3 text-sm tabular-nums text-ink"
+            aria-label="Country code"
+          >
+            +{selectValue}
+          </span>
+        ) : (
+          <select
+            id={id ? `${id}-cc` : undefined}
+            disabled={disabled}
+            value={selectValue}
+            onChange={(e) => onDialChange(e.target.value)}
+            className="max-w-[9.5rem] cursor-pointer appearance-none border-0 bg-transparent py-3 pl-2.5 pr-6 text-sm text-ink outline-none disabled:opacity-60"
+            aria-label="Country code"
+            autoComplete="tel-country-code"
+            style={{
+              backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23666' d='M3 4.5L6 8l3-3.5'/%3E%3C/svg%3E")`,
+              backgroundRepeat: "no-repeat",
+              backgroundPosition: "right 0.4rem center",
+            }}
+          >
+            {options.map((o) => (
+              <option key={`${o.iso}-${o.value}`} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       <input
         id={id}
         className="input-field min-w-0 flex-1 !border-0 !shadow-none"
         placeholder={
-          dialDigits === "91" ? "10-digit mobile" : "Mobile number"
+          selectValue === "91" ? "10-digit mobile" : "Mobile number"
         }
         value={national}
         disabled={disabled}
@@ -141,5 +162,12 @@ export default function PhoneField({
         autoComplete="tel-national"
       />
     </div>
+    {phoneFallbackWarning ? (
+      <p className="mt-1 text-[11px] text-amber-800/90">
+        Some market countries use the default +91 dial — contact support if
+        your country is not listed.
+      </p>
+    ) : null}
+    </>
   );
 }

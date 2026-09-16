@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -18,9 +19,66 @@ const productInclude = {
     include: { definition: true },
     orderBy: { definition: { sortOrder: 'asc' as const } },
   },
+  modelLinks: {
+    include: { model: true },
+    orderBy: { sortOrder: 'asc' as const },
+  },
+  badgeLinks: {
+    include: { badge: true },
+    orderBy: { badge: { sortOrder: 'asc' as const } },
+  },
+  metaobjectLinks: {
+    include: {
+      metaobject: { include: { definition: true } },
+    },
+    orderBy: { sortOrder: 'asc' as const },
+  },
+  collectionLinks: {
+    include: {
+      collection: {
+        select: {
+          id: true,
+          slug: true,
+          title: true,
+          status: true,
+          periodCode: true,
+        },
+      },
+    },
+    orderBy: { sortOrder: 'asc' as const },
+  },
 } satisfies Prisma.ProductInclude;
 
+type ModelLinkInput = {
+  modelId: string;
+  wearingSize?: string | null;
+  fitNote?: string | null;
+  sortOrder?: number;
+};
+
 type AttrInput = { key: string; values: string[] };
+
+type DraftImageUrl = { url: string; sortOrder?: number; alt?: string };
+
+/** Snapshot stored in Product.draftJson while live status is PUBLISHED. */
+export type ProductDraftPayload = {
+  name?: string;
+  slug?: string;
+  description?: string;
+  categories?: string[];
+  care?: string | null;
+  measurementsJson?: unknown;
+  pricePaise?: number;
+  compareAtPaise?: number | null;
+  hsnCode?: string | null;
+  gstRateBps?: number;
+  isOriginal?: boolean;
+  metaobjectIds?: string[];
+  editionIds?: string[];
+  modelLinks?: ModelLinkInput[];
+  lookProductIds?: string[] | null;
+  imageUrls?: DraftImageUrl[];
+};
 
 /** Line badges are never stored — Originals/Selects come from isOriginal. */
 const LINE_BADGE_TOKENS = new Set([
@@ -30,8 +88,8 @@ const LINE_BADGE_TOKENS = new Set([
   'SELECTS',
 ]);
 
-/** Manual promo chips removed — ribbons are computed on read (NEW / BESTSELLER / SALE). */
-export const PROMO_BADGE_VALUES = ['NEW', 'BESTSELLER', 'SALE'] as const;
+/** Manual promo chips removed — ribbons are computed on read (New / Best seller). */
+export const PROMO_BADGE_VALUES = ['NEW', 'BESTSELLER'] as const;
 
 export function normalizePromoBadges(
   _badges?: string[] | null,
@@ -64,22 +122,41 @@ function taxonomyBundle(input: {
   color?: string | null;
   colors?: string[] | null;
   fabric?: string | null;
+  fabrics?: string[] | null;
+  audience?: string | null;
+  audiences?: string[] | null;
+  fit?: string | null;
+  fits?: string[] | null;
+  /** Clear legacy Collection / Occasion / Color taxonomy strings. */
+  clearLegacyTaxonomy?: boolean;
 }) {
   const categories = uniqLabels(input.categories, input.category);
-  const collections = uniqLabels(input.collections, input.collection);
-  const occasions = uniqLabels(input.occasions, input.occasion);
-  const colors = uniqLabels(input.colors, input.color);
-  const fabric = input.fabric?.trim() || null;
+  const fabrics = uniqLabels(input.fabrics, input.fabric);
+  const audiences = uniqLabels(input.audiences, input.audience);
+  const fits = uniqLabels(input.fits, input.fit);
+  const clearLegacy = input.clearLegacyTaxonomy === true;
+  const collections = clearLegacy
+    ? []
+    : uniqLabels(input.collections, input.collection);
+  const occasions = clearLegacy
+    ? []
+    : uniqLabels(input.occasions, input.occasion);
+  const colors = clearLegacy ? [] : uniqLabels(input.colors, input.color);
   return {
     categories,
     collections,
     occasions,
     colors,
+    fabrics,
+    audiences,
+    fits,
     category: categories[0] || "",
     collection: collections[0] || null,
     occasion: occasions[0] || null,
     color: colors[0] || null,
-    fabric,
+    fabric: fabrics[0] || null,
+    audience: audiences[0] || null,
+    fit: fits[0] || null,
   };
 }
 
@@ -92,9 +169,15 @@ export class AdminCatalogService {
     private readonly audit: AuditService,
   ) {}
 
-  private mapProduct<T extends { attributes?: { definition: { key: string; label: string; multi: boolean }; valuesJson: unknown }[] }>(
-    product: T,
-  ) {
+  private mapProduct<
+    T extends {
+      draftJson?: unknown;
+      attributes?: {
+        definition: { key: string; label: string; multi: boolean };
+        valuesJson: unknown;
+      }[];
+    },
+  >(product: T) {
     const attributes =
       product.attributes?.map((a) => ({
         key: a.definition.key,
@@ -104,7 +187,137 @@ export class AdminCatalogService {
           ? (a.valuesJson as string[])
           : [],
       })) ?? [];
-    return { ...product, attributes };
+    const { draftJson, ...rest } = product;
+    const hasPendingDraft = draftJson != null;
+    return {
+      ...rest,
+      attributes,
+      hasPendingDraft,
+      ...(hasPendingDraft ? { draft: draftJson } : {}),
+    };
+  }
+
+  private normalizeDraftImageUrls(
+    raw?: DraftImageUrl[] | null,
+  ): DraftImageUrl[] | undefined {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((img, i) => ({
+        url: String(img?.url || '').trim(),
+        alt: img?.alt?.trim() || undefined,
+        sortOrder:
+          typeof img?.sortOrder === 'number' ? img.sortOrder : i,
+      }))
+      .filter((img) => img.url);
+  }
+
+  private buildDraftSnapshot(
+    existing: {
+      name: string;
+      slug: string;
+      description: string;
+      categories: string[];
+      care: string | null;
+      measurementsJson: unknown;
+      pricePaise: number;
+      compareAtPaise: number | null;
+      hsnCode: string | null;
+      gstRateBps: number;
+      isOriginal: boolean;
+      lookProductIds: unknown;
+      images: { url: string; alt: string | null; sortOrder: number }[];
+      metaobjectLinks?: { metaobjectId: string; sortOrder: number }[];
+      collectionLinks?: { collectionId: string; sortOrder: number }[];
+      modelLinks?: {
+        modelId: string;
+        wearingSize: string | null;
+        fitNote: string | null;
+        sortOrder: number;
+      }[];
+    },
+    body: ProductDraftPayload,
+  ): Prisma.InputJsonValue {
+    const imageUrls =
+      this.normalizeDraftImageUrls(body.imageUrls) ??
+      existing.images.map((img) => ({
+        url: img.url,
+        alt: img.alt || undefined,
+        sortOrder: img.sortOrder,
+      }));
+    const metaobjectIds =
+      body.metaobjectIds !== undefined
+        ? body.metaobjectIds
+        : (existing.metaobjectLinks || [])
+            .slice()
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map((l) => l.metaobjectId);
+    const editionIds =
+      body.editionIds !== undefined
+        ? body.editionIds
+        : (existing.collectionLinks || [])
+            .slice()
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map((l) => l.collectionId);
+    const modelLinks =
+      body.modelLinks !== undefined
+        ? body.modelLinks
+        : (existing.modelLinks || []).map((l) => ({
+            modelId: l.modelId,
+            wearingSize: l.wearingSize,
+            fitNote: l.fitNote,
+            sortOrder: l.sortOrder,
+          }));
+    const lookProductIds =
+      body.lookProductIds !== undefined
+        ? body.lookProductIds
+        : existing.lookProductIds;
+
+    return {
+      name: body.name?.trim() || existing.name,
+      slug: body.slug?.trim() || existing.slug,
+      description:
+        body.description !== undefined
+          ? body.description
+          : existing.description,
+      categories:
+        body.categories !== undefined
+          ? uniqLabels(body.categories)
+          : existing.categories?.length
+            ? existing.categories
+            : [],
+      care:
+        body.care !== undefined ? body.care?.trim() || null : existing.care,
+      measurementsJson:
+        (body.measurementsJson !== undefined
+          ? body.measurementsJson
+          : existing.measurementsJson) as Prisma.InputJsonValue | null,
+      pricePaise:
+        body.pricePaise !== undefined
+          ? body.pricePaise
+          : existing.pricePaise,
+      compareAtPaise:
+        body.compareAtPaise !== undefined
+          ? body.compareAtPaise
+          : existing.compareAtPaise,
+      hsnCode:
+        body.hsnCode !== undefined
+          ? body.hsnCode?.trim() || null
+          : existing.hsnCode,
+      gstRateBps:
+        body.gstRateBps !== undefined
+          ? body.gstRateBps
+          : existing.gstRateBps,
+      isOriginal:
+        body.isOriginal !== undefined
+          ? Boolean(body.isOriginal)
+          : existing.isOriginal,
+      metaobjectIds,
+      editionIds,
+      modelLinks,
+      lookProductIds: lookProductIds as Prisma.InputJsonValue | null,
+      imageUrls,
+    };
   }
 
   async list(params?: {
@@ -232,6 +445,132 @@ export class AdminCatalogService {
     }
     const base = `YYK-${this.productSkuCode(productId)}-${this.sizeSkuPart(size)}`;
     return this.uniqueSku(base, excludeVariantId);
+  }
+
+  private async syncModelLinks(productId: string, links?: ModelLinkInput[]) {
+    if (links === undefined) return;
+    const cleaned = links
+      .map((l, i) => ({
+        modelId: String(l.modelId || '').trim(),
+        wearingSize: l.wearingSize?.trim() || null,
+        fitNote: l.fitNote?.trim() || null,
+        sortOrder: typeof l.sortOrder === 'number' ? l.sortOrder : i,
+      }))
+      .filter((l) => l.modelId);
+    const seen = new Set<string>();
+    const unique = cleaned.filter((l) => {
+      if (seen.has(l.modelId)) return false;
+      seen.add(l.modelId);
+      return true;
+    });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productModel.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.productModel.createMany({
+          data: unique.map((l) => ({
+            productId,
+            modelId: l.modelId,
+            wearingSize: l.wearingSize,
+            fitNote: l.fitNote,
+            sortOrder: l.sortOrder,
+          })),
+        });
+      }
+    });
+  }
+
+  private async syncBadgeLinks(productId: string, badgeIds?: string[]) {
+    if (badgeIds === undefined) return;
+    const unique = [
+      ...new Set(badgeIds.map((id) => String(id || '').trim()).filter(Boolean)),
+    ];
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productBadge.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.productBadge.createMany({
+          data: unique.map((badgeId) => ({ productId, badgeId })),
+        });
+      }
+    });
+  }
+
+  /** Link product to seasonal Editions (Collection rows). */
+  private async syncEditionLinks(productId: string, editionIds?: string[]) {
+    if (editionIds === undefined) return;
+    const unique = [
+      ...new Set(
+        editionIds.map((id) => String(id || '').trim()).filter(Boolean),
+      ),
+    ];
+    await this.prisma.$transaction(async (tx) => {
+      await tx.collectionProduct.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.collectionProduct.createMany({
+          data: unique.map((collectionId, i) => ({
+            collectionId,
+            productId,
+            sortOrder: i,
+          })),
+        });
+      }
+    });
+  }
+
+  private async syncMetaobjectLinks(
+    productId: string,
+    metaobjectIds?: string[],
+  ) {
+    if (metaobjectIds === undefined) return;
+    const unique = [
+      ...new Set(
+        metaobjectIds.map((id) => String(id || '').trim()).filter(Boolean),
+      ),
+    ];
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productMetaobjectLink.deleteMany({ where: { productId } });
+      if (unique.length) {
+        await tx.productMetaobjectLink.createMany({
+          data: unique.map((metaobjectId, i) => ({
+            productId,
+            metaobjectId,
+            sortOrder: i,
+          })),
+        });
+      }
+    });
+
+    // Derive filterable attributes from metaobject facetKey (e.g. audience → gender)
+    if (!unique.length) return;
+    const entries = await this.prisma.metaobject.findMany({
+      where: { id: { in: unique } },
+      include: { definition: true },
+    });
+    const facetAttrs: AttrInput[] = [];
+    for (const e of entries) {
+      const key = e.definition.facetKey?.trim();
+      if (!key) continue;
+      facetAttrs.push({ key, values: [e.title] });
+    }
+    if (facetAttrs.length) {
+      const existing = await this.prisma.productAttribute.findMany({
+        where: { productId },
+        include: { definition: true },
+      });
+      const merged: AttrInput[] = existing
+        .filter(
+          (a) =>
+            !facetAttrs.some(
+              (f) => f.key.toLowerCase() === a.definition.key.toLowerCase(),
+            ),
+        )
+        .map((a) => ({
+          key: a.definition.key,
+          values: Array.isArray(a.valuesJson)
+            ? (a.valuesJson as string[])
+            : [],
+        }));
+      await this.syncAttributes(productId, [...merged, ...facetAttrs]);
+    }
   }
 
   private async syncAttributes(productId: string, attrs?: AttrInput[]) {
@@ -408,12 +747,18 @@ export class AdminCatalogService {
     occasion?: string;
     occasions?: string[];
     fabric?: string;
+    fabrics?: string[];
+    audience?: string;
+    audiences?: string[];
+    fit?: string;
+    fits?: string[];
     color?: string;
     colors?: string[];
     badge?: string;
     badges?: string[];
     care?: string;
     measurementsJson?: unknown;
+    lookProductIds?: string[] | null;
     isOriginal?: boolean;
     status?: ProductStatus;
     pricePaise: number;
@@ -429,9 +774,13 @@ export class AdminCatalogService {
       lowStockAt?: number;
     }[];
     attributes?: AttrInput[];
+    modelLinks?: ModelLinkInput[];
+    badgeIds?: string[];
+    metaobjectIds?: string[];
+    editionIds?: string[];
   }) {
     if (!data.name?.trim()) throw new BadRequestException('Name is required');
-    const tax = taxonomyBundle(data);
+    const tax = taxonomyBundle({ ...data, clearLegacyTaxonomy: true });
     if (!tax.category) {
       throw new BadRequestException('Category is required');
     }
@@ -457,16 +806,27 @@ export class AdminCatalogService {
         occasion: tax.occasion,
         fabric: tax.fabric,
         color: tax.color,
+        audience: tax.audience,
+        fit: tax.fit,
         categories: tax.categories,
         collections: tax.collections,
         occasions: tax.occasions,
         colors: tax.colors,
+        fabrics: tax.fabrics,
+        audiences: tax.audiences,
+        fits: tax.fits,
         badge: null,
         badges: [],
         care: data.care?.trim() || null,
         measurementsJson: data.measurementsJson as
           | Prisma.InputJsonValue
           | undefined,
+        lookProductIds:
+          data.lookProductIds === undefined
+            ? undefined
+            : data.lookProductIds === null
+              ? Prisma.JsonNull
+              : (data.lookProductIds as Prisma.InputJsonValue),
         isOriginal: data.isOriginal ?? false,
         status: data.status ?? ProductStatus.DRAFT,
         pricePaise: data.pricePaise,
@@ -499,8 +859,11 @@ export class AdminCatalogService {
       });
     }
 
-    // Taxonomy lives on product fields — do not mirror color/fabric/occasion into attrs
     await this.syncAttributes(product.id, data.attributes ?? []);
+    await this.syncModelLinks(product.id, data.modelLinks ?? []);
+    await this.syncBadgeLinks(product.id, data.badgeIds ?? []);
+    await this.syncMetaobjectLinks(product.id, data.metaobjectIds ?? []);
+    await this.syncEditionLinks(product.id, data.editionIds ?? []);
     return this.get(product.id);
   }
 
@@ -517,12 +880,18 @@ export class AdminCatalogService {
       occasion: string | null;
       occasions: string[];
       fabric: string | null;
+      fabrics: string[];
+      audience: string | null;
+      audiences: string[];
+      fit: string | null;
+      fits: string[];
       color: string | null;
       colors: string[];
       badge: string | null;
       badges: string[];
       care: string | null;
       measurementsJson: unknown;
+      lookProductIds: string[] | null;
       isOriginal: boolean;
       status: ProductStatus;
       pricePaise: number;
@@ -531,6 +900,10 @@ export class AdminCatalogService {
       gstRateBps?: number;
       shadesJson: unknown;
       attributes: AttrInput[];
+      modelLinks: ModelLinkInput[];
+      badgeIds: string[];
+      metaobjectIds?: string[];
+      editionIds?: string[];
     }>,
   ) {
     const existing = await this.prisma.product.findUnique({
@@ -548,19 +921,29 @@ export class AdminCatalogService {
 
     const {
       measurementsJson,
+      lookProductIds,
       shadesJson,
       attributes,
+      modelLinks,
+      badgeIds,
+      metaobjectIds,
+      editionIds,
       badge: _badge,
       badges: _badges,
       categories,
       collections,
       occasions,
       colors,
+      fabrics,
+      audiences,
+      fits,
       category,
       collection,
       occasion,
       color,
       fabric,
+      audience,
+      fit,
       ...rest
     } = data;
 
@@ -569,11 +952,16 @@ export class AdminCatalogService {
       collections !== undefined ||
       occasions !== undefined ||
       colors !== undefined ||
+      fabrics !== undefined ||
+      audiences !== undefined ||
+      fits !== undefined ||
       category !== undefined ||
       collection !== undefined ||
       occasion !== undefined ||
       color !== undefined ||
-      fabric !== undefined;
+      fabric !== undefined ||
+      audience !== undefined ||
+      fit !== undefined;
 
     const tax = taxTouched
       ? taxonomyBundle({
@@ -587,6 +975,12 @@ export class AdminCatalogService {
           color: color === undefined ? existing.color : color,
           colors: colors ?? existing.colors,
           fabric: fabric === undefined ? existing.fabric : fabric,
+          fabrics: fabrics ?? existing.fabrics,
+          audience: audience === undefined ? existing.audience : audience,
+          audiences: audiences ?? existing.audiences,
+          fit: fit === undefined ? existing.fit : fit,
+          fits: fits ?? existing.fits,
+          clearLegacyTaxonomy: true,
         })
       : null;
 
@@ -605,10 +999,15 @@ export class AdminCatalogService {
               occasion: tax.occasion,
               fabric: tax.fabric,
               color: tax.color,
+              audience: tax.audience,
+              fit: tax.fit,
               categories: tax.categories,
               collections: tax.collections,
               occasions: tax.occasions,
               colors: tax.colors,
+              fabrics: tax.fabrics,
+              audiences: tax.audiences,
+              fits: tax.fits,
             }
           : {}),
         badge: null,
@@ -621,6 +1020,12 @@ export class AdminCatalogService {
           measurementsJson === undefined
             ? undefined
             : (measurementsJson as Prisma.InputJsonValue),
+        lookProductIds:
+          lookProductIds === undefined
+            ? undefined
+            : lookProductIds === null
+              ? Prisma.JsonNull
+              : (lookProductIds as Prisma.InputJsonValue),
       },
     });
     if (
@@ -637,6 +1042,168 @@ export class AdminCatalogService {
         .catch(() => {});
     }
     await this.syncAttributes(id, attributes);
+    await this.syncModelLinks(id, modelLinks);
+    await this.syncBadgeLinks(id, badgeIds);
+    await this.syncMetaobjectLinks(id, metaobjectIds);
+    await this.syncEditionLinks(id, editionIds);
+    return this.get(id);
+  }
+
+  async saveDraft(id: string, body: ProductDraftPayload) {
+    const existing = await this.prisma.product.findUnique({
+      where: { id },
+      include: {
+        images: { orderBy: { sortOrder: 'asc' } },
+        metaobjectLinks: { orderBy: { sortOrder: 'asc' } },
+        collectionLinks: { orderBy: { sortOrder: 'asc' } },
+        modelLinks: { orderBy: { sortOrder: 'asc' } },
+      },
+    });
+    if (!existing) throw new NotFoundException('Product not found');
+
+    if (
+      existing.status === ProductStatus.DRAFT ||
+      existing.status === ProductStatus.ARCHIVED
+    ) {
+      await this.update(id, {
+        name: body.name,
+        slug: body.slug,
+        description: body.description,
+        categories: body.categories,
+        care: body.care,
+        measurementsJson: body.measurementsJson,
+        pricePaise: body.pricePaise,
+        compareAtPaise: body.compareAtPaise,
+        hsnCode: body.hsnCode,
+        gstRateBps: body.gstRateBps,
+        isOriginal: body.isOriginal,
+        metaobjectIds: body.metaobjectIds,
+        editionIds: body.editionIds,
+        modelLinks: body.modelLinks,
+        lookProductIds: body.lookProductIds,
+      });
+      const imageUrls = this.normalizeDraftImageUrls(body.imageUrls);
+      if (imageUrls) {
+        await this.setImages(id, imageUrls);
+      }
+      await this.prisma.product.update({
+        where: { id },
+        data: { draftJson: Prisma.DbNull },
+      });
+      return this.get(id);
+    }
+
+    // PUBLISHED: content edits go to draftJson only (live columns untouched).
+    const draftJson = this.buildDraftSnapshot(existing, body);
+    await this.prisma.product.update({
+      where: { id },
+      data: { draftJson },
+    });
+    return this.get(id);
+  }
+
+  async publishDraft(id: string) {
+    const existing = await this.prisma.product.findUnique({
+      where: { id },
+      include: {
+        images: { orderBy: { sortOrder: 'asc' } },
+        metaobjectLinks: { orderBy: { sortOrder: 'asc' } },
+        collectionLinks: { orderBy: { sortOrder: 'asc' } },
+        modelLinks: { orderBy: { sortOrder: 'asc' } },
+      },
+    });
+    if (!existing) throw new NotFoundException('Product not found');
+
+    const draft = (existing.draftJson || null) as ProductDraftPayload | null;
+
+    if (draft) {
+      const imageUrls = this.normalizeDraftImageUrls(draft.imageUrls);
+      // Apply draft content first without publish gate; images may still be draft-only.
+      await this.update(id, {
+        name: draft.name,
+        slug: draft.slug,
+        description: draft.description,
+        categories: draft.categories,
+        care: draft.care,
+        measurementsJson: draft.measurementsJson,
+        pricePaise: draft.pricePaise,
+        compareAtPaise: draft.compareAtPaise,
+        hsnCode: draft.hsnCode,
+        gstRateBps: draft.gstRateBps,
+        isOriginal: draft.isOriginal,
+        metaobjectIds: draft.metaobjectIds,
+        editionIds: draft.editionIds,
+        modelLinks: draft.modelLinks,
+        lookProductIds: draft.lookProductIds,
+      });
+      if (imageUrls !== undefined) {
+        await this.setImages(id, imageUrls);
+      }
+      const live = await this.prisma.product.findUnique({
+        where: { id },
+        include: { images: true },
+      });
+      if (!live?.images.length) {
+        throw new BadRequestException(
+          'At least one image required to publish',
+        );
+      }
+      await this.prisma.product.update({
+        where: { id },
+        data: {
+          status: ProductStatus.PUBLISHED,
+          draftJson: Prisma.DbNull,
+        },
+      });
+      if (existing.status !== ProductStatus.PUBLISHED) {
+        void this.audit
+          .record({
+            action: 'catalog.publish',
+            entity: 'Product',
+            entityId: id,
+            meta: { name: draft.name || existing.name },
+          })
+          .catch(() => {});
+      }
+      return this.get(id);
+    }
+
+    if (existing.status === ProductStatus.DRAFT) {
+      if (existing.images.length === 0) {
+        throw new BadRequestException(
+          'At least one image required to publish',
+        );
+      }
+      await this.prisma.product.update({
+        where: { id },
+        data: { status: ProductStatus.PUBLISHED, draftJson: Prisma.DbNull },
+      });
+      void this.audit
+        .record({
+          action: 'catalog.publish',
+          entity: 'Product',
+          entityId: id,
+          meta: { name: existing.name },
+        })
+        .catch(() => {});
+      return this.get(id);
+    }
+
+    // Already published with no pending draft — no-op refresh.
+    await this.prisma.product.update({
+      where: { id },
+      data: { draftJson: Prisma.DbNull },
+    });
+    return this.get(id);
+  }
+
+  async resetDraft(id: string) {
+    const existing = await this.prisma.product.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Product not found');
+    await this.prisma.product.update({
+      where: { id },
+      data: { draftJson: Prisma.DbNull },
+    });
     return this.get(id);
   }
 
@@ -663,13 +1230,15 @@ export class AdminCatalogService {
     );
 
     if (data.id) {
+      // Catalog must not overwrite inventory-owned onHand (StockLevel is source of truth).
       return this.prisma.productVariant.update({
         where: { id: data.id },
         data: {
           sku,
           size: data.size,
-          onHand: data.onHand,
-          lowStockAt: data.lowStockAt,
+          ...(data.lowStockAt !== undefined
+            ? { lowStockAt: data.lowStockAt }
+            : {}),
         },
       });
     }
@@ -678,7 +1247,7 @@ export class AdminCatalogService {
         productId,
         sku,
         size: data.size,
-        onHand: data.onHand ?? 0,
+        onHand: 0,
         lowStockAt: data.lowStockAt ?? 2,
       },
     });
@@ -688,9 +1257,15 @@ export class AdminCatalogService {
     productId: string,
     images: { url: string; alt?: string; sortOrder?: number }[],
   ) {
-    await this.get(productId);
+    const product = await this.get(productId);
     if (!images.length) {
-      throw new BadRequestException('At least one image required when setting');
+      if (product.status === ProductStatus.PUBLISHED) {
+        throw new BadRequestException(
+          'At least one image required while product is published',
+        );
+      }
+      await this.prisma.productImage.deleteMany({ where: { productId } });
+      return this.get(productId);
     }
     await this.prisma.$transaction(async (tx) => {
       await tx.productImage.deleteMany({ where: { productId } });
@@ -706,6 +1281,32 @@ export class AdminCatalogService {
     return this.get(productId);
   }
 
+  async deleteVariant(productId: string, variantId: string) {
+    const variant = await this.prisma.productVariant.findFirst({
+      where: { id: variantId, productId },
+    });
+    if (!variant) throw new NotFoundException('Variant not found');
+
+    const siblings = await this.prisma.productVariant.count({
+      where: { productId },
+    });
+    if (siblings <= 1) {
+      throw new BadRequestException('Product must keep at least one size');
+    }
+
+    const usedOnOrders = await this.prisma.orderItem.count({
+      where: { variantId },
+    });
+    if (usedOnOrders > 0) {
+      throw new BadRequestException(
+        'Cannot delete a size that appears on past orders — archive the product or leave the size',
+      );
+    }
+
+    await this.prisma.productVariant.delete({ where: { id: variantId } });
+    return { ok: true as const, id: variantId };
+  }
+
   async archive(id: string) {
     const existing = await this.prisma.product.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Product not found');
@@ -714,6 +1315,44 @@ export class AdminCatalogService {
       data: { status: ProductStatus.ARCHIVED },
     });
     return { ok: true as const, id };
+  }
+
+  /**
+   * Permanently remove a product. Blocked when any order line references
+   * this product or its variants — archive instead to keep order history intact.
+   */
+  async hardDelete(id: string) {
+    const existing = await this.prisma.product.findUnique({
+      where: { id },
+      select: { id: true, name: true, variants: { select: { id: true } } },
+    });
+    if (!existing) throw new NotFoundException('Product not found');
+
+    const variantIds = existing.variants.map((v) => v.id);
+    const orderLineCount = await this.prisma.orderItem.count({
+      where: {
+        OR: [
+          { productId: id },
+          ...(variantIds.length ? [{ variantId: { in: variantIds } }] : []),
+        ],
+      },
+    });
+    if (orderLineCount > 0) {
+      throw new ConflictException(
+        `Cannot permanently delete “${existing.name}” — ${orderLineCount} order line(s) reference it. Archive the product instead so past orders stay intact.`,
+      );
+    }
+
+    await this.prisma.product.delete({ where: { id } });
+    void this.audit
+      .record({
+        action: 'catalog.product_hard_delete',
+        entity: 'Product',
+        entityId: id,
+        meta: { name: existing.name },
+      })
+      .catch(() => {});
+    return { ok: true as const, id, deleted: true as const };
   }
 
   async bulkSetStatus(ids: string[], status: ProductStatus) {
@@ -767,49 +1406,14 @@ export class AdminCatalogService {
       { type: CatalogOptionType.CATEGORY, label: 'Tops', sortOrder: 3 },
       { type: CatalogOptionType.CATEGORY, label: 'Bottoms', sortOrder: 4 },
       { type: CatalogOptionType.CATEGORY, label: 'Accessories', sortOrder: 5 },
-      { type: CatalogOptionType.COLLECTION, label: 'Originals', sortOrder: 0 },
-      { type: CatalogOptionType.COLLECTION, label: 'Indigo', sortOrder: 1 },
-      { type: CatalogOptionType.COLLECTION, label: 'Festive', sortOrder: 2 },
-      { type: CatalogOptionType.COLLECTION, label: 'Everyday', sortOrder: 3 },
-      { type: CatalogOptionType.COLLECTION, label: 'Handpicked', sortOrder: 4 },
-      { type: CatalogOptionType.OCCASION, label: 'Everyday', sortOrder: 0 },
-      { type: CatalogOptionType.OCCASION, label: 'Work', sortOrder: 1 },
-      { type: CatalogOptionType.OCCASION, label: 'Festive', sortOrder: 2 },
-      { type: CatalogOptionType.OCCASION, label: 'Wedding', sortOrder: 3 },
-      { type: CatalogOptionType.OCCASION, label: 'Travel', sortOrder: 4 },
       { type: CatalogOptionType.FABRIC, label: 'Handloom Linen', sortOrder: 0 },
       { type: CatalogOptionType.FABRIC, label: 'Khadi Cotton', sortOrder: 1 },
       { type: CatalogOptionType.FABRIC, label: 'Silk', sortOrder: 2 },
-      {
-        type: CatalogOptionType.COLOR,
-        label: 'Warm Sand',
-        hex: '#C4A484',
-        sortOrder: 0,
-      },
-      {
-        type: CatalogOptionType.COLOR,
-        label: 'Ivory',
-        hex: '#F7F2EB',
-        sortOrder: 1,
-      },
-      {
-        type: CatalogOptionType.COLOR,
-        label: 'Indigo',
-        hex: '#3D4F7C',
-        sortOrder: 2,
-      },
-      {
-        type: CatalogOptionType.COLOR,
-        label: 'Olive',
-        hex: '#6B7048',
-        sortOrder: 3,
-      },
-      {
-        type: CatalogOptionType.COLOR,
-        label: 'Terracotta',
-        hex: '#B05A3C',
-        sortOrder: 4,
-      },
+      { type: CatalogOptionType.FIT, label: 'Regular', sortOrder: 0 },
+      { type: CatalogOptionType.FIT, label: 'Relaxed', sortOrder: 1 },
+      { type: CatalogOptionType.FIT, label: 'Slim', sortOrder: 2 },
+      { type: CatalogOptionType.AUDIENCE, label: 'Unisex', sortOrder: 0 },
+      { type: CatalogOptionType.AUDIENCE, label: 'Female', sortOrder: 1 },
       { type: CatalogOptionType.SIZE, label: 'Free Size', sortOrder: 0 },
       { type: CatalogOptionType.SIZE, label: 'One Size', sortOrder: 1 },
       { type: CatalogOptionType.SIZE, label: 'XXS', sortOrder: 2 },
@@ -1229,6 +1833,11 @@ export class AdminCatalogService {
         throw new BadRequestException('Color hex must be #RRGGBB');
       }
     }
+    const max = await this.prisma.catalogOption.aggregate({
+      where: { type: data.type },
+      _max: { sortOrder: true },
+    });
+    const nextOrder = (max._max.sortOrder ?? -1) + 1;
     return this.prisma.catalogOption.upsert({
       where: { type_label: { type: data.type, label } },
       create: {
@@ -1236,6 +1845,7 @@ export class AdminCatalogService {
         label,
         hex: data.hex?.trim() || null,
         active: true,
+        sortOrder: nextOrder,
       },
       update: {
         active: true,
@@ -1386,7 +1996,18 @@ export class AdminCatalogService {
       this.prisma.productReview.findMany({
         where,
         include: {
-          product: { select: { id: true, name: true, slug: true } },
+          product: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              images: {
+                orderBy: { sortOrder: 'asc' },
+                take: 1,
+                select: { url: true, alt: true },
+              },
+            },
+          },
           images: { orderBy: { sortOrder: 'asc' }, take: 3 },
         },
         orderBy: { createdAt: 'desc' },

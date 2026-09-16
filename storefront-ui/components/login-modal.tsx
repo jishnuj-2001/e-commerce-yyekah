@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import {
   useCallback,
   useEffect,
@@ -11,49 +10,60 @@ import {
 } from "react";
 import { useUiStore } from "@/store/ui";
 import { useAuthStore } from "@/store/auth";
-import BrandLogo from "@/components/brand-logo";
-import { BusyContent } from "@/components/loader";
-import { requestOtp } from "@/lib/customer-api";
+import { BusyContent, Spinner } from "@/components/loader";
+import { peekOtpQuota, recordOtpEmailSent, requestOtp } from "@/lib/customer-api";
+import {
+  COGNITO_EMAIL_OTP_LEN,
+  isStorefrontTestAuthMode,
+  startCognitoEmailOtp,
+  TEST_OTP_LEN,
+  verifyCognitoEmailOtp,
+} from "@/lib/cognito-customer";
 import { loginIdentityError } from "@/lib/validation";
+import {
+  friendlySignInError,
+  quotaBlockedMessage,
+  type OtpEmailQuota,
+} from "@/lib/signin-messages";
 import { toast } from "@/components/toast-host";
-import { IMAGES } from "@/lib/mock-data";
 import Modal from "@/components/modal";
-import PhoneField, {
-  DEFAULT_PHONE_COUNTRY,
-  composePhoneE164,
-} from "@/components/phone-field";
 
-const OTP_LEN = 6;
+function emptyDigits(len: number): string[] {
+  return Array(len).fill("");
+}
+
+const OTP_DIGIT_CLASS = "otp-digit-glass";
 
 export default function LoginModal() {
-  const { loginOpen, closeLogin, completeLogin } = useUiStore();
+  const { loginOpen, loginNotice, closeLogin, completeLogin } = useUiStore();
   const loginWithOtp = useAuthStore((s) => s.loginWithOtp);
-  const [tab, setTab] = useState<"phone" | "email">("phone");
+  const loginWithCognito = useAuthStore((s) => s.loginWithCognito);
+  const testAuthMode = isStorefrontTestAuthMode();
+  const otpLen = testAuthMode ? TEST_OTP_LEN : COGNITO_EMAIL_OTP_LEN;
   const [step, setStep] = useState<"identify" | "otp">("identify");
-  const [phoneDial, setPhoneDial] = useState(DEFAULT_PHONE_COUNTRY.dial);
-  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [digits, setDigits] = useState<string[]>(() =>
-    Array(OTP_LEN).fill(""),
-  );
+  const [cognitoSession, setCognitoSession] = useState<string | null>(null);
+  const [digits, setDigits] = useState<string[]>(() => emptyDigits(otpLen));
   const [secs, setSecs] = useState(0);
   const [pending, setPending] = useState(false);
-  const [devHint, setDevHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [quota, setQuota] = useState<OtpEmailQuota | null>(null);
+  const [devHint, setDevHint] = useState<string | null>(null);
   const inputsRef = useRef<(HTMLInputElement | null)[]>([]);
   const verifyingRef = useRef(false);
 
   useEffect(() => {
     if (!loginOpen) {
       setStep("identify");
-      setDigits(Array(OTP_LEN).fill(""));
+      setDigits(emptyDigits(otpLen));
       setError(null);
+      setQuota(null);
       setDevHint(null);
-      setPhoneDial(DEFAULT_PHONE_COUNTRY.dial);
+      setCognitoSession(null);
       verifyingRef.current = false;
       return;
     }
-  }, [loginOpen]);
+  }, [loginOpen, otpLen]);
 
   useEffect(() => {
     if (secs <= 0) return;
@@ -69,38 +79,65 @@ export default function LoginModal() {
 
   const verify = useCallback(
     async (code: string) => {
-      if (verifyingRef.current || code.length !== OTP_LEN) return;
+      if (verifyingRef.current || code.length !== otpLen) return;
       verifyingRef.current = true;
       setPending(true);
       setError(null);
       try {
-        const { isNewUser } = await loginWithOtp({
-          ...(tab === "phone"
-            ? { phone: composePhoneE164(phoneDial, phone) }
-            : { email: email.trim() }),
-          code,
-        });
+        let isNewUser = false;
+        if (testAuthMode) {
+          const result = await loginWithOtp({
+            email: email.trim(),
+            code,
+          });
+          isNewUser = result.isNewUser;
+        } else {
+          if (!cognitoSession) {
+            throw new Error("This code has expired. Request a new one.");
+          }
+          const tokens = await verifyCognitoEmailOtp(
+            email.trim(),
+            code,
+            cognitoSession,
+          );
+          const result = await loginWithCognito({
+            idToken: tokens.idToken,
+            refreshToken: tokens.refreshToken,
+          });
+          isNewUser = result.isNewUser;
+        }
         completeLogin();
         toast(
           isNewUser ? "Welcome to YYEKAH" : "Welcome back",
           "success",
         );
       } catch (e) {
-        setError((e as Error).message);
-        setDigits(Array(OTP_LEN).fill(""));
+        setError(friendlySignInError(e));
+        setDigits(emptyDigits(otpLen));
+        setCognitoSession(null);
+        if (!quota || quota.remaining > 0) setSecs(0);
         requestAnimationFrame(() => inputsRef.current[0]?.focus());
       } finally {
         setPending(false);
         verifyingRef.current = false;
       }
     },
-    [tab, phone, phoneDial, email, loginWithOtp, completeLogin],
+    [
+      email,
+      cognitoSession,
+      loginWithCognito,
+      loginWithOtp,
+      completeLogin,
+      testAuthMode,
+      otpLen,
+      quota,
+    ],
   );
 
   function applyDigits(next: string[]) {
     setDigits(next);
     const code = next.join("");
-    if (code.length === OTP_LEN && next.every((d) => d !== "")) {
+    if (code.length === otpLen && next.every((d) => d !== "")) {
       void verify(code);
     }
   }
@@ -110,7 +147,7 @@ export default function LoginModal() {
     const next = [...digits];
     next[index] = char;
     applyDigits(next);
-    if (char && index < OTP_LEN - 1) {
+    if (char && index < otpLen - 1) {
       inputsRef.current[index + 1]?.focus();
     }
   }
@@ -133,7 +170,7 @@ export default function LoginModal() {
     if (e.key === "ArrowLeft" && index > 0) {
       inputsRef.current[index - 1]?.focus();
     }
-    if (e.key === "ArrowRight" && index < OTP_LEN - 1) {
+    if (e.key === "ArrowRight" && index < otpLen - 1) {
       inputsRef.current[index + 1]?.focus();
     }
   }
@@ -143,18 +180,16 @@ export default function LoginModal() {
     const pasted = e.clipboardData
       .getData("text")
       .replace(/\D/g, "")
-      .slice(0, OTP_LEN);
+      .slice(0, otpLen);
     if (!pasted) return;
-    const next = Array(OTP_LEN)
-      .fill("")
-      .map((_, i) => pasted[i] || "");
+    const next = emptyDigits(otpLen).map((_, i) => pasted[i] || "");
     applyDigits(next);
-    const focusAt = Math.min(pasted.length, OTP_LEN - 1);
+    const focusAt = Math.min(pasted.length, otpLen - 1);
     inputsRef.current[focusAt]?.focus();
   }
 
   async function sendOtp() {
-    const localError = loginIdentityError(tab, phone, email, phoneDial);
+    const localError = loginIdentityError("email", "", email, "");
     if (localError) {
       setError(localError);
       return;
@@ -162,168 +197,166 @@ export default function LoginModal() {
     setPending(true);
     setError(null);
     try {
-      const payload =
-        tab === "phone"
-          ? { phone: composePhoneE164(phoneDial, phone) }
-          : { email: email.trim() };
-      const res = await requestOtp(payload);
-      setDevHint(res.devHint || "Use test OTP 000000");
-      setDigits(Array(OTP_LEN).fill(""));
-      setStep("otp");
-      setSecs(60);
-      toast("Code sent", "success");
+      const address = email.trim();
+      const before = await peekOtpQuota(address);
+      setQuota(before);
+      if (!before.allowed) {
+        const blocked = quotaBlockedMessage(before);
+        setError(blocked);
+        toast(blocked, "error");
+        return;
+      }
+
+      let nextQuota = before;
+      if (testAuthMode) {
+        const res = await requestOtp({ email: address });
+        setDigits(emptyDigits(otpLen));
+        setStep("otp");
+        setDevHint(res.testMode && res.devHint ? res.devHint : null);
+        if (res.quota) {
+          nextQuota = res.quota;
+          setQuota(res.quota);
+        }
+        toast(`We've emailed a code to ${res.destination}`, "success");
+      } else {
+        const { session } = await startCognitoEmailOtp(address);
+        setCognitoSession(session);
+        setDigits(emptyDigits(otpLen));
+        setStep("otp");
+        setDevHint(null);
+        try {
+          nextQuota = await recordOtpEmailSent(address);
+          setQuota(nextQuota);
+        } catch {
+          nextQuota = await peekOtpQuota(address).catch(() => before);
+          setQuota(nextQuota);
+        }
+        toast("Check your email for a sign-in code", "success");
+      }
+
+      const remaining = nextQuota.remaining;
+      setSecs(remaining > 0 ? 60 : 0);
+      if (remaining <= 0 && nextQuota.message) {
+        setError(null);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      const msg = friendlySignInError(e);
+      setError(msg);
+      toast(msg, "error");
     } finally {
       setPending(false);
     }
   }
 
-  const identityValid = !loginIdentityError(tab, phone, email, phoneDial);
+  const stepHint =
+    step === "identify"
+      ? "One-time code · no password"
+      : testAuthMode
+        ? "6-digit verification"
+        : "6-digit verification";
 
   return (
     <Modal
       open={loginOpen}
       onClose={closeLogin}
-      variant="center"
-      panelClassName="!max-w-3xl !max-h-[min(94dvh,720px)] grid w-full overflow-hidden bg-white md:grid-cols-2"
+      variant="drawer"
+      panelClassName="max-sm:h-[min(88dvh,100%)]"
+      labelledBy="login-drawer-title"
     >
-      <div className="relative hidden min-h-[420px] md:block">
-        <Image
-          src={IMAGES.embroidery}
-          alt=""
-          fill
-          className="object-cover"
-          sizes="50vw"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/30" />
-        <div className="relative flex h-full flex-col justify-end p-10">
-          <h2 className="font-serif text-4xl text-gold">Your YYEKAH account</h2>
-          <p className="mt-4 font-serif text-sm leading-relaxed text-cream/80">
-            Sign in with phone or email OTP — no password. At checkout you can
-            use any email and delivery details for that order.
-          </p>
-        </div>
-      </div>
-
-      <div className="relative overflow-y-auto p-6 sm:p-8 md:p-10">
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-ink/10 px-5 py-5">
+          <div className="min-w-0">
+            <h2
+              id="login-drawer-title"
+              className="font-serif text-2xl tracking-tight text-ink"
+            >
+              {loginNotice === "session" ? "Sign in again" : "Sign in"}
+            </h2>
+            {loginNotice === "session" ? (
+              <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                Your session ended. Sign in to continue.
+              </p>
+            ) : loginNotice === "account" ? (
+              <p className="mt-2 text-sm leading-relaxed text-ink/55">
+                Sign in to view your account.
+              </p>
+            ) : null}
+            <p className="mt-1 text-[11px] uppercase tracking-[0.16em] text-ink/40">
+              {stepHint}
+            </p>
+          </div>
           <button
+            type="button"
             onClick={closeLogin}
-            className="absolute right-4 top-4 text-muted transition hover:text-ink"
+            className="shrink-0 text-ink/40 transition hover:text-ink"
             aria-label="Close"
           >
             ✕
           </button>
-          <div className="flex justify-center">
-            <BrandLogo href={null} variant="modal" />
-          </div>
-          <h3 className="mt-6 font-serif text-2xl">Welcome to YYEKAH</h3>
-          <p className="mt-1 text-sm text-muted">
-            {step === "identify"
-              ? "Phone or email — we'll send a one-time code."
-              : "Enter the 6-digit code"}
-          </p>
+        </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-6">
           {step === "identify" && (
-            <>
-              <div
-                className="mt-7 flex items-end gap-8"
-                role="tablist"
-                aria-label="Sign in method"
-              >
-                {(["phone", "email"] as const).map((t) => {
-                  const selected = tab === t;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => {
-                        setTab(t);
-                        setError(null);
-                      }}
-                      className={`group relative pb-2.5 text-[11px] uppercase tracking-[0.2em] transition ${
-                        selected
-                          ? "text-ink"
-                          : "text-muted/80 hover:text-ink/70"
-                      }`}
-                    >
-                      {t === "phone" ? "Phone" : "Email"}
-                      <span
-                        className={`absolute inset-x-0 bottom-0 h-px origin-left bg-terracotta transition duration-300 ${
-                          selected
-                            ? "scale-x-100 opacity-100"
-                            : "scale-x-0 opacity-0 group-hover:scale-x-50 group-hover:opacity-40"
-                        }`}
-                        aria-hidden
-                      />
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="space-y-6">
+              <label className="block">
+                <span className="field-label">Email</span>
+                <input
+                  className="input-field"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setError(null);
+                    setQuota(null);
+                  }}
+                  autoComplete="email"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? "login-identify-error" : undefined}
+                  disabled={pending}
+                />
+              </label>
+              {error ? (
+                <p id="login-identify-error" className="field-alert" role="alert">
+                  {error}
+                </p>
+              ) : null}
 
-              <div className="mt-6 space-y-3">
-                {tab === "phone" ? (
-                  <PhoneField
-                    dial={phoneDial}
-                    national={phone}
-                    onDialChange={(d) => {
-                      setPhoneDial(d);
-                      setPhone("");
-                      setError(null);
-                    }}
-                    onNationalChange={(n) => {
-                      setPhone(n);
-                      setError(null);
-                    }}
-                    className="border-cream-dark"
-                  />
-                ) : (
-                  <input
-                    className="input-field"
-                    type="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      setError(null);
-                    }}
-                    autoComplete="email"
-                  />
-                )}
+              <div className="modal-footer-primary">
+                <button
+                  type="button"
+                  className="btn-modal-primary"
+                  disabled={pending}
+                  onClick={() => void sendOtp()}
+                >
+                  <BusyContent busy={pending} tone="light" variant="spinner">
+                    Send OTP
+                  </BusyContent>
+                </button>
               </div>
-
-              <button
-                className="btn-primary mt-8 w-full disabled:opacity-70"
-                disabled={pending || !identityValid}
-                onClick={() => void sendOtp()}
-              >
-                <BusyContent busy={pending} tone="light">
-                  Send OTP
-                </BusyContent>
-              </button>
-            </>
+            </div>
           )}
 
           {step === "otp" && (
-            <>
-              <p className="mt-6 text-sm text-muted">
+            <div className="space-y-5">
+              <p className="text-sm leading-relaxed text-ink/50">
                 Code sent to{" "}
-                <span className="text-ink">
-                  {tab === "phone"
-                    ? composePhoneE164(phoneDial, phone)
-                    : email}
-                </span>
+                <span className="text-ink">{email}</span>
+                {!testAuthMode ? (
+                  <span className="mt-1 block text-xs text-muted">
+                    Check spam if you don&apos;t see it in a minute.
+                  </span>
+                ) : null}
               </p>
-              {devHint && (
-                <p className="mt-2 rounded bg-cream-muted px-3 py-2 text-xs text-ink/80">
-                  Dev: test code <strong>000000</strong>
+
+              {devHint ? (
+                <p className="border border-line bg-paper-muted/40 px-3 py-2.5 text-xs text-ink/80">
+                  {devHint}
                 </p>
-              )}
+              ) : null}
 
               <div
-                className="mt-6 flex justify-between gap-2"
+                className="flex justify-center gap-2"
                 role="group"
                 aria-label="One-time password"
               >
@@ -344,45 +377,63 @@ export default function LoginModal() {
                     onKeyDown={(e) => onKeyDown(i, e)}
                     onPaste={onPaste}
                     onFocus={(e) => e.target.select()}
-                    className="h-12 w-10 border border-cream-dark bg-white text-center font-serif text-xl text-ink outline-none transition focus:border-terracotta disabled:opacity-60 sm:h-14 sm:w-11"
+                    className={OTP_DIGIT_CLASS}
                   />
                 ))}
               </div>
 
-              <p className="mt-6 flex min-h-[2.5rem] items-center justify-center text-center text-[11px] text-muted">
-                <BusyContent busy={pending} spinnerClassName="h-4 w-4">
-                  Verifies automatically when all 6 digits are entered
-                </BusyContent>
-              </p>
+              <div className="flex min-h-[2rem] items-center justify-center py-1">
+                {pending ? (
+                  <Spinner className="h-4 w-4" tone="dark" />
+                ) : (
+                  <p className="text-center text-[11px] text-muted">
+                    Verifies automatically when all {otpLen} digits are entered
+                  </p>
+                )}
+              </div>
 
-              <button
-                type="button"
-                className="mt-5 w-full text-center text-xs text-terracotta disabled:text-muted"
-                disabled={secs > 0 || pending}
-                onClick={() => void sendOtp()}
-              >
-                {secs > 0
-                  ? `Resend in 00:${String(secs).padStart(2, "0")}`
-                  : "Resend OTP"}
-              </button>
-              <button
-                type="button"
-                className="mt-2 w-full text-center text-xs text-muted"
-                disabled={pending}
-                onClick={() => {
-                  setStep("identify");
-                  setDigits(Array(OTP_LEN).fill(""));
-                }}
-              >
-                Change {tab}
-              </button>
-            </>
-          )}
+              {error ? (
+                <p id="login-otp-error" className="field-alert" role="alert">
+                  {error}
+                </p>
+              ) : null}
 
-          {error && (
-            <p className="mt-4 text-sm text-terracotta">{error}</p>
+              <div className="flex flex-col gap-3 pt-1">
+                {quota && quota.remaining <= 0 ? (
+                  <p className="text-center text-sm leading-relaxed text-ink/55">
+                    {quotaBlockedMessage(quota)}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    className="cta-link-muted disabled:opacity-50"
+                    disabled={secs > 0 || pending}
+                    onClick={() => void sendOtp()}
+                  >
+                    {secs > 0
+                      ? `Resend in 00:${String(secs).padStart(2, "0")}`
+                      : "Resend code"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cta-link-muted disabled:opacity-50"
+                  disabled={pending}
+                  onClick={() => {
+                    setStep("identify");
+                    setDigits(emptyDigits(otpLen));
+                    setError(null);
+                    setQuota(null);
+                    setCognitoSession(null);
+                  }}
+                >
+                  Change email
+                </button>
+              </div>
+            </div>
           )}
         </div>
+      </div>
     </Modal>
   );
 }

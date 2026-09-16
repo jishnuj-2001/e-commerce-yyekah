@@ -26,6 +26,17 @@ class CancelOrderDto {
 export class MeOrdersController {
   constructor(private readonly orders: OrdersService) {}
 
+  /** Full order detail (packs, MRP, address) — auth + ownership required. */
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Get('me/orders/:orderNumber')
+  getOrder(
+    @CurrentCustomer() customer: CustomerUser,
+    @Param('orderNumber') orderNumber: string,
+  ) {
+    return this.orders.getForCustomer(customer.userId, orderNumber);
+  }
+
   @Public()
   @UseGuards(CustomerAuthGuard)
   @Post('me/orders/:orderNumber/cancel')

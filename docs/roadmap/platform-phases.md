@@ -23,7 +23,7 @@ This is the working copy of the improvement plan. Update checkboxes as work land
 - Only hard constraint now: **no new AWS cost** (no Redis, no WAF, no staging/prod stacks yet).
 - **Guest cart: no** — login required before add-to-bag.
 - **India domestic first.** International only after domestic is stable.
-- Dev: Razorpay **test**, Shiprocket **simulator**, mock email/SMS, CloudFront URLs.
+- Dev: Razorpay **test**, Shiprocket **simulator**, email via **Resend Free** when keyed (else mock), CloudFront URLs.
 - Production notifications: **Resend** (email) + **MSG91** (SMS OTP). WhatsApp optional later.
 
 ---
@@ -62,6 +62,7 @@ This is the working copy of the improvement plan. Update checkboxes as work land
 - [x] Harden `deploy-dev.ps1` health gate (if not done in A)
 - [x] Manual GitHub Actions deploy for Environment `dev` ([github-actions.md](../infrastructure/github-actions.md))
 - [ ] Optional free CloudWatch 5xx / unhealthy alarms → email
+- [x] Resend Free wiring (CDK secret `yyekah/{env}/resend`, health `checks.email`, mock vs live logs) — paste API key after domain verify
 - [ ] In-process API cache for catalog facets / bootstrap
 - [ ] Image size variants at upload into existing S3/CloudFront
 - [ ] Console TanStack Query
@@ -84,7 +85,7 @@ This is the working copy of the improvement plan. Update checkboxes as work land
 - [ ] Custom domain + ACM
 - [ ] Razorpay **live** keys + production webhook
 - [ ] Shiprocket **India** live adapter
-- [ ] Resend API key + verified sender; wire email OTP
+- [ ] Resend verified sender in prod + email OTP (transactional mail can use Free earlier on `dev`)
 - [ ] MSG91 SMS OTP + DLT
 - [ ] Tax invoices: sequential number, place of supply, **IGST vs CGST/SGST**, HSN lines
 - [ ] Credit notes on refund after invoice
@@ -108,11 +109,12 @@ This is the working copy of the improvement plan. Update checkboxes as work land
 
 - [ ] IEC, LUT (yearly), AD code, ICEGATE
 - [ ] Country on address/checkout; postal validation
-- [ ] Product weight + dimensions
-- [ ] Shiprocket X adapter + rate quotes
+- [ ] Product **weightG** (+ optional L/W/H) on catalog → India Delhivery `cgm` + future intl chargeable weight (see [delhivery.md](../infrastructure/delhivery.md) Cross Border)
+- [ ] Delhivery Cross Border / Shiprocket X adapter + rate quotes (domestic Express APIs are India-only)
 - [ ] Export invoice (LUT, 0% IGST)
 - [ ] Razorpay international cards
 - [ ] Console: export settings, intl pick-pack queue, finance split
+- [ ] Optional DDP: collect duties at checkout (only with HS + duty engine + DDP carrier)
 
 ---
 
@@ -156,5 +158,7 @@ Invoices today always split CGST+SGST with IGST=0 — **wrong for inter-state**.
 ## Related docs
 
 - Historical build order: [phases.md](./phases.md)
+- Parallel work while product UI paused: [parallel-work-product-ui-paused.md](./parallel-work-product-ui-paused.md)
 - Phase 2 hardening notes: [phase-2-hardening.md](./phase-2-hardening.md)
 - Razorpay webhooks: [../infrastructure/razorpay-webhooks.md](../infrastructure/razorpay-webhooks.md)
+- Multi-pack fulfillment: [../ops/fulfillment-playbook.md](../ops/fulfillment-playbook.md)

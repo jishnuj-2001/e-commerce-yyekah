@@ -1,26 +1,33 @@
 import { Product } from "@/types";
 import { MOCK_PRODUCTS } from "@/lib/mock-data";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
-const USE_API =
-  process.env.NEXT_PUBLIC_USE_API_CATALOG === "true" ||
-  process.env.NEXT_PUBLIC_USE_API_CATALOG === "1";
+import { getCatalogMarketHandle } from "@/lib/markets";
+import { getApiUrl, isApiCatalogConfigured } from "@/lib/runtime-config";
 
 /** In-memory catalog cache — speeds repeat navigations and reduces first-load flicker. */
-let catalogCache: { at: number; products: Product[] } | null = null;
+let catalogCache: { at: number; market?: string; products: Product[] } | null =
+  null;
 const CATALOG_CACHE_MS = 60_000;
+
+export function invalidateCatalogCache() {
+  catalogCache = null;
+}
 
 type ApiProduct = Product & {
   slug?: string;
   isOriginal?: boolean;
+  onOffer?: boolean;
   badges?: string[];
+  craftBadges?: Product["craftBadges"];
+  models?: Product["models"];
+  metaobjects?: Product["metaobjects"];
   collection?: string;
   occasion?: string;
   care?: string;
   colorHex?: string;
   attributes?: Product["attributes"];
   measurements?: Product["measurements"];
+  lookProductIds?: string[];
+  currencyCode?: string;
 };
 
 export type AttributeFacetOption = {
@@ -48,6 +55,11 @@ export type CatalogFacets = {
   sizes: string[];
   price: { min: number; max: number };
   attributes?: AttributeFacet[];
+  offerFilter?: {
+    show: boolean;
+    activeCount: number;
+    offers?: { code: string; label: string; appliesTo?: string }[];
+  };
 };
 
 export type CatalogPageParams = {
@@ -64,9 +76,14 @@ export type CatalogPageParams = {
   priceMin?: number;
   priceMax?: number;
   isOriginal?: boolean;
+  onOffer?: boolean;
+  /** Coupon code from `?offer=<code>` (not `1`). */
+  offerCode?: string;
   sort?: "newest" | "price_asc" | "price_desc" | "name" | "featured";
   page?: number;
   pageSize?: number;
+  /** Market handle — defaults to active cookie selection when markets enabled. */
+  market?: string;
 };
 
 export type CatalogPageResult = {
@@ -94,6 +111,7 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     description: p.description,
     price: p.price,
     compareAtPrice: p.compareAtPrice,
+    currencyCode: p.currencyCode?.trim().toUpperCase() || undefined,
     images: p.images ?? [],
     category: p.category,
     collection: p.collection,
@@ -102,6 +120,31 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     stock: p.stock ?? {},
     badge: p.badge,
     badges: p.badges ?? (p.badge ? [p.badge] : []),
+    craftBadges: p.craftBadges ?? [],
+    models: (p.models ?? []).map((m) => {
+      const row = m as NonNullable<Product["models"]>[number];
+      return {
+        id: row.id,
+        name: row.name,
+        imageUrl: row.imageUrl ?? null,
+        description: row.description ?? null,
+        badgeLabel: row.badgeLabel ?? null,
+        wearingSize: row.wearingSize ?? null,
+        fitNote: row.fitNote ?? null,
+        presentation: row.presentation ?? null,
+        heightCm: row.heightCm ?? null,
+        profileJson:
+          row.profileJson && typeof row.profileJson === "object"
+            ? row.profileJson
+            : null,
+        customFieldsJson:
+          row.customFieldsJson && typeof row.customFieldsJson === "object"
+            ? row.customFieldsJson
+            : null,
+        useGenericAvatar: row.useGenericAvatar ?? null,
+      };
+    }),
+    metaobjects: p.metaobjects ?? [],
     rating: p.rating ?? 0,
     reviewCount: p.reviewCount ?? 0,
     fabric: p.fabric ?? "",
@@ -110,6 +153,7 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
     shades: p.shades ?? [],
     care: p.care,
     measurements: p.measurements,
+    lookProductIds: p.lookProductIds,
     attributes: (p.attributes ?? []).map((a) => ({
       key: a.key,
       label: a.label,
@@ -120,6 +164,7 @@ export function normalizeCatalogProduct(p: ApiProduct): Product {
       uiType: a.uiType,
     })),
     isOriginal: p.isOriginal,
+    onOffer: Boolean(p.onOffer),
   };
 }
 
@@ -153,6 +198,9 @@ function filterMockProducts(params: CatalogPageParams): Product[] {
   }
   if (params.isOriginal === false) {
     list = list.filter((p) => p.isOriginal === false);
+  }
+  if (params.onOffer === true) {
+    list = list.filter((p) => p.onOffer);
   }
   if (params.fabric?.trim()) {
     list = list.filter((p) => p.fabric === params.fabric);
@@ -304,12 +352,23 @@ function buildCatalogQuery(params: CatalogPageParams): string {
   }
   if (params.isOriginal === true) q.set("isOriginal", "true");
   if (params.isOriginal === false) q.set("isOriginal", "false");
+  if (params.onOffer === true) q.set("offer", "1");
+  if (params.offerCode?.trim()) q.set("offer", params.offerCode.trim());
   const sort = mapSortToApi(params.sort);
   if (sort) q.set("sort", sort);
   if (params.page) q.set("page", String(params.page));
   if (params.pageSize) q.set("pageSize", String(params.pageSize));
+  const market = params.market ?? getCatalogMarketHandle();
+  if (market) q.set("market", market);
   const s = q.toString();
   return s ? `?${s}` : "";
+}
+
+function catalogProductQuery(market?: string): string {
+  const handle = market ?? getCatalogMarketHandle();
+  return handle
+    ? `?market=${encodeURIComponent(handle)}`
+    : "";
 }
 
 export async function getCatalogPage(
@@ -318,14 +377,14 @@ export async function getCatalogPage(
   const page = Math.max(1, params.page ?? 1);
   const pageSize = params.pageSize ?? 24;
 
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     const filtered = filterMockProducts(params);
     return paginateMock(filtered, page, pageSize, MOCK_PRODUCTS);
   }
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products${buildCatalogQuery({ ...params, page, pageSize })}`,
+      `${getApiUrl()}/catalog/products${buildCatalogQuery({ ...params, page, pageSize })}`,
       { cache: "no-store" },
     );
     if (!res.ok) {
@@ -349,31 +408,42 @@ export async function getCatalogPage(
   }
 }
 
-export async function getCatalogProducts(): Promise<Product[]> {
-  if (!USE_API) {
+export async function getCatalogProducts(market?: string): Promise<Product[]> {
+  if (!isApiCatalogConfigured()) {
     return MOCK_PRODUCTS;
   }
+
+  const marketKey = market ?? getCatalogMarketHandle() ?? "";
 
   if (
     catalogCache &&
     Date.now() - catalogCache.at < CATALOG_CACHE_MS &&
-    catalogCache.products.length
+    catalogCache.products.length &&
+    catalogCache.market === marketKey
   ) {
     return catalogCache.products;
   }
 
   try {
-    const first = await getCatalogPage({ page: 1, pageSize: 500 });
+    const first = await getCatalogPage({ page: 1, pageSize: 500, market });
     if (first.page >= first.totalPages) {
-      catalogCache = { at: Date.now(), products: first.items };
+      catalogCache = {
+        at: Date.now(),
+        market: marketKey,
+        products: first.items,
+      };
       return first.items;
     }
     const all = [...first.items];
     for (let p = 2; p <= first.totalPages; p++) {
-      const next = await getCatalogPage({ page: p, pageSize: 500 });
+      const next = await getCatalogPage({ page: p, pageSize: 500, market });
       all.push(...next.items);
     }
-    catalogCache = { at: Date.now(), products: all };
+    catalogCache = {
+      at: Date.now(),
+      market: marketKey,
+      products: all,
+    };
     return all;
   } catch (err) {
     console.error("[catalog] fetch failed", err);
@@ -383,15 +453,17 @@ export async function getCatalogProducts(): Promise<Product[]> {
 
 export async function getCatalogProduct(
   id: string,
+  market?: string,
 ): Promise<Product | undefined> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     return MOCK_PRODUCTS.find((p) => p.id === id);
   }
 
   try {
-    const res = await fetch(`${API_URL}/catalog/products/${id}`, {
-      cache: "no-store",
-    });
+    const res = await fetch(
+      `${getApiUrl()}/catalog/products/${id}${catalogProductQuery(market)}`,
+      { cache: "no-store" },
+    );
     if (res.status === 404) return undefined;
     if (!res.ok) {
       throw new Error(`Product API error (${res.status})`);
@@ -406,8 +478,9 @@ export async function getCatalogProduct(
 export async function getRelatedProducts(
   id: string,
   limit = 4,
+  market?: string,
 ): Promise<Product[]> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     const product = MOCK_PRODUCTS.find((p) => p.id === id);
     if (!product) return [];
     return MOCK_PRODUCTS.filter(
@@ -417,7 +490,33 @@ export async function getRelatedProducts(
 
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}`,
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(id)}/related?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as ApiProduct[];
+    return Array.isArray(data) ? data.map(normalizeCatalogProduct) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getCompleteTheLookProducts(
+  id: string,
+  limit = 6,
+  market?: string,
+): Promise<Product[]> {
+  if (!isApiCatalogConfigured()) {
+    const product = MOCK_PRODUCTS.find((p) => p.id === id);
+    if (!product?.lookProductIds?.length) return [];
+    return MOCK_PRODUCTS.filter((p) =>
+      product.lookProductIds!.includes(p.id),
+    ).slice(0, limit);
+  }
+
+  try {
+    const res = await fetch(
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(id)}/look?limit=${limit}${catalogProductQuery(market).replace("?", "&")}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
@@ -450,14 +549,57 @@ export type ProductReviewsPayload = {
 export async function getProductReviews(
   id: string,
 ): Promise<ProductReviewsPayload | null> {
-  if (!USE_API) return null;
+  if (!isApiCatalogConfigured()) return null;
   try {
     const res = await fetch(
-      `${API_URL}/catalog/products/${encodeURIComponent(id)}/reviews`,
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(id)}/reviews`,
       { cache: "no-store" },
     );
     if (!res.ok) return null;
     return (await res.json()) as ProductReviewsPayload;
+  } catch {
+    return null;
+  }
+}
+
+export type ProductQuestion = {
+  id: string;
+  displayName: string;
+  body: string;
+  status: "OPEN" | "ANSWERED" | string;
+  mine?: boolean;
+  createdAt: string;
+  answer: {
+    body: string;
+    createdAt: string;
+  } | null;
+};
+
+export type ProductQuestionsPayload = {
+  productId: string;
+  items: ProductQuestion[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+export async function getProductQuestions(
+  idOrSlug: string,
+  params?: { page?: number; pageSize?: number },
+): Promise<ProductQuestionsPayload | null> {
+  if (!isApiCatalogConfigured()) return null;
+  try {
+    const q = new URLSearchParams();
+    if (params?.page) q.set("page", String(params.page));
+    if (params?.pageSize) q.set("pageSize", String(params.pageSize));
+    const suffix = q.toString() ? `?${q}` : "";
+    const res = await fetch(
+      `${getApiUrl()}/catalog/products/${encodeURIComponent(idOrSlug)}/questions${suffix}`,
+      { cache: "no-store", credentials: "include" },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as ProductQuestionsPayload;
   } catch {
     return null;
   }
@@ -474,11 +616,11 @@ export async function getFacetSchema(): Promise<{
     options: { value: string; label: string; hex?: string | null }[];
   }[];
 }> {
-  if (!USE_API) {
+  if (!isApiCatalogConfigured()) {
     return { attributes: [] };
   }
   try {
-    const res = await fetch(`${API_URL}/catalog/facet-schema`, {
+    const res = await fetch(`${getApiUrl()}/catalog/facet-schema`, {
       cache: "no-store",
     });
     if (!res.ok) return { attributes: [] };
@@ -499,5 +641,5 @@ export async function getFacetSchema(): Promise<{
 }
 
 export function isApiCatalogEnabled() {
-  return USE_API;
+  return isApiCatalogConfigured();
 }

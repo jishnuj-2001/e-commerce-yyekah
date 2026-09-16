@@ -1,7 +1,7 @@
 import { isValidIndianPincode } from "@/lib/validation";
 
-/** Default atelier pin until live warehouse lookup is exposed on storefront. */
-const DEFAULT_ORIGIN_PIN = "560001";
+/** Default warehouse/origin pin until live warehouse lookup is exposed on storefront. */
+const DEFAULT_ORIGIN_PIN = "560038";
 const DISPATCH_MIN_DAYS = 2;
 const DISPATCH_MAX_DAYS = 4;
 
@@ -37,14 +37,29 @@ export type DeliveryEstimate = {
   dispatchLabel: string;
   deliveryLabel: string;
   detail: string;
+  serviceable?: boolean;
+  message?: string;
 };
 
+/**
+ * Build ETA for a destination PIN (checkout/cart selected address).
+ * Pass `transitDays` from Delhivery serviceability when available.
+ */
 export function getDeliveryEstimate(
   toPincode: string,
-  originPincode = DEFAULT_ORIGIN_PIN,
+  options?: {
+    originPincode?: string;
+    transitDays?: number | null;
+    serviceable?: boolean;
+    message?: string;
+  },
 ): DeliveryEstimate | null {
   if (!isValidIndianPincode(toPincode)) return null;
-  const transitDays = estimateTransitDays(originPincode, toPincode);
+  const origin = options?.originPincode || DEFAULT_ORIGIN_PIN;
+  const transitDays =
+    options?.transitDays != null && options.transitDays > 0
+      ? options.transitDays
+      : estimateTransitDays(origin, toPincode);
   const minTotal = DISPATCH_MIN_DAYS + transitDays;
   const maxTotal = DISPATCH_MAX_DAYS + transitDays + 1;
   const from = new Date();
@@ -55,5 +70,7 @@ export function getDeliveryEstimate(
     dispatchLabel: "Dispatches in 2–4 working days after confirmation",
     deliveryLabel: `${formatShortDate(earliest)} – ${formatShortDate(latest)}`,
     detail: `Estimated delivery ${formatShortDate(earliest)} – ${formatShortDate(latest)} (working days, after dispatch).`,
+    serviceable: options?.serviceable,
+    message: options?.message,
   };
 }

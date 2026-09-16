@@ -1,15 +1,25 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Suspense } from "react";
 import { Cormorant_Garamond, Outfit } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/header";
+import HeaderFallback from "@/components/header-fallback";
 import Footer from "@/components/footer";
 import LoginModal from "@/components/login-modal";
+import BagDrawer from "@/components/bag-drawer";
+import SearchModal from "@/components/search-modal";
 import AuthProvider from "@/components/auth-provider";
-import RouteProgress from "@/components/route-progress";
+import MarketProvider from "@/components/market-provider";
+import ChunkRecovery from "@/components/chunk-recovery";
+import MarketSwitchOverlay from "@/components/market-switch-overlay";
 import PageTransition from "@/components/page-transition";
 import ToastHost from "@/components/toast-host";
-import AuthUnauthorizedRedirect from "@/components/auth-unauthorized-redirect";
+import EngagementNudge from "@/components/engagement-nudge";
+import MaintenanceGate from "@/components/maintenance-gate";
+import CookieBanner from "@/components/cookie-banner";
+import BrandTheme from "@/components/brand-theme";
+import { marketDeepLinkInlineScript } from "@/lib/market-deep-link-script";
 
 const display = Cormorant_Garamond({
   subsets: ["latin"],
@@ -24,21 +34,44 @@ const sans = Outfit({
   variable: "--font-sans",
 });
 
+const siteTitle = "YYEKAH · Clothing that feels like home";
+const siteDescription =
+  "Indian slow fashion. Originals we design, Selects we curate. Buy less. Choose better. Wear longer.";
+const siteUrl = "https://www.yyekah.com";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
-    default: "YYEKAH · Clothing that feels like home",
+    default: siteTitle,
     template: "%s · YYEKAH",
   },
-  description:
-    "Indian slow fashion. Originals we design, Selects we curate. Buy less. Choose better. Wear longer.",
+  description: siteDescription,
   applicationName: "YYEKAH",
   icons: {
     icon: [
-      { url: "/brand/favicon-32.png?v=5", sizes: "32x32", type: "image/png" },
-      { url: "/brand/favicon.png?v=5", sizes: "180x180", type: "image/png" },
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/brand/favicon-512.png?v=8", sizes: "512x512", type: "image/png" },
+      { url: "/brand/favicon-32.png?v=8", sizes: "32x32", type: "image/png" },
     ],
-    apple: [{ url: "/brand/apple-touch-icon.png?v=5", sizes: "180x180" }],
-    shortcut: ["/brand/favicon-32.png?v=5"],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180" },
+      { url: "/brand/favicon-512.png?v=8", sizes: "512x512" },
+    ],
+    shortcut: ["/favicon.ico"],
+  },
+  openGraph: {
+    type: "website",
+    siteName: "YYEKAH",
+    title: siteTitle,
+    description: siteDescription,
+    images: [
+      {
+        url: "/brand/favicon-512.png?v=8",
+        width: 512,
+        height: 512,
+        alt: "YYEKAH",
+      },
+    ],
   },
 };
 
@@ -50,6 +83,16 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
+        <Script src="/runtime-config.js" strategy="beforeInteractive" />
+        <script
+          dangerouslySetInnerHTML={{ __html: marketDeepLinkInlineScript() }}
+        />
+        <link
+          rel="preconnect"
+          href="https://assets.dev.yyekah.com"
+          crossOrigin="anonymous"
+        />
+        <link rel="dns-prefetch" href="https://assets.dev.yyekah.com" />
         <link
           rel="preconnect"
           href="https://d2efygl3g5pghj.cloudfront.net"
@@ -57,21 +100,37 @@ export default function RootLayout({
         />
         <link rel="dns-prefetch" href="https://d2efygl3g5pghj.cloudfront.net" />
       </head>
-      <body className={`${display.variable} ${sans.variable} antialiased`}>
+      <body
+        className={`${display.variable} ${sans.variable} antialiased`}
+        suppressHydrationWarning
+      >
         <AuthProvider>
-          <RouteProgress />
+          <MarketProvider>
+          <ChunkRecovery />
+          <BrandTheme />
+          <MarketSwitchOverlay />
           <ToastHost />
-          <AuthUnauthorizedRedirect />
-          <div className="flex min-h-screen flex-col bg-cream">
-            <Suspense fallback={null}>
+          <Suspense fallback={null}>
+            <EngagementNudge />
+          </Suspense>
+          <div className="flex min-h-screen min-w-0 flex-col bg-paper">
+            <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
-            <div className="flex-1">
-              <PageTransition>{children}</PageTransition>
+            <div className="relative z-0 min-w-0 flex-1">
+              <MaintenanceGate>
+                <PageTransition>{children}</PageTransition>
+              </MaintenanceGate>
             </div>
             <Footer />
           </div>
           <LoginModal />
+          <CookieBanner />
+          <BagDrawer />
+          <Suspense fallback={null}>
+            <SearchModal />
+          </Suspense>
+          </MarketProvider>
         </AuthProvider>
       </body>
     </html>

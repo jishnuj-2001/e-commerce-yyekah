@@ -4,6 +4,8 @@ import { PassportStrategy } from '@nestjs/passport';
 import { StaffRole } from '@prisma/client';
 import { passportJwtSecret } from 'jwks-rsa';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import type { Request } from 'express';
+import { STAFF_ACCESS_COOKIE } from './session-cookies';
 import { AuthUser } from './current-user.decorator';
 
 type CognitoPayload = {
@@ -18,15 +20,23 @@ type CognitoPayload = {
 function mapGroupsToRole(groups: string[] = []): StaffRole {
   const normalized = groups.map((g) => g.toUpperCase());
   if (normalized.includes('OWNER')) return StaffRole.OWNER;
-  if (normalized.includes('ADMIN')) return StaffRole.ADMIN;
-  if (normalized.includes('OPS')) return StaffRole.OPS;
-  if (normalized.includes('VIEWER')) return StaffRole.VIEWER;
-  return StaffRole.CUSTOMER;
+  // Console-pool tokens are staff. Cognito groups are not authorization —
+  // StaffStatusGuard overwrites role from the User row.
+  return StaffRole.OPS;
 }
 
 function asAudienceList(aud?: string | string[]): string[] {
   if (!aud) return [];
   return Array.isArray(aud) ? aud : [aud];
+}
+
+function staffTokenFromRequest(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (header?.startsWith('Bearer ')) {
+    return header.slice(7);
+  }
+  const cookie = req.cookies?.[STAFF_ACCESS_COOKIE];
+  return typeof cookie === 'string' && cookie.length > 0 ? cookie : null;
 }
 
 @Injectable()
@@ -35,19 +45,22 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   constructor(config: ConfigService) {
     const region = config.get<string>('COGNITO_REGION') || 'ap-south-1';
-    const userPoolId = config.get<string>('COGNITO_USER_POOL_ID');
+    const userPoolId =
+      config.get<string>('COGNITO_STAFF_USER_POOL_ID')?.trim() ||
+      config.get<string>('COGNITO_USER_POOL_ID');
     const authDisabled = config.get<string>('AUTH_DISABLED') === 'true';
 
-    const clients = [
-      config.get<string>('COGNITO_CLIENT_ID_CONSOLE'),
-      config.get<string>('COGNITO_CLIENT_ID_STOREFRONT'),
-    ].filter(Boolean) as string[];
-    // Assigned after super() — store on this via closure for validate
+    const clients = [config.get<string>('COGNITO_CLIENT_ID_CONSOLE')]
+      .filter(Boolean) as string[];
     const allowed = new Set(clients);
+
+    const jwtFromRequest = ExtractJwt.fromExtractors([
+      (req: Request) => staffTokenFromRequest(req),
+    ]);
 
     if (!userPoolId || authDisabled) {
       super({
-        jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+        jwtFromRequest,
         ignoreExpiration: true,
         secretOrKey: 'local-dev-only-not-for-production',
       });
@@ -57,7 +70,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const issuer = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest,
       ignoreExpiration: false,
       issuer,
       algorithms: ['RS256'],

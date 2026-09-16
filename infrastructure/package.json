@@ -4,13 +4,16 @@
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w",
-    "test": "jest",
+    "test": "jest --runInBand",
+    "format:check": "prettier --check \"bin/**/*.ts\" \"lib/**/*.ts\" \"test/**/*.ts\" \"jest.config.js\" \"package.json\"",
+    "synth": "cdk synth -c env=dev --no-lookups --quiet",
     "cdk": "cdk"
   },
   "devDependencies": {
     "@types/jest": "^30",
     "@types/node": "^24.10.1",
     "jest": "^30",
+    "prettier": "^3.6.2",
     "ts-jest": "^29",
     "aws-cdk": "2.1129.0",
     "ts-node": "^10.9.2",

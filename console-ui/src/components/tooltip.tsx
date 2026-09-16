@@ -87,7 +87,7 @@ export function Tooltip({
             <span
               id={tipId}
               role="tooltip"
-              className="ui-tip-portal"
+              className="fixed z-[400] max-w-[16rem] rounded-[8px] border border-line bg-surface-solid px-2.5 py-1.5 text-[12px] font-medium leading-snug text-ink-soft shadow-md"
               data-tip-place={coords.place}
               style={{
                 top: coords.top,
@@ -110,7 +110,7 @@ export function Tooltip({
 export function InfoTip({ content }: { content: string }) {
   return (
     <Tooltip content={content}>
-      <button type="button" className="ui-tip-btn" aria-label={content}>
+      <button type="button" className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[10px] font-semibold italic leading-none text-[var(--accent)] transition hover:bg-[rgba(37,99,235,0.18)]" aria-label={content}>
         i
       </button>
     </Tooltip>

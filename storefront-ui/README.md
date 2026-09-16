@@ -124,8 +124,10 @@ Currently using mock product data from `lib/mock-data.ts`. This will be replaced
 Create a `.env.local` file:
 
 ```env
-# Will be added when backend is ready
-NEXT_PUBLIC_API_URL=
-NEXT_PUBLIC_COGNITO_USER_POOL_ID=
+NEXT_PUBLIC_API_URL=http://localhost:4000/api
+NEXT_PUBLIC_STOREFRONT_TEST_AUTH=false
+NEXT_PUBLIC_COGNITO_REGION=ap-south-1
+NEXT_PUBLIC_COGNITO_CUSTOMER_POOL_ID=
 NEXT_PUBLIC_COGNITO_CLIENT_ID=
+# Cognito CUSTOM_AUTH + Brevo 6-digit OTP
 ```

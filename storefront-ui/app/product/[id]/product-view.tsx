@@ -1,86 +1,232 @@
 "use client";
 
-import Image from "next/image";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { formatINR } from "@/lib/format";
+import { useEffect, useRef, useState } from "react";
+import { useFormatPrice } from "@/lib/use-format-price";
 import { useCartStore } from "@/store/cart";
-import { useWishlistStore } from "@/store/wishlist";
+import { useUiStore } from "@/store/ui";
 import { useRecentlyViewedStore } from "@/store/recently-viewed";
-import Breadcrumbs from "@/components/breadcrumbs";
 import DocumentTitle from "@/components/document-title";
-import ProductCard from "@/components/product-card";
+import ProductScrollRow from "@/components/product-scroll-row";
 import ProductGrid from "@/components/product-grid";
 import ProductReviews from "@/components/product-reviews";
-import StarRating from "@/components/star-rating";
 import { BusyContent } from "@/components/loader";
 import {
   ProductDetailSkeleton,
   RelatedSectionSkeleton,
-  Skeleton,
 } from "@/components/skeletons";
 import { useAction } from "@/lib/use-action";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { toast } from "@/components/toast-host";
 import { useCatalogProduct } from "@/lib/use-catalog";
-import { getRelatedProducts } from "@/lib/catalog";
-import { digitsOnly, isValidIndianPincode } from "@/lib/validation";
+import { getRelatedProducts, getCompleteTheLookProducts } from "@/lib/catalog";
+import { useMarketStore } from "@/store/market";
+import { isMarketsEnabled } from "@/lib/markets";
 import type { Product } from "@/types";
+import { fetchBootstrap, fetchContentMap, fetchMyQuestions, type MyProductQuestion } from "@/lib/customer-api";
+import { useAuthStore } from "@/store/auth";
 import {
-  IconOriginals,
-  IconPin,
-  IconReturns,
-  IconSelects,
-  IconShield,
-  IconTruck,
-} from "@/components/icons";
-import { fetchBootstrap, fetchContentMap } from "@/lib/customer-api";
-import { isLineBadge, promoBadgeClass, overflowBadgeClass, splitPromoBadges } from "@/lib/product-badges";
+  genderNote,
+  isFreeOrOneSize,
+  pickFirstInStockSize,
+  sortProductSizes,
+} from "@/lib/product-display";
+import { productAnyInStock, productSizeInStock } from "@/lib/product-stock";
+import ShowInterestForm from "@/components/show-interest-form";
+import { ProductGallery } from "@/components/product-gallery";
+import PdpDeliveryPolicies from "@/components/pdp-delivery-policies";
+import PdpQuestions from "@/components/pdp-questions";
+import SectionReveal from "@/components/section-reveal";
+import PdpSizeGuideDrawer, {
+  hasSizeGuideMeasurements,
+} from "@/components/pdp-size-guide-drawer";
+import PdpModelProfiles from "@/components/pdp-model-profiles";
+import { merchBadgesFromProduct, promoBadgeClass } from "@/lib/product-badges";
+import { useMarketTaxCopy } from "@/lib/use-market-tax-copy";
+import { useMinHold } from "@/lib/await-at-least";
 
-type DetailTab = "description" | "measurements" | "care";
+function OpenFact({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="border-t border-ink/10 py-5">
+      <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-ink/40">
+        {title}
+      </p>
+      <div className="mt-3 text-sm leading-relaxed text-ink/65">{children}</div>
+    </div>
+  );
+}
 
-/** Simple guide until real size-chart data ships from catalog. */
-const SIZE_GUIDE: Record<
-  string,
-  { bust: string; waist: string; hip: string; length: string }
-> = {
-  XS: { bust: "32–33", waist: "24–25", hip: "34–35", length: "44" },
-  S: { bust: "34–35", waist: "26–27", hip: "36–37", length: "45" },
-  M: { bust: "36–37", waist: "28–29", hip: "38–39", length: "46" },
-  L: { bust: "38–40", waist: "30–32", hip: "40–42", length: "47" },
-  XL: { bust: "41–43", waist: "33–35", hip: "43–45", length: "48" },
-  XXL: { bust: "44–46", waist: "36–38", hip: "46–48", length: "49" },
-};
+type PdpActionMode =
+  | "pick-size"
+  | "pick-size-interest"
+  | "add-to-bag"
+  | "show-interest"
+  | "unavailable";
 
-const FALLBACK_PDP_TRUST = "Secure checkout · Taxes included where shown";
+function metaFieldLines(fields: Record<string, unknown> | undefined) {
+  if (!fields) return [] as string[];
+  const skip = new Set(["title", "handle", "type"]);
+  const out: string[] = [];
+  for (const [key, raw] of Object.entries(fields)) {
+    if (skip.has(key)) continue;
+    if (typeof raw === "string" || typeof raw === "number") {
+      const value = String(raw).trim();
+      if (value) out.push(`${key.replace(/_/g, " ")} · ${value}`);
+    }
+  }
+  return out;
+}
+
+function buildStyleSpotlightItems(
+  product: Product,
+  genderLine: string | null,
+  freeOrOne: boolean,
+) {
+  const meta = product.metaobjects || [];
+  const items: React.ReactNode[] = [];
+
+  meta
+    .filter((m) => ["audience", "fit", "fabric_family"].includes(m.type))
+    .forEach((m) => {
+      const extra = metaFieldLines(m.fields);
+      items.push(
+        <li key={m.id}>
+          <span className="text-ink">{m.typeLabel} · </span>
+          {m.title}
+          {extra.length ? (
+            <span className="block text-[12px] text-ink/45">{extra[0]}</span>
+          ) : null}
+        </li>,
+      );
+    });
+
+  if (genderLine && !meta.some((m) => m.type === "audience")) {
+    items.push(
+      <li key="gender">
+        <span className="text-ink">Audience · </span>
+        {genderLine}
+      </li>,
+    );
+  }
+
+  if (product.fabric && !meta.some((m) => m.type === "fabric_family")) {
+    items.push(
+      <li key="fabric">
+        <span className="text-ink">Fabric · </span>
+        {product.fabric}
+      </li>,
+    );
+  }
+
+  if (product.color) {
+    items.push(
+      <li key="color">
+        <span className="text-ink">Colour · </span>
+        {product.color}
+      </li>,
+    );
+  }
+
+  if (product.occasion) {
+    items.push(
+      <li key="occasion">
+        <span className="text-ink">Occasion · </span>
+        {product.occasion}
+      </li>,
+    );
+  }
+
+  meta
+    .filter(
+      (m) =>
+        !["audience", "fit", "fabric_family", "craft", "model"].includes(
+          m.type,
+        ),
+    )
+    .forEach((m) => {
+      items.push(
+        <li key={m.id}>
+          <span className="text-ink">{m.typeLabel} · </span>
+          {m.title}
+        </li>,
+      );
+    });
+
+  if (freeOrOne) {
+    items.push(<li key="one-size">One size / free size fit</li>);
+  }
+
+  return items;
+}
+
+function groupedPdpAttributes(attrs: NonNullable<Product["attributes"]>) {
+  const groups = new Map<string, NonNullable<Product["attributes"]>>();
+  for (const a of attrs) {
+    const key = a.group?.trim() || "";
+    const list = groups.get(key) || [];
+    list.push(a);
+    groups.set(key, list);
+  }
+  return [...groups.entries()];
+}
+
+function questionMatchesProduct(q: MyProductQuestion, productId: string) {
+  return q.productId === productId || q.product.id === productId;
+}
+
+function mineQuestionsBlurb(rows: MyProductQuestion[]) {
+  if (rows.length === 0) return null;
+  if (rows.length > 1) {
+    return `You have ${rows.length} questions on this piece — open to read them.`;
+  }
+  const q = rows[0];
+  if (q.status === "ANSWERED") return "YYEKAH replied — open to read it.";
+  if (q.status === "REJECTED") return "We couldn’t publish your last question.";
+  return "You asked — we’ll email when YYEKAH replies.";
+}
 
 export default function ProductView() {
+  const formatPrice = useFormatPrice();
   const pathname = usePathname();
   const id = pathname.split("/").filter(Boolean).pop() || "";
   const router = useRouter();
   const { product, loading } = useCatalogProduct(id);
+  const holding = useMinHold(!loading);
+  const marketReady = useMarketStore((s) => s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
   const addItem = useCartStore((s) => s.addItem);
-  const wish = useWishlistStore();
+  const openBag = useUiStore((s) => s.openBag);
+  const user = useAuthStore((s) => s.user);
   const track = useRecentlyViewedStore((s) => s.track);
-  const recent = useRecentlyViewedStore((s) => s.items);
   const [image, setImage] = useState(0);
   const [size, setSize] = useState("");
-  const [shade, setShade] = useState(0);
-  const [pin, setPin] = useState("");
-  const [pinMsg, setPinMsg] = useState<string | null>(null);
-  const [pinOk, setPinOk] = useState(false);
-  const [detailTab, setDetailTab] = useState<DetailTab>("description");
-  const [attrsExpanded, setAttrsExpanded] = useState(false);
   const [related, setRelated] = useState<Product[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
-  const [trustLine, setTrustLine] = useState(FALLBACK_PDP_TRUST);
-  const [policyReady, setPolicyReady] = useState(false);
-  const [returnWindowDays, setReturnWindowDays] = useState(7);
-  const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
+  const [lookProducts, setLookProducts] = useState<Product[]>([]);
+  const [lookLoading, setLookLoading] = useState(false);
+  const { pdpTrustFallback } = useMarketTaxCopy();
+  const [trustLine, setTrustLine] = useState(pdpTrustFallback);
+  const [showInterestEnabled, setShowInterestEnabled] = useState(true);
+  const [reviewsEnabled, setReviewsEnabled] = useState(true);
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
+  const [questionsOpen, setQuestionsOpen] = useState(false);
+  const [myQuestions, setMyQuestions] = useState<MyProductQuestion[]>([]);
+  const [mineTick, setMineTick] = useState(0);
   const addAction = useAction(600);
-  const pinAction = useAction(500);
+  const lookAction = useAction(800);
   const requireAuth = useRequireAuth();
+  const interestRef = useRef<HTMLDivElement>(null);
+
+  function focusShowInterest() {
+    interestRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   useEffect(() => {
     if (product) track(product);
@@ -91,60 +237,106 @@ export default function ProductView() {
       .then(([content, boot]) => {
         const summary = content.policy_pdp_summary?.trim();
         if (summary) {
-          // Prefer structured rows when CMS still has the old ship+return one-liner.
           const looksLikeLegacyBlob =
             /ships in|return request|customer-paid return/i.test(summary);
-          setTrustLine(looksLikeLegacyBlob ? FALLBACK_PDP_TRUST : summary);
+          const looksLikeIndiaTaxOnly =
+            /taxes included where shown|inclusive of (all )?taxes/i.test(
+              summary,
+            );
+          if (looksLikeLegacyBlob || looksLikeIndiaTaxOnly) {
+            setTrustLine(pdpTrustFallback);
+          } else {
+            setTrustLine(summary);
+          }
+        } else {
+          setTrustLine(pdpTrustFallback);
         }
-        if (boot?.returnWindowDays) {
-          setReturnWindowDays(boot.returnWindowDays);
-        }
-        if (Array.isArray(boot?.paymentMethods) && boot.paymentMethods.length) {
-          setPaymentMethods(boot.paymentMethods);
-        }
+        setShowInterestEnabled(boot?.showInterestEnabled !== false);
+        setReviewsEnabled(boot?.reviewsEnabled !== false);
       })
-      .catch(() => undefined)
-      .finally(() => setPolicyReady(true));
-  }, []);
+      .catch(() => {
+        setTrustLine(pdpTrustFallback);
+      });
+  }, [pdpTrustFallback]);
 
   useEffect(() => {
     setImage(0);
     setSize("");
-    setShade(0);
-    setPinMsg(null);
-    setPinOk(false);
-    setDetailTab("description");
-    setAttrsExpanded(false);
+    setSizeGuideOpen(false);
+    setReviewsOpen(false);
+    setQuestionsOpen(false);
   }, [id]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncQuestionsHash = () => {
+      const hash = window.location.hash;
+      if (hash === "#questions" || hash.startsWith("#questions?")) {
+        setQuestionsOpen(true);
+      }
+    };
+    syncQuestionsHash();
+    window.addEventListener("hashchange", syncQuestionsHash);
+    return () => window.removeEventListener("hashchange", syncQuestionsHash);
+  }, [id]);
+
+  useEffect(() => {
+    if (!product?.id || !user) {
+      setMyQuestions([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchMyQuestions(product.id)
+      .then((rows) => {
+        if (cancelled) return;
+        setMyQuestions(
+          rows.filter((q) => questionMatchesProduct(q, product.id)),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setMyQuestions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [product?.id, user?.id, mineTick]);
 
   useEffect(() => {
     if (!product?.sizes?.length) return;
     const only = product.sizes[0];
-    const freeLike =
-      product.sizes.length === 1 &&
-      /^(free\s*size|one\s*size|onesize|free|os)$/i.test(only.value.trim());
-    if (freeLike && (product.stock[only.value] || 0) > 0) {
+    if (isFreeOrOneSize({ ...product, sizes: product.sizes })) {
       setSize(only.value);
     }
   }, [product]);
 
   useEffect(() => {
     if (!id) return;
+    if (isMarketsEnabled() && !marketReady) return;
     let cancelled = false;
+    setRelated([]);
+    setLookProducts([]);
     setRelatedLoading(true);
-    getRelatedProducts(id, 4)
-      .then((list) => {
-        if (!cancelled) setRelated(list);
+    setLookLoading(true);
+    Promise.all([
+      getRelatedProducts(id, 4, marketHandle || undefined),
+      getCompleteTheLookProducts(id, 6, marketHandle || undefined),
+    ])
+      .then(([relatedList, lookList]) => {
+        if (cancelled) return;
+        setRelated(relatedList);
+        setLookProducts(lookList);
       })
       .finally(() => {
-        if (!cancelled) setRelatedLoading(false);
+        if (cancelled) return;
+        setRelatedLoading(false);
+        setLookLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, marketReady, marketHandle]);
 
-  if (loading) {
+  if (loading || holding) {
     return <ProductDetailSkeleton />;
   }
 
@@ -153,7 +345,7 @@ export default function ProductView() {
       <main className="container-site py-16 text-center">
         <h1 className="font-serif text-2xl">This piece has left the atelier</h1>
         <button
-          className="btn-outline mt-5"
+          className="cta-link-muted mt-5"
           onClick={() => router.push("/shop")}
         >
           Continue shopping
@@ -162,83 +354,17 @@ export default function ProductView() {
     );
   }
 
-  const off = product.compareAtPrice
-    ? Math.round((1 - product.price / product.compareAtPrice) * 100)
-    : 0;
-
-  const isFreeOrOneSize =
-    product.sizes.length === 1 &&
-    /^(free\s*size|one\s*size|onesize|free|os)$/i.test(
-      product.sizes[0].value.trim(),
-    );
-
-  const showRecent = recent
-    .filter((r) => r.id !== product.id)
-    .slice(0, 5);
-
-  const measureUnit =
-    product.measurements &&
-    typeof product.measurements === "object" &&
-    typeof product.measurements.unit === "string"
-      ? product.measurements.unit
-      : "cm";
-
-  const measureBySize = (() => {
-    const m = product.measurements;
-    if (!m || typeof m !== "object") return {} as Record<string, Record<string, string>>;
-    if (m.bySize && typeof m.bySize === "object") {
-      return m.bySize as Record<string, Record<string, string>>;
-    }
-    const out: Record<string, Record<string, string>> = {};
-    for (const [k, v] of Object.entries(m)) {
-      if (k === "unit" || k === "bySize" || k === "kind" || k === "fitNote")
-        continue;
-      if (v && typeof v === "object") out[k] = v as Record<string, string>;
-    }
-    return out;
-  })();
-
-  const measureFieldKeys = Array.from(
-    new Set(
-      Object.values(measureBySize).flatMap((row) => Object.keys(row || {})),
-    ),
-  );
-  const displayFields =
-    measureFieldKeys.length > 0
-      ? measureFieldKeys
-      : ["bust", "waist", "hip", "length"];
-
-  const measureRows = product.sizes.map((s) => {
-    const fromProduct = measureBySize[s.value] || {};
-    const fallback = SIZE_GUIDE[s.value] || SIZE_GUIDE.M;
-    const row: Record<string, string> = { size: s.label };
-    for (const key of displayFields) {
-      row[key] =
-        fromProduct[key] ||
-        (fallback as Record<string, string>)[key] ||
-        "—";
-    }
-    return row;
-  });
-  const hasProductMeasurements = Object.values(measureBySize).some((row) =>
-    Object.values(row || {}).some((v) => Boolean(v)),
-  );
-
-  function checkDelivery() {
-    pinAction.run(async () => {
-      if (!isValidIndianPincode(pin)) {
-        setPinOk(false);
-        setPinMsg("Enter a valid 6-digit PIN code");
-        return;
-      }
-      setPinOk(true);
-      setPinMsg("Serviceable · Delivery ETA 4–6 working days from dispatch");
-    });
-  }
+  const sizes = sortProductSizes(product.sizes);
+  const freeOrOne = isFreeOrOneSize({ ...product, sizes });
+  const genderLine = genderNote(product);
 
   function addToBag() {
     requireAuth(() => {
       if (!product || !size) return;
+      if (!productSizeInStock(product, size)) {
+        toast("This size is out of stock", "error");
+        return;
+      }
       const selected = product;
       const selectedSize = size;
       addAction.run(async () => {
@@ -253,788 +379,514 @@ export default function ProductView() {
           return;
         }
         toast("Added to bag", "success");
+        openBag();
       });
     });
   }
 
-  const categoryHref = product.category
-    ? `/shop?category=${encodeURIComponent(product.category)}`
-    : "/shop";
+  function addLookToBag() {
+    requireAuth(() => {
+      if (!product) return;
+      if (!freeOrOne && !size) {
+        toast("Pick a size first", "error");
+        return;
+      }
+      const mainSize = size || pickFirstInStockSize(product);
+      if (!mainSize) {
+        toast("This piece is unavailable", "error");
+        return;
+      }
+      lookAction.run(async () => {
+        const main = addItem(product, mainSize, 1);
+        if (!main.ok) {
+          toast(
+            main.reason === "out_of_stock"
+              ? "This size is out of stock"
+              : "Bag already has the maximum for this size",
+            "error",
+          );
+          return;
+        }
+        let added = 1;
+        for (const look of lookProducts) {
+          const lookSize = pickFirstInStockSize(look);
+          if (!lookSize) continue;
+          const r = addItem(look, lookSize, 1);
+          if (r.ok) added += 1;
+        }
+        toast(
+          added > 1 ? `Added ${added} pieces to bag` : "Added to bag",
+          "success",
+        );
+        openBag();
+      });
+    });
+  }
+
+  const sizeInStock = size ? productSizeInStock(product, size) : false;
+  const anyInStock = productAnyInStock(product);
+  const selectedSize = sizes.find((s) => s.value === size);
+  const selectedSizeLabel = selectedSize?.label ?? size;
+  const selectedSku = selectedSize?.sku?.trim() || "";
+  const merchBadges = merchBadgesFromProduct(product.badges, product.badge);
+  const showInterestForSize =
+    showInterestEnabled && Boolean(size) && !sizeInStock;
+  const actionMode: PdpActionMode = !size
+    ? anyInStock
+      ? "pick-size"
+      : "pick-size-interest"
+    : sizeInStock
+      ? "add-to-bag"
+      : showInterestForSize
+        ? "show-interest"
+        : "unavailable";
+  const actionPanelKey = `${actionMode}-${size || "none"}`;
+  const styleSpotlightItems = buildStyleSpotlightItems(
+    product,
+    genderLine,
+    freeOrOne,
+  );
+  const pdpAttrs = (product.attributes || []).filter((a) => a.showOnPdp !== false);
+  const specGroups = groupedPdpAttributes(pdpAttrs);
+  const specHasCraft = specGroups.some(
+    ([group]) => group.trim().toLowerCase() === "craft",
+  );
+  const craftBadges = product.craftBadges ?? [];
+  const showCraftBadges = craftBadges.length > 0 && !specHasCraft;
+  const hasSizeGuide = !freeOrOne && hasSizeGuideMeasurements(product.measurements);
+  const hasDetailSections =
+    styleSpotlightItems.length > 0 ||
+    pdpAttrs.length > 0 ||
+    Boolean(product.care?.trim()) ||
+    showCraftBadges;
 
   return (
-    <main className="container-site py-6 md:py-8 pb-24 md:pb-8">
+    <main className="bg-paper pb-28 md:pb-16">
       <DocumentTitle title={`${product.name} · YYEKAH`} />
-      <div className="mx-auto max-w-6xl">
-        <Breadcrumbs
-          items={[
-            { label: "Shop", href: "/shop" },
-            ...(product.category
-              ? [{ label: product.category, href: categoryHref }]
-              : []),
-            { label: product.name },
-          ]}
-        />
 
-        {/* Keep buy block tight — no 50/50 stretch across full bleed */}
-        <div className="flex flex-col gap-7 sm:flex-row sm:items-start sm:gap-8">
-          {/* Gallery */}
-          <div className="w-full max-w-[400px] shrink-0 sm:w-[380px] lg:w-[420px] lg:max-w-none">
-            <div className="flex gap-3">
-              {/* Desktop vertical thumbs — scroll when many images */}
-              <div
-                className="hidden max-h-[min(72vh,520px)] w-16 shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain sm:flex lg:max-h-[min(75vh,620px)]"
-                role="tablist"
-                aria-label="Product images"
-              >
-                {product.images.map((src, i) => (
-                  <button
-                    key={`${src}-${i}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={image === i}
-                    aria-label={`Image ${i + 1} of ${product.images.length}`}
-                    onClick={() => setImage(i)}
-                    className={`relative aspect-square w-full shrink-0 overflow-hidden border transition ${
-                      image === i
-                        ? "border-terracotta ring-1 ring-terracotta/30"
-                        : "border-line hover:border-ink/30"
-                    }`}
-                  >
-                    <Image
-                      src={src}
-                      alt=""
-                      fill
-                      className="object-cover"
-                      sizes="64px"
-                    />
-                  </button>
-                ))}
-              </div>
-              <div className="relative aspect-[4/5] min-w-0 flex-1 overflow-hidden bg-cream-muted">
-                <Image
-                  src={product.images[image] || product.images[0]}
-                  alt={product.name}
-                  fill
-                  className="object-cover transition duration-300"
-                  priority
-                  sizes="420px"
-                />
-                {product.images.length > 1 ? (
-                  <p className="absolute bottom-2 right-2 bg-ink/70 px-2 py-0.5 text-[10px] tabular-nums text-cream">
-                    {image + 1} / {product.images.length}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-            {/* Mobile horizontal thumbs — scroll + snap for many pictures */}
-            <div
-              className="mt-2 flex gap-2 overflow-x-auto overscroll-x-contain pb-1 [-ms-overflow-style:none] [scrollbar-width:thin] sm:hidden"
-              role="tablist"
-              aria-label="Product images"
-            >
-              {product.images.map((src, i) => (
-                <button
-                  key={`${src}-m-${i}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={image === i}
-                  aria-label={`Image ${i + 1} of ${product.images.length}`}
-                  onClick={() => setImage(i)}
-                  className={`relative h-14 w-14 shrink-0 snap-start overflow-hidden border ${
-                    image === i
-                      ? "border-terracotta ring-1 ring-terracotta/30"
-                      : "border-line"
-                  }`}
-                >
-                  <Image
-                    src={src}
-                    alt=""
-                    fill
-                    className="object-cover"
-                    sizes="56px"
-                  />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Buy details — fixed content width so controls don’t stretch */}
-          <div className="min-w-0 max-w-lg flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              {product.isOriginal === true ? (
-                <span
-                  className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-ink"
-                  title="Originals"
-                >
-                  <IconOriginals className="!h-4 !w-4 text-terracotta" />
-                  Originals
-                </span>
-              ) : null}
-              {product.isOriginal === false ? (
-                <span
-                  className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-ink"
-                  title="Selects"
-                >
-                  <IconSelects className="!h-4 !w-4 text-gold" />
-                  Selects
-                </span>
-              ) : null}
-              {(() => {
-                const all = (
-                  product.badges?.length
-                    ? product.badges
-                    : product.badge
-                      ? [product.badge]
-                      : []
-                )
-                  .map((b) => b.replace(/_/g, " ").trim())
-                  .filter(Boolean)
-                  .filter((b) => !isLineBadge(b));
-                const { visible, overflow } = splitPromoBadges(all);
-                return (
-                  <>
-                    {visible.map((b, i) => (
-                      <span key={b} className={promoBadgeClass(b, i, "pdp")}>
-                        {b}
-                      </span>
-                    ))}
-                    {overflow > 0 ? (
-                      <span
-                        className={overflowBadgeClass("pdp")}
-                        title={all.slice(visible.length).join(", ")}
-                      >
-                        +{overflow}
-                      </span>
-                    ) : null}
-                  </>
-                );
-              })()}
-            </div>
-            <h1 className="mt-2 font-serif text-2xl leading-snug md:text-3xl">
-              {product.name}
-            </h1>
-            <div className="mt-2.5">
-              <StarRating
-                rating={product.rating}
-                count={product.reviewCount}
-                compact={false}
-              />
-            </div>
-            <p className="mt-3.5 flex flex-wrap items-baseline gap-2.5">
-              <span className="font-serif text-2xl text-terracotta md:text-3xl">
-                {formatINR(product.price)}
-              </span>
-              {product.compareAtPrice && (
-                <>
-                  <span className="text-base text-muted line-through">
-                    {formatINR(product.compareAtPrice)}
-                  </span>
-                  <span className="text-sm text-gold">({off}% OFF)</span>
-                </>
-              )}
-            </p>
-
-            {product.shades.length > 0 && (
-              <div className="mt-6">
-                <p className="text-xs uppercase tracking-widest text-muted">
-                  Shade
-                  {product.shades[shade] ? (
-                    <span className="ml-2 normal-case tracking-normal text-ink">
-                      — {product.shades[shade].name}
-                    </span>
-                  ) : null}
-                </p>
-                <div className="mt-2.5 flex flex-wrap gap-2.5">
-                  {product.shades.map((s, i) => (
-                    <button
-                      key={s.name}
-                      type="button"
-                      title={s.name}
-                      onClick={() => setShade(i)}
-                      className={`h-9 w-9 rounded-full border transition ${
-                        shade === i
-                          ? "border-terracotta ring-2 ring-terracotta/30 ring-offset-1 ring-offset-cream"
-                          : "border-ink/30 hover:border-ink/50"
-                      }`}
-                      style={{ background: s.hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="mt-6">
-              <p className="text-xs uppercase tracking-widest text-muted">
-                {isFreeOrOneSize ? "Fit" : "Size"}
-              </p>
-              {isFreeOrOneSize ? (
-                <p className="mt-2.5 text-sm text-ink">
-                  {product.sizes[0].label}
-                  {(product.stock[product.sizes[0].value] || 0) <= 0 && (
-                    <span className="ml-2 text-muted">· Out of stock</span>
-                  )}
-                </p>
-              ) : (
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {product.sizes.map((s) => {
-                    const qty = product.stock[s.value] || 0;
-                    const inStock = qty > 0;
-                    const low = inStock && qty <= 3;
-                    return (
-                      <button
-                        key={s.value}
-                        type="button"
-                        disabled={!inStock}
-                        onClick={() => setSize(s.value)}
-                        className={`min-w-[2.75rem] border px-3 py-2 text-sm transition ${
-                          size === s.value
-                            ? "border-terracotta text-terracotta"
-                            : inStock
-                              ? "border-cream-dark hover:border-ink/40"
-                              : "cursor-not-allowed border-cream-dark text-cream-dark line-through"
-                        }`}
-                        title={
-                          !inStock
-                            ? "Out of stock"
-                            : low
-                              ? `Only ${qty} left`
-                              : undefined
-                        }
-                      >
-                        {s.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {!isFreeOrOneSize &&
-                size &&
-                (product.stock[size] || 0) > 0 &&
-                (product.stock[size] || 0) <= 3 && (
-                <p className="mt-2 text-xs text-terracotta">
-                  Only {product.stock[size]} left in size {size}
-                </p>
-              )}
-              {!isFreeOrOneSize && size && (product.stock[size] || 0) <= 0 && (
-                <p className="mt-2 text-xs text-muted">
-                  This size is out of stock
-                </p>
-              )}
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                disabled={!size || addAction.pending}
-                onClick={() => addToBag()}
-                className="btn-primary !w-auto !px-7 !py-3 disabled:cursor-not-allowed disabled:bg-cream-dark disabled:text-muted"
-              >
-                <BusyContent busy={addAction.pending} tone="light">
-                  {size ? "Add to bag" : "Select a size"}
-                </BusyContent>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  requireAuth(() => {
-                    const wasSaved = wish.has(product.id);
-                    wish.toggle(product);
-                    toast(
-                      wasSaved ? "Removed from wishlist" : "Saved to wishlist",
-                    );
-                  });
-                }}
-                className="inline-flex h-11 shrink-0 items-center border border-ink/20 px-4 text-xs uppercase tracking-widest text-ink transition hover:border-terracotta hover:text-terracotta"
-              >
-                ♡ Wishlist
-              </button>
-            </div>
-
-            <div className="mt-5 border border-line bg-cream-muted/35">
-              {!policyReady ? (
-                <div className="space-y-3 p-4" aria-busy="true">
-                  <Skeleton tone="surface" className="h-3.5 w-[70%]" />
-                  <Skeleton tone="surface" className="h-3.5 w-full" />
-                  <Skeleton tone="surface" className="h-3.5 w-[85%]" />
-                  <Skeleton tone="surface" className="h-9 w-full" />
-                </div>
-              ) : (
-                <>
-                  <ul className="divide-y divide-line/80">
-                    <li className="flex items-start gap-3 px-4 py-3">
-                      <IconShield className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
-                          Checkout
-                        </p>
-                        <p className="mt-0.5 text-[12px] leading-snug text-ink/80">
-                          {trustLine}
-                        </p>
-                        {paymentMethods.length > 0 ? (
-                          <p
-                            className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] uppercase tracking-[0.12em] text-ink/45"
-                            aria-label="Supported payment methods"
-                          >
-                            {paymentMethods.map((m, i) => (
-                              <span
-                                key={`${m}-${i}`}
-                                className="inline-flex items-center gap-2"
-                              >
-                                {i > 0 ? <span aria-hidden>·</span> : null}
-                                <span>{m}</span>
-                              </span>
-                            ))}
-                          </p>
-                        ) : null}
-                      </div>
-                    </li>
-                    <li className="flex items-start gap-3 px-4 py-3">
-                      <IconTruck className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
-                          Dispatch
-                        </p>
-                        <p className="mt-0.5 text-[12px] leading-snug text-ink/80">
-                          Usually leaves our atelier in{" "}
-                          <span className="text-ink">2–4 working days</span>{" "}
-                          after confirmation.
-                        </p>
-                      </div>
-                    </li>
-                    <li className="flex items-start gap-3 px-4 py-3">
-                      <IconPin className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
-                          Delivery
-                        </p>
-                        <p className="mt-0.5 text-[12px] leading-snug text-ink/80">
-                          ETA depends on your PIN — check serviceability below.
-                        </p>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <input
-                            value={pin}
-                            onChange={(e) => {
-                              setPin(digitsOnly(e.target.value).slice(0, 6));
-                              setPinMsg(null);
-                            }}
-                            placeholder="PIN code"
-                            inputMode="numeric"
-                            maxLength={6}
-                            aria-label="PIN code for delivery estimate"
-                            className="input-field !w-[7.5rem] !py-2 text-sm"
-                          />
-                          <button
-                            type="button"
-                            className="shrink-0 bg-ink px-3.5 py-2 text-[10px] uppercase tracking-widest text-white transition hover:bg-terracotta disabled:opacity-70"
-                            disabled={pinAction.pending}
-                            onClick={() => void checkDelivery()}
-                          >
-                            <BusyContent
-                              busy={pinAction.pending}
-                              tone="light"
-                              spinnerClassName="h-3.5 w-3.5"
-                            >
-                              Check
-                            </BusyContent>
-                          </button>
-                          {pinMsg ? (
-                            <p
-                              className={`w-full text-[12px] sm:w-auto ${
-                                pinOk ? "text-sage" : "text-terracotta"
-                              }`}
-                            >
-                              {pinMsg}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    </li>
-                    <li className="flex items-start gap-3 px-4 py-3">
-                      <IconReturns className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
-                          Returns
-                        </p>
-                        <p className="mt-0.5 text-[12px] leading-snug text-ink/80">
-                          Request within{" "}
-                          <span className="text-ink">
-                            {returnWindowDays} days
-                          </span>{" "}
-                          of delivery. Customer arranges return shipping after
-                          RMA approval.
-                        </p>
-                      </div>
-                    </li>
-                  </ul>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line/80 px-4 py-2.5 text-[11px]">
-                    <Link
-                      href="/policies/returns"
-                      className="text-ink underline-offset-2 hover:underline"
-                    >
-                      Returns policy
-                    </Link>
-                    <Link
-                      href="/policies/shipping"
-                      className="text-ink underline-offset-2 hover:underline"
-                    >
-                      Shipping
-                    </Link>
-                    <Link
-                      href="/policies/refunds"
-                      className="text-ink underline-offset-2 hover:underline"
-                    >
-                      Refunds
-                    </Link>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+      <div className="mx-auto grid max-w-[1400px] lg:grid-cols-12 lg:items-start">
+        <div className="inward-enter-left min-w-0 px-0 pt-0 sm:px-6 sm:pt-6 lg:col-span-7 lg:px-10 lg:pt-10 xl:col-span-8">
+          <ProductGallery
+            images={product.images}
+            name={product.name}
+            activeIndex={image}
+            onSelect={setImage}
+          />
         </div>
 
-        {/* 2. Tab-based product details */}
-        <section className="mt-12 border-t border-cream-dark pt-8">
-          <div className="flex flex-wrap gap-6 border-b border-cream-dark">
-            {(
-              [
-                ["description", "Description"],
-                ["measurements", "Measurements"],
-                ["care", "Fabric & care"],
-              ] as const
-            ).map(([tabId, label]) => {
-              const active = detailTab === tabId;
-              return (
+        <div className="inward-enter-right min-w-0 px-4 py-6 sm:px-6 sm:py-10 lg:col-span-5 lg:sticky lg:top-[calc(5.5rem+0.5rem)] lg:self-start lg:px-10 lg:py-12 xl:col-span-4 xl:px-12">
+          <p className="eyebrow-label">
+            {product.collection || product.category || "YYEKAH"}
+            {product.isOriginal === true
+              ? " · Originals"
+              : product.isOriginal === false
+                ? " · Selects"
+                : ""}
+          </p>
+          {merchBadges.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {merchBadges.map((b) => (
+                <span key={b} className={promoBadgeClass(b, 0, "pdp")}>
+                  {b}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <h1 className="mt-4 font-serif text-[clamp(1.65rem,5.5vw,2.75rem)] font-normal leading-[1.08] tracking-tight text-ink">
+            {product.name}
+          </h1>
+          <p className="mt-5 text-[15px] tabular-nums tracking-wide text-ink/65 sm:mt-6 sm:text-base">
+            {formatPrice(product.price, product.currencyCode)}
+            {product.compareAtPrice ? (
+              <span className="ml-3 text-sm text-ink/30 line-through">
+                {formatPrice(product.compareAtPrice, product.currencyCode)}
+              </span>
+            ) : null}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
+            {reviewsEnabled ? (
+              <button
+                type="button"
+                onClick={() => setReviewsOpen(true)}
+                className="text-[13px] font-medium text-ink underline decoration-ink/35 underline-offset-[5px] transition hover:decoration-ink"
+              >
+                {(product.rating ?? 0) > 0
+                  ? `${(product.rating ?? 0).toFixed(1)} ★  Reviews`
+                  : "Reviews"}
+                {product.reviewCount
+                  ? ` (${product.reviewCount.toLocaleString()})`
+                  : ""}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setQuestionsOpen(true)}
+              className="text-[13px] font-medium text-ink underline decoration-ink/35 underline-offset-[5px] transition hover:decoration-ink"
+            >
+              {myQuestions.length > 1
+                ? "Your questions"
+                : myQuestions.length === 1
+                  ? "Your question"
+                  : "Ask a question"}
+            </button>
+            {mineQuestionsBlurb(myQuestions) ? (
+              <p className="basis-full text-[12px] leading-relaxed text-ink/45">
+                {mineQuestionsBlurb(myQuestions)}
+              </p>
+            ) : null}
+          </div>
+          {product.description?.trim() ? (
+            <p className="mt-5 max-w-[36ch] text-sm leading-relaxed text-ink/65">
+              {product.description.trim()}
+            </p>
+          ) : null}
+
+          {product.models && product.models.length > 0 ? (
+            <PdpModelProfiles models={product.models} />
+          ) : null}
+
+          <div className="mt-8">
+            <div className="flex items-baseline justify-between gap-4">
+              <p className="text-[10px] uppercase tracking-[0.22em] text-ink/40">
+                {freeOrOne ? "Fit" : "Size"}
+                {genderLine ? (
+                  <span className="ml-2 normal-case tracking-normal text-ink/50">
+                    · {genderLine}
+                  </span>
+                ) : null}
+              </p>
+              {hasSizeGuide ? (
                 <button
-                  key={tabId}
                   type="button"
-                  onClick={() => setDetailTab(tabId)}
-                  className={`group relative pb-3 text-xs uppercase tracking-[0.16em] transition ${
-                    active ? "text-ink" : "text-muted hover:text-ink/70"
-                  }`}
+                  onClick={() => setSizeGuideOpen(true)}
+                  className="text-[11px] tracking-wide text-ink/45 underline decoration-ink/20 underline-offset-4 transition hover:text-ink"
                 >
-                  {label}
-                  <span
-                    className={`absolute inset-x-0 bottom-0 h-px origin-left bg-terracotta transition duration-300 ${
-                      active
-                        ? "scale-x-100 opacity-100"
-                        : "scale-x-0 opacity-0 group-hover:scale-x-50 group-hover:opacity-40"
-                    }`}
-                  />
+                  Size guide
                 </button>
-              );
-            })}
+              ) : null}
+            </div>
+            {freeOrOne ? (
+              <div className="mt-3 space-y-2 text-sm text-ink">
+                <p>One size</p>
+                {!anyInStock ? (
+                  <p className="text-ink/40">Unavailable</p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="pdp-size-row mt-4">
+                {sizes.map((s) => {
+                  const inStock = productSizeInStock(product, s.value);
+                  const selected = size === s.value;
+                  return (
+                    <button
+                      key={s.value}
+                      type="button"
+                      onClick={() => setSize(s.value)}
+                      className={`pdp-size-pill ${selected ? "is-selected" : ""} ${
+                        !inStock ? "is-oos" : ""
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {selectedSku ? (
+              <p className="sr-only">SKU {selectedSku}</p>
+            ) : null}
           </div>
 
-          <div key={detailTab} className="tab-panel mt-5 max-w-3xl">
-            {detailTab === "description" && (
-              <div className="space-y-4 text-base leading-relaxed text-ink/80">
-                <p>{product.description}</p>
-                {(() => {
-                  const ATTR_PREVIEW = 6;
-                  const pdpAttrs = (product.attributes || []).filter(
-                    (a) => a.showOnPdp !== false,
-                  );
-                  const hasAttrFabric = pdpAttrs.some((a) => a.key === "fabric");
-                  const hasAttrColor = pdpAttrs.some((a) => a.key === "color");
-                  const grouped = new Map<
-                    string,
-                    { key: string; label: string; values: string[] }[]
-                  >();
-                  for (const attr of pdpAttrs) {
-                    const g = attr.group?.trim() || "Details";
-                    if (!grouped.has(g)) grouped.set(g, []);
-                    grouped.get(g)!.push(attr);
-                  }
-                  const flat = [...grouped.entries()].flatMap(
-                    ([group, rows]) =>
-                      rows.map((r) => ({ ...r, group })),
-                  );
-                  const visible = attrsExpanded
-                    ? flat
-                    : flat.slice(0, ATTR_PREVIEW);
-                  const byGroup = new Map<string, typeof visible>();
-                  for (const row of visible) {
-                    if (!byGroup.has(row.group)) byGroup.set(row.group, []);
-                    byGroup.get(row.group)!.push(row);
-                  }
-                  return (
-                    <div className="space-y-5 border-t border-cream-dark pt-4">
-                      {!hasAttrFabric && product.fabric && (
-                        <div>
-                          <dt className="text-[11px] uppercase tracking-widest text-muted">
-                            Fabric
-                          </dt>
-                          <dd className="mt-1 text-base text-ink">
-                            {product.fabric}
-                          </dd>
-                        </div>
-                      )}
-                      {!hasAttrColor && product.color && (
-                        <div>
-                          <dt className="text-[11px] uppercase tracking-widest text-muted">
-                            Colour
-                          </dt>
-                          <dd className="mt-1 flex items-center gap-2 text-base text-ink">
-                            {(product.colorHex ||
-                              product.shades.find(
-                                (s) =>
-                                  s.name.toLowerCase() ===
-                                  product.color.toLowerCase(),
-                              )?.hex) && (
-                              <span
-                                className="inline-block h-3.5 w-3.5 rounded-full border border-cream-dark"
-                                style={{
-                                  background:
-                                    product.colorHex ||
-                                    product.shades.find(
-                                      (s) =>
-                                        s.name.toLowerCase() ===
-                                        product.color.toLowerCase(),
-                                    )?.hex,
-                                }}
-                              />
-                            )}
-                            {product.color}
-                          </dd>
-                        </div>
-                      )}
-                      {[...byGroup.entries()].map(([group, rows]) => (
-                        <div key={group}>
-                          <p className="mb-2 text-[11px] uppercase tracking-[0.18em] text-gold">
+          <div
+            ref={interestRef}
+            id="pdp-show-interest"
+            className="pdp-action-stage"
+          >
+            <div key={actionPanelKey} className="pdp-action-panel">
+              {actionMode === "pick-size" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Add to bag
+                  </p>
+                  <button
+                    type="button"
+                    disabled
+                    className="cta-link cta-link-block mt-4 cursor-not-allowed opacity-35"
+                  >
+                    Select a size
+                  </button>
+                </>
+              ) : null}
+
+              {actionMode === "pick-size-interest" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Show interest
+                  </p>
+                  <button
+                    type="button"
+                    disabled
+                    className="cta-link cta-link-block mt-4 cursor-not-allowed opacity-35"
+                  >
+                    Select a size to show interest
+                  </button>
+                </>
+              ) : null}
+
+              {actionMode === "add-to-bag" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Add to bag
+                  </p>
+                  <button
+                    type="button"
+                    disabled={addAction.pending}
+                    onClick={() => addToBag()}
+                    className="cta-link cta-link-block mt-4 disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <BusyContent busy={addAction.pending} tone="dark">
+                      Add to bag
+                    </BusyContent>
+                  </button>
+                </>
+              ) : null}
+
+              {actionMode === "show-interest" ? (
+                <ShowInterestForm
+                  embedded
+                  productId={product.id}
+                  size={size || undefined}
+                  sizeLabel={selectedSizeLabel || undefined}
+                />
+              ) : null}
+
+              {actionMode === "unavailable" ? (
+                <>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+                    Unavailable
+                  </p>
+                  <p className="mt-3 text-sm text-ink/50">
+                    Size {selectedSizeLabel} is unavailable.
+                  </p>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          <p className="mt-6 text-[12px] leading-relaxed text-ink/40">
+            {trustLine}
+          </p>
+
+          <PdpDeliveryPolicies />
+
+          {hasDetailSections ? (
+            <div className="mt-10">
+              {styleSpotlightItems.length > 0 ? (
+                <OpenFact title="Style spotlight">
+                  <ul className="space-y-2">{styleSpotlightItems}</ul>
+                </OpenFact>
+              ) : null}
+
+              {pdpAttrs.length > 0 ? (
+                <OpenFact title="Specifications">
+                  <div className="space-y-4">
+                    {specGroups.map(([group, rows]) => (
+                      <div key={group || "specs"}>
+                        {group ? (
+                          <p className="mb-2 text-[10px] uppercase tracking-[0.18em] text-ink/40">
                             {group}
                           </p>
-                          <div className="flex flex-wrap gap-2">
-                            {rows.map((attr) => {
-                              const maxVals = attrsExpanded ? attr.values.length : 4;
-                              const vals = attr.values.slice(0, maxVals);
-                              const extra = attr.values.length - vals.length;
-                              return (
-                                <span
-                                  key={attr.key}
-                                  className="contents"
-                                >
-                                  {vals.map((v) => (
-                                    <Link
-                                      key={`${attr.key}-${v}`}
-                                      href={`/a/${encodeURIComponent(attr.key)}/${encodeURIComponent(v)}`}
-                                      className="glass inline-flex items-center px-3 py-1.5 text-xs text-ink transition hover:border-terracotta/35"
-                                    >
-                                      <span className="text-muted">
-                                        {attr.label}:
-                                      </span>
-                                      <span className="ml-1">{v}</span>
-                                    </Link>
-                                  ))}
-                                  {extra > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setAttrsExpanded(true)}
-                                      className="glass inline-flex items-center px-3 py-1.5 text-xs text-muted transition hover:border-terracotta/35 hover:text-terracotta"
-                                    >
-                                      +{extra} more
-                                    </button>
-                                  )}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                      {flat.length > ATTR_PREVIEW && (
-                        <button
-                          type="button"
-                          onClick={() => setAttrsExpanded((v) => !v)}
-                          className="text-[11px] uppercase tracking-wider text-terracotta transition hover:underline"
-                        >
-                          {attrsExpanded
-                            ? "Show less"
-                            : `Show more (${flat.length - ATTR_PREVIEW})`}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-
-            {detailTab === "measurements" && (
-              <div>
-                <p className="mb-3 text-sm text-muted">
-                  {hasProductMeasurements
-                    ? `Garment measurements (${measureUnit}).`
-                    : "Standard size guide (product-specific chart coming soon)."}
-                </p>
-                {typeof product.measurements?.fitNote === "string" &&
-                product.measurements.fitNote.trim() ? (
-                  <p className="mb-3 text-sm italic text-ink/80">
-                    {product.measurements.fitNote.trim()}
-                  </p>
-                ) : null}
-                <div className="overflow-x-auto border border-cream-dark">
-                  <table className="w-full min-w-[420px] text-left text-sm">
-                    <thead className="bg-cream-muted text-[11px] uppercase tracking-widest text-muted">
-                      <tr>
-                        <th className="px-3.5 py-3 font-medium">Size</th>
-                        {displayFields.map((key) => (
-                          <th
-                            key={key}
-                            className="px-3.5 py-3 font-medium capitalize"
-                          >
-                            {key}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {measureRows.map((row) => (
-                        <tr
-                          key={row.size}
-                          className={`border-t border-cream-dark ${
-                            size === row.size ? "bg-terracotta/5" : "bg-white"
-                          }`}
-                        >
-                          <td className="px-3.5 py-2.5 font-medium">
-                            {row.size}
-                          </td>
-                          {displayFields.map((key) => (
-                            <td key={key} className="px-3.5 py-2.5">
-                              {row[key]}
-                            </td>
+                        ) : null}
+                        <ul className="space-y-2">
+                          {rows.map((a) => (
+                            <li key={a.key}>
+                              <span className="text-ink">{a.label} · </span>
+                              {a.values.join(", ")}
+                            </li>
                           ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </OpenFact>
+              ) : null}
 
-            {detailTab === "care" && (
-              <div className="space-y-3.5 text-base leading-relaxed text-ink/80">
-                {product.care ? (
+              {product.care?.trim() ? (
+                <OpenFact title="Care">
                   <p className="whitespace-pre-line">{product.care}</p>
-                ) : (
-                  <p>
-                    <span className="font-medium text-ink">
-                      {product.fabric || "Natural fibre"}.
-                    </span>{" "}
-                    Dry clean preferred. Gentle hand wash in cold water if
-                    needed. Do not wring. Dry in shade.
-                  </p>
-                )}
-                {!product.care && (
-                  <p>
-                    Store in muslin, away from direct light. Natural dyes may
-                    soften slightly with the first few wears.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
+                </OpenFact>
+              ) : null}
 
-        {/* 3. You may also like — before reviews so a long review list never buries it */}
-        {(relatedLoading || related.length > 0) && (
-          <section className="mt-12 border-t border-cream-dark pt-8">
-            {relatedLoading && related.length === 0 ? (
-              <RelatedSectionSkeleton count={4} />
-            ) : (
-              <>
-                <div className="mb-5 flex items-end justify-between gap-4">
-                  <h2 className="font-serif text-2xl md:text-3xl">
-                    You may also like
-                  </h2>
-                  {product.category ? (
-                    <Link
-                      href={categoryHref}
-                      className="text-xs uppercase tracking-[0.14em] text-muted transition hover:text-ink"
-                    >
-                      More in {product.category} →
-                    </Link>
-                  ) : null}
+              {showCraftBadges ? (
+                <OpenFact title="Craft">
+                  <ul className="flex flex-wrap gap-2">
+                    {craftBadges.map((b) => (
+                      <li
+                        key={b.slug}
+                        className="flex items-center gap-2 text-[12px] uppercase tracking-[0.12em] text-ink/70"
+                      >
+                        {b.iconUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={b.iconUrl}
+                            alt=""
+                            className="h-4 w-4 object-contain"
+                          />
+                        ) : null}
+                        {b.label}
+                      </li>
+                    ))}
+                  </ul>
+                </OpenFact>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="mx-auto max-w-[1400px] px-4 sm:px-6 md:px-10">
+        {/* Complete the style */}
+        {(lookLoading || lookProducts.length > 0) && (
+          <SectionReveal
+            as="section"
+            variant="fade-up"
+            className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20"
+          >
+            {lookLoading ? (
+              <RelatedSectionSkeleton count={4} layout="scroll" />
+            ) : lookProducts.length > 0 ? (
+              <div className="skeleton-swap-in">
+                <div className="mb-12 flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-end">
+                  <div>
+                    <h2 className="font-serif text-3xl tracking-tight text-ink md:text-4xl">
+                      Complete the style
+                    </h2>
+                    <p className="mt-3 max-w-md text-sm text-ink/45">
+                      Pair with complementary layers and accessories.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={lookAction.pending || lookProducts.length === 0}
+                    onClick={() => addLookToBag()}
+                    className="cta-link disabled:opacity-40"
+                  >
+                    <BusyContent busy={lookAction.pending} tone="dark">
+                      Add style to bag
+                    </BusyContent>
+                  </button>
                 </div>
+                <ProductScrollRow products={lookProducts} priorityCount={2} />
+              </div>
+            ) : null}
+          </SectionReveal>
+        )}
+
+        {(relatedLoading || related.length > 0) && (
+          <SectionReveal
+            as="section"
+            variant="fade-up"
+            className="mt-20 border-t border-ink/10 pt-16 md:mt-28 md:pt-20"
+          >
+            {relatedLoading ? (
+              <RelatedSectionSkeleton
+                count={4}
+                withAction={false}
+                withSubtitle={false}
+              />
+            ) : related.length > 0 ? (
+              <div className="skeleton-swap-in">
+                <h2 className="mb-12 font-serif text-3xl tracking-tight text-ink md:text-4xl">
+                  You may also like
+                </h2>
                 <ProductGrid
                   products={related}
                   emptyTitle="No related pieces yet"
-                  columns="grid-cols-2 gap-4 sm:gap-5 md:grid-cols-4"
+                  columns="grid-cols-2 gap-x-4 gap-y-12 sm:gap-x-8 md:grid-cols-4"
                   count={4}
                 />
-              </>
-            )}
-          </section>
+              </div>
+            ) : null}
+          </SectionReveal>
         )}
 
-        {/* 4. Recently viewed */}
-        {showRecent.length > 0 && (
-          <section className="mt-12 border-t border-cream-dark pt-8 pb-4">
-            <div className="mb-5 flex items-end justify-between gap-4">
-              <h2 className="font-serif text-2xl md:text-3xl">Recently viewed</h2>
-              <Link
-                href="/shop"
-                className="text-xs uppercase tracking-[0.14em] text-muted transition hover:text-ink"
-              >
-                Shop all →
-              </Link>
-            </div>
-            <div className="stagger-children grid grid-cols-2 gap-4 sm:gap-5 md:grid-cols-4">
-              {showRecent.map((p) => (
-                <Link
-                  key={p.id}
-                  href={`/product/${p.id}`}
-                  className="group block"
-                >
-                  <div className="relative mb-2 aspect-[3/4] overflow-hidden bg-cream-muted">
-                    {p.images[0] && (
-                      <Image
-                        src={p.images[0]}
-                        alt={p.name}
-                        fill
-                        className="object-cover transition duration-500 group-hover:scale-[1.03]"
-                        sizes="(max-width: 768px) 50vw, 20vw"
-                      />
-                    )}
-                  </div>
-                  <p className="font-serif text-sm text-ink group-hover:text-terracotta">
-                    {p.name}
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted">
-                    {formatINR(p.price)}
-                  </p>
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* 5. Reviews — after recommendations so long lists never bury them */}
-        <ProductReviews
-          productId={product.id}
-          fallbackRating={product.rating}
-          fallbackCount={product.reviewCount}
-        />
       </div>
 
-      {/* Sticky mobile ATC */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-cream/70 px-4 py-3 backdrop-blur-xl md:hidden">
-        <div className="mx-auto flex max-w-6xl items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-ink">
-              {product.name}
-            </p>
-            <p className="text-sm text-terracotta tabular-nums">
-              {formatINR(product.price)}
+      {reviewsEnabled ? (
+        <ProductReviews
+          productId={product.id}
+          fallbackRating={product.rating ?? 0}
+          fallbackCount={product.reviewCount ?? 0}
+          open={reviewsOpen}
+          onClose={() => setReviewsOpen(false)}
+        />
+      ) : null}
+
+      <PdpQuestions
+        productId={product.id}
+        mineQuestions={myQuestions}
+        open={questionsOpen}
+        onAsked={() => setMineTick((n) => n + 1)}
+        onClose={() => {
+          setQuestionsOpen(false);
+          if (typeof window === "undefined") return;
+          const hash = window.location.hash;
+          if (hash === "#questions" || hash.startsWith("#questions?")) {
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${window.location.search}`,
+            );
+          }
+        }}
+      />
+
+      {hasSizeGuide && product.measurements ? (
+        <PdpSizeGuideDrawer
+          open={sizeGuideOpen}
+          onClose={() => setSizeGuideOpen(false)}
+          measurements={product.measurements}
+          selectedSize={size || undefined}
+        />
+      ) : null}
+
+      {/* Mobile sticky CTA */}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-ink/10 bg-white px-4 py-3 md:hidden">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="truncate font-serif text-sm text-ink">{product.name}</p>
+            <p className="text-[12px] tabular-nums text-ink/55">
+              {formatPrice(product.price, product.currencyCode)}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={!size || addAction.pending}
-            onClick={() => addToBag()}
-            className="btn-primary !w-auto shrink-0 !px-5 !py-2.5 text-sm disabled:cursor-not-allowed disabled:bg-cream-dark disabled:text-muted"
-          >
-            <BusyContent busy={addAction.pending} tone="light">
-              {size ? "Add to bag" : "Select size"}
-            </BusyContent>
-          </button>
+          {sizeInStock ? (
+            <button
+              type="button"
+              disabled={!size || addAction.pending}
+              onClick={() => addToBag()}
+              className="cta-link shrink-0 disabled:opacity-35"
+            >
+              <BusyContent busy={addAction.pending} tone="dark">
+                {!size ? "Select size" : "Add to bag"}
+              </BusyContent>
+            </button>
+          ) : showInterestEnabled && size && !sizeInStock ? (
+            <button
+              type="button"
+              onClick={() => {
+                requireAuth(() => focusShowInterest());
+              }}
+              className="cta-link shrink-0"
+            >
+              Show interest
+            </button>
+          ) : !size ? (
+            <span className="text-[12px] text-ink/45">
+              {!anyInStock ? "Pick a size" : "Select size"}
+            </span>
+          ) : (
+            <span className="text-[12px] text-ink/45">Unavailable</span>
+          )}
         </div>
       </div>
     </main>

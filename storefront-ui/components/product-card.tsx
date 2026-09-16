@@ -1,218 +1,87 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import DualImageAuto from "@/components/dual-image-auto";
 import { Product } from "@/types";
-import { formatINR } from "@/lib/format";
-import { useWishlistStore } from "@/store/wishlist";
-import { useCartStore } from "@/store/cart";
-import StarRating from "./star-rating";
-import { BusyContent } from "./loader";
-import { useAction } from "@/lib/use-action";
-import { useRequireAuth } from "@/lib/use-require-auth";
-import { toast } from "./toast-host";
+import { useFormatPrice } from "@/lib/use-format-price";
 import {
-  IconBag,
-  IconHeart,
-  IconOriginals,
-  IconSelects,
-} from "@/components/icons";
-import { FadeImage } from "@/components/fade-image";
-import { isLineBadge, promoBadgeClass, splitPromoBadges, overflowBadgeClass } from "@/lib/product-badges";
+  merchBadgesFromProduct,
+  TILE_CHIP_NEW,
+  TILE_CHIP_OFFER,
+} from "@/lib/product-badges";
+import { productTileMeta } from "@/lib/product-display";
 
-function lineKind(product: Product): "originals" | "selects" | null {
-  if (product.isOriginal === true) return "originals";
-  if (product.isOriginal === false) return "selects";
-  return null;
-}
-
-function promoLabels(product: Product): string[] {
-  return (
-    product.badges?.length
-      ? product.badges
-      : product.badge
-        ? [product.badge]
-        : []
-  )
-    .map((b) => b.replace(/_/g, " ").trim())
-    .filter(Boolean)
-    .filter((b) => !isLineBadge(b));
-}
-
+/** Lookbook tile — tap through to PDP for size, bag, or show interest. */
 export default function ProductCard({
   product,
   priority = false,
 }: {
   product: Product;
   cta?: string;
-  /** Eager-load primary image (first tiles above the fold). */
   priority?: boolean;
+  /** @deprecated Quick bag removed — tiles link to PDP only */
+  showQuickBag?: boolean;
 }) {
-  const wish = useWishlistStore();
-  const addItem = useCartStore((s) => s.addItem);
-  const saved = wish.has(product.id);
-  const size = product.sizes.find((s) => (product.stock[s.value] || 0) > 0)
-    ?.value;
-  const addAction = useAction(500);
-  const requireAuth = useRequireAuth();
-  const [justAdded, setJustAdded] = useState(false);
-  const [showSecond, setShowSecond] = useState(false);
-  const second = product.images[1];
-  const line = lineKind(product);
-  const { visible: promos, overflow: promoOverflow } = splitPromoBadges(
-    promoLabels(product),
-  );
-
-  function addToBag() {
-    requireAuth(() => {
-      if (!size) return;
-      addAction.run(async () => {
-        const result = addItem(product, size);
-        if (!result.ok) {
-          toast(
-            result.reason === "out_of_stock"
-              ? "This size is out of stock"
-              : "Bag already has the maximum for this size",
-            "error",
-          );
-          return;
-        }
-        setJustAdded(true);
-        toast("Added to bag", "success");
-        setTimeout(() => setJustAdded(false), 1600);
-      });
-    });
-  }
-
-  function toggleWish() {
-    requireAuth(() => {
-      const wasSaved = wish.has(product.id);
-      wish.toggle(product);
-      toast(wasSaved ? "Removed from wishlist" : "Saved to wishlist");
-    });
-  }
+  const promos = merchBadgesFromProduct(product.badges, product.badge);
+  const formatPrice = useFormatPrice();
+  const { primary: story, secondary: model } = productTileMeta(product);
 
   return (
-    <article
-      className="group relative"
-      onMouseEnter={() => {
-        if (second) setShowSecond(true);
-      }}
-    >
-      <div className="relative mb-3 aspect-[3/4] overflow-hidden bg-cream-muted">
-        <Link href={`/product/${product.id}`} className="absolute inset-0 block">
-          <FadeImage
-            src={product.images[0]}
-            alt={product.name}
-            fill
-            priority={priority}
-            loading={priority ? "eager" : "lazy"}
-            className={`object-cover transition duration-700 ease-out group-hover:scale-[1.03] ${
-              second && showSecond ? "group-hover:opacity-0" : ""
-            }`}
-            sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 280px"
-          />
-          {second && showSecond ? (
-            <FadeImage
-              src={second}
-              alt=""
-              fill
-              loading="lazy"
-              className="object-cover opacity-0 transition duration-700 ease-out group-hover:scale-[1.03] group-hover:opacity-100"
-              sizes="(max-width: 768px) 50vw, (max-width: 1280px) 25vw, 280px"
+    <article className="relative">
+      <Link
+        href={`/product/${product.id}`}
+        className="tile-route-hit group relative block outline-none"
+      >
+        <div className="relative aspect-[3/4] overflow-hidden rounded-sm sm:rounded-none">
+          <div className="absolute inset-0 origin-center transition-transform duration-700 ease-[cubic-bezier(0.2,0,0,1)] will-change-transform group-hover:scale-[1.035] group-active:scale-[0.98] group-[&[data-route-busy]]:scale-[1.02] md:group-hover:scale-[1.045]">
+            <DualImageAuto
+              images={product.images}
+              alt={product.name}
+              priority={priority}
+              className="absolute inset-0"
+              sizes="(max-width: 768px) 50vw, (max-width: 1280px) 50vw, 640px"
             />
-          ) : null}
-        </Link>
-
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] bg-gradient-to-t from-ink/35 via-ink/8 to-transparent pt-12 opacity-100 transition duration-300 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-          aria-hidden
-        />
-        <div className="absolute bottom-2 right-2 z-[2] flex gap-1 opacity-100 transition duration-300 [@media(hover:hover)]:translate-y-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:translate-y-0 [@media(hover:hover)]:group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={toggleWish}
-            className="inline-flex h-8 w-8 items-center justify-center border border-white/20 bg-cream/95 text-ink/70 shadow-sm backdrop-blur-sm transition hover:text-terracotta"
-            aria-label={saved ? "Remove from wishlist" : "Save to wishlist"}
-            aria-pressed={saved}
-          >
-            <IconHeart
-              className={`!h-3.5 !w-3.5 ${saved ? "text-terracotta" : ""}`}
-              filled={saved}
-            />
-          </button>
-          <button
-            type="button"
-            disabled={!size || addAction.pending}
-            onClick={addToBag}
-            className="inline-flex h-8 w-8 items-center justify-center border border-white/20 bg-ink/90 text-cream shadow-sm backdrop-blur-sm transition hover:bg-terracotta disabled:opacity-50"
-            aria-label={justAdded ? "Added to bag" : "Add to bag"}
-          >
-            <BusyContent
-              busy={addAction.pending}
-              tone="light"
-              spinnerClassName="h-3.5 w-3.5"
-            >
-              {justAdded ? (
-                <span className="text-[10px] font-medium">✓</span>
-              ) : (
-                <IconBag className="!h-3.5 !w-3.5" />
-              )}
-            </BusyContent>
-          </button>
-        </div>
-      </div>
-
-      <div className="min-w-0">
-        <div className="origin-left scale-90">
-          <StarRating rating={product.rating} count={product.reviewCount} />
-        </div>
-        {(line || promos.length > 0 || promoOverflow > 0) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {line === "originals" ? (
-              <span
-                className="inline-flex text-ink/80"
-                title="Originals"
-                aria-label="Originals"
-              >
-                <IconOriginals className="!h-3.5 !w-3.5 text-terracotta" />
-              </span>
-            ) : null}
-            {line === "selects" ? (
-              <span
-                className="inline-flex text-gold"
-                title="Selects"
-                aria-label="Selects"
-              >
-                <IconSelects className="!h-3.5 !w-3.5" />
-              </span>
-            ) : null}
-            {promos.map((label, i) => (
-              <span key={label} className={promoBadgeClass(label, i, "card")}>
-                {label}
-              </span>
-            ))}
-            {promoOverflow > 0 ? (
-              <span
-                className={overflowBadgeClass("card")}
-                title={`${promoOverflow} more`}
-              >
-                +{promoOverflow}
-              </span>
-            ) : null}
           </div>
-        )}
-        <p className="mt-1.5">
-          <span className="text-sm font-medium tabular-nums text-ink">
-            {formatINR(product.price)}
+          {promos[0] || product.onOffer ? (
+            <div className="absolute left-2 top-2 z-[1] flex flex-col items-start gap-1 sm:left-3 sm:top-3">
+              {promos[0] ? (
+                <span className={TILE_CHIP_NEW}>New</span>
+              ) : null}
+              {product.onOffer ? (
+                <span className={TILE_CHIP_OFFER}>Offer</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <h3 className="mt-3 font-serif text-[15px] font-normal leading-snug tracking-tight text-ink sm:mt-5 sm:text-base md:text-lg">
+          {product.name}
+        </h3>
+        <p className="mt-1 text-[12px] tabular-nums tracking-wide text-ink/60 sm:text-[13px]">
+          <span
+            className={
+              product.compareAtPrice
+                ? "text-[color:var(--madder)]"
+                : undefined
+            }
+          >
+            {formatPrice(product.price, product.currencyCode)}
           </span>
           {product.compareAtPrice ? (
-            <span className="ml-1.5 text-[11px] text-muted line-through">
-              {formatINR(product.compareAtPrice)}
+            <span className="ml-2 text-ink/35 line-through">
+              {formatPrice(product.compareAtPrice, product.currencyCode)}
             </span>
           ) : null}
         </p>
-      </div>
+        <p className="mt-1 text-[11px] tracking-wide text-ink/40">
+          {story}
+          {model ? (
+            <>
+              {story ? " · " : ""}
+              {model}
+            </>
+          ) : null}
+        </p>
+      </Link>
     </article>
   );
 }

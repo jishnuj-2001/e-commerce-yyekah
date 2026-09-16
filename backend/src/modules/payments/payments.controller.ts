@@ -33,6 +33,16 @@ class ConfirmPaymentDto {
   orderNumber?: string;
 }
 
+class SettlePaymentDto {
+  @IsOptional()
+  @IsString()
+  orderNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  razorpayOrderId?: string;
+}
+
 class CancelPaymentDto {
   @IsOptional()
   @IsString()
@@ -75,6 +85,86 @@ export class PaymentsController {
       if (e instanceof HttpException) throw e;
       throw new BadRequestException('Could not mark order as paid');
     }
+  }
+
+  /**
+   * Reconcile PENDING_PAYMENT against Razorpay capture status.
+   * Used when webhook can’t reach localhost and client confirm was missed.
+   */
+  @Public()
+  @UseGuards(CustomerAuthGuard)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Post('settle')
+  async settle(
+    @CurrentCustomer() customer: CustomerUser,
+    @Body() body: SettlePaymentDto,
+  ) {
+    const orderNumber = body.orderNumber?.trim();
+    const razorpayOrderId = body.razorpayOrderId?.trim();
+    if (!orderNumber && !razorpayOrderId) {
+      throw new BadRequestException('orderNumber or razorpayOrderId required');
+    }
+
+    const order = await this.orders.findPendingForSettle({
+      orderNumber,
+      razorpayOrderId,
+      userId: customer.userId,
+      email: customer.email,
+    });
+
+    if (
+      order.status === 'PAID' ||
+      order.status === 'CONFIRMED' ||
+      order.status === 'PACKED' ||
+      order.status === 'SHIPPED' ||
+      order.status === 'PARTIALLY_SHIPPED' ||
+      order.status === 'DELIVERED'
+    ) {
+      return {
+        ok: true,
+        alreadyPaid: true,
+        orderNumber: order.orderNumber,
+        status: order.status,
+      };
+    }
+
+    if (!order.razorpayOrderId) {
+      throw new BadRequestException('Order has no Razorpay order id');
+    }
+
+    const settleable =
+      order.status === 'PENDING_PAYMENT' ||
+      order.status === 'CANCELLED' ||
+      order.status === 'FAILED_PAYMENT';
+    if (!settleable) {
+      throw new BadRequestException(
+        `Cannot settle payment from status ${order.status}`,
+      );
+    }
+
+    const paymentId = await this.payments.findCapturedPaymentId(
+      order.razorpayOrderId,
+    );
+    if (!paymentId) {
+      return {
+        ok: false,
+        pending: true,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        message: 'No captured Razorpay payment yet',
+      };
+    }
+
+    const paid = await this.orders.markPaidByRazorpayOrderId({
+      razorpayOrderId: order.razorpayOrderId,
+      razorpayPaymentId: paymentId,
+    });
+    return {
+      ok: true,
+      orderNumber: paid.orderNumber,
+      status: paid.status,
+      razorpayPaymentId: paymentId,
+    };
   }
 
   /** Shopper dismissed Checkout — release reserved stock. Requires customer session. */

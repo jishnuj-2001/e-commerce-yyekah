@@ -7,13 +7,17 @@ import { BrandLogo } from "@/components/brand-logo";
 import { useNavLoading } from "@/components/navigation-loading";
 import { Button, FieldLabel } from "@/components/ui-kit";
 import { StaffRole } from "@/lib/auth";
+import { ROUTES } from "@/lib/routes";
+import { useLiveProduction } from "@/lib/runtime-env";
 
 const ROLES: { role: StaffRole; blurb: string }[] = [
   { role: "OWNER", blurb: "Full access" },
-  { role: "ADMIN", blurb: "Catalog, promos, content" },
+  { role: "ADMIN", blurb: "Administrator — full access except ownership" },
   { role: "OPS", blurb: "Orders, packing, inventory" },
   { role: "VIEWER", blurb: "Read-only" },
 ];
+
+type CognitoView = "signin" | "forgot" | "reset";
 
 export default function LoginPage() {
   const { loginMock, loginCognito, user, authMode } = useAuth();
@@ -22,15 +26,23 @@ export default function LoginPage() {
   const [role, setRole] = useState<StaffRole>("OWNER");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [passwordChallenge, setPasswordChallenge] = useState<{
+    session: string;
+    email: string;
+  } | null>(null);
+  const [view, setView] = useState<CognitoView>("signin");
+  const [resetCode, setResetCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const isProdEnv = process.env.NODE_ENV === "production";
+  const isLiveProd = useLiveProduction();
 
   useEffect(() => {
     if (user) {
       start("Opening console…");
-      router.replace("/");
+      router.replace(ROUTES.home);
     }
   }, [user, router, start]);
 
@@ -38,102 +50,226 @@ export default function LoginPage() {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setInfo(null);
     try {
-      start(authMode === "cognito" ? "Signing in…" : "Entering console…");
+      if (authMode === "cognito" && view === "forgot") {
+        const { cognitoForgotPassword } = await import("@/lib/cognito");
+        start("Sending reset code…");
+        await cognitoForgotPassword(email);
+        setView("reset");
+        setInfo("Check your email for a reset code.");
+        return;
+      }
+      if (authMode === "cognito" && view === "reset") {
+        const { cognitoConfirmForgotPassword } = await import("@/lib/cognito");
+        start("Updating password…");
+        await cognitoConfirmForgotPassword(email, resetCode, newPassword);
+        setView("signin");
+        setPassword("");
+        setNewPassword("");
+        setResetCode("");
+        setPasswordChallenge(null);
+        setInfo("Password updated. Sign in with your new password.");
+        return;
+      }
+
+      start(
+        passwordChallenge
+          ? "Setting password…"
+          : authMode === "cognito"
+            ? "Signing in…"
+            : "Entering console…",
+      );
       if (authMode === "cognito") {
-        await loginCognito(email, password);
+        const result = await loginCognito(
+          passwordChallenge?.email ?? email,
+          password,
+          passwordChallenge
+            ? { session: passwordChallenge.session, newPassword }
+            : undefined,
+        );
+        if (!result.ok && result.needsNewPassword) {
+          setPasswordChallenge({
+            session: result.session,
+            email: result.email,
+          });
+          setError(null);
+          return;
+        }
+        setPasswordChallenge(null);
       } else {
         await loginMock(role);
       }
-      router.replace("/");
+      router.replace(ROUTES.home);
     } catch (err) {
-      const raw = err instanceof Error ? err.message : "Sign-in failed";
-      const friendly =
-        /NotAuthorizedException|Incorrect username or password/i.test(raw)
-          ? "Email or password is incorrect."
-          : /UserNotFoundException/i.test(raw)
-            ? "No staff account for that email."
-            : raw.replace(/^.*Exception:\s*/i, "");
-      setError(friendly);
+      const { cognitoUserMessage } = await import("@/lib/cognito");
+      setError(cognitoUserMessage(err, "Sign-in failed"));
     } finally {
       setBusy(false);
     }
   }
 
+  const heading =
+    authMode !== "cognito"
+      ? "Continue as"
+      : view === "forgot"
+        ? "Forgot password"
+        : view === "reset"
+          ? "Reset password"
+          : passwordChallenge
+            ? "Set password"
+            : "Welcome back";
+
+  const submitLabel =
+    authMode !== "cognito"
+      ? "Enter console"
+      : view === "forgot"
+        ? "Send reset code"
+        : view === "reset"
+          ? "Set new password"
+          : passwordChallenge
+            ? "Set password & sign in"
+            : "Sign in";
+
   return (
     <div className="login-shell">
       <div className="login-shell-bg" aria-hidden />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -left-24 top-16 h-72 w-72 rounded-full bg-terracotta/15 blur-3xl"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -right-16 bottom-10 h-80 w-80 rounded-full bg-blue-500/10 blur-3xl"
-      />
 
       <form
         onSubmit={onSubmit}
-        className="login-card relative z-[1] w-full max-w-[440px] p-8 sm:p-9"
+        className="login-card relative z-[1] w-full max-w-[400px] rounded-[10px] border border-line bg-surface-solid p-7 shadow-[var(--glass-shadow)] sm:p-8"
       >
-        <BrandLogo href={null} variant="modal" tone="ink" className="!h-10" />
+        <BrandLogo href={null} variant="sidebarMark" className="!gap-1.5 [&_span:last-child]:!text-muted" />
 
-        <p className="mt-6 text-[11px] font-medium uppercase tracking-[0.16em] text-muted">
+        <p className="mt-6 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
           Staff console
         </p>
-        <h1 className="mt-1.5 text-[1.65rem] font-semibold tracking-tight text-ink">
-          {authMode === "cognito" ? "Welcome back" : "Continue as"}
+        <h1 className="mt-1 text-xl font-semibold tracking-tight text-ink">
+          {heading}
         </h1>
-        <p className="mt-1.5 text-sm leading-relaxed text-muted">
-          Orders, catalog, and inventory — live against the same shop data.
+        <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+          {view === "forgot"
+            ? "We’ll email a code to reset your Cognito password."
+            : view === "reset"
+              ? `Enter the code sent to ${email || "your email"} and choose a new password.`
+              : "Orders, catalog, and inventory — live against the same shop data."}
         </p>
 
         {authMode === "cognito" ? (
-          <div className="mt-7 space-y-4">
-            <label className="block">
-              <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
-              <input
-                type="email"
-                required
-                autoComplete="username"
-                autoFocus
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@yyekah.com"
-                className="field"
-              />
-            </label>
-            <label className="block">
-              <FieldLabel>Password</FieldLabel>
-              <div className="relative">
+          <div className="mt-6 space-y-3.5">
+            {view === "forgot" ? (
+              <label className="block">
+                <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
                 <input
-                  type={showPassword ? "text" : "password"}
+                  type="email"
                   required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="field pr-16"
+                  autoComplete="username"
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@yyekah.com"
+                  className="field mt-1"
                 />
-                <button
-                  type="button"
-                  className="interactive absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-medium text-muted hover:text-ink"
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? "Hide" : "Show"}
-                </button>
-              </div>
-            </label>
+              </label>
+            ) : view === "reset" ? (
+              <>
+                <label className="block">
+                  <FieldLabel>Reset code</FieldLabel>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    className="field mt-1"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>New password</FieldLabel>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 8 chars, upper, lower, digit"
+                    className="field mt-1"
+                  />
+                </label>
+              </>
+            ) : !passwordChallenge ? (
+              <>
+                <label className="block">
+                  <FieldLabel info="Use your YYEKAH work email.">Work email</FieldLabel>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="username"
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@yyekah.com"
+                    className="field mt-1"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>Password</FieldLabel>
+                  <div className="relative mt-1">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="field pr-16"
+                    />
+                    <button
+                      type="button"
+                      className="interactive absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-medium text-muted hover:text-ink"
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </label>
+              </>
+            ) : (
+              <>
+                <p className="rounded-[8px] border border-line bg-paper-deep px-3 py-2.5 text-xs leading-relaxed text-muted">
+                  Set a permanent password for{" "}
+                  <span className="font-medium text-ink">{passwordChallenge.email}</span>
+                  . Cognito created this account with a temporary password.
+                </p>
+                <label className="block">
+                  <FieldLabel>New password</FieldLabel>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    autoFocus
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min 8 chars, upper, lower, digit"
+                    className="field mt-1"
+                  />
+                </label>
+              </>
+            )}
           </div>
         ) : (
-          <div className="mt-6 grid gap-2">
+          <div className="mt-5 grid gap-1.5">
             {ROLES.map((item) => (
               <label
                 key={item.role}
-                className={`interactive pressable flex cursor-pointer items-center justify-between rounded-2xl px-3.5 py-3 shadow-sm ${
+                className={`interactive flex cursor-pointer items-center justify-between rounded-[8px] px-3 py-2.5 ${
                   role === item.role
-                    ? "bg-[rgba(196,92,62,0.12)] shadow-[0_10px_28px_rgba(196,92,62,0.12)]"
-                    : "bg-[rgba(148,163,184,0.12)] hover:bg-[rgba(148,163,184,0.18)]"
+                    ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40"
+                    : "bg-paper-deep hover:bg-paper-muted"
                 }`}
               >
                 <span>
@@ -143,9 +279,9 @@ export default function LoginPage() {
                   <span className="text-[11px] text-muted">{item.blurb}</span>
                 </span>
                 <span
-                  className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                  className={`flex h-4 w-4 items-center justify-center rounded-full border ${
                     role === item.role
-                      ? "border-terracotta bg-terracotta text-white"
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
                       : "border-line bg-transparent"
                   }`}
                 >
@@ -168,19 +304,59 @@ export default function LoginPage() {
         {error ? (
           <p
             role="alert"
-            className="mt-4 rounded-xl border border-red-200/80 bg-red-50/90 px-3 py-2.5 text-xs text-red-700 shadow-sm backdrop-blur-sm"
+            className="mt-4 rounded-[8px] border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2.5 text-xs text-[var(--danger)]"
           >
             {error}
           </p>
         ) : null}
+        {info && !error ? (
+          <p className="mt-4 rounded-[8px] border border-line bg-paper-deep px-3 py-2.5 text-xs text-ink">
+            {info}
+          </p>
+        ) : null}
 
-        <Button type="submit" loading={busy} className="mt-7 w-full" size="lg">
-          {authMode === "cognito" ? "Sign in" : "Enter console"}
+        <Button type="submit" loading={busy} className="mt-6 w-full" size="lg">
+          {submitLabel}
         </Button>
-        <p className="mt-5 text-center text-[11px] text-muted">
-          {authMode === "cognito" ? "Cognito auth" : "Dev · mock roles"}
-          {" · "}
-          {isProdEnv ? "Production" : "Development"}
+
+        {authMode === "cognito" && !passwordChallenge ? (
+          <p className="mt-3 text-center text-[12px]">
+            {view === "signin" ? (
+              <button
+                type="button"
+                className="interactive font-medium text-muted hover:text-ink"
+                onClick={() => {
+                  setError(null);
+                  setInfo(null);
+                  setView("forgot");
+                }}
+              >
+                Forgot password?
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="interactive font-medium text-muted hover:text-ink"
+                onClick={() => {
+                  setError(null);
+                  setInfo(null);
+                  setView("signin");
+                  setResetCode("");
+                  setNewPassword("");
+                }}
+              >
+                Back to sign in
+              </button>
+            )}
+          </p>
+        ) : null}
+
+        <p className="mt-4 text-center text-[11px] text-muted">
+          {isLiveProd
+            ? "Production"
+            : authMode === "cognito"
+              ? "Cognito auth"
+              : "Dev · mock roles"}
         </p>
       </form>
     </div>

@@ -1,282 +1,290 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { RequireRole } from "@/components/require-role";
-import {
-  Button,
-  FieldLabel,
-  PageHeader,
-  Panel,
-  PanelHeader,
-  SoftBadge,
-  StatTile,
-  EmptyState,
-  TableSkeleton,
-} from "@/components/ui-kit";
+import Link from "next/link";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { EmptyState, SoftBadge, StatTile } from "@/components/ui-kit";
+import { SectionLoader } from "@/components/loader";
 import { useToast } from "@/components/toast";
-import { useConfirm } from "@/components/confirm-dialog";
 import {
   consoleApi,
-  type FinanceExpense,
-  type FinanceLedgerEntry,
+  type FinanceMoneyMesh,
+  type FinanceOverview,
 } from "@/lib/api";
-import { formatDate, formatINR } from "@/lib/mock-data";
+import { formatDate } from "@/lib/mock-data";
+import { ROUTES } from "@/lib/routes";
+import {
+  FinanceChrome,
+  moneyMinor,
+  useFinanceFilters,
+} from "./finance-chrome";
+import { FINANCE_OVERVIEW_INFO, FINANCE_OVERVIEW_STATS } from "./finance-help";
+import { FINANCE_VIEW_REDIRECT } from "./finance-query";
 
-export default function FinancePage() {
+function OverviewBody() {
   const toast = useToast();
-  const confirm = useConfirm();
-  const [overview, setOverview] = useState({
-    inPaise: 0,
-    outPaise: 0,
-    netPaise: 0,
-  });
-  const [ledger, setLedger] = useState<FinanceLedgerEntry[]>([]);
-  const [expenses, setExpenses] = useState<FinanceExpense[]>([]);
+  const filters = useFinanceFilters();
   const [loading, setLoading] = useState(true);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
-  const [amountRupees, setAmountRupees] = useState("");
-  const [note, setNote] = useState("");
-
-  async function reload() {
-    setLoading(true);
-    try {
-      const [ov, led, exp] = await Promise.all([
-        consoleApi.financeOverview(),
-        consoleApi.financeLedger({ pageSize: 40 }),
-        consoleApi.listExpenses({ pageSize: 40 }),
-      ]);
-      setOverview(ov);
-      setLedger(led.items);
-      setExpenses(exp.items);
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const [overview, setOverview] = useState<FinanceOverview | null>(null);
+  const [mesh, setMesh] = useState<FinanceMoneyMesh | null>(null);
 
   useEffect(() => {
-    void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function submitExpense() {
-    const rupees = Number(amountRupees);
-    if (!title.trim() || !Number.isFinite(rupees) || rupees <= 0) {
-      toast.error("Enter a title and amount");
-      return;
-    }
-    setBusyKey("submit");
-    try {
-      await consoleApi.submitExpense({
-        title: title.trim(),
-        amountPaise: Math.round(rupees * 100),
-        note: note.trim() || undefined,
+    let cancelled = false;
+    setLoading(true);
+    void Promise.all([
+      consoleApi.financeOverview({
+        from: filters.range.from,
+        to: filters.range.to,
+        marketId: filters.marketParam,
+      }),
+      consoleApi.financeMoneyMesh({
+        from: filters.range.from,
+        to: filters.range.to,
+        marketId: filters.marketParam,
+      }),
+    ])
+      .then(([ov, ms]) => {
+        if (cancelled) return;
+        setOverview(ov);
+        setMesh(ms);
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
-      setTitle("");
-      setAmountRupees("");
-      setNote("");
-      await reload();
-      toast.success("Expense submitted");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
-  }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.range.from, filters.range.to, filters.marketParam]);
+
+  const buckets = mesh?.currencyBuckets?.length
+    ? mesh.currencyBuckets
+    : overview?.currencyBuckets ?? [];
+  const issues = overview?.issues;
+  const commerce = mesh?.commerce;
+  const currency = commerce?.currency || filters.currency || "INR";
 
   return (
-    <RequireRole roles={["OWNER", "ADMIN"]}>
-      <PageHeader
-        eyebrow="Cashflow"
-        title="Finance"
-        description="Ops ledger — payments in, refunds and approved expenses out."
-      />
-
-      {loading ? (
-        <TableSkeleton rows={4} />
-      ) : (
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <StatTile label="In" value={formatINR(overview.inPaise)} />
-            <StatTile label="Out" value={formatINR(overview.outPaise)} />
-            <StatTile label="Net" value={formatINR(overview.netPaise)} />
-          </div>
-
-          <Panel>
-            <PanelHeader
-              title="Submit expense"
-              description="Needs OWNER/ADMIN approval before it posts as cash out."
-            />
-            <div className="grid gap-3 md:grid-cols-3">
-              <label className="block md:col-span-1">
-                <FieldLabel info="Short label shown on the ledger after approval.">
-                  Title
-                </FieldLabel>
-                <input
-                  className="field"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </label>
-              <label className="block">
-                <FieldLabel info="Rupees. Posted as cash out once approved.">
-                  Amount (₹)
-                </FieldLabel>
-                <input
-                  className="field"
-                  inputMode="decimal"
-                  value={amountRupees}
-                  onChange={(e) => setAmountRupees(e.target.value)}
-                />
-              </label>
-              <label className="block md:col-span-3">
-                <FieldLabel>Note</FieldLabel>
-                <input
-                  className="field"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="mt-3">
-              <Button
-                size="sm"
-                loading={busyKey === "submit"}
-                onClick={() => void submitExpense()}
-              >
-                Submit for approval
-              </Button>
-            </div>
-          </Panel>
-
-          <Panel>
-            <PanelHeader title="Expenses" />
-            {expenses.length === 0 ? (
-              <EmptyState
-                title="No expenses yet"
-                description="Submit an expense above for OWNER/ADMIN approval."
-              />
-            ) : (
-              <ul className="divide-y divide-line">
-                {expenses.map((e) => (
-                  <li
-                    key={e.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-3"
-                  >
-                    <div>
-                      <p className="text-sm font-medium text-ink">{e.title}</p>
-                      <p className="text-xs text-muted">
-                        {formatINR(e.amountPaise)} ·{" "}
-                        {e.submittedBy.name || e.submittedBy.email} ·{" "}
-                        {formatDate(e.createdAt)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <SoftBadge>{e.status}</SoftBadge>
-                      {e.status === "SUBMITTED" ? (
-                        <>
-                          <Button
-                            size="sm"
-                            loading={busyKey === `approve:${e.id}`}
-                            disabled={!!busyKey && busyKey !== `approve:${e.id}`}
-                            onClick={() =>
-                              void (async () => {
-                                setBusyKey(`approve:${e.id}`);
-                                try {
-                                  await consoleApi.approveExpense(e.id);
-                                  await reload();
-                                  toast.success("Expense approved");
-                                } catch (err) {
-                                  toast.error((err as Error).message);
-                                } finally {
-                                  setBusyKey(null);
-                                }
-                              })()
-                            }
-                          >
-                            Approve
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            loading={busyKey === `reject:${e.id}`}
-                            disabled={!!busyKey && busyKey !== `reject:${e.id}`}
-                            onClick={() =>
-                              void (async () => {
-                                const ok = await confirm({
-                                  title: "Reject expense?",
-                                  description: e.title,
-                                  confirmLabel: "Reject",
-                                  tone: "danger",
-                                });
-                                if (!ok) return;
-                                setBusyKey(`reject:${e.id}`);
-                                try {
-                                  await consoleApi.rejectExpense(e.id);
-                                  await reload();
-                                  toast.success("Expense rejected");
-                                } catch (err) {
-                                  toast.error((err as Error).message);
-                                } finally {
-                                  setBusyKey(null);
-                                }
-                              })()
-                            }
-                          >
-                            Reject
-                          </Button>
-                        </>
-                      ) : null}
-                    </div>
-                  </li>
+    <FinanceChrome
+      filters={filters}
+      title="Overview"
+      description="Commerce totals by currency, recon gaps, and links into refunds, payments, and India settlements."
+      info={FINANCE_OVERVIEW_INFO}
+      loading={loading}
+      loaderLabel="Loading overview…"
+    >
+      <div className="space-y-4">
+        {buckets.length > 1 ? (
+          <div className="overflow-x-auto">
+            <table className="console-table min-w-[28rem]">
+              <thead>
+                <tr>
+                  <th>Currency</th>
+                  <th className="!text-right">GMV</th>
+                  <th className="!text-right">Refunds</th>
+                  <th className="!text-right">Net</th>
+                  <th className="!text-right">Orders</th>
+                </tr>
+              </thead>
+              <tbody>
+                {buckets.map((b) => (
+                  <tr key={b.currency}>
+                    <td>{b.currency}</td>
+                    <td className="text-right">
+                      {moneyMinor(b.gmvPaise, b.currency)}
+                    </td>
+                    <td className="text-right">
+                      {moneyMinor(b.refundPaise, b.currency)}
+                    </td>
+                    <td className="text-right">
+                      {moneyMinor(b.netPaise, b.currency)}
+                    </td>
+                    <td className="text-right">
+                      {b.paidOrderCount ?? b.invoiceCount ?? "—"}
+                    </td>
+                  </tr>
                 ))}
-              </ul>
-            )}
-          </Panel>
+              </tbody>
+            </table>
+            <p className="mt-2 text-xs text-muted">
+              Totals are not summed across currencies. Select a market to open
+              ledger recon.
+            </p>
+          </div>
+        ) : commerce ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <StatTile
+              label="GMV"
+              value={moneyMinor(commerce.gmvPaise, currency)}
+              info={FINANCE_OVERVIEW_STATS.gmv}
+            />
+            <StatTile
+              label="Net sales"
+              value={moneyMinor(commerce.netPaise, currency)}
+              info={FINANCE_OVERVIEW_STATS.netSales}
+            />
+            <StatTile
+              label="Refunds"
+              value={moneyMinor(commerce.refundPaise, currency)}
+              info={FINANCE_OVERVIEW_STATS.refunds}
+            />
+            <StatTile
+              label="Paid orders"
+              value={String(commerce.paidOrderCount)}
+            />
+          </div>
+        ) : (
+          <EmptyState title="No paid orders in this range" />
+        )}
 
-          <Panel>
-            <PanelHeader title="Ledger" />
-            {ledger.length === 0 ? (
-              <EmptyState title="No ledger entries yet" />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="console-table min-w-[36rem]">
-                  <thead>
-                    <tr>
-                      <th>When</th>
-                      <th>Dir</th>
-                      <th>Label</th>
-                      <th>Order</th>
-                      <th className="!text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ledger.map((row) => (
-                      <tr key={row.id}>
-                        <td className="text-muted">
-                          {formatDate(row.createdAt)}
-                        </td>
-                        <td>
-                          <SoftBadge>{row.direction}</SoftBadge>
-                        </td>
-                        <td className="text-ink">{row.label}</td>
-                        <td className="text-muted">
-                          {row.orderNumber || "—"}
-                        </td>
-                        <td className="text-right font-medium text-ink">
-                          {formatINR(row.amountPaise)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+        {mesh?.indiaAvailable && mesh.bank.available !== false ? (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <StatTile
+              label="Bank matched"
+              value={moneyMinor(mesh.bank.matchedSettlementPaise, "INR")}
+              info={FINANCE_OVERVIEW_STATS.bankMatched}
+            />
+            <StatTile
+              label="RZP fees + GST"
+              value={moneyMinor(
+                mesh.bank.feesPaise + mesh.bank.taxOnFeesPaise,
+                "INR",
+              )}
+              info={FINANCE_OVERVIEW_STATS.rzpFeesGst}
+            />
+            <StatTile
+              label="Unmatched settlements"
+              value={String(mesh.bank.unmatchedCount)}
+              info={FINANCE_OVERVIEW_STATS.unmatchedSett}
+            />
+          </div>
+        ) : (
+          <p className="text-xs text-muted">
+            Razorpay settlements and expenses are India / INR only.
+            {mesh?.indiaUnavailableReason
+              ? ` ${mesh.indiaUnavailableReason}`
+              : ""}
+          </p>
+        )}
+
+        {issues &&
+        (issues.missingLedgerInCount > 0 ||
+          (issues.gmvVsLedgerInGapPaise != null &&
+            Math.abs(issues.gmvVsLedgerInGapPaise) > 100)) ? (
+          <div className="rounded-lg border border-line px-3 py-3">
+            <p className="text-sm font-medium text-ink">Recon issues</p>
+            {issues.missingLedgerInCount > 0 ? (
+              <div className="mt-2">
+                <p className="text-xs text-muted">
+                  Missing Ledger IN · {issues.missingLedgerInCount} order
+                  {issues.missingLedgerInCount === 1 ? "" : "s"}
+                  {issues.missingLedgerInPaise != null
+                    ? ` · ${moneyMinor(
+                        issues.missingLedgerInPaise,
+                        issues.missingLedgerIn[0]?.presentmentCurrency,
+                      )}`
+                    : ""}
+                </p>
+                <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs">
+                  {issues.missingLedgerIn.map((o) => (
+                    <li key={o.id} className="flex justify-between gap-3">
+                      <Link
+                        href={`/orders/${o.id}`}
+                        className="font-medium text-[var(--accent)] underline-offset-2 hover:underline"
+                      >
+                        {o.orderNumber}
+                      </Link>
+                      <span className="tabular-nums text-muted">
+                        {moneyMinor(o.totalPaise, o.presentmentCurrency)}
+                        {o.paidAt ? ` · paid ${formatDate(o.paidAt)}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-            )}
-          </Panel>
+            ) : null}
+            {issues.gmvVsLedgerInGapPaise != null &&
+            Math.abs(issues.gmvVsLedgerInGapPaise) > 100 ? (
+              <p className="mt-2 text-xs text-muted">
+                GMV vs ledger IN gap{" "}
+                {moneyMinor(issues.gmvVsLedgerInGapPaise, currency)} — paidAt
+                vs ledger createdAt, or a missed post.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap gap-2 text-xs">
+          <Link
+            href={ROUTES.financeRefunds}
+            className="rounded-md border border-line px-2.5 py-1.5 font-medium text-ink hover:bg-[var(--paper-deep)]"
+          >
+            Refunds queue
+          </Link>
+          <Link
+            href={ROUTES.financePayments}
+            className="rounded-md border border-line px-2.5 py-1.5 font-medium text-ink hover:bg-[var(--paper-deep)]"
+          >
+            Payments
+          </Link>
+          <Link
+            href={ROUTES.financeSettlements}
+            className="rounded-md border border-line px-2.5 py-1.5 font-medium text-ink hover:bg-[var(--paper-deep)]"
+          >
+            Settlements
+          </Link>
+          <Link
+            href={ROUTES.financeTax}
+            className="rounded-md border border-line px-2.5 py-1.5 font-medium text-ink hover:bg-[var(--paper-deep)]"
+          >
+            GST / tax
+          </Link>
+          <SoftBadge>{issues?.paidOrderCount ?? 0} paid orders</SoftBadge>
         </div>
-      )}
-    </RequireRole>
+      </div>
+    </FinanceChrome>
+  );
+}
+
+function OverviewInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const view = searchParams.get("view") || searchParams.get("tab");
+  const dest = view ? FINANCE_VIEW_REDIRECT[view] : null;
+  const redirecting = Boolean(dest && dest !== ROUTES.finance);
+
+  useEffect(() => {
+    if (!dest || dest === ROUTES.finance) return;
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("view");
+    next.delete("tab");
+    const qs = next.toString();
+    router.replace(qs ? `${dest}?${qs}` : dest);
+  }, [dest, router, searchParams]);
+
+  if (redirecting) {
+    return (
+      <div className="flex min-h-[12rem] items-center justify-center py-10">
+        <SectionLoader />
+      </div>
+    );
+  }
+  return <OverviewBody />;
+}
+
+export default function FinanceOverviewPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[12rem] items-center justify-center py-10">
+          <SectionLoader />
+        </div>
+      }
+    >
+      <OverviewInner />
+    </Suspense>
   );
 }

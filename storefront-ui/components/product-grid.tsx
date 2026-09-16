@@ -1,10 +1,13 @@
+"use client";
+
 import ProductCard from "@/components/product-card";
 import EmptyState from "@/components/empty-state";
 import { ProductGridSkeleton } from "@/components/skeletons";
+import SectionReveal from "@/components/section-reveal";
 import type { Product } from "@/types";
 
 const DEFAULT_COLUMNS =
-  "grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 sm:gap-y-10 md:grid-cols-3 lg:grid-cols-4";
+  "grid-cols-2 gap-x-4 gap-y-10 sm:gap-x-6 sm:gap-y-14 md:grid-cols-3 lg:grid-cols-3";
 
 type ProductGridProps = {
   products: Product[];
@@ -35,7 +38,9 @@ export default function ProductGrid({
 
   if (showSkeleton) {
     return (
-      <ProductGridSkeleton count={count} className={`grid ${columns}`} />
+      <div className="section-skeleton-out">
+        <ProductGridSkeleton count={count} className={`grid ${columns}`} />
+      </div>
     );
   }
 
@@ -44,9 +49,16 @@ export default function ProductGrid({
   }
 
   return (
-    <div className={`stagger-children grid ${columns}`}>
+    <div className={`grid ${columns}`}>
       {products.map((p, i) => (
-        <ProductCard key={p.id} product={p} priority={i < 4} />
+        <SectionReveal
+          key={p.id}
+          item
+          variant="fade-up"
+          delay={Math.min(i, 7) * 50}
+        >
+          <ProductCard product={p} priority={i < 4} />
+        </SectionReveal>
       ))}
     </div>
   );

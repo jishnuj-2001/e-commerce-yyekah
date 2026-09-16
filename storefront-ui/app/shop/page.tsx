@@ -3,32 +3,65 @@
 import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProductGrid from "@/components/product-grid";
-import PlpLayout from "@/components/plp-layout";
 import EmptyState from "@/components/empty-state";
 import {
   FacetOptionList,
   FilterAccordionSection,
   FilterChipRow,
-  CategoryScrollRow,
   SingleSelectChips,
-  SizeOptionGrid,
 } from "@/components/facet-control";
-import { SelectField } from "@/components/select-field";
-import PriceRangeSlider from "@/components/price-range-slider";
+import { ShopSortControl } from "@/components/shop-sort-control";
+import { ShopCollectionBanner } from "@/components/shop-collection-banner";
+import Modal from "@/components/modal";
 import {
+  getCatalogPage,
   getFacetSchema,
   isApiCatalogEnabled,
   type AttributeFacet,
+  type CatalogFacets,
 } from "@/lib/catalog";
 import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
 import { useCatalogPage, useCatalogProducts } from "@/lib/use-catalog";
+import { EDITION_SHOP_HINT } from "@/lib/collection-cta";
+import { isMarketsEnabled } from "@/lib/markets";
+import { useMarketStore } from "@/store/market";
 import { Product } from "@/types";
-import { ProductGridSkeleton, Skeleton } from "@/components/skeletons";
-import ShopPromoStrip from "@/components/shop-promo-strip";
+import { ProductGridSkeleton } from "@/components/skeletons";
+import {
+  listCollectionsClient,
+  type PublicCollection,
+} from "@/lib/collections-api";
+import SectionReveal from "@/components/section-reveal";
+import Presence from "@/components/presence";
+import { useMinHold } from "@/lib/await-at-least";
 
 const PAGE_SIZE = 24;
 const DEFAULT_MIN_PRICE = 0;
 const DEFAULT_MAX_PRICE = 10000;
+
+type FilterDraft = {
+  category: string;
+  collection: string;
+  attrs: Record<string, string[]>;
+};
+
+function offerChipScope(appliesTo?: string) {
+  if (appliesTo === "PRODUCTS") return "Pieces";
+  if (appliesTo === "COLLECTION") return "Collections";
+  return null;
+}
+
+function cloneAttrs(src: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [k, vals] of Object.entries(src)) {
+    out[k] = [...vals];
+  }
+  return out;
+}
+
+function formatPieces(n: number) {
+  return `${n.toLocaleString("en-IN")} ${n === 1 ? "piece" : "pieces"}`;
+}
 
 function parseAttrsFromSearchParams(
   params: URLSearchParams,
@@ -65,6 +98,10 @@ function buildShopQuery(state: {
   maxPrice: number | null;
   priceFloor: number;
   priceCeil: number;
+  /** null = All, true = Originals, false = Selects */
+  isOriginal: boolean | null;
+  onOffer: boolean;
+  offerCode: string;
 }): string {
   const sp = new URLSearchParams();
   if (state.category && state.category !== "All") {
@@ -82,6 +119,10 @@ function buildShopQuery(state: {
   }
   if (state.q) sp.set("q", state.q);
   if (state.sort && state.sort !== "featured") sp.set("sort", state.sort);
+  if (state.isOriginal === true) sp.set("isOriginal", "true");
+  if (state.isOriginal === false) sp.set("isOriginal", "false");
+  if (state.offerCode) sp.set("offer", state.offerCode);
+  else if (state.onOffer) sp.set("offer", "1");
   if (
     state.minPrice != null &&
     Number.isFinite(state.minPrice) &&
@@ -112,9 +153,21 @@ function ShopInner() {
   const size = params.get("size");
   const sort = params.get("sort") || "featured";
   const q = params.get("q") || "";
+  const isOriginalParam = params.get("isOriginal");
+  const isOriginal: boolean | null =
+    isOriginalParam === "true"
+      ? true
+      : isOriginalParam === "false"
+        ? false
+        : null;
+  const offerParam = params.get("offer") || "";
+  const onOffer = offerParam === "1";
+  const offerCode =
+    offerParam && offerParam !== "1" && offerParam.toLowerCase() !== "true"
+      ? offerParam
+      : "";
   const hasPriceMin = params.has("priceMin");
   const hasPriceMax = params.has("priceMax");
-  const priceFilterOn = hasPriceMin || hasPriceMax;
   const minPrice = (() => {
     if (!hasPriceMin) return null;
     const n = Number(params.get("priceMin"));
@@ -132,10 +185,50 @@ function ShopInner() {
   );
 
   const [facetSchema, setFacetSchema] = useState<AttributeFacet[]>([]);
-  /** Accordion: only one filter group open at a time (no sidebar scrollbar). */
-  const [openFilterId, setOpenFilterId] = useState<string | null>("category");
-  const { categories: navCategories, loading: taxonomyLoading } = useNavTaxonomy();
+  /** Accordion: only one filter group open at a time. */
+  const [openFilterId, setOpenFilterId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  /** Draft filters while drawer is open — applied only on “Show”. */
+  const [draft, setDraft] = useState<FilterDraft | null>(null);
+  const [previewTotal, setPreviewTotal] = useState<number | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewFacets, setPreviewFacets] = useState<CatalogFacets | null>(
+    null,
+  );
+  const {
+    categories: navCategories,
+    collectionOptions: navCollectionOptions,
+    loading: taxonomyLoading,
+  } = useNavTaxonomy();
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const [edition, setEdition] = useState<PublicCollection | null>(null);
+  const marketReady = useMarketStore((s) => s.ready);
+  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+
+  useEffect(() => {
+    if (collection === "All") {
+      setEdition(null);
+      return;
+    }
+    if (isMarketsEnabled() && !marketReady) return;
+    let cancelled = false;
+    void listCollectionsClient(marketHandle || undefined)
+      .then((rows) => {
+        if (cancelled) return;
+        const code = collection.trim().toLowerCase();
+        const match =
+          rows.find((c) => String(c.periodCode || "").toLowerCase() === code) ||
+          rows.find((c) => c.slug.toLowerCase() === code) ||
+          null;
+        setEdition(match);
+      })
+      .catch(() => {
+        if (!cancelled) setEdition(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [collection, marketReady, marketHandle]);
 
   // Bounds used when serializing URL (updated after facets load via writeFilters callers).
   const priceFloorRef = useRef(DEFAULT_MIN_PRICE);
@@ -154,6 +247,9 @@ function ShopInner() {
         maxPrice: number | null;
         clearPrice: boolean;
         q: string;
+        isOriginal: boolean | null;
+        onOffer: boolean;
+        offerCode: string;
       }>,
     ) => {
       const nextMin =
@@ -180,6 +276,15 @@ function ShopInner() {
         maxPrice: nextMax,
         priceFloor: priceFloorRef.current,
         priceCeil: priceCeilRef.current,
+        isOriginal:
+          patch.isOriginal !== undefined ? patch.isOriginal : isOriginal,
+        onOffer: patch.onOffer !== undefined ? patch.onOffer : onOffer,
+        offerCode:
+          patch.offerCode !== undefined
+            ? patch.offerCode
+            : patch.onOffer !== undefined
+              ? ""
+              : offerCode,
       };
       const qs = buildShopQuery(next);
       const href = qs ? `/shop?${qs}` : "/shop";
@@ -197,6 +302,9 @@ function ShopInner() {
       sort,
       minPrice,
       maxPrice,
+      isOriginal,
+      onOffer,
+      offerCode,
       router,
     ],
   );
@@ -243,6 +351,9 @@ function ShopInner() {
     attrs: api && Object.keys(attrs).length ? attrs : undefined,
     priceMin: api && hasPriceMin && minPrice != null ? minPrice : undefined,
     priceMax: api && hasPriceMax && maxPrice != null ? maxPrice : undefined,
+    isOriginal: api && isOriginal != null ? isOriginal : undefined,
+    onOffer: api && onOffer ? true : undefined,
+    offerCode: api && offerCode ? offerCode : undefined,
     sort: api ? apiSort : undefined,
     page: 1,
     pageSize: api ? PAGE_SIZE : undefined,
@@ -276,77 +387,108 @@ function ShopInner() {
 
   const facetCategories = pageQuery.facets?.categories;
   const facetCollections = pageQuery.facets?.collections;
-  const facetOccasions = pageQuery.facets?.occasions;
-  const facetSizes = pageQuery.facets?.sizes;
-  const liveAttrFacets = pageQuery.facets?.attributes?.length
-    ? pageQuery.facets.attributes
-    : facetSchema;
+  const liveAttrFacets = useMemo(() => {
+    const live =
+      filterOpen && previewFacets?.attributes?.length
+        ? previewFacets.attributes
+        : pageQuery.facets?.attributes;
+    if (live?.length) return live;
+    return facetSchema;
+  }, [
+    filterOpen,
+    previewFacets?.attributes,
+    pageQuery.facets?.attributes,
+    facetSchema,
+  ]);
+
+  const filterCategory = draft?.category ?? category;
+  const filterCollection = draft?.collection ?? collection;
+  const filterAttrs = draft?.attrs ?? attrs;
 
   const categories = useMemo(() => {
-    // Prefer Master Data taxonomy (nav) so empty categories still appear.
+    // Cascade from live/preview facets when available; keep selected value visible.
+    const liveCats =
+      (filterOpen && previewFacets?.categories) || facetCategories;
+    const fromLive = liveCats?.length ? liveCats : null;
     const fromNav = navCategories.length
       ? navCategories
-      : facetCategories?.length
-        ? facetCategories
-        : !api
-          ? Array.from(new Set(catalog.map((p) => p.category)))
-          : [];
-    const list = [...fromNav];
-    if (category !== "All" && !list.includes(category)) list.unshift(category);
+      : !api
+        ? Array.from(new Set(catalog.map((p) => p.category)))
+        : [];
+    const list = [...(fromLive || fromNav)];
+    if (filterCategory !== "All" && !list.includes(filterCategory)) {
+      list.unshift(filterCategory);
+    }
     return ["All", ...list];
-  }, [facetCategories, navCategories, catalog, api, category]);
+  }, [
+    facetCategories,
+    navCategories,
+    catalog,
+    api,
+    filterCategory,
+    filterOpen,
+    previewFacets?.categories,
+  ]);
 
-  const collections = [
-    "All",
-    ...(facetCollections?.length
-      ? facetCollections
-      : !api
-        ? Array.from(
-            new Set(
-              catalog
-                .map((p) => p.collection)
-                .filter((c): c is string => Boolean(c)),
-            ),
-          )
-        : []),
-  ];
-  const occasions = [
-    "All",
-    ...(facetOccasions?.length
-      ? facetOccasions
-      : !api
-        ? Array.from(
-            new Set(
-              catalog
-                .map((p) => p.occasion)
-                .filter((c): c is string => Boolean(c)),
-            ),
-          )
-        : []),
-  ];
-
-  const sizes = facetSizes?.length
-    ? facetSizes
-    : !api
-      ? Array.from(
-          new Set(catalog.flatMap((p) => p.sizes.map((s) => s.value))),
-        ).sort()
-      : ["XS", "S", "M", "L", "XL", "XXL"];
+  /** Seasonal editions — cascade to codes present in current result set. */
+  const collectionOptions = useMemo(() => {
+    const liveCodes =
+      (filterOpen && previewFacets?.collections) || facetCollections || [];
+    const fromNav = navCollectionOptions.filter((o) => o.value);
+    const byValue = new Map(fromNav.map((o) => [o.value, o]));
+    const list =
+      liveCodes.length > 0
+        ? liveCodes.map((c) => byValue.get(c) || { value: c, label: c })
+        : fromNav;
+    const merged = [...list];
+    if (
+      filterCollection !== "All" &&
+      !merged.some((m) => m.value === filterCollection)
+    ) {
+      merged.unshift(
+        byValue.get(filterCollection) || {
+          value: filterCollection,
+          label: filterCollection,
+        },
+      );
+    }
+    return merged;
+  }, [
+    navCollectionOptions,
+    facetCollections,
+    filterCollection,
+    filterOpen,
+    previewFacets?.collections,
+  ]);
 
   /**
-   * Attribute facets only (multi / OR-within).
-   * Taxonomy — category, collection, occasion — is single-select chips above.
+   * Metaobject / attribute facets — cascade from live counts only.
+   * Do not keep stale schema options that are zero for the current selection.
    */
-  const sidebarFacets = useMemo(() => {
-    const skip = new Set(["category", "collection", "occasion"]);
-    const list = liveAttrFacets.filter((f) => !skip.has(f.key.toLowerCase()));
+  const metaFacets = useMemo(() => {
+    const skip = new Set(["category", "collection", "occasion", "size"]);
+    const live = liveAttrFacets.filter(
+      (f) => !skip.has(f.key.toLowerCase()),
+    );
+    const list = live
+      .map((f) => {
+        const selected = filterAttrs[f.key] || [];
+        const options = (f.options || []).filter(
+          (o) =>
+            selected.includes(o.value) ||
+            (o.count != null ? o.count > 0 : true),
+        );
+        return { ...f, options };
+      })
+      .filter((f) => f.options.length > 0);
     const primary = list.filter((f) => f.primary);
     const secondary = list.filter((f) => !f.primary);
     return [...primary, ...secondary];
-  }, [liveAttrFacets]);
+  }, [liveAttrFacets, filterAttrs]);
 
   const toggleAttr = (key: string, value: string, multi = true) => {
-    const cur = attrs[key] || [];
+    const source = draft?.attrs ?? attrs;
+    const cur = source[key] || [];
     const on = cur.includes(value);
     let nextVals: string[];
     if (!multi) {
@@ -354,41 +496,143 @@ function ShopInner() {
     } else {
       nextVals = on ? cur.filter((v) => v !== value) : [...cur, value];
     }
-    const next = { ...attrs };
+    const next = { ...source };
     if (nextVals.length) next[key] = nextVals;
     else delete next[key];
+    if (draft) {
+      setDraft((d) => (d ? { ...d, attrs: next } : d));
+      return;
+    }
     writeFilters({ attrs: next });
   };
+
+  const clearDraftFilters = () =>
+    setDraft({ category: "All", collection: "All", attrs: {} });
 
   const clearAttrs = () =>
     writeFilters({
       attrs: {},
-      size: null,
       category: "All",
       collection: "All",
       occasion: "All",
+      size: null,
       clearPrice: true,
-      q: "",
+      onOffer: false,
+      offerCode: "",
     });
+
   const removeAttrValue = (key: string, value: string) => {
-    if (key === "_size") writeFilters({ size: null });
-    else if (key === "_category") writeFilters({ category: "All" });
+    if (draft) {
+      if (key === "_category") {
+        setDraft((d) => (d ? { ...d, category: "All" } : d));
+      } else if (key === "_collection") {
+        setDraft((d) => (d ? { ...d, collection: "All" } : d));
+      } else {
+        toggleAttr(key, value, true);
+      }
+      return;
+    }
+    if (key === "_category") writeFilters({ category: "All" });
     else if (key === "_collection") writeFilters({ collection: "All" });
-    else if (key === "_occasion") writeFilters({ occasion: "All" });
-    else if (key === "_price") writeFilters({ clearPrice: true });
-    else if (key === "_q") writeFilters({ q: "" });
+    else if (key === "_offer") writeFilters({ onOffer: false, offerCode: "" });
+    else if (key === "_offer_code") writeFilters({ offerCode: "", onOffer: false });
     else toggleAttr(key, value, true);
   };
 
+  const openFilters = () => {
+    setDraft({
+      category,
+      collection,
+      attrs: cloneAttrs(attrs),
+    });
+    setPreviewTotal(total);
+    setPreviewFacets(pageQuery.facets ?? null);
+    setOpenFilterId(null);
+    setFilterOpen(true);
+  };
+
+  const closeFilters = () => {
+    setFilterOpen(false);
+    // Keep draft labels/counts stable until drawer exit animation finishes.
+    window.setTimeout(() => {
+      setDraft(null);
+      setPreviewFacets(null);
+      setPreviewTotal(null);
+      setPreviewLoading(false);
+    }, 300);
+  };
+
+  const applyDraftFilters = () => {
+    if (!draft) {
+      closeFilters();
+      return;
+    }
+    writeFilters({
+      category: draft.category,
+      collection: draft.collection,
+      attrs: draft.attrs,
+    });
+    closeFilters();
+  };
+
+  // Count matches for draft filters without updating the shop URL / grid.
+  useEffect(() => {
+    if (!filterOpen || !draft) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    const timer = window.setTimeout(() => {
+      void getCatalogPage({
+        category:
+          draft.category !== "All" ? draft.category : undefined,
+        collection:
+          draft.collection !== "All" ? draft.collection : undefined,
+        occasion: occasion !== "All" ? occasion : undefined,
+        q: q || undefined,
+        size: size || undefined,
+        attrs: Object.keys(draft.attrs).length ? draft.attrs : undefined,
+        priceMin: hasPriceMin && minPrice != null ? minPrice : undefined,
+        priceMax: hasPriceMax && maxPrice != null ? maxPrice : undefined,
+        isOriginal: isOriginal != null ? isOriginal : undefined,
+        onOffer: onOffer || undefined,
+        offerCode: offerCode || undefined,
+        sort: apiSort,
+        page: 1,
+        pageSize: 1,
+      })
+        .then((page) => {
+          if (cancelled) return;
+          setPreviewTotal(page.total);
+          setPreviewFacets(page.facets ?? null);
+          setPreviewLoading(false);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPreviewTotal(0);
+          setPreviewLoading(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    filterOpen,
+    draft,
+    occasion,
+    q,
+    size,
+    hasPriceMin,
+    hasPriceMax,
+    minPrice,
+    maxPrice,
+    isOriginal,
+    onOffer,
+    offerCode,
+    apiSort,
+  ]);
+
   const selectedChips = useMemo(() => {
     const chips: { key: string; value: string; label: string }[] = [];
-    if (q.trim()) {
-      chips.push({
-        key: "_q",
-        value: q,
-        label: `Search: “${q.trim()}”`,
-      });
-    }
     if (category !== "All") {
       chips.push({
         key: "_category",
@@ -397,18 +641,32 @@ function ShopInner() {
       });
     }
     if (collection !== "All") {
+      const opt = collectionOptions.find((o) => o.value === collection);
       chips.push({
         key: "_collection",
         value: collection,
-        label: `Collection: ${collection}`,
+        label: `Collection: ${opt?.label || collection}`,
       });
     }
-    if (occasion !== "All") {
+    if (onOffer) {
       chips.push({
-        key: "_occasion",
-        value: occasion,
-        label: `Occasion: ${occasion}`,
+        key: "_offer",
+        value: "1",
+        label: "All on offer",
       });
+    }
+    if (offerCode) {
+      const named = pageQuery.facets?.offerFilter?.offers?.find(
+        (o) => o.code === offerCode,
+      );
+      if (named) {
+        const scope = offerChipScope(named.appliesTo);
+        chips.push({
+          key: "_offer_code",
+          value: offerCode,
+          label: scope ? `${named.label} · ${scope}` : named.label,
+        });
+      }
     }
     for (const [key, values] of Object.entries(attrs)) {
       const facet = liveAttrFacets.find((f) => f.key === key);
@@ -421,43 +679,66 @@ function ShopInner() {
         });
       }
     }
-    if (size) chips.push({ key: "_size", value: size, label: `Size: ${size}` });
-    if (priceFilterOn) {
-      const lo = minPrice ?? priceFloorRef.current;
-      const hi = maxPrice ?? priceCeilRef.current;
-      chips.push({
-        key: "_price",
-        value: `${lo}-${hi}`,
-        label: `₹${lo.toLocaleString("en-IN")} – ₹${hi.toLocaleString("en-IN")}`,
-      });
-    }
     return chips;
   }, [
-    q,
     attrs,
     liveAttrFacets,
-    size,
     category,
     collection,
-    occasion,
-    priceFilterOn,
-    minPrice,
-    maxPrice,
+    collectionOptions,
+    onOffer,
+    offerCode,
+    pageQuery.facets?.offerFilter?.offers,
   ]);
 
+  const draftChips = useMemo(() => {
+    if (!draft) return [];
+    const chips: { key: string; value: string; label: string }[] = [];
+    if (draft.category !== "All") {
+      chips.push({
+        key: "_category",
+        value: draft.category,
+        label: `Category: ${draft.category}`,
+      });
+    }
+    if (draft.collection !== "All") {
+      const opt = collectionOptions.find((o) => o.value === draft.collection);
+      chips.push({
+        key: "_collection",
+        value: draft.collection,
+        label: `Collection: ${opt?.label || draft.collection}`,
+      });
+    }
+    for (const [key, values] of Object.entries(draft.attrs)) {
+      const facet = liveAttrFacets.find((f) => f.key === key);
+      for (const value of values) {
+        const opt = facet?.options.find((o) => o.value === value);
+        chips.push({
+          key,
+          value,
+          label: `${facet?.label || key}: ${opt?.label || value}`,
+        });
+      }
+    }
+    return chips;
+  }, [draft, collectionOptions, liveAttrFacets]);
+
   const renderFacet = (facet: AttributeFacet) => {
-    if (!facet.options?.length) return null;
-    const selected = attrs[facet.key] || [];
-    // Attributes are multi-select: OR within facet, AND across facets.
+    const selected = filterAttrs[facet.key] || [];
+    const opts = (facet.options || []).filter(
+      (o) =>
+        selected.includes(o.value) ||
+        o.count == null ||
+        o.count > 0,
+    );
+    if (!opts.length) return null;
     const multi = true;
-    const uiType =
-      facet.uiType === "SWATCH" ? "SWATCH" : "MULTI_SELECT";
+    const uiType = facet.uiType === "SWATCH" ? "SWATCH" : "MULTI_SELECT";
     const summary =
       selected.length === 0
         ? null
         : selected.length === 1
-          ? facet.options.find((o) => o.value === selected[0])?.label ||
-            selected[0]
+          ? opts.find((o) => o.value === selected[0])?.label || selected[0]
           : `${selected.length} selected`;
     return (
       <FilterAccordionSection
@@ -470,11 +751,12 @@ function ShopInner() {
         summary={summary}
       >
         <FacetOptionList
-          options={facet.options}
+          options={opts}
           selected={selected}
           multi={multi}
           name={`facet-${facet.key}`}
           uiType={uiType}
+          showCounts={false}
           onToggle={(value) => toggleAttr(facet.key, value, multi)}
         />
       </FilterAccordionSection>
@@ -506,6 +788,9 @@ function ShopInner() {
         p.name.toLowerCase().includes(q.toLowerCase()),
       );
     if (size) list = list.filter((p) => p.sizes.some((s) => s.value === size));
+    if (isOriginal === true) list = list.filter((p) => p.isOriginal);
+    if (isOriginal === false) list = list.filter((p) => !p.isOriginal);
+    if (onOffer) list = list.filter((p) => p.onOffer);
     if (sort === "price-asc" || sort === "price_asc")
       list = [...list].sort((a, b) => a.price - b.price);
     if (sort === "price-desc" || sort === "price_desc")
@@ -523,10 +808,14 @@ function ShopInner() {
     sort,
     q,
     size,
+    isOriginal,
+    onOffer,
   ]);
 
   const products = api ? pageQuery.items : mockProducts;
   const loading = api ? pageQuery.loading : facetsLoading;
+  const holding = useMinHold(!loading);
+  const showSkel = loading || holding;
   const total = api ? pageQuery.total : mockProducts.length;
   const hasMore = api && pageQuery.page < pageQuery.totalPages;
 
@@ -546,31 +835,30 @@ function ShopInner() {
   priceFloorRef.current = priceFloor;
   priceCeilRef.current = priceCeil;
 
-  const sliderMin = Math.min(
-    Math.max(minPrice ?? priceFloor, priceFloor),
-    priceCeil,
-  );
-  const sliderMax = Math.max(
-    Math.min(maxPrice ?? priceCeil, priceCeil),
-    sliderMin,
-  );
+  // Close accordion if the open attribute group vanished after cascading.
+  useEffect(() => {
+    if (!openFilterId) return;
+    if (
+      openFilterId === "category" ||
+      openFilterId === "collection" ||
+      openFilterId === "offer"
+    ) {
+      return;
+    }
+    const stillThere = metaFacets.some(
+      (f) => `attr-${f.key}` === openFilterId,
+    );
+    if (!stillThere) setOpenFilterId(null);
+  }, [metaFacets, openFilterId]);
 
-  const priceActive = priceFilterOn
-    ? `₹${sliderMin.toLocaleString("en-IN")} – ₹${sliderMax.toLocaleString("en-IN")}`
-    : null;
-
-  const filters = (
+  const filtersBody = (
     <div>
-      {selectedChips.length > 0 ? (
-        <div className="mb-2 flex justify-end">
-          <button
-            type="button"
-            onClick={clearAttrs}
-            className="text-[11px] text-terracotta hover:underline"
-          >
-            Clear all
-          </button>
-        </div>
+      {draftChips.length > 0 ? (
+        <FilterChipRow
+          chips={draftChips}
+          onRemove={removeAttrValue}
+          onClearAll={clearDraftFilters}
+        />
       ) : null}
 
       {categories.length > 1 ? (
@@ -579,108 +867,132 @@ function ShopInner() {
           title="Category"
           openId={openFilterId}
           onOpenChange={setOpenFilterId}
-          activeCount={category !== "All" ? 1 : 0}
-          summary={category !== "All" ? category : null}
+          activeCount={filterCategory !== "All" ? 1 : 0}
+          summary={filterCategory !== "All" ? filterCategory : null}
         >
           <SingleSelectChips
             options={categories}
-            value={category === "All" ? null : category}
-            onChange={(v) => writeFilters({ category: v ?? "All" })}
+            value={filterCategory === "All" ? null : filterCategory}
+            onChange={(v) => {
+              const next = v ?? "All";
+              if (draft) {
+                setDraft((d) => (d ? { ...d, category: next } : d));
+                return;
+              }
+              writeFilters({ category: next });
+            }}
             allLabel="All"
           />
         </FilterAccordionSection>
       ) : null}
 
-      {collections.length > 1 ? (
+      {collectionOptions.length > 0 ? (
         <FilterAccordionSection
           id="collection"
           title="Collection"
           openId={openFilterId}
           onOpenChange={setOpenFilterId}
-          activeCount={collection !== "All" ? 1 : 0}
-          summary={collection !== "All" ? collection : null}
+          activeCount={filterCollection !== "All" ? 1 : 0}
+          summary={
+            filterCollection !== "All"
+              ? collectionOptions.find((o) => o.value === filterCollection)
+                  ?.label || filterCollection
+              : null
+          }
         >
           <SingleSelectChips
-            options={collections}
-            value={collection === "All" ? null : collection}
-            onChange={(v) => writeFilters({ collection: v ?? "All" })}
-            allLabel="All"
+            options={collectionOptions}
+            value={filterCollection === "All" ? null : filterCollection}
+            onChange={(v) => {
+              const next = v ?? "All";
+              if (draft) {
+                setDraft((d) => (d ? { ...d, collection: next } : d));
+                return;
+              }
+              writeFilters({ collection: next });
+            }}
+            allLabel="All collections"
           />
         </FilterAccordionSection>
       ) : null}
 
-      {occasions.length > 1 ? (
+      {pageQuery.facets?.offerFilter?.show ||
+      pageQuery.facets?.offerFilter?.offers?.some((o) => o.code === offerCode) ? (
         <FilterAccordionSection
-          id="occasion"
-          title="Occasion"
+          id="offer"
+          title="On offer"
           openId={openFilterId}
           onOpenChange={setOpenFilterId}
-          activeCount={occasion !== "All" ? 1 : 0}
-          summary={occasion !== "All" ? occasion : null}
+          activeCount={
+            onOffer ||
+            pageQuery.facets?.offerFilter?.offers?.some((o) => o.code === offerCode)
+              ? 1
+              : 0
+          }
+          summary={
+            offerCode
+              ? (() => {
+                  const named = pageQuery.facets?.offerFilter?.offers?.find(
+                    (o) => o.code === offerCode,
+                  );
+                  const scope = offerChipScope(named?.appliesTo);
+                  if (!named) return null;
+                  return scope ? `${named.label} · ${scope}` : named.label;
+                })()
+              : onOffer
+                ? "All on offer"
+                : null
+          }
         >
           <SingleSelectChips
-            options={occasions}
-            value={occasion === "All" ? null : occasion}
-            onChange={(v) => writeFilters({ occasion: v ?? "All" })}
-            allLabel="All"
+            options={[
+              { value: "1", label: "All on offer" },
+              ...(pageQuery.facets?.offerFilter?.offers ?? []).map((o) => {
+                const scope = offerChipScope(o.appliesTo);
+                return {
+                  value: o.code,
+                  label: scope ? `${o.label} · ${scope}` : o.label,
+                };
+              }),
+            ]}
+            value={offerCode || (onOffer ? "1" : null)}
+            onChange={(v) => {
+              if (!v) writeFilters({ onOffer: false, offerCode: "" });
+              else if (v === "1") writeFilters({ onOffer: true, offerCode: "" });
+              else writeFilters({ onOffer: false, offerCode: v });
+            }}
+            allLabel="All pieces"
           />
         </FilterAccordionSection>
       ) : null}
 
-      <FilterAccordionSection
-        id="price"
-        title="Price"
-        openId={openFilterId}
-        onOpenChange={setOpenFilterId}
-        activeCount={priceActive ? 1 : 0}
-        summary={priceActive}
-      >
-        <PriceRangeSlider
-          key={`${priceFloor}-${priceCeil}-${priceFilterOn ? "on" : "off"}`}
-          minBound={priceFloor}
-          maxBound={priceCeil}
-          minValue={sliderMin}
-          maxValue={sliderMax}
-          step={100}
-          onCommit={(nextMin, nextMax) => {
-            const atFloor = nextMin <= priceFloor;
-            const atCeil = nextMax >= priceCeil;
-            if (atFloor && atCeil) {
-              writeFilters({ clearPrice: true });
-              return;
-            }
-            writeFilters({
-              minPrice: atFloor ? null : nextMin,
-              maxPrice: atCeil ? null : nextMax,
-            });
-          }}
-        />
-      </FilterAccordionSection>
-
-      <FilterAccordionSection
-        id="size"
-        title="Size"
-        openId={openFilterId}
-        onOpenChange={setOpenFilterId}
-        activeCount={size ? 1 : 0}
-        summary={size}
-      >
-        <SizeOptionGrid
-          sizes={sizes}
-          selected={size}
-          onToggle={(s) => writeFilters({ size: size === s ? null : s })}
-        />
-      </FilterAccordionSection>
-
-      {sidebarFacets.map(renderFacet)}
+      {metaFacets.length > 0 ? (
+        <div className="pt-1 transition-opacity duration-300">
+          <p className="mb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.16em] text-ink/45">
+            Attributes
+          </p>
+          {metaFacets.map((facet) => (
+            <div
+              key={facet.key}
+              className="facet-option-chip"
+              style={{ animationDelay: "40ms" }}
+            >
+              {renderFacet(facet)}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="border-t border-ink/10 py-4 text-[12px] text-ink/40 transition-opacity duration-300">
+          No matching attributes for this selection.
+        </p>
+      )}
     </div>
   );
 
   const activeFilterCount = selectedChips.length;
 
   const sortControl = (
-    <SelectField
-      label="Sort"
+    <ShopSortControl
       value={
         sort === "price_asc"
           ? "price-asc"
@@ -691,76 +1003,114 @@ function ShopInner() {
       onChange={(v) => writeFilters({ sort: v })}
       options={[
         { value: "featured", label: "Featured" },
-        { value: "price-asc", label: "Price: Low to High" },
-        { value: "price-desc", label: "Price: High to Low" },
+        { value: "price-asc", label: "Price ↑" },
+        { value: "price-desc", label: "Price ↓" },
       ]}
     />
   );
 
+  const pageTitle = q
+    ? `Results for “${q}”`
+    : collection !== "All"
+      ? collectionOptions.find((o) => o.value === collection)?.label ||
+        collection
+      : category !== "All"
+        ? category
+        : "Shop";
+
+  const showBanner = Boolean(edition && collection !== "All" && !q);
+  const headerKey = showBanner
+    ? `banner-${edition?.id || collection}`
+    : `title-${q || collection || category || "all"}`;
+
   return (
-    <main>
-      <PlpLayout
-        title={
-          q
-            ? `Results for “${q}”`
-            : category !== "All"
-              ? category
-              : "Shop"
-        }
-        subtitle={
-          q ? (
-            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>Matching pieces from the atelier.</span>
+    <main className="overflow-x-hidden bg-paper pb-24">
+      <Presence childKey={headerKey} variant="inward-top" mode="wait">
+        {showBanner && edition ? (
+          <ShopCollectionBanner collection={edition} />
+        ) : (
+          <header className="px-4 pt-10 text-center sm:px-6 md:pt-20">
+            <p className="text-[10px] uppercase tracking-[0.28em] text-ink/35">
+              {collection !== "All" ? "Edition" : "All pieces"}
+            </p>
+            <h1 className="mt-3 font-serif text-[clamp(1.75rem,7vw,3.75rem)] font-normal tracking-tight text-ink">
+              {pageTitle}
+            </h1>
+            <p className="mx-auto mt-3 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:mt-4 sm:max-w-md sm:text-sm">
+              {q
+                ? "Matching pieces from our craft collections."
+                : collection !== "All"
+                  ? EDITION_SHOP_HINT
+                  : "Handloom · natural dye · embroidery · limited runs"}
+            </p>
+            {q ? (
               <button
                 type="button"
                 onClick={() => writeFilters({ q: "" })}
-                className="text-[11px] uppercase tracking-[0.14em] text-terracotta transition hover:text-ink"
+                className="mt-4 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
               >
                 Clear search
               </button>
-            </span>
-          ) : (
-            "Pieces made slowly"
-          )
-        }
-        breadcrumbs={[
-          { label: "Home", href: "/" },
-          { label: "Shop", href: "/shop" },
-          ...(category !== "All" ? [{ label: category }] : []),
-        ]}
-        filters={filters}
-        filterCount={activeFilterCount}
-        resultTotal={total}
-        resultsLoading={loading}
-        chromeLoading={loading && products.length === 0}
-        count={
-          loading && products.length === 0 ? (
-            <Skeleton className="h-3.5 w-40" aria-hidden />
-          ) : (
-            <>
-              Showing {products.length} of {total}{" "}
-              {total === 1 ? "piece" : "pieces"}
-            </>
-          )
-        }
-        sort={sortControl}
-      >
-        <div className="-mx-4 mb-6 px-4 sm:mx-0 sm:px-0">
-          <ShopPromoStrip />
-          <CategoryScrollRow
-            options={categories}
-            value={category}
-            onChange={(c) => writeFilters({ category: c })}
-          />
-        </div>
+            ) : null}
+          </header>
+        )}
+      </Presence>
 
+      <SectionReveal
+        className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 ${edition && collection !== "All" && !q ? "mt-8 md:mt-10" : "mt-12 md:mt-16"}`}
+      >
+        <div className="flex w-full min-w-0 flex-col gap-3 border-t border-ink/10 pt-6 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="flex w-full justify-center sm:w-auto sm:justify-start">
+          <button
+            type="button"
+            onClick={openFilters}
+            className="cta-link inline-flex shrink-0 gap-2"
+          >
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden
+            >
+              <path d="M4 6h16M7 12h10M10 18h4" strokeLinecap="round" />
+            </svg>
+            Filters
+            <span
+              className={`flex h-5 min-w-5 items-center justify-center border border-ink/20 px-1.5 text-[10px] tabular-nums ${
+                activeFilterCount > 0 ? "" : "invisible"
+              }`}
+              aria-hidden={activeFilterCount === 0}
+            >
+              {activeFilterCount || 0}
+            </span>
+          </button>
+          </div>
+          <div className="flex min-w-0 w-full items-center justify-between gap-3 text-[12px] text-ink/40 sm:w-auto sm:justify-end sm:gap-4">
+            <span className="shrink-0 tabular-nums">
+              {loading ? "…" : formatPieces(total)}
+            </span>
+            <div className="min-w-0 max-w-[11rem] shrink sm:max-w-none">
+              {sortControl}
+            </div>
+          </div>
+        </div>
+      </SectionReveal>
+
+      <div className="mx-auto mt-8 max-w-[1400px] px-4 sm:px-6 md:px-10">
         <FilterChipRow
           chips={selectedChips}
           onRemove={removeAttrValue}
           onClearAll={clearAttrs}
         />
 
-        {!loading && products.length === 0 ? (
+        <Presence
+          childKey={!showSkel && products.length === 0 ? "empty" : "grid"}
+          variant="fade-up"
+          mode="wait"
+        >
+        {!showSkel && products.length === 0 ? (
           <EmptyState
             title={
               q ? `No pieces match “${q}”` : "No pieces match these filters."
@@ -771,36 +1121,93 @@ function ShopInner() {
           <>
             <ProductGrid
               products={products}
-              loading={loading || (api && taxonomyLoading && !products.length)}
-              keepPrevious
+              loading={showSkel}
+              columns="grid-cols-2 gap-x-2.5 gap-y-10 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24"
             />
             {api ? (
-              <div ref={loadMoreRef} className="mt-10">
+              <div ref={loadMoreRef} className="mt-16">
                 {pageQuery.loadingMore ? (
                   <ProductGridSkeleton
                     count={4}
-                    className="grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 sm:gap-y-10 md:grid-cols-3 lg:grid-cols-4"
+                    className="grid grid-cols-2 gap-x-2.5 gap-y-10 sm:gap-x-8 sm:gap-y-20 lg:gap-x-12 lg:gap-y-24"
                   />
                 ) : hasMore ? (
-                  <div className="flex justify-center py-6">
+                  <div className="flex justify-center py-10">
                     <button
                       type="button"
                       onClick={() => void pageQuery.loadMore()}
-                      className="border border-line px-5 py-2.5 text-[11px] uppercase tracking-[0.14em] text-ink transition hover:border-terracotta"
+                      className="cta-link-muted"
                     >
                       Load more
                     </button>
                   </div>
                 ) : products.length > 0 ? (
-                  <p className="py-6 text-center text-xs text-muted">
-                    You’ve reached the end
+                  <p className="py-12 text-center text-xs tracking-wide text-ink/30">
+                    All pieces shown
                   </p>
                 ) : null}
               </div>
             ) : null}
           </>
         )}
-      </PlpLayout>
+        </Presence>
+      </div>
+
+      <Modal
+        open={filterOpen}
+        onClose={closeFilters}
+        variant="drawer"
+        labelledBy="shop-filters-title"
+        panelClassName="!max-w-md"
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink/10 px-5 py-4">
+            <div className="min-w-0">
+              <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-ink/45">
+                Refine
+              </p>
+              <h2
+                id="shop-filters-title"
+                className="mt-1 font-serif text-2xl text-ink"
+              >
+                Filters
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={closeFilters}
+              className="flex h-9 w-9 shrink-0 items-center justify-center text-2xl leading-none text-ink/45 transition hover:text-ink"
+              aria-label="Close filters"
+            >
+              ×
+            </button>
+          </div>
+          <div
+            className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-2 transition-opacity duration-200 ${
+              previewLoading ? "opacity-70" : ""
+            }`}
+          >
+            {filtersBody}
+          </div>
+          <div className="modal-footer-primary shrink-0 border-t border-ink/10 px-5 py-4">
+            <button
+              type="button"
+              className="btn-modal-primary"
+              disabled={previewLoading || previewTotal === 0}
+              onClick={applyDraftFilters}
+              aria-live="polite"
+            >
+              {previewLoading
+                ? "Counting…"
+                : previewTotal == null
+                  ? "Show pieces"
+                  : previewTotal === 0
+                    ? "No pieces match"
+                    : `Show ${formatPieces(previewTotal)}`}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </main>
   );
 }

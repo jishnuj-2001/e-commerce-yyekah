@@ -1,7 +1,7 @@
 "use client";
 
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BrandLoader,
@@ -9,6 +9,7 @@ import {
   FormSkeleton,
   ListRefreshOverlay,
   MediaGridSkeleton,
+  OrderDetailSkeleton,
   PageLoader,
   SkeletonRows,
   Spinner,
@@ -28,22 +29,29 @@ export {
   FormSkeleton,
   MediaGridSkeleton,
   DashboardSkeleton,
+  OrderDetailSkeleton,
   ListRefreshOverlay,
 };
 
-export function Button({
-  children,
-  variant = "primary",
-  size = "md",
-  loading,
-  className = "",
-  type = "button",
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost" | "danger" | "tint";
-  size?: "sm" | "md" | "lg";
-  loading?: boolean;
-}) {
+export const Button = forwardRef<
+  HTMLButtonElement,
+  ButtonHTMLAttributes<HTMLButtonElement> & {
+    variant?: "primary" | "secondary" | "ghost" | "danger" | "tint";
+    size?: "sm" | "md" | "lg";
+    loading?: boolean;
+  }
+>(function Button(
+  {
+    children,
+    variant = "primary",
+    size = "md",
+    loading,
+    className = "",
+    type = "button",
+    ...props
+  },
+  ref,
+) {
   const variants = {
     primary:
       "btn-glass btn-glass-primary",
@@ -57,17 +65,20 @@ export function Button({
       "btn-glass btn-glass-tint",
   };
   const sizes = {
-    sm: "h-8 min-h-8 px-3 text-xs rounded-[10px]",
-    md: "h-9 min-h-9 px-3.5 text-sm rounded-xl",
-    lg: "h-11 min-h-11 px-5 text-sm rounded-[14px]",
+    sm: "h-8 min-h-8 px-3.5 text-xs rounded-[10px]",
+    md: "h-9 min-h-9 px-4 text-sm rounded-[10px]",
+    lg: "h-10 min-h-10 px-5 text-sm rounded-[10px]",
   };
 
   return (
     <button
+      ref={ref}
       type={type}
       disabled={loading || props.disabled}
       aria-busy={loading || undefined}
-      className={`relative inline-flex items-center justify-center gap-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`relative inline-flex items-center justify-center gap-1.5 font-medium disabled:cursor-not-allowed ${
+        loading ? "" : "disabled:opacity-55"
+      } ${variants[variant]} ${sizes[size]} ${className}`}
       {...props}
     >
       <span
@@ -79,12 +90,12 @@ export function Button({
       </span>
       {loading ? (
         <span className="absolute inset-0 inline-flex items-center justify-center">
-          <Spinner size="sm" className="!border-t-current" />
+          <span className="btn-spinner" role="status" aria-label="Loading" />
         </span>
       ) : null}
     </button>
   );
-}
+});
 
 /** Keep sibling buttons the same height in toolbars / row actions */
 export function ButtonGroup({
@@ -105,32 +116,35 @@ export function PageHeader({
   eyebrow,
   title,
   description,
+  info,
   actions,
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
+  info?: string;
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-3 pb-4">
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
       <div className="min-w-0">
         {eyebrow ? (
-          <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
             {eyebrow}
           </p>
         ) : null}
-        <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-ink md:text-2xl">
+        <h1 className="mt-0.5 flex items-center gap-2 text-lg font-semibold tracking-tight text-ink md:text-xl">
           {title}
+          {info ? <InfoTip content={info} /> : null}
         </h1>
         {description ? (
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
+          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">
             {description}
           </p>
         ) : null}
       </div>
       {actions ? (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">{actions}</div>
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
       ) : null}
     </div>
   );
@@ -149,13 +163,43 @@ export function Panel({
 }) {
   return (
     <div
+      data-flush={flush ? "" : undefined}
       className={`${
         quiet
           ? "bg-transparent"
-          : "glass-panel glass-panel-float"
-      } ${flush ? "overflow-hidden" : ""} ${flush || quiet ? "" : "p-4 lg:p-5"} ${className}`}
+          : "glass-panel"
+      } ${flush ? "overflow-hidden" : ""} ${flush || quiet ? "" : "p-4"} min-w-0 ${className}`}
     >
       {children}
+    </div>
+  );
+}
+
+function PanelHeading({
+  title,
+  description,
+  info,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  info?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+          {title}
+          {info ? <InfoTip content={info} /> : null}
+        </h2>
+        {description ? (
+          <p className="mt-0.5 text-xs text-muted">{description}</p>
+        ) : null}
+      </div>
+      {actions ? (
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      ) : null}
     </div>
   );
 }
@@ -165,21 +209,38 @@ export function DataPanel({
   children,
   className = "",
   toolbar,
+  title,
+  description,
+  info,
+  actions,
 }: {
   children: ReactNode;
   className?: string;
   toolbar?: ReactNode;
+  title?: string;
+  description?: string;
+  info?: string;
+  actions?: ReactNode;
 }) {
+  const bar =
+    toolbar ??
+    (title ? (
+      <PanelHeading
+        title={title}
+        description={description}
+        info={info}
+        actions={actions}
+      />
+    ) : null);
+
   return (
-    <div
-      className={`glass-panel glass-panel-float overflow-hidden ${className}`}
-    >
-      {toolbar ? (
-        <div className="panel-toolbar border-b border-line/70 px-3 py-2.5 sm:px-4">
-          {toolbar}
+    <div className={`glass-panel min-w-0 overflow-hidden ${className}`}>
+      {bar ? (
+        <div className="panel-toolbar border-b border-line/70 px-4 py-3">
+          {bar}
         </div>
       ) : null}
-      {children}
+      <div className="min-w-0 overflow-x-auto">{children}</div>
     </div>
   );
 }
@@ -187,23 +248,22 @@ export function DataPanel({
 export function PanelHeader({
   title,
   description,
+  info,
   actions,
 }: {
   title: string;
   description?: string;
+  info?: string;
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-line/70 pb-3">
-      <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        {description ? (
-          <p className="mt-0.5 text-xs text-muted">{description}</p>
-        ) : null}
-      </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
-      ) : null}
+    <div className="panel-header mb-4 border-b border-line/70 pb-3 [[data-flush]_>_&]:mb-0 [[data-flush]_>_&]:px-4 [[data-flush]_>_&]:pt-4">
+      <PanelHeading
+        title={title}
+        description={description}
+        info={info}
+        actions={actions}
+      />
     </div>
   );
 }
@@ -237,14 +297,14 @@ export function Tabs({
   onChange,
   className = "",
 }: {
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; count?: number }[];
   value: string;
   onChange: (value: string) => void;
   className?: string;
 }) {
   return (
     <div
-      className={`relative flex flex-wrap gap-1 border-b border-line ${className}`}
+      className={`relative flex flex-nowrap gap-0.5 overflow-x-auto overflow-y-hidden border-b border-line pb-px ${className}`}
       role="tablist"
     >
       {options.map((opt) => {
@@ -258,15 +318,26 @@ export function Tabs({
             onClick={() => {
               if (!active) onChange(opt.value);
             }}
-            className={`relative -mb-px px-3 py-2 text-sm font-medium transition ${
+            className={`relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition ${
               active
                 ? "text-ink"
                 : "text-muted hover:text-ink"
             }`}
           >
             {opt.label}
+            {typeof opt.count === "number" ? (
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
+                  active
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "bg-[var(--paper-deep)] text-muted"
+                }`}
+              >
+                {opt.count}
+              </span>
+            ) : null}
             {active ? (
-              <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-ink" />
+              <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[var(--accent)]" />
             ) : null}
           </button>
         );
@@ -378,6 +449,7 @@ export function StatTile({
     info: "border-sky-200 bg-sky-50/60",
     success: "border-emerald-200 bg-emerald-50/60",
   };
+  const cls = `min-w-0 overflow-hidden rounded-lg border bg-surface px-4 py-3.5 transition duration-150 ${tones[tone]}`;
   const inner = (
     <>
       <p className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
@@ -385,17 +457,22 @@ export function StatTile({
         {info ? <InfoTip content={info} /> : null}
       </p>
       {loading ? (
-        <div className="skeleton mt-2 h-7 w-20" />
+        <Spinner size="sm" className="mt-2" />
       ) : (
-        <p className="mt-1 font-mono text-2xl font-semibold tracking-tight text-ink">
+        <p
+          className="mt-1 truncate font-mono text-xl font-semibold tracking-tight text-ink sm:text-2xl"
+          title={value}
+        >
           {value}
         </p>
       )}
-      {hint ? <p className="mt-1 text-[11px] text-muted">{hint}</p> : null}
+      {hint ? (
+        <p className="mt-1 truncate text-[11px] text-muted" title={hint}>
+          {hint}
+        </p>
+      ) : null}
     </>
   );
-
-  const cls = `rounded-lg border bg-surface px-4 py-3.5 transition duration-150 ${tones[tone]}`;
 
   if (href) {
     return (
@@ -417,7 +494,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="empty-state">
+    <div className="empty-state [[data-flush]_>_&]:mx-4 [[data-flush]_>_&]:my-4">
       <p className="text-sm font-semibold text-ink">{title}</p>
       {description ? (
         <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted">
@@ -442,3 +519,4 @@ export function ListToolbar({
     </div>
   );
 }
+

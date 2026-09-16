@@ -1,4 +1,14 @@
 {
+  "availability-zones:account=000000000000:region=ap-south-1": [
+    "ap-south-1a",
+    "ap-south-1b",
+    "ap-south-1c"
+  ],
+  "availability-zones:account=000000000000:region=us-east-1": [
+    "us-east-1a",
+    "us-east-1b",
+    "us-east-1c"
+  ],
   "availability-zones:account=103731055251:region=ap-south-1": [
     "ap-south-1a",
     "ap-south-1b",

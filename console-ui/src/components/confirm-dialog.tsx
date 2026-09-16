@@ -20,8 +20,14 @@ export type ConfirmOptions = {
   cancelLabel?: string;
   /** Optional middle/tertiary action (e.g. Discard while confirm = Save draft) */
   altLabel?: string;
-  /** danger = destructive (delete/cancel); default = primary terracotta */
+  /** danger = destructive (delete/cancel); default = primary accent */
   tone?: "danger" | "default";
+  /**
+   * Require typing this exact string before Confirm enables
+   * (guards accidental money / destructive actions).
+   */
+  requireText?: string;
+  requireTextLabel?: string;
 };
 
 /** true = confirm, false = cancel, 'alt' = altLabel button */
@@ -50,6 +56,7 @@ export function useConfirm(): ConfirmFn {
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const [typed, setTyped] = useState("");
   const [mounted, setMounted] = useState(false);
   const pendingRef = useRef<Pending | null>(null);
 
@@ -63,6 +70,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     return new Promise<ConfirmResult>((resolve) => {
       // Resolve any previous open dialog as cancelled
       pendingRef.current?.resolve(false);
+      setTyped("");
       setPending({ ...options, resolve });
     });
   }, []);
@@ -70,6 +78,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const close = useCallback((value: ConfirmResult) => {
     pendingRef.current?.resolve(value);
     setPending(null);
+    setTyped("");
   }, []);
 
   useEffect(() => {
@@ -95,6 +104,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const confirmLabel = pending?.confirmLabel ?? "Confirm";
   const cancelLabel = pending?.cancelLabel ?? "Cancel";
   const altLabel = pending?.altLabel;
+  const requireText = pending?.requireText?.trim() || "";
+  const requireOk = !requireText || typed.trim() === requireText;
 
   return (
     <ConfirmContext.Provider value={api}>
@@ -107,7 +118,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             >
               <button
                 type="button"
-                className="absolute inset-0 bg-ink/35 backdrop-blur-md transition-opacity"
+                className="absolute inset-0 bg-ink/40 transition-opacity"
                 aria-label="Dismiss"
                 onClick={() => close(false)}
               />
@@ -118,7 +129,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 aria-describedby={
                   pending.description ? "confirm-dialog-desc" : undefined
                 }
-                className="confirm-dialog glass-panel relative z-10 w-full max-w-md overflow-hidden !rounded-[22px] !shadow-[0_24px_64px_rgba(15,23,42,0.18)]"
+                className="confirm-dialog relative z-10 w-full max-w-md overflow-hidden rounded-[10px] border border-line bg-surface-solid shadow-lg"
               >
                 <div className="border-b border-line/70 px-5 py-4">
                   <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
@@ -141,12 +152,27 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 ) : (
                   <div className="h-2" />
                 )}
+                {requireText ? (
+                  <div className="border-t border-line/50 px-5 py-3">
+                    <label className="block text-xs text-muted">
+                      {pending.requireTextLabel ||
+                        `Type ${requireText} to confirm`}
+                      <input
+                        className="mt-1.5 w-full rounded-[8px] border border-line bg-white px-3 py-2 text-[13px] text-ink outline-none focus:border-[var(--accent)]"
+                        value={typed}
+                        onChange={(e) => setTyped(e.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
+                  </div>
+                ) : null}
                 <div className="panel-toolbar flex flex-wrap justify-end gap-2 border-t border-line/70 px-5 py-3.5">
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => close(false)}
-                    autoFocus
+                    autoFocus={!requireText}
                   >
                     {cancelLabel}
                   </Button>
@@ -162,6 +188,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   <Button
                     variant={tone === "danger" ? "danger" : "primary"}
                     size="sm"
+                    disabled={!requireOk}
                     onClick={() => close(true)}
                   >
                     {confirmLabel}

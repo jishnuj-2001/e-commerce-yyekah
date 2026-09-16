@@ -33,27 +33,27 @@ export function FilterAccordionSection({
 
   return (
     <div
-      className={`border-b border-line last:border-b-0 ${
-        hasActive && !open ? "bg-terracotta/[0.04]" : ""
+      className={`border-b border-line last:border-b-0 transition-colors duration-150 ${
+        hasActive && !open ? "bg-[color:var(--madder)]/[0.06]" : ""
       }`}
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={() => onOpenChange(open ? null : id)}
-        className={`flex w-full items-center justify-between gap-2 py-3 text-left transition ${
+        className={`flex w-full items-center justify-between gap-2 py-3 text-left transition duration-300 ${
           hasActive ? "text-ink" : "text-ink/80"
         }`}
       >
         <span className="min-w-0 flex-1">
           <span
             className={`block text-[11px] font-medium uppercase tracking-[0.14em] ${
-              hasActive ? "text-terracotta" : "text-muted"
+              hasActive ? "text-ink" : "text-muted"
             }`}
           >
             {title}
             {hasActive ? (
-              <span className="ml-1.5 font-sans normal-case tracking-normal text-terracotta">
+              <span className="ml-1.5 font-sans normal-case tracking-normal text-ink">
                 · {activeCount}
               </span>
             ) : null}
@@ -65,15 +65,17 @@ export function FilterAccordionSection({
           ) : null}
         </span>
         <span
-          className={`shrink-0 text-sm leading-none text-muted transition duration-200 ${
-            open ? "rotate-45" : ""
-          }`}
+          className="flex h-8 w-8 shrink-0 items-center justify-center text-[22px] leading-none text-ink/55 transition-transform duration-300"
           aria-hidden
         >
-          +
+          {open ? "×" : "+"}
         </span>
       </button>
-      {open ? <div className="pb-3.5 pt-0.5">{children}</div> : null}
+      <div className={`facet-accordion-body ${open ? "is-open" : ""}`}>
+        <div>
+          <div className="pb-3.5 pt-0.5">{children}</div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -92,6 +94,7 @@ export function FacetOptionList({
   name,
   uiType,
   onToggle,
+  showCounts = false,
 }: {
   options: FacetOption[];
   selected: string[];
@@ -99,6 +102,8 @@ export function FacetOptionList({
   name: string;
   uiType: string;
   onToggle: (value: string) => void;
+  /** Attribute chips hide counts by default. */
+  showCounts?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState("");
@@ -131,26 +136,29 @@ export function FacetOptionList({
             setExpanded(true);
           }}
           placeholder={`Search ${name}…`}
-          className="mb-2.5 w-full border border-line bg-white px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-terracotta"
+          className="mb-2.5 w-full border border-line bg-white px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-ink"
         />
       ) : null}
 
       {uiType === "SWATCH" ? (
         <div className="flex flex-wrap gap-2">
-          {visible.map((o) => {
+          {visible.map((o, i) => {
             const on = selected.includes(o.value);
             return (
               <button
                 key={o.value}
                 type="button"
-                title={`${o.label}${o.count ? ` (${o.count})` : ""}`}
+                title={o.label}
                 onClick={() => onToggle(o.value)}
-                className={`h-7 w-7 shrink-0 rounded-full border transition ${
+                style={{
+                  background: o.hex || "#C4A484",
+                  animationDelay: `${Math.min(i, 12) * 28}ms`,
+                }}
+                className={`facet-option-chip h-7 w-7 shrink-0 rounded-full border transition duration-150 ${
                   on
-                    ? "border-terracotta ring-2 ring-terracotta/30"
+                    ? "border-ink ring-2 ring-ink/35 scale-105"
                     : "border-line"
                 }`}
-                style={{ background: o.hex || "#C4A484" }}
                 aria-pressed={on}
               />
             );
@@ -158,7 +166,7 @@ export function FacetOptionList({
         </div>
       ) : (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label={name}>
-          {visible.map((o) => {
+          {visible.map((o, i) => {
             const on = selected.includes(o.value);
             return (
               <button
@@ -166,15 +174,19 @@ export function FacetOptionList({
                 type="button"
                 onClick={() => onToggle(o.value)}
                 aria-pressed={on}
-                className={`max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition ${
+                style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}
+                className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-150 ${
                   on
-                    ? "border-terracotta bg-terracotta/5 text-terracotta"
+                    ? "border-ink bg-ink text-white"
                     : "border-line text-ink/75 hover:border-ink/35"
                 }`}
               >
                 <span className="break-words">{o.label}</span>
-                {o.count != null && o.count > 0 ? (
-                  <span className="text-muted"> · {o.count}</span>
+                {showCounts && o.count != null && o.count > 0 ? (
+                  <span className={on ? "text-white/70" : "text-muted"}>
+                    {" "}
+                    · {o.count}
+                  </span>
                 ) : null}
               </button>
             );
@@ -186,7 +198,7 @@ export function FacetOptionList({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-2.5 text-[11px] uppercase tracking-wider text-terracotta transition hover:underline"
+          className="mt-2.5 text-[11px] uppercase tracking-wider text-ink transition hover:underline"
         >
           {expanded ? "Show less" : `+${hiddenCount} more`}
         </button>
@@ -217,10 +229,13 @@ export function FilterChipRow({
             key={`${chip.key}-${chip.value}`}
             type="button"
             onClick={() => onRemove(chip.key, chip.value)}
-            className="inline-flex max-w-full items-center gap-1.5 border border-line bg-white px-2.5 py-1 text-[11px] text-ink transition hover:border-terracotta/50"
+            className="inline-flex max-w-full items-center gap-2 border border-line bg-white px-2.5 py-1.5 text-[11px] text-ink transition hover:border-ink/50"
           >
             <span className="min-w-0 break-words text-left">{chip.label}</span>
-            <span className="shrink-0 text-muted" aria-hidden>
+            <span
+              className="flex h-5 w-5 shrink-0 items-center justify-center text-lg leading-none text-ink/45"
+              aria-hidden
+            >
               ×
             </span>
           </button>
@@ -229,7 +244,7 @@ export function FilterChipRow({
       <button
         type="button"
         onClick={onClearAll}
-        className="shrink-0 pt-0.5 text-[11px] uppercase tracking-wider text-muted underline-offset-2 hover:text-terracotta hover:underline"
+        className="shrink-0 pt-0.5 text-[11px] uppercase tracking-wider text-muted underline-offset-2 hover:text-ink hover:underline"
       >
         Clear all
       </button>
@@ -264,13 +279,13 @@ export function CategoryScrollRow({
             onClick={() => onChange(c)}
             className={`relative shrink-0 snap-start whitespace-nowrap border px-3.5 py-2 text-[10px] font-medium uppercase tracking-[0.14em] transition duration-200 sm:text-[11px] lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:pb-1 lg:font-normal ${
               active
-                ? "border-terracotta bg-terracotta/[0.06] text-ink lg:bg-transparent"
+                ? "border-ink bg-ink/[0.04] text-ink lg:bg-transparent"
                 : "border-line bg-white text-muted hover:border-ink/25 hover:text-ink lg:border-0 lg:bg-transparent lg:hover:text-ink/70"
             }`}
           >
             {c}
             <span
-              className={`absolute inset-x-0 bottom-0 hidden h-px origin-left bg-terracotta transition duration-300 lg:block ${
+              className={`absolute inset-x-0 bottom-0 hidden h-px origin-left bg-ink transition duration-300 lg:block ${
                 active ? "scale-x-100 opacity-100" : "scale-x-0 opacity-0"
               }`}
               aria-hidden
@@ -289,12 +304,18 @@ export function SingleSelectChips({
   onChange,
   allLabel = "All",
 }: {
-  options: string[];
+  options: (string | { value: string; label: string })[];
   value: string | null;
   onChange: (value: string | null) => void;
   allLabel?: string;
 }) {
-  const items = options.filter((o) => o && o !== "All");
+  const items = options
+    .map((o) =>
+      typeof o === "string"
+        ? { value: o, label: o }
+        : { value: o.value, label: o.label || o.value },
+    )
+    .filter((o) => o.value && o.value !== "All");
   if (!items.length) return null;
   const active = !value || value === "All" ? null : value;
 
@@ -303,28 +324,30 @@ export function SingleSelectChips({
       <button
         type="button"
         onClick={() => onChange(null)}
-        className={`border px-2.5 py-1.5 text-[11px] transition ${
+        style={{ animationDelay: "0ms" }}
+        className={`facet-option-chip border px-2.5 py-1.5 text-[11px] transition duration-300 ${
           active === null
-            ? "border-terracotta bg-terracotta/5 text-terracotta"
-            : "border-line text-ink/70 hover:border-ink/40"
+            ? "border-ink bg-ink text-white"
+            : "border-ink/15 text-ink/70 hover:border-ink/40"
         }`}
       >
         {allLabel}
       </button>
-      {items.map((opt) => {
-        const on = active === opt;
+      {items.map((opt, i) => {
+        const on = active === opt.value;
         return (
           <button
-            key={opt}
+            key={opt.value}
             type="button"
-            onClick={() => onChange(on ? null : opt)}
-            className={`max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition ${
+            onClick={() => onChange(on ? null : opt.value)}
+            style={{ animationDelay: `${Math.min(i + 1, 12) * 28}ms` }}
+            className={`facet-option-chip max-w-full border px-2.5 py-1.5 text-left text-[11px] leading-snug transition duration-300 ${
               on
-                ? "border-terracotta bg-terracotta/5 text-terracotta"
-                : "border-line text-ink/70 hover:border-ink/40"
+                ? "border-ink bg-ink text-white"
+                : "border-ink/15 text-ink/70 hover:border-ink/40"
             }`}
           >
-            <span className="break-words">{opt}</span>
+            <span className="break-words">{opt.label}</span>
           </button>
         );
       })}
@@ -359,7 +382,7 @@ export function SizeOptionGrid({
             onClick={() => onToggle(s)}
             className={`border px-1 py-1.5 text-[11px] transition ${
               selected === s
-                ? "border-terracotta text-terracotta"
+                ? "border-ink bg-ink text-white"
                 : "border-line hover:border-ink/40"
             }`}
           >
@@ -371,7 +394,7 @@ export function SizeOptionGrid({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-2 text-[11px] uppercase tracking-wider text-terracotta transition hover:underline"
+          className="mt-2 text-[11px] uppercase tracking-wider text-ink/60 transition hover:text-ink hover:underline"
         >
           {expanded ? "Show less" : `+${hidden} more`}
         </button>

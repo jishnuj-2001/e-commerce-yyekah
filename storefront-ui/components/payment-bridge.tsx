@@ -1,6 +1,6 @@
 "use client";
 
-import { Spinner } from "@/components/loader";
+import Image from "next/image";
 
 export type PaymentBridgeStage =
   | "pending"
@@ -14,27 +14,27 @@ const COPY: Record<
   { eyebrow: string; title: string; sub: string }
 > = {
   pending: {
-    eyebrow: "Payment received",
+    eyebrow: "Payment",
     title: "Confirming your order",
     sub: "We're verifying with our payment partner. Please keep this tab open.",
   },
   confirmed: {
-    eyebrow: "Payment received",
+    eyebrow: "Payment",
     title: "Payment confirmed",
     sub: "Your payment went through. We're placing your order now.",
   },
   placed: {
-    eyebrow: "Payment successful",
-    title: "Order confirmed",
-    sub: "Thank you — we've received your order and will begin preparing it.",
+    eyebrow: "Order",
+    title: "Thank you",
+    sub: "We've received your order and will begin preparing your delivery.",
   },
   failed: {
-    eyebrow: "Payment incomplete",
+    eyebrow: "Payment",
     title: "Payment not completed",
     sub: "This order was cancelled or payment failed. Check your bag and try again.",
   },
   timeout: {
-    eyebrow: "Still processing",
+    eyebrow: "Payment",
     title: "Taking longer than usual",
     sub: "Payment may have gone through — check Order history, or try again.",
   },
@@ -56,72 +56,79 @@ export default function PaymentBridge({
   const copy = COPY[stage];
   const failed = stage === "failed" || stage === "timeout";
   const success = stage === "confirmed" || stage === "placed";
+  const pending = stage === "pending";
 
   return (
-    <div className="pay-bridge mx-auto w-full max-w-lg border border-line bg-white px-6 py-10 text-center md:px-10">
-      <div key={stage} className="pay-bridge-stage">
-        <div className="relative mx-auto h-20 w-20">
-          {stage === "pending" && (
-            <>
-              <span
-                aria-hidden
-                className="pay-bridge-pulse absolute inset-0 rounded-full bg-terracotta/15"
-              />
-              <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-line bg-cream">
-                <Spinner className="h-8 w-8" tone="dark" />
-              </div>
-            </>
-          )}
-          {success && (
-            <>
-              <span
-                aria-hidden
-                className="animate-success-ring absolute inset-0 rounded-full bg-sage/35"
-              />
-              <div className="animate-success-pop relative flex h-20 w-20 items-center justify-center rounded-full bg-sage text-3xl text-white shadow-[0_8px_28px_rgba(107,142,110,0.35)]">
-                ✓
-              </div>
-            </>
-          )}
-          {failed && (
-            <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-line bg-cream text-2xl text-muted">
-              …
-            </div>
-          )}
-        </div>
-
-        <p
-          className={`mt-6 text-[11px] font-medium uppercase tracking-[0.18em] ${
-            success
-              ? "text-sage"
-              : stage === "pending"
-                ? "text-terracotta"
-                : "text-muted"
+    <div className="mx-auto w-full min-w-0 max-w-lg overflow-x-clip px-1 py-6 text-center sm:py-8">
+      {/* Fixed-height icon slot — avoids layout jump when stage changes */}
+      <div
+        className="relative mx-auto flex h-16 w-[5.5rem] items-center justify-center"
+        aria-hidden
+      >
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            pending ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
         >
-          {copy.eyebrow}
-        </p>
-        <h1 className="mt-2 font-serif text-3xl md:text-4xl">{copy.title}</h1>
-        <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-muted">
-          {subOverride || copy.sub}
-        </p>
-        {orderId && stage !== "failed" ? (
-          <p className="mt-4 font-mono text-sm text-terracotta">#{orderId}</p>
-        ) : null}
+          <Image
+            src="/brand/logo-ink.png"
+            alt=""
+            width={1400}
+            height={678}
+            unoptimized
+            className="nav-logo-ink-loop h-10 w-auto object-contain"
+          />
+        </div>
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            success ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <span className="flex h-16 w-16 items-center justify-center bg-ink text-2xl text-white">
+            ✓
+          </span>
+        </div>
+        <div
+          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            failed ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <span className="flex h-16 w-16 items-center justify-center border border-ink/15 text-2xl text-ink/35">
+            —
+          </span>
+        </div>
       </div>
 
-      {failed && (onRetry || onAccount) ? (
-        <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
-          {onRetry && (
-            <button type="button" className="btn-primary" onClick={onRetry}>
-              Check again
+      <p className="mt-8 text-[10px] font-medium uppercase tracking-[0.22em] text-ink/40">
+        {copy.eyebrow}
+      </p>
+      <h1
+        className="mt-3 font-serif text-[2rem] leading-none tracking-tight text-ink sm:text-[2.35rem]"
+        aria-live="polite"
+      >
+        {copy.title}
+      </h1>
+      <p className="mx-auto mt-4 max-w-sm text-[13px] leading-relaxed text-ink/50 sm:text-sm">
+        {subOverride || copy.sub}
+      </p>
+      {orderId ? (
+        <p className="mt-5 break-all text-[11px] uppercase tracking-[0.12em] text-ink/35">
+          {orderId}
+        </p>
+      ) : null}
+
+      {(onRetry || onAccount) && failed ? (
+        <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
+          {onRetry ? (
+            <button type="button" className="cta-link" onClick={onRetry}>
+              Try again
             </button>
-          )}
-          {onAccount && (
-            <button type="button" className="btn-outline" onClick={onAccount}>
-              View orders
+          ) : null}
+          {onAccount ? (
+            <button type="button" className="cta-link-muted" onClick={onAccount}>
+              Your orders
             </button>
-          )}
+          ) : null}
         </div>
       ) : null}
     </div>
