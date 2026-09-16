@@ -80,7 +80,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           BAKE_SECONDS: ${{ inputs.environment == 'prod' && '300' || '60' }}
           DEPLOYMENT_RECORD_PATH: ${{ github.workspace }}/deployment-record.json
-        run: scripts/release/deploy-release.sh
+        run: bash scripts/release/deploy-release.sh
       - name: Publish promotion evidence
         if: inputs.mode == 'promote'
         uses: actions/upload-artifact@v4

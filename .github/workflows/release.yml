@@ -80,7 +80,7 @@ jobs:
           BUILD_ID: ${{ github.event.workflow_run.head_sha }}
           API_IMAGE: ghcr.io/${{ github.repository }}/api@${{ needs.images.outputs.api }}
           MIGRATOR_IMAGE: ghcr.io/${{ github.repository }}/migrator@${{ needs.images.outputs.migrator }}
-        run: scripts/release/build-release.sh
+        run: bash scripts/release/build-release.sh
       - name: Publish release bundle to private GHCR
         id: bundle
         run: |
