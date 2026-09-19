@@ -205,15 +205,38 @@ footer ::selection,
     @apply mx-auto w-full lg:max-w-[28rem];
   }
 
+  .skip-link {
+    position: absolute;
+    left: 1rem;
+    top: 1rem;
+    z-index: 200;
+    padding: 0.75rem 1.25rem;
+    background: var(--ink);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    text-decoration: none;
+    transform: translateY(-160%);
+    transition: transform 0.2s ease;
+  }
+  .skip-link:focus,
+  .skip-link:focus-visible {
+    transform: translateY(0);
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
   .focus-ring {
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-paper;
   }
   .focus-ring:focus-visible {
-    --tw-ring-color: color-mix(in srgb, var(--ink) 50%, transparent);
+    --tw-ring-color: color-mix(in srgb, var(--ink) 85%, transparent);
   }
 
   .btn-primary {
-    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
+    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-12 px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
     background: var(--ink);
     border: 1px solid transparent;
     -webkit-tap-highlight-color: transparent;
@@ -234,7 +257,7 @@ footer ::selection,
 
   /* Modal / drawer primary CTA — matches bag “Start shopping” sizing */
   .btn-modal-primary {
-    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 !px-8 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] disabled:opacity-70 sm:min-h-0 sm:py-3.5 sm:tracking-[0.18em];
+    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-12 !px-8 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] disabled:opacity-70 sm:min-h-0 sm:py-3.5 sm:tracking-[0.18em];
     background: var(--ink);
     border: 1px solid transparent;
     -webkit-tap-highlight-color: transparent;
@@ -255,7 +278,7 @@ footer ::selection,
   }
 
   .btn-on-photo {
-    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 border border-white/50 bg-white px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-ink transition duration-300 hover:bg-transparent hover:text-white active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
+    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-12 border border-white/50 bg-white px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-ink transition duration-300 hover:bg-transparent hover:text-white active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
@@ -271,7 +294,7 @@ footer ::selection,
   }
 
   .btn-ink {
-    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
+    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-12 px-6 py-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white transition duration-300 active:scale-[0.99] sm:min-h-0 sm:px-8 sm:py-3.5 sm:tracking-[0.18em];
     background: var(--ink);
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
@@ -282,7 +305,7 @@ footer ::selection,
   }
 
   .btn-outline {
-    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-11 border border-ink/20 bg-transparent px-5 py-3 text-[11px] font-medium uppercase tracking-[0.14em] text-ink transition duration-300 hover:border-ink hover:text-ink sm:min-h-0 sm:px-6 sm:tracking-[0.16em];
+    @apply focus-ring inline-flex items-center justify-center gap-2 min-h-12 border border-ink/20 bg-transparent px-5 py-3 text-[11px] font-medium uppercase tracking-[0.14em] text-ink transition duration-300 hover:border-ink hover:text-ink sm:min-h-0 sm:px-6 sm:tracking-[0.16em];
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
@@ -654,7 +677,7 @@ footer ::selection,
 
   /* Page CTAs — partial underline under label text only */
   .cta-link {
-    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-11 border-0 bg-transparent px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-ink outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
+    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-12 border-0 bg-transparent px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-ink outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
     appearance: none;
     -webkit-appearance: none;
     border-radius: 0;
@@ -841,7 +864,7 @@ footer ::selection,
   }
 
   .cta-link-muted {
-    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-11 border-0 bg-transparent px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.13em] text-ink/55 outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.16em];
+    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-12 border-0 bg-transparent px-1 py-2.5 text-[11px] font-medium uppercase tracking-[0.13em] text-ink/55 outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.16em];
     appearance: none;
     -webkit-appearance: none;
     border-radius: 0;
@@ -918,7 +941,7 @@ footer ::selection,
 
   /* Hero / on-photo CTAs — same motion as .cta-link, light on dark */
   .cta-link-on-dark {
-    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-11 border-0 bg-transparent px-2 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-white outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
+    @apply relative inline-flex w-fit max-w-full appearance-none items-center justify-center gap-2 min-h-12 border-0 bg-transparent px-2 py-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-white outline-none transition-[color,letter-spacing,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0,0,1)] sm:min-h-0 sm:py-1 sm:tracking-[0.18em];
     appearance: none;
     -webkit-appearance: none;
     border-radius: 0;

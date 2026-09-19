@@ -20,6 +20,11 @@ Internal docs for the Phase-1 e-commerce platform (storefront, console, API, AWS
 | [Parallel work (product UI paused)](./roadmap/parallel-work-product-ui-paused.md) | What to ship while storefront/console product UIs are frozen |
 | [Fulfillment playbook](./ops/fulfillment-playbook.md) | Multi-pack / multi-warehouse allocation & ops |
 | [UI test scenarios](./ops/ui-test-scenarios.md) | Manual checklist: stock, same/multi-WH bag, pick & pack |
+| [Agent audits](./quality/agent-audits.md) | Cloudflare security-audit + E2E + UX skills cadence |
+| [Audit baseline 2026-09-19](./quality/audit-baseline-2026-09-19.md) | Confirmed JWT fallback + Delhivery webhook fail-open |
+| [E2E review critical routes](./quality/e2e-review-critical-routes.md) | Playwright smoke smell review |
+| [UX P0 shop→checkout](./quality/ux-p0-shop-checkout-2026-09-19.md) | Skip-link / touch / focus fixes + findings |
+| [Design system MASTER](../design-system/MASTER.md) | Storefront visual + interaction source of truth |
 
 **Repos (monorepo — two frontend apps, not one):**
 

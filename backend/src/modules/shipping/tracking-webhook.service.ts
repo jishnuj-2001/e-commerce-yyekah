@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { timingSafeEqual } from 'crypto';
 import {
@@ -64,7 +69,10 @@ export type DelhiveryScanPayload = {
 };
 
 /** Real collect / move — not Manifested, Not Picked, or hub Pending. */
-function isCollectOrMoveScan(status: string, pickedUpAt?: string | null): boolean {
+function isCollectOrMoveScan(
+  status: string,
+  pickedUpAt?: string | null,
+): boolean {
   const lower = status.toLowerCase();
   if (
     lower.includes('not picked') ||
@@ -99,13 +107,13 @@ function shipmentBlocksFromUnknown(raw: unknown): DelhiveryShipmentBlock[] {
   if (!obj) return [];
   const out: DelhiveryShipmentBlock[] = [];
   const direct = asRecord(obj.Shipment);
-  if (direct) out.push(direct as DelhiveryShipmentBlock);
+  if (direct) out.push(direct);
   const data = obj.ShipmentData;
   if (Array.isArray(data)) {
     for (const row of data) {
       const ship = asRecord(asRecord(row)?.Shipment) ?? asRecord(row);
       if (ship && (ship.AWB || ship.Status || ship.Scans)) {
-        out.push(ship as DelhiveryShipmentBlock);
+        out.push(ship);
       }
     }
   }
@@ -122,14 +130,16 @@ function scanDetailOf(
 }
 
 /** Flatten live push + Track API shapes into one Status payload per scan. */
-export function expandDelhiveryTrackingBody(raw: unknown): DelhiveryScanPayload[] {
+export function expandDelhiveryTrackingBody(
+  raw: unknown,
+): DelhiveryScanPayload[] {
   const chunks = Array.isArray(raw) ? raw : [raw];
   const out: DelhiveryScanPayload[] = [];
   for (const chunk of chunks) {
     let blocks = shipmentBlocksFromUnknown(chunk);
     const rec = asRecord(chunk);
     if (!blocks.length && rec?.AWB) {
-      blocks = [rec as DelhiveryShipmentBlock];
+      blocks = [rec];
     }
     for (const ship of blocks) {
       const awb = ship.AWB?.trim();
@@ -196,7 +206,9 @@ export class TrackingWebhookService {
 
   assertWebhookToken(provided?: string | null) {
     const expected = this.webhookTokenConfigured();
-    if (!expected) return;
+    if (!expected) {
+      throw new UnauthorizedException('Tracking webhook token not configured');
+    }
     const got = (provided || '').trim();
     const a = Buffer.from(expected);
     const b = Buffer.from(got);
@@ -329,7 +341,12 @@ export class TrackingWebhookService {
         ticket.rvpStatus === RvpStatus.DELIVERED_TO_WAREHOUSE ||
         ticket.rvpStatus === RvpStatus.CANCELLED
       ) {
-        return { ok: true, rvpFailed: true, already: true, ticketId: ticket.id };
+        return {
+          ok: true,
+          rvpFailed: true,
+          already: true,
+          ticketId: ticket.id,
+        };
       }
       if (ticket.rvpStatus !== RvpStatus.FAILED) {
         await this.prisma.supportTicket.update({
@@ -385,7 +402,12 @@ export class TrackingWebhookService {
       },
     });
     if (claimed.count === 0) {
-      return { ok: true, rvpReceived: true, already: true, ticketId: ticket.id };
+      return {
+        ok: true,
+        rvpReceived: true,
+        already: true,
+        ticketId: ticket.id,
+      };
     }
     await this.prisma.supportTicketMessage.create({
       data: {
@@ -480,7 +502,7 @@ export class TrackingWebhookService {
         instructions,
         scannedAt: Number.isNaN(scannedAt.getTime()) ? new Date() : scannedAt,
         source,
-        rawJson: payload as Prisma.InputJsonValue,
+        rawJson: payload,
       },
     });
 
@@ -535,8 +557,7 @@ export class TrackingWebhookService {
     const allShipped =
       packs.length > 0 && packs.every((p) => packDone(p.status));
     const allDelivered =
-      packs.length > 0 &&
-      packs.every((p) => packDeliveredOrClosed(p.status));
+      packs.length > 0 && packs.every((p) => packDeliveredOrClosed(p.status));
     const someShipped = packs.some(
       (p) => p.status === 'SHIPPED' || p.status === 'DELIVERED',
     );
@@ -595,9 +616,7 @@ export class TrackingWebhookService {
                     const seq = packs.find(
                       (p) => p.id === shipment.fulfillmentPackId,
                     )?.sequence;
-                    return seq
-                      ? `Pack ${String.fromCharCode(64 + seq)}`
-                      : null;
+                    return seq ? `Pack ${String.fromCharCode(64 + seq)}` : null;
                   })()
                 : null,
           })
@@ -653,9 +672,7 @@ export class TrackingWebhookService {
                     const seq = packs.find(
                       (p) => p.id === shipment.fulfillmentPackId,
                     )?.sequence;
-                    return seq
-                      ? `Pack ${String.fromCharCode(64 + seq)}`
-                      : null;
+                    return seq ? `Pack ${String.fromCharCode(64 + seq)}` : null;
                   })()
                 : null,
           })
@@ -877,7 +894,7 @@ export class TrackingWebhookService {
           message: `${packLabel} RTO · AWB ${awb}${instructions ? ` · ${instructions}` : ''}`,
           status: SupportTicketStatus.OPEN,
           refundAmountPaise: capped,
-          refundBreakupJson: breakupForStore as unknown as Prisma.InputJsonValue,
+          refundBreakupJson: breakupForStore,
           refundSource: RefundTicketSource.RTO,
           marketId: order.marketId,
         },
@@ -892,7 +909,7 @@ export class TrackingWebhookService {
       const nextRefundTotal =
         (order.refundStatus === RefundStatus.NONE
           ? 0
-          : order.refundAmountPaise ?? 0) + capped;
+          : (order.refundAmountPaise ?? 0)) + capped;
       const packs = await tx.fulfillmentPack.findMany({
         where: { orderId: order.id },
         select: { status: true },
@@ -963,10 +980,7 @@ export class TrackingWebhookService {
     }));
   }
 
-  async getShipmentWithScans(
-    orderIdOrNumber: string,
-    packId?: string | null,
-  ) {
+  async getShipmentWithScans(orderIdOrNumber: string, packId?: string | null) {
     const order = await this.prisma.order.findFirst({
       where: {
         OR: [{ id: orderIdOrNumber }, { orderNumber: orderIdOrNumber }],

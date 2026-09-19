@@ -255,6 +255,7 @@ export async function confirmRazorpayPayment(body: {
   razorpayOrderId: string;
   razorpayPaymentId: string;
   razorpaySignature: string;
+  orderNumber?: string;
 }) {
   const res = await fetch(`${getApiUrl()}/payments/confirm`, {
     method: "POST",

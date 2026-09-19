@@ -115,6 +115,7 @@ function Content() {
             razorpayOrderId: pending.razorpay.orderId,
             razorpayPaymentId: pending.razorpay.paymentId,
             razorpaySignature: pending.razorpay.signature,
+            orderNumber: orderId,
           });
           return;
         } catch (err) {

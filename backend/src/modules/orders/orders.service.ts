@@ -2611,12 +2611,22 @@ export class OrdersService {
   async markPaidByRazorpayOrderId(params: {
     razorpayOrderId: string;
     razorpayPaymentId: string;
+    /** When set, must match the order bound to razorpayOrderId (anti cross-bind). */
+    expectedOrderNumber?: string;
   }) {
     const order = await this.prisma.order.findFirst({
       where: { razorpayOrderId: params.razorpayOrderId },
     });
     if (!order) {
       throw new NotFoundException('Order not found for Razorpay id');
+    }
+    if (
+      params.expectedOrderNumber &&
+      params.expectedOrderNumber !== order.orderNumber
+    ) {
+      throw new BadRequestException(
+        'Order number does not match this Razorpay payment',
+      );
     }
     return this.markPaid(order.id, {
       paymentMethod: 'razorpay',

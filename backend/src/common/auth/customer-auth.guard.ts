@@ -13,6 +13,7 @@ import { CustomerCognitoService } from './customer-cognito.service';
 import { readCustomerAccessToken } from './session-cookies';
 import { isStorefrontTestAuth } from './storefront-auth.util';
 import { CustomerUser } from './current-customer.decorator';
+import { resolveCustomerJwtSecret } from './customer-jwt-secret';
 
 @Injectable()
 export class CustomerAuthGuard implements CanActivate {
@@ -23,9 +24,9 @@ export class CustomerAuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest<
-      Request & { customer?: CustomerUser }
-    >();
+    const req = context
+      .switchToHttp()
+      .getRequest<Request & { customer?: CustomerUser }>();
     const header = req.headers.authorization;
     const token =
       (header?.startsWith('Bearer ') ? header.slice(7) : undefined) ||
@@ -46,9 +47,12 @@ export class CustomerAuthGuard implements CanActivate {
     req: Request & { customer?: CustomerUser },
     token: string,
   ): boolean {
-    const secret =
-      this.config.get<string>('CUSTOMER_JWT_SECRET') ||
-      'yyekah-dev-customer-secret-change-me';
+    let secret: string;
+    try {
+      secret = resolveCustomerJwtSecret(this.config);
+    } catch {
+      return false;
+    }
     try {
       const payload = jwt.verify(token, secret) as {
         sub: string;

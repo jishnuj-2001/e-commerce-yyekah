@@ -113,11 +113,18 @@ export default function RootLayout({
           <Suspense fallback={null}>
             <EngagementNudge />
           </Suspense>
-          <div className="flex min-h-screen min-w-0 flex-col bg-paper">
+          <div className="relative flex min-h-screen min-w-0 flex-col bg-paper">
+            <a href="#main-content" className="skip-link">
+              Skip to content
+            </a>
             <Suspense fallback={<HeaderFallback />}>
               <Header />
             </Suspense>
-            <div className="relative z-0 min-w-0 flex-1">
+            <div
+              id="main-content"
+              tabIndex={-1}
+              className="relative z-0 min-w-0 flex-1 outline-none"
+            >
               <MaintenanceGate>
                 <PageTransition>{children}</PageTransition>
               </MaintenanceGate>

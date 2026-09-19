@@ -15,6 +15,7 @@ import {
 } from '@aws-sdk/client-cognito-identity-provider';
 import { StaffRole } from '@prisma/client';
 import * as jwt from 'jsonwebtoken';
+import { resolveCustomerJwtSecret } from './customer-jwt-secret';
 
 function parseRole(value?: string): StaffRole {
   const upper = (value || 'VIEWER').toUpperCase();
@@ -36,10 +37,7 @@ export class StaffAuthService {
   constructor(private readonly config: ConfigService) {}
 
   private jwtSecret() {
-    return (
-      this.config.get<string>('CUSTOMER_JWT_SECRET') ||
-      'yyekah-dev-customer-secret-change-me'
-    );
+    return resolveCustomerJwtSecret(this.config);
   }
 
   mockAuthEnabled() {
@@ -100,7 +98,9 @@ export class StaffAuthService {
       if (err instanceof UsernameExistsException) {
         created = false;
       } else {
-        throw new BadRequestException(cognitoMessage(err, 'Cognito invite failed'));
+        throw new BadRequestException(
+          cognitoMessage(err, 'Cognito invite failed'),
+        );
       }
     }
 
@@ -155,7 +155,13 @@ export class StaffAuthService {
       this.jwtSecret(),
       { expiresIn: '7d' },
     );
-    return { accessToken, refreshToken: null as string | null, role, sub, email };
+    return {
+      accessToken,
+      refreshToken: null as string | null,
+      role,
+      sub,
+      email,
+    };
   }
 
   verifyMockAccessToken(token: string): {

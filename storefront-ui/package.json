@@ -8,8 +8,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "format:check": "prettier --check \"tests/**/*.{ts,mjs}\" \"playwright.config.ts\" \".eslintrc.json\" \"package.json\"",
-    "test:e2e": "playwright test",
+    "format:check": "prettier --check \"tests/**/*.{ts,mjs}\" \"playwright.config.ts\" \"playwright.flows.config.ts\" \".eslintrc.json\" \"package.json\"",
+    "test:e2e": "playwright test tests/critical-routes.spec.ts",
+    "test:e2e:flows": "playwright test -c playwright.flows.config.ts",
     "quality:knip": "knip --include files,dependencies,unlisted,binaries,duplicates --no-progress"
   },
   "dependencies": {

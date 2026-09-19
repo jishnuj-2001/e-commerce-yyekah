@@ -22,11 +22,11 @@ Forward delivery uses the **same code path** in staging and production. Pickup a
 | `DELHIVERY_PICKUP_NAME` | **`bba663-JISHNUJ-do-B2C`** (forces pickup) | leave blank — use warehouse field |
 | `DELHIVERY_SIM_PICKUP` | `true` (default) | `false` when ready for live pickup |
 | `DELHIVERY_SIM_AFTER_PICKUP` | `true` | `false` when push webhooks live |
-| `DELHIVERY_WEBHOOK_TOKEN` | optional locally | set in prod; reject unsigned push |
+| `DELHIVERY_WEBHOOK_TOKEN` | required for push | reject unsigned / unconfigured push |
 | `DELHIVERY_AUTO_CREATE_WAREHOUSE` | `true` only if ClientWarehouse missing | `false` |
 | `WEBHOOK_PUBLIC_URL` | local API origin | public API origin |
 
-**Tracking (no WebSocket).** Live path is Delhivery **push** `POST /api/webhooks/delhivery/tracking` plus **Track API** `GET /api/v1/packages/json/?waybill=` (hydrated after waybill/pickup and when a shopper or admin loads a non-terminal AWB, throttled ~3 min). Simulator runs only when `DELHIVERY_SIM_AFTER_PICKUP=true`. Register the webhook in **Delhivery One** (panel, not an API): `{API_ORIGIN}/api/webhooks/delhivery/tracking?token={DELHIVERY_WEBHOOK_TOKEN}`. Token may also be sent as `x-delhivery-token`. If the env is unset, the webhook stays open (dev only).
+**Tracking (no WebSocket).** Live path is Delhivery **push** `POST /api/webhooks/delhivery/tracking` plus **Track API** `GET /api/v1/packages/json/?waybill=` (hydrated after waybill/pickup and when a shopper or admin loads a non-terminal AWB, throttled ~3 min). Simulator runs only when `DELHIVERY_SIM_AFTER_PICKUP=true`. Register the webhook in **Delhivery One** (panel, not an API): prefer `{API_ORIGIN}/api/webhooks/delhivery/tracking` with header `x-delhivery-token` (required in prod). Query `?token=` is allowed outside prod only. If `DELHIVERY_WEBHOOK_TOKEN` is unset, the webhook **rejects** all pushes (fail closed).
 
 **Pickup resolution:** `DELHIVERY_PICKUP_NAME` (if set) → else order fulfillment warehouse `shiprocketPickupName`.
 

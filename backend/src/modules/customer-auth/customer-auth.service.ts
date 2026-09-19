@@ -27,6 +27,7 @@ import {
   assertPhoneMatchesCountry,
 } from '../orders/checkout-market.util';
 import { MarketResolutionService } from '../markets/market-resolution.service';
+import { resolveCustomerJwtSecret } from '../../common/auth/customer-jwt-secret';
 
 function isTestOtpFlag(raw: string | undefined): boolean {
   const v = (raw ?? '').trim().toLowerCase();
@@ -132,10 +133,7 @@ export class CustomerAuthService {
   }
 
   private jwtSecret() {
-    return (
-      this.config.get<string>('CUSTOMER_JWT_SECRET') ||
-      'yyekah-dev-customer-secret-change-me'
-    );
+    return resolveCustomerJwtSecret(this.config);
   }
 
   private accessExpiresIn() {
@@ -674,7 +672,7 @@ export class CustomerAuthService {
       select: { reviewsEnabled: true },
     });
     if (settings && settings.reviewsEnabled === false) {
-      return { review: null as null };
+      return { review: null };
     }
 
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -724,7 +722,7 @@ export class CustomerAuthService {
       }
     }
 
-    return { review: null as null };
+    return { review: null };
   }
 
   async listOrders(userId: string) {
@@ -833,10 +831,7 @@ export class CustomerAuthService {
       const refundDetail = formatCustomerRefundDetail(
         order.refundStatus,
         order.refundAmountPaise,
-        (pendingBreakups.length ? pendingBreakups : anyBreakup) as Record<
-          string,
-          unknown
-        >[],
+        pendingBreakups.length ? pendingBreakups : anyBreakup,
       );
 
       const timeline = appendReturnCareEvents(

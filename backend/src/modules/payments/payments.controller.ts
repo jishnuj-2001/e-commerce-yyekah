@@ -75,10 +75,12 @@ export class PaymentsController {
         'Payment signature could not be verified. If checkout was interrupted, retry payment from your bag.',
       );
     }
+    const expectedOrderNumber = body.orderNumber?.trim();
     try {
       const order = await this.orders.markPaidByRazorpayOrderId({
         razorpayOrderId: body.razorpayOrderId,
         razorpayPaymentId: body.razorpayPaymentId,
+        expectedOrderNumber,
       });
       return { ok: true, orderNumber: order.orderNumber, status: order.status };
     } catch (e) {

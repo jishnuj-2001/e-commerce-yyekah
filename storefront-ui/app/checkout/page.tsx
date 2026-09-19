@@ -1259,8 +1259,8 @@ export default function CheckoutPage() {
                         </div>
                         <button
                           type="button"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center text-ink/30 transition hover:text-ink"
-                          aria-label="Remove"
+                          className="flex h-12 w-12 shrink-0 items-center justify-center text-ink/30 transition hover:text-ink"
+                          aria-label={`Remove ${item.product.name}`}
                           onClick={() => {
                             removeItem(item.productId, item.size);
                             toast("Removed from bag");
@@ -1270,10 +1270,11 @@ export default function CheckoutPage() {
                         </button>
                       </div>
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        <div className="inline-flex items-center gap-3 text-sm">
+                        <div className="inline-flex items-center gap-1 text-sm">
                           <button
                             type="button"
-                            className="text-ink disabled:opacity-30"
+                            className="flex h-12 w-12 items-center justify-center text-ink disabled:opacity-30"
+                            aria-label="Decrease quantity"
                             disabled={item.quantity <= 1}
                             onClick={() =>
                               updateQuantity(
@@ -1290,7 +1291,8 @@ export default function CheckoutPage() {
                           </span>
                           <button
                             type="button"
-                            className="text-ink disabled:opacity-30"
+                            className="flex h-12 w-12 items-center justify-center text-ink disabled:opacity-30"
+                            aria-label="Increase quantity"
                             disabled={atMax}
                             onClick={() =>
                               updateQuantity(

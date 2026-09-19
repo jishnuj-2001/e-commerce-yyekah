@@ -1044,7 +1044,7 @@ function ShopInner() {
               <button
                 type="button"
                 onClick={() => writeFilters({ q: "" })}
-                className="mt-4 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
+                className="mt-4 min-h-12 text-[11px] uppercase tracking-[0.2em] text-ink/40 underline-offset-4 hover:text-ink hover:underline"
               >
                 Clear search
               </button>
@@ -1062,6 +1062,7 @@ function ShopInner() {
             type="button"
             onClick={openFilters}
             className="cta-link inline-flex shrink-0 gap-2"
+            aria-label="Open filters"
           >
             <svg
               className="h-3.5 w-3.5"
@@ -1173,7 +1174,7 @@ function ShopInner() {
             <button
               type="button"
               onClick={closeFilters}
-              className="flex h-9 w-9 shrink-0 items-center justify-center text-2xl leading-none text-ink/45 transition hover:text-ink"
+              className="flex h-12 w-12 shrink-0 items-center justify-center text-2xl leading-none text-ink/45 transition hover:text-ink"
               aria-label="Close filters"
             >
               ×

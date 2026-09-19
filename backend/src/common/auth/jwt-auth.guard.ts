@@ -65,14 +65,19 @@ export class JwtAuthGuard extends AuthGuard('jwt') implements CanActivate {
           return true;
         }
       }
-      const role = parseRole(req.headers[ROLE_HEADER]);
-      req.user = {
-        sub: `local-mock-${role}`,
-        email: `${String(role).toLowerCase()}@yyekah.local`,
-        role,
-        groups: [role],
-      };
-      return true;
+      // Header-invented mock users only when AUTH_DISABLED (local console without Cognito).
+      // Never open x-mock-role on deployed ENV_CLASS=dev with auth.mode=test.
+      if (this.staffAuth.mockAuthEnabled()) {
+        const role = parseRole(req.headers[ROLE_HEADER]);
+        req.user = {
+          sub: `local-mock-${role}`,
+          email: `${String(role).toLowerCase()}@yyekah.local`,
+          role,
+          groups: [role],
+        };
+        return true;
+      }
+      return (await super.canActivate(context)) as boolean;
     }
 
     return (await super.canActivate(context)) as boolean;
