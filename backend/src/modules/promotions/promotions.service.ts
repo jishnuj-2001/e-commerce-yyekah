@@ -94,7 +94,10 @@ export class PromotionsService {
         'Fixed-amount coupons are deprecated — use percent offers',
       );
     }
-    if (data.type === CouponType.PERCENT && (data.value < 1 || data.value > 100)) {
+    if (
+      data.type === CouponType.PERCENT &&
+      (data.value < 1 || data.value > 100)
+    ) {
       throw new BadRequestException('Percent must be 1–100');
     }
     return this.prisma.coupon.create({
@@ -154,9 +157,7 @@ export class PromotionsService {
       where: { id },
       data: {
         label:
-          data.label === undefined
-            ? undefined
-            : data.label?.trim() || null,
+          data.label === undefined ? undefined : data.label?.trim() || null,
         type: data.type,
         value: data.value,
         minSubtotalPaise: data.minSubtotalPaise,
@@ -192,10 +193,7 @@ export class PromotionsService {
     if (!coupon.active) return false;
     if (coupon.startsAt && coupon.startsAt > now) return false;
     if (coupon.endsAt && coupon.endsAt < now) return false;
-    if (
-      coupon.usageLimit != null &&
-      coupon.usedCount >= coupon.usageLimit
-    ) {
+    if (coupon.usageLimit != null && coupon.usedCount >= coupon.usageLimit) {
       return false;
     }
     return true;
@@ -291,7 +289,10 @@ export class PromotionsService {
     if (!this.isCurrentlyValid(coupon)) return null;
     if (!(await this.isEligible(coupon, ctx))) return null;
     const qualifyingProductIds = await this.qualifyingProductIds(coupon, ctx);
-    if (this.isScopedToLines(coupon.appliesTo) && qualifyingProductIds.length === 0) {
+    if (
+      this.isScopedToLines(coupon.appliesTo) &&
+      qualifyingProductIds.length === 0
+    ) {
       return null;
     }
     const qualifyingSubtotalPaise = this.qualifyingSubtotalPaise(
@@ -513,7 +514,11 @@ export class PromotionsService {
         allowExplicitCode: true,
       });
     }
-    return this.quoteAuto({ ...ctx, couponCode: undefined, allowExplicitCode: false });
+    return this.quoteAuto({
+      ...ctx,
+      couponCode: undefined,
+      allowExplicitCode: false,
+    });
   }
 
   private offerMetaCache = new Map<
@@ -550,9 +555,7 @@ export class PromotionsService {
         active: true,
         autoApply: true,
         type: CouponType.PERCENT,
-        ...(marketId
-          ? { OR: [{ marketId: null }, { marketId }] }
-          : {}),
+        ...(marketId ? { OR: [{ marketId: null }, { marketId }] } : {}),
       },
     });
     const live = autos.filter((c) => {
@@ -571,7 +574,11 @@ export class PromotionsService {
     const hidden = {
       showFilter: false,
       productIds: [] as string[],
-      offers: [] as { code: string; label: string; appliesTo: CouponAppliesTo }[],
+      offers: [] as {
+        code: string;
+        label: string;
+        appliesTo: CouponAppliesTo;
+      }[],
     };
     if (live.some((c) => c.appliesTo === CouponAppliesTo.ALL)) {
       return done(hidden);
@@ -579,8 +586,11 @@ export class PromotionsService {
 
     const productIds = new Set<string>();
     const collectionIds: string[] = [];
-    const offers: { code: string; label: string; appliesTo: CouponAppliesTo }[] =
-      [];
+    const offers: {
+      code: string;
+      label: string;
+      appliesTo: CouponAppliesTo;
+    }[] = [];
     for (const c of live) {
       if (c.appliesTo === CouponAppliesTo.CUSTOMERS) continue;
       if (c.appliesTo === CouponAppliesTo.PRODUCTS) {
@@ -675,11 +685,13 @@ export class PromotionsService {
   }
 
   /** Public list of active offers (for offers page / cart hints). */
-  async listPublicOffers(ctx: {
-    marketId?: string;
-    customerEmail?: string;
-    customerUserId?: string;
-  } = {}) {
+  async listPublicOffers(
+    ctx: {
+      marketId?: string;
+      customerEmail?: string;
+      customerUserId?: string;
+    } = {},
+  ) {
     const now = new Date();
     const rows = await this.prisma.coupon.findMany({
       where: {
@@ -699,7 +711,11 @@ export class PromotionsService {
       visible.push(c);
     }
     const marketIds = [
-      ...new Set(visible.map((c) => c.marketId).filter((id): id is string => Boolean(id))),
+      ...new Set(
+        visible
+          .map((c) => c.marketId)
+          .filter((id): id is string => Boolean(id)),
+      ),
     ];
     const collectionIds = [
       ...new Set(
@@ -753,7 +769,9 @@ export class PromotionsService {
         marketName: c.marketId ? marketName.get(c.marketId) : null,
         collectionTitles:
           c.appliesTo === CouponAppliesTo.COLLECTION
-            ? c.targetIds.map((id) => collectionTitle.get(id) || '').filter(Boolean)
+            ? c.targetIds
+                .map((id) => collectionTitle.get(id) || '')
+                .filter(Boolean)
             : [],
         productNames:
           c.appliesTo === CouponAppliesTo.PRODUCTS
@@ -789,10 +807,7 @@ export class PromotionsService {
     };
   }
 
-  private toPublicQuote(
-    quoted: DiscountQuote,
-    bagSubtotalPaise: number,
-  ) {
+  private toPublicQuote(quoted: DiscountQuote, bagSubtotalPaise: number) {
     return {
       discountPaise: Math.min(
         quoted.discountPaise,
@@ -847,7 +862,10 @@ export class PromotionsService {
         ctx,
         qualifyingProductIds,
       );
-      if (qualifyingSubtotalPaise <= 0 && this.isScopedToLines(coupon.appliesTo)) {
+      if (
+        qualifyingSubtotalPaise <= 0 &&
+        this.isScopedToLines(coupon.appliesTo)
+      ) {
         continue;
       }
       if (qualifyingSubtotalPaise >= coupon.minSubtotalPaise) continue;
@@ -997,7 +1015,7 @@ export class PromotionsService {
     linkId?: string | null,
   ) {
     if (!linkKind) {
-      return { linkKind: null as null, linkId: null as null };
+      return { linkKind: null, linkId: null };
     }
     if (!linkId?.trim()) {
       throw new BadRequestException('Select the linked sale or coupon');
@@ -1113,9 +1131,7 @@ export class PromotionsService {
             ? undefined
             : data.ctaLabel?.trim() || null,
         ctaHref:
-          data.ctaHref === undefined
-            ? undefined
-            : data.ctaHref?.trim() || null,
+          data.ctaHref === undefined ? undefined : data.ctaHref?.trim() || null,
         sortOrder: data.sortOrder,
         active: data.active,
         startsAt:
@@ -1366,7 +1382,7 @@ export class PromotionsService {
     const cats = new Set(
       [input.category, ...(input.categories || [])]
         .map((x) => x?.trim())
-        .filter(Boolean) as string[],
+        .filter(Boolean),
     );
     const cols = new Set(
       [input.collection, ...(input.collections || [])]
@@ -1405,10 +1421,7 @@ export class PromotionsService {
   }): Promise<number> {
     const pct = await this.salePercentForProduct(input);
     if (pct <= 0) return input.pricePaise;
-    return Math.max(
-      0,
-      Math.floor((input.pricePaise * (100 - pct)) / 100),
-    );
+    return Math.max(0, Math.floor((input.pricePaise * (100 - pct)) / 100));
   }
 
   /** Display prices with sale applied (rupees). */

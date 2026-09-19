@@ -430,9 +430,7 @@ export class CatalogService {
     if (!Array.isArray(raw)) return [];
     return [
       ...new Set(
-        raw
-          .map((v) => (typeof v === 'string' ? v.trim() : ''))
-          .filter(Boolean),
+        raw.map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean),
       ),
     ];
   }
@@ -461,16 +459,15 @@ export class CatalogService {
     return map;
   }
 
-  private normalizeAttrs(
-    params?: CatalogListParams,
-  ): Record<string, string[]> {
+  private normalizeAttrs(params?: CatalogListParams): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     const add = (key: string, values: string[]) => {
-      const k = key.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const k = key
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_');
       if (!k) return;
-      const cleaned = [
-        ...new Set(values.map((v) => v.trim()).filter(Boolean)),
-      ];
+      const cleaned = [...new Set(values.map((v) => v.trim()).filter(Boolean))];
       if (!cleaned.length) return;
       out[k] = [...new Set([...(out[k] || []), ...cleaned])];
     };
@@ -597,10 +594,7 @@ export class CatalogService {
     };
   }
 
-  private constrainProductIds(
-    where: Prisma.ProductWhereInput,
-    ids: string[],
-  ) {
+  private constrainProductIds(where: Prisma.ProductWhereInput, ids: string[]) {
     const incoming = ids.length ? ids : ['__none__'];
     const existing = where.id;
     if (
@@ -609,7 +603,7 @@ export class CatalogService {
       'in' in existing &&
       Array.isArray(existing.in)
     ) {
-      const set = new Set(existing.in as string[]);
+      const set = new Set(existing.in);
       const next = incoming.filter((id) => set.has(id));
       where.id = { in: next.length ? next : ['__none__'] };
       return;
@@ -666,7 +660,10 @@ export class CatalogService {
       ];
     }
     if (params?.badge?.trim()) {
-      const badge = params.badge.trim().toUpperCase().replace(/[\s-]+/g, '');
+      const badge = params.badge
+        .trim()
+        .toUpperCase()
+        .replace(/[\s-]+/g, '');
       if (badge === 'NEW') {
         const newIds = await this.newCollectionProductIds();
         where.id = { in: newIds.size ? [...newIds] : ['__none__'] };
@@ -690,7 +687,9 @@ export class CatalogService {
         this.constrainProductIds(where, resolved.productIds);
       }
     } else if (params?.onOffer) {
-      const offerMeta = await this.promotions.shopOfferFilterMeta(opts?.marketId);
+      const offerMeta = await this.promotions.shopOfferFilterMeta(
+        opts?.marketId,
+      );
       if (offerMeta.showFilter && offerMeta.productIds.length) {
         this.constrainProductIds(where, offerMeta.productIds);
       }
@@ -890,9 +889,7 @@ export class CatalogService {
       const title = mo.title?.trim();
       if (!title) continue;
       if (!metaFacetBuckets.has(key)) {
-        const defMeta = metaDefs.find(
-          (d) => (d.facetKey || '').trim() === key,
-        );
+        const defMeta = metaDefs.find((d) => (d.facetKey || '').trim() === key);
         metaFacetBuckets.set(key, {
           label: defMeta?.label || mo.definition.label || key,
           primary: true,
@@ -959,12 +956,10 @@ export class CatalogService {
         const metaBucket = metaFacetBuckets.get(d.key);
         if (metaBucket) {
           for (const [vk, set] of metaBucket.values) {
-            const label =
-              metaTitleCase.get(`${d.key}::${vk}`) || vk;
+            const label = metaTitleCase.get(`${d.key}::${vk}`) || vk;
             const existing = [...optionCounts.entries()].find(
               ([val, meta]) =>
-                val.toLowerCase() === vk ||
-                meta.label.toLowerCase() === vk,
+                val.toLowerCase() === vk || meta.label.toLowerCase() === vk,
             );
             if (existing) {
               optionCounts.set(existing[0], {
@@ -1005,7 +1000,12 @@ export class CatalogService {
       const options = [...bucket.values.entries()]
         .map(([vk, set]) => {
           const label = metaTitleCase.get(`${key}::${vk}`) || vk;
-          return { value: label, label, hex: null as string | null, count: set.size };
+          return {
+            value: label,
+            label,
+            hex: null as string | null,
+            count: set.size,
+          };
         })
         .filter((o) => o.count > 0)
         .sort((a, b) => a.label.localeCompare(b.label));
@@ -1126,16 +1126,16 @@ export class CatalogService {
         if (!value) return null;
         const label =
           r.navLabel?.trim() ||
-          (r.periodCode
-            ? `${r.title} · ${r.periodCode}`
-            : r.title);
+          (r.periodCode ? `${r.title} · ${r.periodCode}` : r.title);
         return { value, label };
       })
       .filter((x): x is { value: string; label: string } => Boolean(x));
   }
 
   /** Storefront slices (merch, carousels) — skips facet aggregation and total count. */
-  async listPublishedItems(params?: CatalogListParams): Promise<CatalogProductDto[]> {
+  async listPublishedItems(
+    params?: CatalogListParams,
+  ): Promise<CatalogProductDto[]> {
     const page = Math.max(1, params?.page ?? 1);
     const pageSize = Math.min(48, Math.max(1, params?.pageSize ?? 24));
     const market = await this.markets.resolve(params?.market);
@@ -1156,7 +1156,13 @@ export class CatalogService {
       this.colorHexMap(),
     ]);
 
-    return this.mapProductsToDto(products, hexMap, params?.market, undefined, 'card');
+    return this.mapProductsToDto(
+      products,
+      hexMap,
+      params?.market,
+      undefined,
+      'card',
+    );
   }
 
   async listPublished(params?: CatalogListParams): Promise<{
@@ -1377,11 +1383,7 @@ export class CatalogService {
     };
     for (const row of grouped) {
       const star = Math.min(5, Math.max(1, Math.round(row.rating))) as
-        | 1
-        | 2
-        | 3
-        | 4
-        | 5;
+        1 | 2 | 3 | 4 | 5;
       distribution[star] += row._count._all;
     }
 
@@ -1406,7 +1408,9 @@ export class CatalogService {
     };
   }
 
-  async listReviewedProductIds(userId: string): Promise<{ productIds: string[] }> {
+  async listReviewedProductIds(
+    userId: string,
+  ): Promise<{ productIds: string[] }> {
     const rows = await this.prisma.productReview.findMany({
       where: { userId },
       select: { productId: true },
@@ -1641,9 +1645,7 @@ export class CatalogService {
       (await this.promotions.shopOfferFilterMeta(
         (await this.markets.resolve(marketHandle))?.id,
       ));
-    const offerSet = new Set(
-      meta.showFilter ? meta.productIds : [],
-    );
+    const offerSet = new Set(meta.showFilter ? meta.productIds : []);
 
     const marketPrices = new Map<
       string,
@@ -1832,9 +1834,7 @@ export class CatalogService {
       stock[v.size] = available;
       return { value: v.size, label: v.size, sku: v.sku || undefined };
     });
-    const sizes = sizeOrder
-      ? this.sortSizes(rawSizes, sizeOrder)
-      : rawSizes;
+    const sizes = sizeOrder ? this.sortSizes(rawSizes, sizeOrder) : rawSizes;
 
     let shades: { name: string; hex: string }[] = [];
     if (mode === 'full' && Array.isArray(product.shadesJson)) {
@@ -1857,21 +1857,14 @@ export class CatalogService {
       product.measurementsJson &&
       typeof product.measurementsJson === 'object'
     ) {
-      measurements = product.measurementsJson as {
-        unit?: string;
-        kind?: string;
-        fitNote?: string;
-        presetName?: string;
-        bySize?: Record<string, Record<string, string>>;
-      };
+      measurements = product.measurementsJson;
     }
 
     const color = product.color ?? '';
     const colorHex =
       mode === 'full'
         ? (color && hexMap.get(color.toLowerCase())) ||
-          shades.find((s) => s.name.toLowerCase() === color.toLowerCase())
-            ?.hex
+          shades.find((s) => s.name.toLowerCase() === color.toLowerCase())?.hex
         : undefined;
 
     const attributes =
@@ -1917,9 +1910,7 @@ export class CatalogService {
       price: pricing?.price ?? product.pricePaise / 100,
       compareAtPrice:
         pricing?.compareAtPrice ??
-        (product.compareAtPaise
-          ? product.compareAtPaise / 100
-          : undefined),
+        (product.compareAtPaise ? product.compareAtPaise / 100 : undefined),
       images,
       category: product.category,
       collection: product.collection ?? undefined,
@@ -1967,16 +1958,18 @@ export class CatalogService {
           ? undefined
           : (() => {
               const fromMeta = (
-                (product as {
-                  metaobjectLinks?: {
-                    metaobject: {
-                      handle: string;
-                      title: string;
-                      imageUrl: string | null;
-                      definition: { type: string };
-                    };
-                  }[];
-                }).metaobjectLinks ?? []
+                (
+                  product as {
+                    metaobjectLinks?: {
+                      metaobject: {
+                        handle: string;
+                        title: string;
+                        imageUrl: string | null;
+                        definition: { type: string };
+                      };
+                    }[];
+                  }
+                ).metaobjectLinks ?? []
               )
                 .filter((l) => l.metaobject.definition.type === 'craft')
                 .map((l) => ({
@@ -1987,8 +1980,7 @@ export class CatalogService {
               if (fromMeta.length) return fromMeta;
               return [...(product.badgeLinks ?? [])]
                 .sort(
-                  (a, b) =>
-                    (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
+                  (a, b) => (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
                 )
                 .map((link) => ({
                   slug: link.badge.slug,
@@ -1997,18 +1989,20 @@ export class CatalogService {
                 }));
             })(),
       metaobjects: (
-        (product as {
-          metaobjectLinks?: {
-            metaobject: {
-              id: string;
-              handle: string;
-              title: string;
-              imageUrl: string | null;
-              fieldsJson: unknown;
-              definition: { type: string; label: string };
-            };
-          }[];
-        }).metaobjectLinks ?? []
+        (
+          product as {
+            metaobjectLinks?: {
+              metaobject: {
+                id: string;
+                handle: string;
+                title: string;
+                imageUrl: string | null;
+                fieldsJson: unknown;
+                definition: { type: string; label: string };
+              };
+            }[];
+          }
+        ).metaobjectLinks ?? []
       )
         .filter((link) =>
           mode === 'card'

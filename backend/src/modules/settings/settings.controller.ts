@@ -1,4 +1,11 @@
-import { Body, Controller, Get, Header, Patch, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Patch,
+  UseGuards,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CatalogOptionType, StaffRole } from '@prisma/client';
 import { Public } from '../../common/auth/public.decorator';
@@ -23,10 +30,7 @@ export class SettingsController {
 
   @Public()
   @Get('storefront/bootstrap')
-  @Header(
-    'Cache-Control',
-    'public, max-age=30, stale-while-revalidate=60',
-  )
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   async bootstrap() {
     const [s, categoryOpts, seasonal, commerce] = await Promise.all([
       this.settings.get(),

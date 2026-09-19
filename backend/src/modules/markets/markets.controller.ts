@@ -8,10 +8,7 @@ export class MarketsController {
 
   @Public()
   @Get()
-  @Header(
-    'Cache-Control',
-    'public, max-age=30, stale-while-revalidate=60',
-  )
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   listActive() {
     return this.resolution.listActivePublic();
   }

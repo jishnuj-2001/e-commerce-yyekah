@@ -69,7 +69,7 @@ export class AdminCollectionsController {
 
   @Post(':id/draft')
   saveDraft(@Param('id') id: string, @Body() body: Record<string, unknown>) {
-    return this.collections.saveDraft(id, body as never);
+    return this.collections.saveDraft(id, body);
   }
 
   @Post(':id/republish')
@@ -86,10 +86,7 @@ export class AdminCollectionsController {
   }
 
   @Post(':id/products/import-csv')
-  importCsv(
-    @Param('id') id: string,
-    @Body() body: { csv?: string },
-  ) {
+  importCsv(@Param('id') id: string, @Body() body: { csv?: string }) {
     if (!body?.csv?.trim()) {
       throw new BadRequestException('csv text required');
     }
@@ -97,11 +94,8 @@ export class AdminCollectionsController {
   }
 
   @Patch(':id')
-  update(
-    @Param('id') id: string,
-    @Body() body: Record<string, unknown>,
-  ) {
-    return this.collections.update(id, body as never);
+  update(@Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.collections.update(id, body);
   }
 
   @Delete(':id')
@@ -136,9 +130,6 @@ export class CollectionsController {
   @Public()
   @Get(':slug')
   bySlug(@Param('slug') slug: string, @Query('market') market?: string) {
-    return this.collections.getBySlugPublic(
-      slug,
-      market?.trim() || undefined,
-    );
+    return this.collections.getBySlugPublic(slug, market?.trim() || undefined);
   }
 }
