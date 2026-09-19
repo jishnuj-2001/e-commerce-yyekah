@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { CatalogOptionType } from '@prisma/client';
 import type { Request } from 'express';
 import { Public } from '../../common/auth/public.decorator';
@@ -54,6 +54,10 @@ export class CatalogController {
 
   @Public()
   @Get('facet-schema')
+  @Header(
+    'Cache-Control',
+    'public, max-age=30, stale-while-revalidate=60',
+  )
   facetSchema() {
     return this.catalog.facetSchema();
   }

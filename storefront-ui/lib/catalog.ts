@@ -3,13 +3,17 @@ import { MOCK_PRODUCTS } from "@/lib/mock-data";
 import { getCatalogMarketHandle } from "@/lib/markets";
 import { getApiUrl, isApiCatalogConfigured } from "@/lib/runtime-config";
 
-/** In-memory catalog cache — speeds repeat navigations and reduces first-load flicker. */
+/** In-memory full-list cache — cart/currency sync only. */
 let catalogCache: { at: number; market?: string; products: Product[] } | null =
   null;
 const CATALOG_CACHE_MS = 60_000;
+const CATALOG_SERVER_PAGE_MAX = 48;
+const PAGE_CACHE_TTL_MS = 45_000;
+const PAGE_CACHE_MAX = 24;
 
 export function invalidateCatalogCache() {
   catalogCache = null;
+  clearCatalogPageCache();
 }
 
 type ApiProduct = Product & {
@@ -94,6 +98,55 @@ export type CatalogPageResult = {
   totalPages: number;
   facets?: CatalogFacets;
 };
+
+const pageCache = new Map<string, { at: number; result: CatalogPageResult }>();
+
+function clearCatalogPageCache() {
+  pageCache.clear();
+}
+
+function pageCacheKey(
+  params: CatalogPageParams & { page: number; pageSize: number },
+): string {
+  return JSON.stringify({
+    page: params.page,
+    pageSize: params.pageSize,
+    category: params.category ?? null,
+    collection: params.collection ?? null,
+    occasion: params.occasion ?? null,
+    badge: params.badge ?? null,
+    q: params.q ?? null,
+    size: params.size ?? null,
+    color: params.color ?? null,
+    fabric: params.fabric ?? null,
+    attrs: params.attrs ?? null,
+    priceMin: params.priceMin ?? null,
+    priceMax: params.priceMax ?? null,
+    isOriginal: params.isOriginal ?? null,
+    onOffer: params.onOffer ?? null,
+    offerCode: params.offerCode ?? null,
+    sort: params.sort ?? null,
+    market: params.market ?? null,
+  });
+}
+
+function readPageCache(key: string): CatalogPageResult | null {
+  const hit = pageCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > PAGE_CACHE_TTL_MS) {
+    pageCache.delete(key);
+    return null;
+  }
+  return hit.result;
+}
+
+function writePageCache(key: string, result: CatalogPageResult) {
+  pageCache.set(key, { at: Date.now(), result });
+  if (pageCache.size > PAGE_CACHE_MAX) {
+    const oldest = [...pageCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+    if (oldest) pageCache.delete(oldest[0]);
+  }
+}
 
 type ApiCatalogPage = {
   items: ApiProduct[];
@@ -375,16 +428,25 @@ export async function getCatalogPage(
   params: CatalogPageParams = {},
 ): Promise<CatalogPageResult> {
   const page = Math.max(1, params.page ?? 1);
-  const pageSize = params.pageSize ?? 24;
+  const pageSize = Math.min(
+    CATALOG_SERVER_PAGE_MAX,
+    Math.max(1, params.pageSize ?? 24),
+  );
+  const market = params.market ?? getCatalogMarketHandle();
+  const cacheParams = { ...params, page, pageSize, market };
+  const cacheKey = pageCacheKey(cacheParams);
 
   if (!isApiCatalogConfigured()) {
     const filtered = filterMockProducts(params);
     return paginateMock(filtered, page, pageSize, MOCK_PRODUCTS);
   }
 
+  const cached = readPageCache(cacheKey);
+  if (cached) return cached;
+
   try {
     const res = await fetch(
-      `${getApiUrl()}/catalog/products${buildCatalogQuery({ ...params, page, pageSize })}`,
+      `${getApiUrl()}/catalog/products${buildCatalogQuery({ ...params, page, pageSize, market })}`,
       { cache: "no-store" },
     );
     if (!res.ok) {
@@ -394,7 +456,7 @@ export async function getCatalogPage(
     if (!Array.isArray(data.items)) {
       throw new Error("Invalid catalog response");
     }
-    return {
+    const result: CatalogPageResult = {
       items: data.items.map(normalizeCatalogProduct),
       total: data.total ?? data.items.length,
       page: data.page ?? page,
@@ -402,6 +464,8 @@ export async function getCatalogPage(
       totalPages: data.totalPages ?? 1,
       facets: data.facets,
     };
+    writePageCache(cacheKey, result);
+    return result;
   } catch (err) {
     console.error("[catalog] page fetch failed", err);
     throw err instanceof Error ? err : new Error("Catalog unavailable");
@@ -425,7 +489,12 @@ export async function getCatalogProducts(market?: string): Promise<Product[]> {
   }
 
   try {
-    const first = await getCatalogPage({ page: 1, pageSize: 500, market });
+    const pageSize = CATALOG_SERVER_PAGE_MAX;
+    const first = await getCatalogPage({
+      page: 1,
+      pageSize,
+      market: market || undefined,
+    });
     if (first.page >= first.totalPages) {
       catalogCache = {
         at: Date.now(),
@@ -435,8 +504,18 @@ export async function getCatalogProducts(market?: string): Promise<Product[]> {
       return first.items;
     }
     const all = [...first.items];
-    for (let p = 2; p <= first.totalPages; p++) {
-      const next = await getCatalogPage({ page: p, pageSize: 500, market });
+    // Cap fan-out — cart sync only needs a working price/stock sample, not infinite pages.
+    const maxPages = Math.min(first.totalPages, 10);
+    const rest = await Promise.all(
+      Array.from({ length: maxPages - 1 }, (_, i) =>
+        getCatalogPage({
+          page: i + 2,
+          pageSize,
+          market: market || undefined,
+        }),
+      ),
+    );
+    for (const next of rest) {
       all.push(...next.items);
     }
     catalogCache = {

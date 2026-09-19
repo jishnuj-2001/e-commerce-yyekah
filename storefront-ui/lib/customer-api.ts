@@ -977,47 +977,75 @@ function fetchMyCartFromPayload(data: {
   return { items };
 }
 
+type BootstrapPayload = {
+  announcement: string | null;
+  freeShippingMinPaise: number;
+  flatShippingPaise: number;
+  supportEmail: string | null;
+  supportPhone?: string | null;
+  returnWindowDays?: number;
+  returnShipBackDays?: number;
+  reverseMode?: ReverseMode;
+  returnsEnabled?: boolean;
+  exchangePreferred?: boolean;
+  reversePickupFeeMinor?: number;
+  gstin?: string | null;
+  legalEntityName?: string | null;
+  registeredAddress?: string | null;
+  grievanceOfficerName?: string | null;
+  grievanceOfficerDesignation?: string | null;
+  grievanceOfficerEmail?: string | null;
+  grievanceOfficerPhone?: string | null;
+  paymentMethods?: string[];
+  collectionOptions?: { value: string; label: string }[];
+  categories?: string[];
+  collections?: string[];
+  aboutBody?: string | null;
+  brandAccent?: string | null;
+  brandBackground?: string | null;
+  storeName?: string | null;
+  maintenanceMode?: boolean;
+  checkoutPaused?: boolean;
+  showInterestEnabled?: boolean;
+  reviewsEnabled?: boolean;
+  cookieBannerEnabled?: boolean;
+  storefrontTestAuth?: boolean;
+  navJson?: unknown;
+};
+
+const BOOTSTRAP_CACHE_TTL_MS = 30_000;
+let bootstrapInflight: Promise<BootstrapPayload> | null = null;
+let bootstrapCache: { at: number; data: BootstrapPayload } | null = null;
+
 export async function fetchBootstrap() {
-  return fetchJson<{
-    announcement: string | null;
-    freeShippingMinPaise: number;
-    flatShippingPaise: number;
-    supportEmail: string | null;
-    supportPhone?: string | null;
-    returnWindowDays?: number;
-    returnShipBackDays?: number;
-    reverseMode?: ReverseMode;
-    returnsEnabled?: boolean;
-    exchangePreferred?: boolean;
-    reversePickupFeeMinor?: number;
-    gstin?: string | null;
-    legalEntityName?: string | null;
-    registeredAddress?: string | null;
-    grievanceOfficerName?: string | null;
-    grievanceOfficerDesignation?: string | null;
-    grievanceOfficerEmail?: string | null;
-    grievanceOfficerPhone?: string | null;
-    paymentMethods?: string[];
-    collectionOptions?: { value: string; label: string }[];
-    categories?: string[];
-    collections?: string[];
-    aboutBody?: string | null;
-    brandAccent?: string | null;
-    brandBackground?: string | null;
-    storeName?: string | null;
-    maintenanceMode?: boolean;
-    checkoutPaused?: boolean;
-    showInterestEnabled?: boolean;
-    reviewsEnabled?: boolean;
-    cookieBannerEnabled?: boolean;
-    storefrontTestAuth?: boolean;
-    navJson?: unknown;
-  }>(`${getApiUrl()}/storefront/bootstrap`, { cache: "no-store" }).then((data) => {
-    if (data && typeof data.storefrontTestAuth === "boolean") {
-      setRuntimeStorefrontTestAuth(data.storefrontTestAuth);
-    }
-    return data;
-  });
+  const now = Date.now();
+  if (
+    bootstrapCache &&
+    now - bootstrapCache.at < BOOTSTRAP_CACHE_TTL_MS
+  ) {
+    return bootstrapCache.data;
+  }
+  if (bootstrapInflight) return bootstrapInflight;
+
+  bootstrapInflight = fetchJson<BootstrapPayload>(
+    `${getApiUrl()}/storefront/bootstrap`,
+    { cache: "no-store" },
+  )
+    .then((data) => {
+      if (!data) {
+        throw new Error("Bootstrap unavailable");
+      }
+      if (typeof data.storefrontTestAuth === "boolean") {
+        setRuntimeStorefrontTestAuth(data.storefrontTestAuth);
+      }
+      bootstrapCache = { at: Date.now(), data };
+      return data;
+    })
+    .finally(() => {
+      bootstrapInflight = null;
+    });
+
+  return bootstrapInflight;
 }
 
 export type MerchPayload = {

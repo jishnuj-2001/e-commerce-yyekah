@@ -126,6 +126,13 @@ export class CollectionsController {
     return this.collections.listPublic(market?.trim() || undefined);
   }
 
+  /** Slim banner payload for shop PLP — no products / siblings. */
+  @Public()
+  @Get(':slug/banner')
+  banner(@Param('slug') slug: string) {
+    return this.collections.getBannerPublic(slug);
+  }
+
   @Public()
   @Get(':slug')
   bySlug(@Param('slug') slug: string, @Query('market') market?: string) {

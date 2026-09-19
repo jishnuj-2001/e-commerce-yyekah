@@ -203,12 +203,76 @@ export class CatalogService {
     },
   } satisfies Prisma.ProductInclude;
 
+  /** Slim include for PLP / carousels — card fields only. */
+  private readonly plpProductInclude = {
+    images: { orderBy: { sortOrder: 'asc' as const }, take: 2 },
+    variants: {
+      orderBy: { size: 'asc' as const },
+      select: {
+        size: true,
+        sku: true,
+        onHand: true,
+        reserved: true,
+      },
+    },
+    attributes: {
+      where: {
+        OR: [
+          { definition: { showOnCard: true } },
+          { definition: { key: { in: ['audience', 'gender'] } } },
+        ],
+      },
+      include: {
+        definition: true,
+      },
+      orderBy: { definition: { sortOrder: 'asc' as const } },
+    },
+    modelLinks: {
+      take: 1,
+      orderBy: { sortOrder: 'asc' as const },
+      include: {
+        model: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            heightCm: true,
+            badgeLabel: true,
+            imageUrl: true,
+          },
+        },
+      },
+    },
+    badgeLinks: {
+      include: { badge: true },
+      where: { badge: { active: true } },
+      orderBy: { badge: { sortOrder: 'asc' as const } },
+    },
+    metaobjectLinks: {
+      include: {
+        metaobject: { include: { definition: true } },
+      },
+      where: {
+        metaobject: {
+          active: true,
+          definition: { type: 'audience' },
+        },
+      },
+      orderBy: { sortOrder: 'asc' as const },
+    },
+  } satisfies Prisma.ProductInclude;
+
   private bestsellerCache: { at: number; ids: string[] } | null = null;
   private newIdsCache: {
     key: string;
     at: number;
     ids: Set<string>;
   } | null = null;
+  private sizeOrderCache: { at: number; map: Map<string, number> } | null =
+    null;
+  private facetCache = new Map<string, { at: number; facets: CatalogFacets }>();
+  private static readonly FACET_CACHE_TTL_MS = 45_000;
+  private static readonly FACET_CACHE_MAX = 80;
 
   /** Top sellers by paid order units (90d), cached briefly. */
   private async bestsellerProductIds(limit = 12): Promise<string[]> {
@@ -303,12 +367,63 @@ export class CatalogService {
   }
 
   /** Only programmatic merch chip: New (latest LIVE collection). */
-  private async computeRibbons(product: {
-    id: string;
-  }): Promise<string[]> {
-    const newIds = await this.newCollectionProductIds();
-    if (newIds.has(product.id)) return ['New'];
+  private async computeRibbons(
+    product: { id: string },
+    newIds?: Set<string>,
+  ): Promise<string[]> {
+    const ids = newIds ?? (await this.newCollectionProductIds());
+    if (ids.has(product.id)) return ['New'];
     return [];
+  }
+
+  private facetCacheKey(
+    params: CatalogListParams | undefined,
+    marketId: string | undefined,
+  ): string {
+    const attrs = params?.attrs
+      ? Object.keys(params.attrs)
+          .sort()
+          .map((k) => [k, [...(params.attrs![k] || [])].sort()])
+      : null;
+    return JSON.stringify({
+      marketId: marketId ?? null,
+      category: params?.category ?? null,
+      collection: params?.collection ?? null,
+      occasion: params?.occasion ?? null,
+      badge: params?.badge ?? null,
+      q: params?.q ?? null,
+      size: params?.size ?? null,
+      color: params?.color ?? null,
+      fabric: params?.fabric ?? null,
+      attrs,
+      priceMin: params?.priceMin ?? null,
+      priceMax: params?.priceMax ?? null,
+      isOriginal: params?.isOriginal ?? null,
+      onOffer: params?.onOffer ?? null,
+      offerCode: params?.offerCode ?? null,
+    });
+  }
+
+  private async computeFacetsCached(
+    where: Prisma.ProductWhereInput,
+    params: CatalogListParams | undefined,
+    marketId: string | undefined,
+  ): Promise<CatalogFacets> {
+    const key = this.facetCacheKey(params, marketId);
+    const now = Date.now();
+    const hit = this.facetCache.get(key);
+    if (hit && now - hit.at < CatalogService.FACET_CACHE_TTL_MS) {
+      return hit.facets;
+    }
+    const facets = await this.computeFacets(where);
+    this.facetCache.set(key, { at: now, facets });
+    if (this.facetCache.size > CatalogService.FACET_CACHE_MAX) {
+      const oldest = [...this.facetCache.entries()].sort(
+        (a, b) => a[1].at - b[1].at,
+      )[0];
+      if (oldest) this.facetCache.delete(oldest[0]);
+    }
+    return facets;
   }
 
   private parseLookProductIds(raw: unknown): string[] {
@@ -1033,7 +1148,7 @@ export class CatalogService {
     const [products, hexMap] = await Promise.all([
       this.prisma.product.findMany({
         where,
-        include: this.publishedProductInclude,
+        include: this.plpProductInclude,
         orderBy,
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -1041,7 +1156,7 @@ export class CatalogService {
       this.colorHexMap(),
     ]);
 
-    return this.mapProductsToDto(products, hexMap, params?.market);
+    return this.mapProductsToDto(products, hexMap, params?.market, undefined, 'card');
   }
 
   async listPublished(params?: CatalogListParams): Promise<{
@@ -1060,29 +1175,30 @@ export class CatalogService {
       includeFacetFilters: true,
       marketId,
     });
-    const facetWhere = await this.buildBaseWhere(params, {
-      // Cascade: only options that still match the current selection.
-      includeFacetFilters: true,
-      marketId,
-    });
     const orderBy = this.orderBy(params?.sort);
 
     const [products, hexMap, total, facets, offerMeta] = await Promise.all([
       this.prisma.product.findMany({
         where,
-        include: this.publishedProductInclude,
+        include: this.plpProductInclude,
         orderBy,
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
       this.colorHexMap(),
       this.prisma.product.count({ where }),
-      this.computeFacets(facetWhere),
+      this.computeFacetsCached(where, params, marketId),
       this.promotions.shopOfferFilterMeta(marketId),
     ]);
 
     return {
-      items: await this.mapProductsToDto(products, hexMap, params?.market, offerMeta),
+      items: await this.mapProductsToDto(
+        products,
+        hexMap,
+        params?.market,
+        offerMeta,
+        'card',
+      ),
       total,
       page,
       pageSize,
@@ -1459,6 +1575,10 @@ export class CatalogService {
   }
 
   private async sizeOrderMap(): Promise<Map<string, number>> {
+    const now = Date.now();
+    if (this.sizeOrderCache && now - this.sizeOrderCache.at < 60_000) {
+      return this.sizeOrderCache.map;
+    }
     const rows = await this.prisma.catalogOption.findMany({
       where: { type: CatalogOptionType.SIZE, active: true },
       orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
@@ -1468,6 +1588,7 @@ export class CatalogService {
     rows.forEach((r, i) => {
       map.set(r.label.trim().toLowerCase(), r.sortOrder ?? i);
     });
+    this.sizeOrderCache = { at: now, map };
     return map;
   }
 
@@ -1511,6 +1632,7 @@ export class CatalogService {
     hexMap: Map<string, string>,
     marketHandle?: string,
     offerMeta?: { showFilter: boolean; productIds: string[] },
+    mode: 'card' | 'full' = 'full',
   ): Promise<CatalogProductDto[]> {
     if (!products.length) return [];
 
@@ -1552,6 +1674,12 @@ export class CatalogService {
       }
     }
 
+    const [sizeOrder, newIds, activeSales] = await Promise.all([
+      this.sizeOrderMap(),
+      this.newCollectionProductIds(),
+      this.promotions.getActiveSales(),
+    ]);
+
     return Promise.all(
       products.map(async (product) => {
         const mp = marketPrices.get(product.id);
@@ -1565,6 +1693,7 @@ export class CatalogService {
               }
             : undefined,
           resolvedCurrency,
+          { sizeOrder, newIds, activeSales, mode },
         );
         dto.onOffer = offerSet.has(product.id);
         return dto;
@@ -1584,24 +1713,39 @@ export class CatalogService {
     hexMap: Map<string, string>,
     marketPrices?: { pricePaise: number; compareAtPaise: number | null },
     currencyCode?: string,
+    ctx?: {
+      sizeOrder: Map<string, number>;
+      newIds: Set<string>;
+      activeSales: Awaited<ReturnType<PromotionsService['getActiveSales']>>;
+      mode: 'card' | 'full';
+    },
   ): Promise<CatalogProductDto> {
     const pricePaise = marketPrices?.pricePaise ?? product.pricePaise;
     const compareAtPaise =
       marketPrices?.compareAtPaise ?? product.compareAtPaise;
 
-    const pricing = await this.promotions.effectiveDisplayPrices({
-      pricePaise,
-      compareAtPaise,
-      category: product.category,
-      collection: product.collection,
-      occasion: product.occasion,
-      categories: product.categories,
-      collections: product.collections,
-      occasions: product.occasions,
-    });
-    const sizeOrder = await this.sizeOrderMap();
-    const dto = this.toDto(product, hexMap, pricing, sizeOrder);
-    dto.badges = await this.computeRibbons(product);
+    const pricing = await this.promotions.effectiveDisplayPrices(
+      {
+        pricePaise,
+        compareAtPaise,
+        category: product.category,
+        collection: product.collection,
+        occasion: product.occasion,
+        categories: product.categories,
+        collections: product.collections,
+        occasions: product.occasions,
+      },
+      ctx?.activeSales,
+    );
+    const sizeOrder = ctx?.sizeOrder ?? (await this.sizeOrderMap());
+    const dto = this.toDto(
+      product,
+      hexMap,
+      pricing,
+      sizeOrder,
+      ctx?.mode ?? 'full',
+    );
+    dto.badges = await this.computeRibbons(product, ctx?.newIds);
     if (currencyCode) dto.currencyCode = currencyCode;
     return dto;
   }
@@ -1680,6 +1824,7 @@ export class CatalogService {
       salePercent?: number;
     },
     sizeOrder?: Map<string, number>,
+    mode: 'card' | 'full' = 'full',
   ): CatalogProductDto {
     const stock: Record<string, number> = {};
     const rawSizes = product.variants.map((v) => {
@@ -1692,7 +1837,7 @@ export class CatalogService {
       : rawSizes;
 
     let shades: { name: string; hex: string }[] = [];
-    if (Array.isArray(product.shadesJson)) {
+    if (mode === 'full' && Array.isArray(product.shadesJson)) {
       shades = (product.shadesJson as { name?: string; hex?: string }[])
         .filter((s) => s?.name && s?.hex)
         .map((s) => ({ name: s.name!, hex: s.hex! }));
@@ -1708,6 +1853,7 @@ export class CatalogService {
         }
       | undefined;
     if (
+      mode === 'full' &&
       product.measurementsJson &&
       typeof product.measurementsJson === 'object'
     ) {
@@ -1722,8 +1868,11 @@ export class CatalogService {
 
     const color = product.color ?? '';
     const colorHex =
-      (color && hexMap.get(color.toLowerCase())) ||
-      shades.find((s) => s.name.toLowerCase() === color.toLowerCase())?.hex;
+      mode === 'full'
+        ? (color && hexMap.get(color.toLowerCase())) ||
+          shades.find((s) => s.name.toLowerCase() === color.toLowerCase())
+            ?.hex
+        : undefined;
 
     const attributes =
       product.attributes?.map((a) => {
@@ -1747,20 +1896,31 @@ export class CatalogService {
         };
       }) ?? [];
 
-    const lookProductIds = this.parseLookProductIds(product.lookProductIds);
+    const lookProductIds =
+      mode === 'full' ? this.parseLookProductIds(product.lookProductIds) : [];
+
+    const images =
+      mode === 'card'
+        ? product.images.slice(0, 2).map((i) => i.url)
+        : product.images.map((i) => i.url);
+
+    const modelLinks =
+      mode === 'card'
+        ? (product.modelLinks ?? []).slice(0, 1)
+        : (product.modelLinks ?? []);
 
     return {
       id: product.id,
       slug: product.slug,
       name: product.name,
-      description: product.description,
+      description: mode === 'card' ? '' : product.description,
       price: pricing?.price ?? product.pricePaise / 100,
       compareAtPrice:
         pricing?.compareAtPrice ??
         (product.compareAtPaise
           ? product.compareAtPaise / 100
           : undefined),
-      images: product.images.map((i) => i.url),
+      images,
       category: product.category,
       collection: product.collection ?? undefined,
       occasion: product.occasion ?? undefined,
@@ -1769,65 +1929,73 @@ export class CatalogService {
       badges: [],
       /** @deprecated prefer badges + isOriginal */
       badge: undefined,
-      rating: product.rating,
-      reviewCount: product.reviewCount,
-      fabric: product.fabric ?? '',
-      color,
+      rating: mode === 'card' ? 0 : product.rating,
+      reviewCount: mode === 'card' ? 0 : product.reviewCount,
+      fabric: mode === 'card' ? '' : (product.fabric ?? ''),
+      color: mode === 'card' ? '' : color,
       colorHex,
       shades,
-      care: product.care ?? undefined,
+      care: mode === 'card' ? undefined : (product.care ?? undefined),
       lookProductIds: lookProductIds.length ? lookProductIds : undefined,
       measurements,
       attributes,
       isOriginal: product.isOriginal,
-      models: (product.modelLinks ?? []).map((l) => ({
+      models: modelLinks.map((l) => ({
         id: l.model.id,
         name: l.model.name,
         imageUrl: l.model.imageUrl,
         description: l.model.description ?? null,
-        presentation: l.model.presentation ?? null,
-        heightLabel: l.model.heightLabel ?? null,
+        presentation: mode === 'card' ? null : (l.model.presentation ?? null),
+        heightLabel: mode === 'card' ? null : (l.model.heightLabel ?? null),
         heightCm: l.model.heightCm ?? null,
         wearingSize: l.wearingSize,
-        fitNote: l.fitNote ?? null,
+        fitNote: mode === 'card' ? null : (l.fitNote ?? null),
         badgeLabel: l.model.badgeLabel ?? null,
         profileJson:
-          l.model.profileJson && typeof l.model.profileJson === 'object'
-            ? (l.model.profileJson as Record<string, unknown>)
-            : null,
-        customFieldsJson: l.model.customFieldsJson ?? null,
-        useGenericAvatar: l.model.useGenericAvatar ?? null,
+          mode === 'card'
+            ? null
+            : l.model.profileJson && typeof l.model.profileJson === 'object'
+              ? (l.model.profileJson as Record<string, unknown>)
+              : null,
+        customFieldsJson:
+          mode === 'card' ? null : (l.model.customFieldsJson ?? null),
+        useGenericAvatar:
+          mode === 'card' ? null : (l.model.useGenericAvatar ?? null),
       })),
-      craftBadges: (() => {
-        const fromMeta = (
-          (product as {
-            metaobjectLinks?: {
-              metaobject: {
-                handle: string;
-                title: string;
-                imageUrl: string | null;
-                definition: { type: string };
-              };
-            }[];
-          }).metaobjectLinks ?? []
-        )
-          .filter((l) => l.metaobject.definition.type === 'craft')
-          .map((l) => ({
-            slug: l.metaobject.handle,
-            label: l.metaobject.title,
-            iconUrl: l.metaobject.imageUrl,
-          }));
-        if (fromMeta.length) return fromMeta;
-        return [...(product.badgeLinks ?? [])]
-          .sort(
-            (a, b) => (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
-          )
-          .map((link) => ({
-            slug: link.badge.slug,
-            label: link.badge.label,
-            iconUrl: link.badge.iconUrl,
-          }));
-      })(),
+      craftBadges:
+        mode === 'card'
+          ? undefined
+          : (() => {
+              const fromMeta = (
+                (product as {
+                  metaobjectLinks?: {
+                    metaobject: {
+                      handle: string;
+                      title: string;
+                      imageUrl: string | null;
+                      definition: { type: string };
+                    };
+                  }[];
+                }).metaobjectLinks ?? []
+              )
+                .filter((l) => l.metaobject.definition.type === 'craft')
+                .map((l) => ({
+                  slug: l.metaobject.handle,
+                  label: l.metaobject.title,
+                  iconUrl: l.metaobject.imageUrl,
+                }));
+              if (fromMeta.length) return fromMeta;
+              return [...(product.badgeLinks ?? [])]
+                .sort(
+                  (a, b) =>
+                    (a.badge.sortOrder ?? 0) - (b.badge.sortOrder ?? 0),
+                )
+                .map((link) => ({
+                  slug: link.badge.slug,
+                  label: link.badge.label,
+                  iconUrl: link.badge.iconUrl,
+                }));
+            })(),
       metaobjects: (
         (product as {
           metaobjectLinks?: {
@@ -1841,19 +2009,27 @@ export class CatalogService {
             };
           }[];
         }).metaobjectLinks ?? []
-      ).map((link) => ({
-        id: link.metaobject.id,
-        handle: link.metaobject.handle,
-        title: link.metaobject.title,
-        type: link.metaobject.definition.type,
-        typeLabel: link.metaobject.definition.label,
-        imageUrl: link.metaobject.imageUrl,
-        fields:
-          link.metaobject.fieldsJson &&
-          typeof link.metaobject.fieldsJson === 'object'
-            ? (link.metaobject.fieldsJson as Record<string, unknown>)
-            : {},
-      })),
+      )
+        .filter((link) =>
+          mode === 'card'
+            ? link.metaobject.definition.type === 'audience'
+            : true,
+        )
+        .map((link) => ({
+          id: link.metaobject.id,
+          handle: link.metaobject.handle,
+          title: link.metaobject.title,
+          type: link.metaobject.definition.type,
+          typeLabel: link.metaobject.definition.label,
+          imageUrl: link.metaobject.imageUrl,
+          fields:
+            mode === 'card'
+              ? {}
+              : link.metaobject.fieldsJson &&
+                  typeof link.metaobject.fieldsJson === 'object'
+                ? (link.metaobject.fieldsJson as Record<string, unknown>)
+                : {},
+        })),
     };
   }
 }

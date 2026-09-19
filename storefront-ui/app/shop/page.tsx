@@ -22,13 +22,13 @@ import {
 } from "@/lib/catalog";
 import { useNavTaxonomy } from "@/lib/use-nav-taxonomy";
 import { useCatalogPage, useCatalogProducts } from "@/lib/use-catalog";
-import { EDITION_SHOP_HINT } from "@/lib/collection-cta";
+import { COLLECTION_SHOP_HINT } from "@/lib/collection-cta";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
 import { Product } from "@/types";
 import { ProductGridSkeleton } from "@/components/skeletons";
 import {
-  listCollectionsClient,
+  getCollectionBannerClient,
   type PublicCollection,
 } from "@/lib/collections-api";
 import SectionReveal from "@/components/section-reveal";
@@ -203,7 +203,6 @@ function ShopInner() {
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [edition, setEdition] = useState<PublicCollection | null>(null);
   const marketReady = useMarketStore((s) => s.ready);
-  const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
 
   useEffect(() => {
     if (collection === "All") {
@@ -212,15 +211,9 @@ function ShopInner() {
     }
     if (isMarketsEnabled() && !marketReady) return;
     let cancelled = false;
-    void listCollectionsClient(marketHandle || undefined)
-      .then((rows) => {
-        if (cancelled) return;
-        const code = collection.trim().toLowerCase();
-        const match =
-          rows.find((c) => String(c.periodCode || "").toLowerCase() === code) ||
-          rows.find((c) => c.slug.toLowerCase() === code) ||
-          null;
-        setEdition(match);
+    void getCollectionBannerClient(collection)
+      .then((match) => {
+        if (!cancelled) setEdition(match);
       })
       .catch(() => {
         if (!cancelled) setEdition(null);
@@ -228,7 +221,7 @@ function ShopInner() {
     return () => {
       cancelled = true;
     };
-  }, [collection, marketReady, marketHandle]);
+  }, [collection, marketReady]);
 
   // Bounds used when serializing URL (updated after facets load via writeFilters callers).
   const priceFloorRef = useRef(DEFAULT_MIN_PRICE);
@@ -309,27 +302,6 @@ function ShopInner() {
     ],
   );
 
-  useEffect(() => {
-    if (!api) return;
-    let cancelled = false;
-    getFacetSchema().then((schema) => {
-      if (cancelled) return;
-      setFacetSchema(
-        schema.attributes.map((a) => ({
-          key: a.key,
-          label: a.label,
-          uiType: a.uiType,
-          primary: a.primary,
-          group: a.group,
-          options: a.options.map((o) => ({ ...o, count: 0 })),
-        })),
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [api]);
-
   // Mock-only full catalog (API path never pulls every product).
   const { products: catalog, loading: facetsLoading } = useCatalogProducts({
     enabled: !api,
@@ -358,6 +330,31 @@ function ShopInner() {
     page: 1,
     pageSize: api ? PAGE_SIZE : undefined,
   });
+
+  useEffect(() => {
+    if (!api) return;
+    // Prefer live facets from the products response; schema is fallback only.
+    if (pageQuery.loading) return;
+    if (pageQuery.facets?.attributes?.length) return;
+    if (facetSchema.length) return;
+    let cancelled = false;
+    getFacetSchema().then((schema) => {
+      if (cancelled) return;
+      setFacetSchema(
+        schema.attributes.map((a) => ({
+          key: a.key,
+          label: a.label,
+          uiType: a.uiType,
+          primary: a.primary,
+          group: a.group,
+          options: a.options.map((o) => ({ ...o, count: 0 })),
+        })),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, pageQuery.loading, pageQuery.facets?.attributes, facetSchema.length]);
 
   useEffect(() => {
     if (!api) return;
@@ -814,7 +811,7 @@ function ShopInner() {
 
   const products = api ? pageQuery.items : mockProducts;
   const loading = api ? pageQuery.loading : facetsLoading;
-  const holding = useMinHold(!loading);
+  const holding = useMinHold(!loading, 150);
   const showSkel = loading || holding;
   const total = api ? pageQuery.total : mockProducts.length;
   const hasMore = api && pageQuery.page < pageQuery.totalPages;
@@ -1040,7 +1037,7 @@ function ShopInner() {
               {q
                 ? "Matching pieces from our craft collections."
                 : collection !== "All"
-                  ? EDITION_SHOP_HINT
+                  ? COLLECTION_SHOP_HINT
                   : "Handloom · natural dye · embroidery · limited runs"}
             </p>
             {q ? (

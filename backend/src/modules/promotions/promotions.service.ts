@@ -1345,16 +1345,24 @@ export class PromotionsService {
     });
   }
 
+  /** Active sale windows for request-scoped reuse (avoids N+1 on PLP). */
+  async getActiveSales() {
+    return this.activeSales();
+  }
+
   /** Best matching sale % for a product. */
-  async salePercentForProduct(input: {
-    category: string;
-    collection?: string | null;
-    occasion?: string | null;
-    categories?: string[];
-    collections?: string[];
-    occasions?: string[];
-  }): Promise<number> {
-    const sales = await this.activeSales();
+  async salePercentForProduct(
+    input: {
+      category: string;
+      collection?: string | null;
+      occasion?: string | null;
+      categories?: string[];
+      collections?: string[];
+      occasions?: string[];
+    },
+    preloadedSales?: Awaited<ReturnType<PromotionsService['activeSales']>>,
+  ): Promise<number> {
+    const sales = preloadedSales ?? (await this.activeSales());
     const cats = new Set(
       [input.category, ...(input.categories || [])]
         .map((x) => x?.trim())
@@ -1404,17 +1412,20 @@ export class PromotionsService {
   }
 
   /** Display prices with sale applied (rupees). */
-  async effectiveDisplayPrices(input: {
-    pricePaise: number;
-    compareAtPaise?: number | null;
-    category: string;
-    collection?: string | null;
-    occasion?: string | null;
-    categories?: string[];
-    collections?: string[];
-    occasions?: string[];
-  }) {
-    const pct = await this.salePercentForProduct(input);
+  async effectiveDisplayPrices(
+    input: {
+      pricePaise: number;
+      compareAtPaise?: number | null;
+      category: string;
+      collection?: string | null;
+      occasion?: string | null;
+      categories?: string[];
+      collections?: string[];
+      occasions?: string[];
+    },
+    preloadedSales?: Awaited<ReturnType<PromotionsService['activeSales']>>,
+  ) {
+    const pct = await this.salePercentForProduct(input, preloadedSales);
     if (pct <= 0) {
       return {
         price: input.pricePaise / 100,

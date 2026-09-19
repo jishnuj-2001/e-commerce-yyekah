@@ -918,15 +918,58 @@ export class CollectionsService {
 
   async getBySlugPublic(slug: string, marketHandle?: string) {
     await this.promoteDueScheduled();
+    const key = slug.trim();
     const row = await this.prisma.collection.findFirst({
       where: {
-        slug,
         status: { in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED] },
+        OR: [
+          { slug: key },
+          { periodCode: { equals: key, mode: 'insensitive' } },
+        ],
       },
       include: this.publicInclude(),
     });
     if (!row) throw new NotFoundException('Collection not found');
     return this.toPublic(row, { marketHandle });
+  }
+
+  /**
+   * Shop PLP banner — match by slug or period code, skip products/siblings.
+   */
+  async getBannerPublic(slugOrPeriod: string) {
+    await this.promoteDueScheduled();
+    const key = slugOrPeriod.trim();
+    if (!key) throw new NotFoundException('Collection not found');
+    const row = await this.prisma.collection.findFirst({
+      where: {
+        status: { in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED] },
+        OR: [
+          { slug: key },
+          { periodCode: { equals: key, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        subtitle: true,
+        status: true,
+        periodCode: true,
+        publishAt: true,
+        featuredOnHome: true,
+        coverImageUrl: true,
+        heroImageUrl: true,
+        mobileHeroImageUrl: true,
+        sectionsJson: true,
+        lookJson: true,
+        navLabel: true,
+      },
+    });
+    if (!row) throw new NotFoundException('Collection not found');
+    return this.toPublic(
+      { ...row, products: [] },
+      { marketHandle: undefined, skipSiblings: true },
+    );
   }
 
   /** Cron + public reads — promote due SCHEDULED → LIVE. */
@@ -1022,6 +1065,7 @@ export class CollectionsService {
       includeUnpublished?: boolean;
       useDraft?: boolean;
       marketHandle?: string;
+      skipSiblings?: boolean;
     },
   ) {
     const draft =
@@ -1097,25 +1141,27 @@ export class CollectionsService {
       }
     }
 
-    const siblings = await this.prisma.collection.findMany({
-      where: {
-        status: CollectionStatus.LIVE,
-        NOT: { id: row.id },
-      },
-      orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
-      select: {
-        slug: true,
-        title: true,
-        subtitle: true,
-        periodCode: true,
-        navLabel: true,
-        coverImageUrl: true,
-        heroImageUrl: true,
-        mobileHeroImageUrl: true,
-        sectionsJson: true,
-        _count: { select: { products: true } },
-      },
-    });
+    const siblings = opts?.skipSiblings
+      ? []
+      : await this.prisma.collection.findMany({
+          where: {
+            status: CollectionStatus.LIVE,
+            NOT: { id: row.id },
+          },
+          orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
+          select: {
+            slug: true,
+            title: true,
+            subtitle: true,
+            periodCode: true,
+            navLabel: true,
+            coverImageUrl: true,
+            heroImageUrl: true,
+            mobileHeroImageUrl: true,
+            sectionsJson: true,
+            _count: { select: { products: true } },
+          },
+        });
 
     return {
       id: row.id,

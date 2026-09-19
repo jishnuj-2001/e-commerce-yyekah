@@ -22,11 +22,9 @@ export default function MarketProvider({
   const cartHydrated = useCartStore((s) => s._hasHydrated);
 
   useEffect(() => {
-    // Seed catalog ?market= from cookie before /markets returns (avoids INR fetch).
-    if (isMarketsEnabled()) {
-      const cookie = getMarketCookie();
-      if (cookie) setClientMarketHandle(cookie);
-    }
+    // Seed catalog ?market= from cookie before /markets returns (avoids double fetch).
+    const cookie = getMarketCookie();
+    if (cookie) setClientMarketHandle(cookie);
     void hydrate();
   }, [hydrate]);
 

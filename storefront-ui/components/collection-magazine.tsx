@@ -22,7 +22,7 @@ import { MagazineSectionHeader } from "@/components/magazine-section-header";
 import { MagazinePhoneMarquee } from "@/components/magazine-phone-marquee";
 import { framesFromSection } from "@/components/magazine-portrait-collage";
 import Link from "next/link";
-import { editionCtaLabel, EDITION_SHOP_HINT } from "@/lib/collection-cta";
+import { collectionCtaLabel, COLLECTION_SHOP_HINT } from "@/lib/collection-cta";
 import { itemReveal } from "@/lib/magazine-shop-links";
 import { isMarketsEnabled } from "@/lib/markets";
 import { useMarketStore } from "@/store/market";
@@ -259,7 +259,7 @@ export default function CollectionMagazine({
     ...products.filter((p) => !featuredIds.includes(p.id)),
   ].map((p) => ({ id: p.id, name: p.name }));
 
-  const editionShopCta = editionCtaLabel(ctaLabel);
+  const editionShopCta = collectionCtaLabel(ctaLabel);
 
   function heroHasContent(section: CollectionSection) {
     const film = String(
@@ -338,7 +338,7 @@ export default function CollectionMagazine({
             }`}
           >
             <p className="mb-6 w-full text-center text-[11px] leading-relaxed text-ink/45 lg:text-left">
-              {EDITION_SHOP_HINT}
+              {COLLECTION_SHOP_HINT}
             </p>
             <div className="magazine-product-stagger flex w-full flex-col gap-8">
               {slideProducts.map((p) => (
