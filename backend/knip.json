@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/main.ts",
+    "src/**/*.module.ts",
+    "prisma/**/*.ts",
+    "test/**/*.ts",
+    "scripts/**/*.{js,ts}"
+  ],
+  "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.{js,ts}", "prisma/**/*.ts"],
+  "ignore": [
+    "dist/**",
+    "coverage/**",
+    "prisma/migrations/**"
+  ],
+  "ignoreDependencies": [
+    "ts-node",
+    "ts-loader",
+    "tsconfig-paths"
+  ]
+}

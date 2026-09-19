@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "app/**/*.{ts,tsx}",
+    "middleware.ts",
+    "next.config.{js,mjs,ts}",
+    "playwright.config.ts",
+    "tests/**/*.{ts,mjs}"
+  ],
+  "project": [
+    "app/**/*.{ts,tsx}",
+    "components/**/*.{ts,tsx}",
+    "lib/**/*.{ts,tsx}",
+    "store/**/*.{ts,tsx}",
+    "hooks/**/*.{ts,tsx}",
+    "types/**/*.{ts,tsx}",
+    "tests/**/*.{ts,mjs}"
+  ],
+  "ignore": [".next/**", "out/**", "coverage/**"],
+  "ignoreDependencies": ["autoprefixer", "postcss", "tailwindcss"]
+}

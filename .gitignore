@@ -16,3 +16,6 @@ coverage/
 *.tsbuildinfo
 backend/generated/
 infrastructure/cdk.out/
+scripts/semgrep-baseline.json
+scripts/knip-*.txt
+scripts/semgrep-report.txt

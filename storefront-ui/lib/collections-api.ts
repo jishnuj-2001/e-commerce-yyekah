@@ -191,6 +191,24 @@ export async function getCollectionBySlugClient(
   }
 }
 
+/** Shop PLP banner — single collection by slug or period code, no product payload. */
+export async function getCollectionBannerClient(
+  slugOrPeriod: string,
+): Promise<PublicCollection | null> {
+  const key = slugOrPeriod.trim();
+  if (!key) return null;
+  try {
+    const res = await fetch(
+      `${getApiUrl()}/collections/${encodeURIComponent(key)}/banner`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as PublicCollection;
+  } catch {
+    return null;
+  }
+}
+
 export async function submitInterest(input: {
   email: string;
   productId: string;

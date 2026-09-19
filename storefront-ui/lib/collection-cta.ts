@@ -14,11 +14,5 @@ export function collectionCtaLabel(raw: string | null | undefined): string {
   return t;
 }
 
-/** @deprecated use collectionCtaLabel */
-export const editionCtaLabel = collectionCtaLabel;
-
 export const COLLECTION_SHOP_HINT =
   "In stock — add to bag. Sold through — show interest on the piece.";
-
-/** @deprecated use COLLECTION_SHOP_HINT */
-export const EDITION_SHOP_HINT = COLLECTION_SHOP_HINT;

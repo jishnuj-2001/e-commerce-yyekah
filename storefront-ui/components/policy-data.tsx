@@ -14,7 +14,7 @@ type Bootstrap = Awaited<ReturnType<typeof fetchBootstrap>>;
 
 type PolicyData = {
   map: Record<string, string>;
-  bootstrap: Bootstrap;
+  bootstrap: Bootstrap | null;
   ready: boolean;
 };
 
@@ -22,7 +22,7 @@ const PolicyDataContext = createContext<PolicyData | null>(null);
 
 export function PolicyDataProvider({ children }: { children: ReactNode }) {
   const [map, setMap] = useState<Record<string, string>>({});
-  const [bootstrap, setBootstrap] = useState<Bootstrap>(null);
+  const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {

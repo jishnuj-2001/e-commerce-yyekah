@@ -363,6 +363,7 @@ model Product {
   @@index([occasion])
   @@index([category])
   @@index([featuredRank])
+  @@index([status, featuredRank, createdAt])
 }
 
 enum CollectionStatus {

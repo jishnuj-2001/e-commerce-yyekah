@@ -2,9 +2,9 @@ name: YYEKAH · CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, Release_Dev]
   push:
-    branches: [main]
+    branches: [main, Release_Dev]
   workflow_dispatch:
 
 concurrency:
@@ -236,3 +236,48 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
+
+  code-quality:
+    name: Code quality · Semgrep + Knip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Semgrep · TypeScript / Node / React / Next + house rules
+        continue-on-error: true
+        run: >-
+          docker run --rm
+          --volume "$PWD:/src"
+          --workdir /src
+          semgrep/semgrep:1.110.0
+          semgrep scan
+          --config=p/typescript
+          --config=p/nodejs
+          --config=p/react
+          --config=p/nextjs
+          --config=p/security-audit
+          --config=.semgrep.yml
+          --metrics=off
+          --error
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            storefront-ui/package-lock.json
+
+      - name: Knip · backend (unused files / deps)
+        working-directory: backend
+        continue-on-error: true
+        run: |
+          npm ci
+          npm run quality:knip
+
+      - name: Knip · storefront (unused files / deps)
+        working-directory: storefront-ui
+        continue-on-error: true
+        run: |
+          npm ci
+          npm run quality:knip

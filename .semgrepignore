@@ -1,0 +1,23 @@
+# Paths Semgrep should skip (noise / generated / deps).
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.next/
+**/.next/
+coverage/
+**/coverage/
+.git/
+*.min.js
+*.min.css
+backend/prisma/migrations/
+**/*.snap
+**/*.map
+package-lock.json
+**/.turbo/
+out/
+build/
+cdk.out/
+infrastructure/cdk.out/
+agent-transcripts/
+agent-tools/

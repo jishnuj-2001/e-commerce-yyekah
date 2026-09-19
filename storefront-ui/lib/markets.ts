@@ -55,7 +55,8 @@ export function setClientMarketHandle(handle: string | null) {
 
 /** Active market handle for catalog API calls (client cookie or in-memory selection). */
 export function getCatalogMarketHandle(): string | undefined {
-  if (!isMarketsEnabled()) return undefined;
+  // Prefer cookie / in-memory before multi-market flag flips so first catalog
+  // paint can attach ?market= without waiting on /markets hydrate.
   if (clientMarketHandle) return clientMarketHandle;
   if (typeof document !== "undefined") {
     const fromCookie = getMarketCookie();

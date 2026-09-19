@@ -25,6 +25,9 @@ export function useCatalogProducts(opts?: { enabled?: boolean }) {
   const enabled = opts?.enabled ?? true;
   const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+  const resolvedMarket = resolveCatalogMarket(marketHandle) ?? "";
+  const canFetch =
+    !isMarketsEnabled() || marketReady || Boolean(resolvedMarket);
   const [products, setProducts] = useState<Product[]>(
     api && enabled ? [] : MOCK_PRODUCTS,
   );
@@ -41,13 +44,13 @@ export function useCatalogProducts(opts?: { enabled?: boolean }) {
       setLoading(false);
       return;
     }
-    if (isMarketsEnabled() && !marketReady) {
+    if (!canFetch) {
       setProducts([]);
       setLoading(true);
       return;
     }
 
-    const market = resolveCatalogMarket(marketHandle);
+    const market = resolvedMarket || undefined;
     let cancelled = false;
     setLoading(true);
     setProducts([]);
@@ -71,7 +74,7 @@ export function useCatalogProducts(opts?: { enabled?: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [api, enabled, marketReady, marketHandle]);
+  }, [api, enabled, canFetch, resolvedMarket]);
 
   return { products, loading };
 }
@@ -80,6 +83,9 @@ export function useCatalogPage(params: CatalogPageParams) {
   const api = isApiCatalogEnabled();
   const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+  const resolvedMarket = resolveCatalogMarket(marketHandle) ?? "";
+  const canFetch =
+    !isMarketsEnabled() || marketReady || Boolean(resolvedMarket);
   const [result, setResult] = useState<CatalogPageResult>({
     items: api ? [] : MOCK_PRODUCTS,
     total: api ? 0 : MOCK_PRODUCTS.length,
@@ -91,6 +97,7 @@ export function useCatalogPage(params: CatalogPageParams) {
   const [loadingMore, setLoadingMore] = useState(false);
   const requestId = useRef(0);
   const loadingMoreRef = useRef(false);
+  const hasFetchedOnce = useRef(false);
 
   const paramsKey = JSON.stringify(params);
 
@@ -99,7 +106,7 @@ export function useCatalogPage(params: CatalogPageParams) {
       setLoading(false);
       return;
     }
-    if (isMarketsEnabled() && !marketReady) {
+    if (!canFetch) {
       setResult({
         items: [],
         total: 0,
@@ -111,7 +118,7 @@ export function useCatalogPage(params: CatalogPageParams) {
       return;
     }
 
-    const market = resolveCatalogMarket(marketHandle);
+    const market = resolvedMarket || undefined;
     let cancelled = false;
     const id = ++requestId.current;
     setLoading(true);
@@ -123,10 +130,12 @@ export function useCatalogPage(params: CatalogPageParams) {
       totalPages: 1,
     });
 
+    const delayMs = hasFetchedOnce.current ? 80 : 0;
     const timer = window.setTimeout(() => {
       getCatalogPage({ ...params, market })
         .then((page) => {
           if (cancelled || id !== requestId.current) return;
+          hasFetchedOnce.current = true;
           setResult(page);
         })
         .catch((err) => {
@@ -144,7 +153,7 @@ export function useCatalogPage(params: CatalogPageParams) {
           if (cancelled || id !== requestId.current) return;
           setLoading(false);
         });
-    }, 80);
+    }, delayMs);
 
     return () => {
       cancelled = true;
@@ -152,7 +161,7 @@ export function useCatalogPage(params: CatalogPageParams) {
     };
     // paramsKey is the stable serialization of params
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramsKey, marketReady, marketHandle, api]);
+  }, [paramsKey, canFetch, resolvedMarket, api]);
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current) return result;
@@ -185,6 +194,9 @@ export function useCatalogProduct(id: string) {
   const api = isApiCatalogEnabled();
   const marketReady = useMarketStore((s) => s.ready);
   const marketHandle = useMarketStore((s) => s.market?.handle ?? "");
+  const resolvedMarket = resolveCatalogMarket(marketHandle) ?? "";
+  const canFetch =
+    !isMarketsEnabled() || marketReady || Boolean(resolvedMarket);
   const [product, setProduct] = useState<Product | undefined>(() =>
     api ? undefined : MOCK_PRODUCTS.find((p) => p.id === id),
   );
@@ -196,13 +208,13 @@ export function useCatalogProduct(id: string) {
       setLoading(false);
       return;
     }
-    if (isMarketsEnabled() && !marketReady) {
+    if (!canFetch) {
       setProduct(undefined);
       setLoading(true);
       return;
     }
 
-    const market = resolveCatalogMarket(marketHandle);
+    const market = resolvedMarket || undefined;
     let cancelled = false;
     setLoading(true);
     setProduct(undefined);
@@ -226,7 +238,7 @@ export function useCatalogProduct(id: string) {
     return () => {
       cancelled = true;
     };
-  }, [id, api, marketReady, marketHandle]);
+  }, [id, api, canFetch, resolvedMarket]);
 
   return { product, loading };
 }

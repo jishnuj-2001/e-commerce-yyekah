@@ -1,0 +1,72 @@
+# YYEKAH custom Semgrep rules (NestJS / Next.js / TypeScript house standards).
+# CI also pulls registry packs: p/typescript, p/nodejs, p/react, p/nextjs, p/nestjs.
+
+rules:
+  - id: yyekah-no-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Avoid eval() / new Function() — use typed parsers instead.
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: new Function(...)
+
+  - id: yyekah-no-child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Prefer spawn with an argument array over shell exec to avoid injection.
+    patterns:
+      - pattern-either:
+          - pattern: exec($CMD)
+          - pattern: execSync($CMD)
+          - pattern: child_process.exec($CMD)
+          - pattern: child_process.execSync($CMD)
+    paths:
+      include:
+        - backend/src
+        - infrastructure
+
+  - id: yyekah-nestjs-req-query-as-any
+    languages: [typescript]
+    severity: WARNING
+    message: Avoid casting Express request query/body to any — use DTOs or typed parsers.
+    patterns:
+      - pattern-either:
+          - pattern: ($REQ.query as any)
+          - pattern: ($REQ.body as any)
+          - pattern: ($REQ.params as any)
+    paths:
+      include:
+        - backend/src
+
+  - id: yyekah-next-dangerously-set-html
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: dangerouslySetInnerHTML bypasses XSS protections — sanitize or avoid.
+    pattern: |
+      { dangerouslySetInnerHTML: ... }
+    paths:
+      include:
+        - storefront-ui
+        - console-ui
+
+  - id: yyekah-hardcoded-localhost-api
+    languages: [typescript, javascript]
+    severity: INFO
+    message: Prefer runtime config / env for API base URLs instead of hardcoded localhost.
+    patterns:
+      - pattern-either:
+          - pattern: '"http://localhost:..."'
+          - pattern: "'http://localhost:...'"
+          - pattern: '`http://localhost:...`'
+    paths:
+      include:
+        - storefront-ui
+        - console-ui
+        - backend/src
+      exclude:
+        - "**/*.spec.ts"
+        - "**/test/**"
+        - "**/tests/**"
+        - "**/e2e/**"
+        - "**/playwright.config.*"

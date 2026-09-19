@@ -1,4 +1,12 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { CatalogOptionType } from '@prisma/client';
 import type { Request } from 'express';
 import { Public } from '../../common/auth/public.decorator';
@@ -54,6 +62,7 @@ export class CatalogController {
 
   @Public()
   @Get('facet-schema')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
   facetSchema() {
     return this.catalog.facetSchema();
   }
@@ -90,8 +99,10 @@ export class CatalogController {
       color,
       fabric,
       attrs: parseAttrQuery(req.query),
-      priceMin: priceMin != null && priceMin !== '' ? Number(priceMin) : undefined,
-      priceMax: priceMax != null && priceMax !== '' ? Number(priceMax) : undefined,
+      priceMin:
+        priceMin != null && priceMin !== '' ? Number(priceMin) : undefined,
+      priceMax:
+        priceMax != null && priceMax !== '' ? Number(priceMax) : undefined,
       isOriginal: parseBool(isOriginal),
       ...parseOfferQuery(offer),
       sort,
@@ -159,10 +170,7 @@ export class CatalogController {
 
   @Public()
   @Get('products/:idOrSlug')
-  one(
-    @Param('idOrSlug') idOrSlug: string,
-    @Query('market') market?: string,
-  ) {
+  one(@Param('idOrSlug') idOrSlug: string, @Query('market') market?: string) {
     return this.catalog.getByIdOrSlug(idOrSlug, market?.trim() || undefined);
   }
 }

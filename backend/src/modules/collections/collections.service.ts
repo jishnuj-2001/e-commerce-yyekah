@@ -3,11 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  CollectionStatus,
-  Prisma,
-  ProductStatus,
-} from '@prisma/client';
+import { CollectionStatus, Prisma, ProductStatus } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { MarketResolutionService } from '../markets/market-resolution.service';
@@ -34,11 +30,7 @@ function firstUrl(...values: unknown[]): string {
 function siblingStill(sectionsJson: unknown): string {
   const sections = Array.isArray(sectionsJson) ? sectionsJson : [];
   const pick = (section: Record<string, unknown>) =>
-    firstUrl(
-      section.galleryUrls,
-      section.cards,
-      section.imageUrl,
-    );
+    firstUrl(section.galleryUrls, section.cards, section.imageUrl);
   const preferred = new Set(['stories', 'overview', 'reels', 'lookbook']);
   for (const section of sections) {
     if (!section || typeof section !== 'object') continue;
@@ -445,7 +437,9 @@ export class CollectionsService {
       .map((l) => l.trim())
       .filter(Boolean);
     if (lines.length < 2) {
-      throw new BadRequestException('CSV needs a header row and at least one data row');
+      throw new BadRequestException(
+        'CSV needs a header row and at least one data row',
+      );
     }
 
     const header = this.parseCsvLine(lines[0]).map((h) =>
@@ -577,9 +571,7 @@ export class CollectionsService {
       });
       if (row?.draftJson && typeof row.draftJson === 'object') {
         const draft = row.draftJson as CollectionDraftPayload;
-        const prior =
-          draft.productIds ||
-          row.products.map((p) => p.productId);
+        const prior = draft.productIds || row.products.map((p) => p.productId);
         const merged = [...prior];
         for (const id of createdIds) {
           if (!merged.includes(id)) merged.push(id);
@@ -590,7 +582,7 @@ export class CollectionsService {
             draftJson: {
               ...(draft as object),
               productIds: merged,
-            } as Prisma.InputJsonValue,
+            },
           },
         });
       }
@@ -655,11 +647,12 @@ export class CollectionsService {
     const title = data.title.trim();
     if (!title) throw new BadRequestException('Title required');
     const slug =
-      (data.slug?.trim() ||
-        title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '')) || 'collection';
+      data.slug?.trim() ||
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') ||
+      'collection';
     const periodCode = this.normalizePeriodCode(data.periodCode);
     const previewPath =
       data.previewPath !== undefined
@@ -810,10 +803,7 @@ export class CollectionsService {
     }
 
     const statusAfter = nextStatus ?? existing.status;
-    if (
-      data.featuredOnHome &&
-      statusAfter === CollectionStatus.LIVE
-    ) {
+    if (data.featuredOnHome && statusAfter === CollectionStatus.LIVE) {
       await this.claimHomeFeature(id);
     }
     if (
@@ -918,15 +908,58 @@ export class CollectionsService {
 
   async getBySlugPublic(slug: string, marketHandle?: string) {
     await this.promoteDueScheduled();
+    const key = slug.trim();
     const row = await this.prisma.collection.findFirst({
       where: {
-        slug,
         status: { in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED] },
+        OR: [
+          { slug: key },
+          { periodCode: { equals: key, mode: 'insensitive' } },
+        ],
       },
       include: this.publicInclude(),
     });
     if (!row) throw new NotFoundException('Collection not found');
     return this.toPublic(row, { marketHandle });
+  }
+
+  /**
+   * Shop PLP banner — match by slug or period code, skip products/siblings.
+   */
+  async getBannerPublic(slugOrPeriod: string) {
+    await this.promoteDueScheduled();
+    const key = slugOrPeriod.trim();
+    if (!key) throw new NotFoundException('Collection not found');
+    const row = await this.prisma.collection.findFirst({
+      where: {
+        status: { in: [CollectionStatus.LIVE, CollectionStatus.ARCHIVED] },
+        OR: [
+          { slug: key },
+          { periodCode: { equals: key, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        subtitle: true,
+        status: true,
+        periodCode: true,
+        publishAt: true,
+        featuredOnHome: true,
+        coverImageUrl: true,
+        heroImageUrl: true,
+        mobileHeroImageUrl: true,
+        sectionsJson: true,
+        lookJson: true,
+        navLabel: true,
+      },
+    });
+    if (!row) throw new NotFoundException('Collection not found');
+    return this.toPublic(
+      { ...row, products: [] },
+      { marketHandle: undefined, skipSiblings: true },
+    );
   }
 
   /** Cron + public reads — promote due SCHEDULED → LIVE. */
@@ -1022,6 +1055,7 @@ export class CollectionsService {
       includeUnpublished?: boolean;
       useDraft?: boolean;
       marketHandle?: string;
+      skipSiblings?: boolean;
     },
   ) {
     const draft =
@@ -1041,9 +1075,7 @@ export class CollectionsService {
         ? draft.coverImageUrl
         : row.coverImageUrl;
     const heroImageUrl =
-      draft?.heroImageUrl !== undefined
-        ? draft.heroImageUrl
-        : row.heroImageUrl;
+      draft?.heroImageUrl !== undefined ? draft.heroImageUrl : row.heroImageUrl;
     const mobileHeroImageUrl =
       draft?.mobileHeroImageUrl !== undefined
         ? draft.mobileHeroImageUrl
@@ -1057,9 +1089,7 @@ export class CollectionsService {
 
     let products = productsRaw;
     if (draft?.productIds?.length) {
-      const byId = new Map(
-        productsRaw.map((p) => [p.product.id, p] as const),
-      );
+      const byId = new Map(productsRaw.map((p) => [p.product.id, p] as const));
       const ordered = draft.productIds
         .map((id) => byId.get(id))
         .filter(Boolean) as typeof productsRaw;
@@ -1097,25 +1127,27 @@ export class CollectionsService {
       }
     }
 
-    const siblings = await this.prisma.collection.findMany({
-      where: {
-        status: CollectionStatus.LIVE,
-        NOT: { id: row.id },
-      },
-      orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
-      select: {
-        slug: true,
-        title: true,
-        subtitle: true,
-        periodCode: true,
-        navLabel: true,
-        coverImageUrl: true,
-        heroImageUrl: true,
-        mobileHeroImageUrl: true,
-        sectionsJson: true,
-        _count: { select: { products: true } },
-      },
-    });
+    const siblings = opts?.skipSiblings
+      ? []
+      : await this.prisma.collection.findMany({
+          where: {
+            status: CollectionStatus.LIVE,
+            NOT: { id: row.id },
+          },
+          orderBy: [{ publishAt: 'desc' }, { createdAt: 'desc' }],
+          select: {
+            slug: true,
+            title: true,
+            subtitle: true,
+            periodCode: true,
+            navLabel: true,
+            coverImageUrl: true,
+            heroImageUrl: true,
+            mobileHeroImageUrl: true,
+            sectionsJson: true,
+            _count: { select: { products: true } },
+          },
+        });
 
     return {
       id: row.id,
@@ -1150,26 +1182,26 @@ export class CollectionsService {
         const compareAtPaise =
           priced?.compareAtPaise ?? p.product.compareAtPaise;
         return {
-        id: p.product.id,
-        name: p.product.name,
-        slug: p.product.slug,
-        price: pricePaise / 100,
-        compareAt: compareAtPaise ? compareAtPaise / 100 : null,
-        currencyCode: presentmentCurrency,
-        images: p.product.images.map((i) => i.url),
-        sizes: (p.product.variants ?? []).map((v) => v.size),
-        stock: Object.fromEntries(
-          (p.product.variants ?? []).map((v) => [
-            v.size,
-            Math.max(0, v.onHand - v.reserved),
-          ]),
-        ),
-        badges: (p.product.badgeLinks ?? []).map((b) => ({
-          slug: b.badge.slug,
-          label: b.badge.label,
-          iconUrl: b.badge.iconUrl,
-        })),
-      };
+          id: p.product.id,
+          name: p.product.name,
+          slug: p.product.slug,
+          price: pricePaise / 100,
+          compareAt: compareAtPaise ? compareAtPaise / 100 : null,
+          currencyCode: presentmentCurrency,
+          images: p.product.images.map((i) => i.url),
+          sizes: (p.product.variants ?? []).map((v) => v.size),
+          stock: Object.fromEntries(
+            (p.product.variants ?? []).map((v) => [
+              v.size,
+              Math.max(0, v.onHand - v.reserved),
+            ]),
+          ),
+          badges: (p.product.badgeLinks ?? []).map((b) => ({
+            slug: b.badge.slug,
+            label: b.badge.label,
+            iconUrl: b.badge.iconUrl,
+          })),
+        };
       }),
     };
   }
